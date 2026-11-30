@@ -12,9 +12,9 @@
     "test:integration": "prisma generate && prisma db push && vitest run --config vitest.integration.config.ts"
   },
   "dependencies": {
-    "@nestjs/common": "12.5.0",
-    "@nestjs/core": "12.5.0",
-    "@nestjs/platform-express": "12.5.0",
+    "@nestjs/common": "12.6.0",
+    "@nestjs/core": "12.6.0",
+    "@nestjs/platform-express": "12.6.0",
     "@noctcore/auth": "workspace:*",
     "@noctcore/auth-nestjs": "workspace:*",
     "@noctcore/auth-prisma": "workspace:*",
