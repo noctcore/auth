@@ -21,12 +21,13 @@ export async function resolveSessionAttributes<U extends AuthUser, A>(
   sources: AttributeSources<U, A>,
   user: U,
   options: IssueOptions<A>,
+  issue: object,
 ): Promise<AuthResult<A>> {
   const inherited = options.inherit?.attributes;
   let merged: Record<string, unknown> = { ...(inherited as Record<string, unknown> | undefined) };
 
   for (const hook of sources.hooks.sessionAttributes) {
-    const added = await hook({ user, via: options.via, inherited });
+    const added = await hook({ user, via: options.via, inherited, issue });
 
     merged = { ...merged, ...added };
   }
