@@ -14,7 +14,6 @@ import {
   classify,
   compareVersions,
   firstSentence,
-  parseChangesetFile,
   parseEntryBody,
   renderPackageLine,
   renderReleaseNotes,
@@ -24,6 +23,7 @@ import {
   type Entry,
   type VersionRecord,
 } from './notes.js';
+import { parseChangesetFile } from './changeset-file.js';
 import { buildVersionRecord, type PendingChangeset } from './repo.js';
 import type { FullOrigin } from './origins.js';
 
@@ -130,8 +130,8 @@ void describe('parseEntryBody, strict', () => {
 
     assert.equal(problems.length, 3);
     assert.match(problems[0] ?? '', /unknown label "Note:"/u);
-    assert.match(problems[1] ?? '', /plain "Behaviour change:"/u);
-    assert.match(problems[2] ?? '', /plain "Behaviour change:"/u);
+    assert.match(problems[1] ?? '', /as "Behaviour change: "/u);
+    assert.match(problems[2] ?? '', /as "Behaviour change: "/u);
   });
 
   void test('refuses a Docs value that is not a site path, and duplicate labels', () => {
@@ -213,8 +213,8 @@ void describe('parseChangesetFile', () => {
   });
 
   void test('throws on a file without front matter or with a broken line', () => {
-    assert.throws(() => parseChangesetFile('Just text.'), /no front matter/u);
-    assert.throws(() => parseChangesetFile("---\n'@noctcore/auth': huge\n---\n"), /cannot read/u);
+    assert.throws(() => parseChangesetFile('Just text.'), /frontmatter/u);
+    assert.throws(() => parseChangesetFile("---\n'@noctcore/auth': huge\n---\n"), /version type/u);
   });
 });
 

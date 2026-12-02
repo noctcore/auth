@@ -69,7 +69,7 @@ export interface FetchResponse {
 
 type Fetch = (
   url: string,
-  init: { headers: Record<string, string>; method?: string; body?: string },
+  init: { headers: Record<string, string>; method?: string; body?: string; signal: AbortSignal },
 ) => Promise<FetchResponse>;
 
 /** The GitHub REST and GraphQL calls, with native fetch. */
@@ -78,9 +78,12 @@ export function githubApi(options: {
   readonly repo: string;
   readonly fetch?: Fetch;
   readonly apiUrl?: string;
+  /** How long one call may take before it fails like a network error. */
+  readonly timeoutMs?: number;
 }): GitHubApi {
   const fetchFn: Fetch = options.fetch ?? fetch;
   const api = options.apiUrl ?? 'https://api.github.com';
+  const timeoutMs = options.timeoutMs ?? 15_000;
   const [owner = '', name = ''] = options.repo.split('/');
 
   const headers = {
@@ -90,7 +93,10 @@ export function githubApi(options: {
   };
 
   async function get(path: string): Promise<unknown> {
-    const response = await fetchFn(`${api}${path}`, { headers });
+    const response = await fetchFn(`${api}${path}`, {
+      headers,
+      signal: AbortSignal.timeout(timeoutMs),
+    });
 
     if (response.status === 404) return null;
     if (!response.ok) throw new Error(`GET ${path} answered ${response.status}`);
@@ -116,6 +122,7 @@ export function githubApi(options: {
         method: 'POST',
         headers,
         body: JSON.stringify({ query, variables: { owner, name, pr } }),
+        signal: AbortSignal.timeout(timeoutMs),
       });
 
       if (!response.ok) throw new Error(`GraphQL answered ${response.status}`);

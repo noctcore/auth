@@ -41,6 +41,7 @@
   "devDependencies": {
     "@arethetypeswrong/cli": "0.18.5",
     "@changesets/cli": "^3.0.3",
+    "@changesets/parse": "^1.0.0",
     "@eslint/js": "^10.0.0",
     "@noctcore/eslint-plugin-architecture": "^1.1.0",
     "@noctcore/eslint-plugin-async-safety": "^1.0.0",

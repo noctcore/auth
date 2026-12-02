@@ -31,22 +31,31 @@ export const KIND_HEADINGS = {
   docs: 'Docs',
 };
 
-// The labels a new changeset may use, and the field each one fills.
+// The labels a new changeset may use, exactly as written, and the field each fills.
 const LABELS = new Map([
   ['Behaviour change', 'behaviourChange'],
   ['Action needed', 'actionNeeded'],
   ['Docs', 'docs'],
 ]);
 
-// Spellings older changesets used. Accepted when reading history, refused in a
-// new changeset so the format stays one format.
-const LEGACY_LABELS = new Map([
-  ['Behavior change', 'behaviourChange'],
-  ['Upgrade note', 'actionNeeded'],
+// Every spelling that means one of those fields, keyed in lower case with one
+// space: the format's own, and those older changesets or a slip would use.
+// History reads them all; a new changeset is refused for any but the exact one.
+const FIELD_BY_NAME = new Map([
+  ['behaviour change', 'behaviourChange'],
+  ['behavior change', 'behaviourChange'],
+  ['breaking change', 'behaviourChange'],
+  ['action needed', 'actionNeeded'],
+  ['upgrade note', 'actionNeeded'],
+  ['docs', 'docs'],
 ]);
 
-const PLAIN_LABEL = /^([A-Z][a-z]+(?: [a-z]+)?):[ \t]+/u;
-const BOLD_LABEL = /^\*\*([A-Z][a-z]+(?: [a-z]+)?)(?:[:.]\*\*|\*\*[:.])[ \t]*/u;
+// A paragraph that leads with one or two words and a colon reads as a label,
+// whatever the case or spacing. A URL (`https://`) does not.
+const PLAIN_LEAD = /^([A-Za-z]+(?:[ \t]+[A-Za-z]+)?)[ \t]*:(?!\/\/)/u;
+const BOLD_LEAD = /^\*\*([A-Za-z]+(?:[ \t]+[A-Za-z]+)?)[ \t]*(?:[:.]\*\*|\*\*[ \t]*[:.])/u;
+// The one form a new changeset may use: the exact label, a colon, one space, text.
+const EXACT_LABEL = /^(Behaviour change|Action needed|Docs): \S/u;
 const SITE_PATH = /^\/[\w\-./#~%]*$/u;
 const BUMPS = ['patch', 'minor', 'major'];
 
@@ -109,15 +118,18 @@ export function firstSentence(paragraph) {
 }
 
 function readLabel(paragraph) {
-  const plain = PLAIN_LABEL.exec(paragraph);
+  const match = PLAIN_LEAD.exec(paragraph) ?? BOLD_LEAD.exec(paragraph);
 
-  if (plain) return { name: plain[1], bold: false, rest: paragraph.slice(plain[0].length) };
+  if (!match) return null;
 
-  const bold = BOLD_LABEL.exec(paragraph);
+  const key = match[1].toLowerCase().replace(/\s+/gu, ' ');
 
-  if (bold) return { name: bold[1], bold: true, rest: paragraph.slice(bold[0].length) };
-
-  return null;
+  return {
+    name: match[1],
+    field: FIELD_BY_NAME.get(key),
+    exact: EXACT_LABEL.test(paragraph),
+    rest: paragraph.slice(match[0].length),
+  };
 }
 
 function normaliseDocs(value) {
@@ -143,24 +155,28 @@ export function parseEntryBody(body, { strict = false } = {}) {
   const fields = { behaviourChange: [], actionNeeded: [], docs: null };
   const rest = [];
 
-  for (const paragraph of splitParagraphs(body)) {
+  splitParagraphs(body).forEach((paragraph, index) => {
     const label = readLabel(paragraph);
-    const known = label && !label.bold ? LABELS.get(label.name) : undefined;
-    const legacy = label ? (LABELS.get(label.name) ?? LEGACY_LABELS.get(label.name)) : undefined;
 
-    if (strict && label && known === undefined) {
+    if (strict && label && index === 0)
+      problems.push('the summary must come first, before any labeled paragraph');
+
+    if (strict && label && !label.exact) {
+      const canonical = [...LABELS].find(([, field]) => field === label.field)?.[0];
+
       problems.push(
-        legacy === undefined
+        canonical === undefined
           ? `unknown label "${label.name}:"; use Behaviour change:, Action needed: or Docs:, or reword the paragraph`
-          : `write the label as plain "${[...LABELS].find(([, f]) => f === legacy)?.[0]}:" at the start of the paragraph`,
+          : `write "${label.name}" as "${canonical}: " followed by its text on the same line, at the start of the paragraph`,
       );
     }
 
-    const field = strict ? known : legacy;
+    const field = label && (!strict || label.exact) ? label.field : undefined;
 
     if (field === undefined) {
       rest.push(paragraph);
-      continue;
+
+      return;
     }
 
     const text = label.rest.trim();
@@ -169,7 +185,8 @@ export function parseEntryBody(body, { strict = false } = {}) {
       if (strict && fields[field].length > 0) problems.push(`"${label.name}:" appears twice`);
 
       fields[field].push(text);
-      continue;
+
+      return;
     }
 
     const docs = normaliseDocs(text);
@@ -183,7 +200,7 @@ export function parseEntryBody(body, { strict = false } = {}) {
 
     if (docs === null || fields.docs !== null) rest.push(paragraph);
     else fields.docs = docs;
-  }
+  });
 
   const [first = '', ...others] = rest;
   const oneLine = first !== '' && !first.includes('\n') && first.length <= SUMMARY_MAX;
@@ -208,32 +225,6 @@ export function parseEntryBody(body, { strict = false } = {}) {
     },
     problems,
   };
-}
-
-/**
- * Reads a changeset file: the front matter's package bumps and the body.
- * Throws on a file that is not a changeset, so a broken one stops the version
- * step instead of vanishing from the notes.
- */
-export function parseChangesetFile(text) {
-  const match = /^---[ \t]*\r?\n([\s\S]*?)^---[ \t]*(?:\r?\n|$)([\s\S]*)$/mu.exec(text);
-
-  if (!match || text.slice(0, match.index).trim() !== '')
-    throw new Error('not a changeset: no front matter between --- lines');
-
-  const releases = [];
-
-  for (const line of match[1].split(/\r?\n/u)) {
-    if (line.trim() === '') continue;
-
-    const release = /^\s*(['"]?)([^'":]+)\1\s*:\s*(major|minor|patch|none)\s*$/u.exec(line);
-
-    if (!release) throw new Error(`not a changeset: cannot read front matter line "${line}"`);
-
-    releases.push({ name: release[2], type: release[3] });
-  }
-
-  return { releases, body: match[2].trim() };
 }
 
 /** The highest bump among a changeset's releases, or null when it names none. */
@@ -457,6 +448,11 @@ export function renderPackageLine(fields, { pr = null } = {}) {
   if (fields.actionNeeded !== null) lines.push(indent(`**Action needed:** ${fields.actionNeeded}`));
 
   return `\n\n${lines.join('\n\n')}\n`;
+}
+
+/** The line every package section of a version starts with: where the full notes are. */
+export function packageNotesPointer(version) {
+  return `Release notes for every \`@noctcore/auth*\` package in ${version}, with the full text of each entry: [v${version}](${REPO_URL}/releases/tag/v${version}).`;
 }
 
 /** The line a package with no change of its own gets in its `CHANGELOG.md`. */

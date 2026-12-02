@@ -12,8 +12,8 @@ import { format, resolveConfig } from 'prettier';
 
 import {
   buildEntry,
+  packageNotesPointer,
   packagePointer,
-  parseChangesetFile,
   renderRootChangelog,
   sortEntries,
   type Changeset,
@@ -21,6 +21,7 @@ import {
   type ReleaseData,
   type VersionRecord,
 } from './notes.js';
+import { parseChangesetFile } from './changeset-file.js';
 import type { FullOrigin } from './origins.js';
 
 export const ROOT = fileURLToPath(new URL('../../', import.meta.url));
@@ -32,27 +33,51 @@ export interface PendingChangeset extends Changeset {
 
 const IGNORED = new Set(['README.md', 'AGENTS.md', 'CLAUDE.md', 'GEMINI.md']);
 
-/** The changesets `changeset version` would consume: every `.changeset/*.md` but the README. */
-export function readPendingChangesets(root: string): PendingChangeset[] {
-  const dir = join(root, '.changeset');
+function readChangesetDir(root: string, sub: string): PendingChangeset[] {
+  const dir = join(root, '.changeset', sub);
+
+  if (!existsSync(dir)) return [];
 
   return readdirSync(dir)
     .filter((file) => file.endsWith('.md') && !file.startsWith('.') && !IGNORED.has(file))
     .sort()
     .map((file) => {
-      const text = readFileSync(join(dir, file), 'utf8');
+      const id = `${sub === '' ? '' : `${sub}/`}${file.slice(0, -3)}`;
 
       try {
-        return { id: file.slice(0, -3), ...parseChangesetFile(text) };
+        return { id, ...parseChangesetFile(readFileSync(join(dir, file), 'utf8')) };
       } catch (error) {
         throw new Error(
-          `.changeset/${file}: ${error instanceof Error ? error.message : String(error)}`,
-          {
-            cause: error,
-          },
+          `.changeset/${id}.md: ${error instanceof Error ? error.message : String(error)}`,
+          { cause: error },
         );
       }
     });
+}
+
+/**
+ * The changesets `changeset version` consumes now, by the rule changesets v3
+ * applies (`getRelevantChangesets`): every `.changeset/*.md` but the README,
+ * and in the release that exits prerelease mode (`pre.json` mode `exit`) also
+ * the ones each candidate consumed, which wait in `.changeset/pre/` until then.
+ * In prerelease mode itself only the new ones count, so each candidate lists
+ * what is new in it and the stable version lists everything since pre enter.
+ */
+export function readPendingChangesets(root: string): PendingChangeset[] {
+  const preFile = join(root, '.changeset', 'pre.json');
+
+  const preState = existsSync(preFile)
+    ? (JSON.parse(readFileSync(preFile, 'utf8')) as { mode?: string })
+    : null;
+
+  const consumed = preState?.mode === 'exit' ? readChangesetDir(root, 'pre') : [];
+
+  return [...consumed, ...readChangesetDir(root, '')];
+}
+
+/** The file a changeset was added as: one consumed by a candidate was added at the top level. */
+export function changesetPath(id: string): string {
+  return `.changeset/${id.replace(/^pre\//u, '')}.md`;
 }
 
 /** The published packages' names, sorted. */
@@ -117,14 +142,16 @@ export function buildVersionRecord(
 }
 
 /**
- * Replaces changesets' "No changes in this release." under a version heading
- * of each package changelog with a pointer to the combined notes. Returns the
- * files it changed.
+ * Points every package section of a version at the combined notes, which have
+ * each entry's full text: a package with changes gets a line under the version
+ * heading, and changesets' "No changes in this release." of a package with
+ * none is replaced by the pointer. Safe to run twice. Returns the files it changed.
  */
-export function pointPackagesWithoutChanges(root: string, version: string): string[] {
+export function pointPackagesToNotes(root: string, version: string): string[] {
   const changed: string[] = [];
   const dir = join(root, 'packages');
-  const heading = `## ${version}\n\nNo changes in this release.`;
+  const heading = `## ${version}\n\n`;
+  const empty = `${heading}No changes in this release.`;
 
   for (const name of readdirSync(dir).sort()) {
     const file = join(dir, name, 'CHANGELOG.md');
@@ -133,9 +160,16 @@ export function pointPackagesWithoutChanges(root: string, version: string): stri
 
     const text = readFileSync(file, 'utf8').replace(/\r\n/gu, '\n');
 
-    if (!text.includes(heading)) continue;
+    const pointed = text.includes(empty)
+      ? text.replace(empty, `${heading}${packagePointer(version)}`)
+      : text.includes(`${heading}${packageNotesPointer(version)}`) ||
+          text.includes(`${heading}${packagePointer(version)}`)
+        ? text
+        : text.replace(heading, `${heading}${packageNotesPointer(version)}\n\n`);
 
-    writeFileSync(file, text.replace(heading, `## ${version}\n\n${packagePointer(version)}`));
+    if (pointed === text) continue;
+
+    writeFileSync(file, pointed);
     changed.push(file);
   }
 
@@ -157,7 +191,7 @@ export function addingCommit(root: string, id: string, ref = 'HEAD'): string | n
     '-1',
     ref,
     '--',
-    `.changeset/${id}.md`,
+    changesetPath(id),
   ]);
 
   return sha === null || sha === '' ? null : sha;
