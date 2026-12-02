@@ -648,7 +648,8 @@ export interface AuthContextFactory<U extends AuthUser, A = unknown> {
   /**
    * For tRPC's WebSocket adapter (`applyWSSHandler`, `getWSConnectionHandler`):
    * `createContext: (opts) => authContext.ws(opts)`. tRPC calls it once per
-   * connection, with the upgrade request.
+   * connection, with the upgrade request; a request that is not a WebSocket
+   * upgrade is refused with an `AuthConfigError`.
    *
    * - The upgrade must pass the CSRF `Origin` allowlist and `Sec-Fetch-Site`
    *   checks (a missing `Origin` only with `webSocket.allowMissingOrigin`),
@@ -714,6 +715,15 @@ export function createAuthContext<U extends AuthUser, A = unknown>(
         }
 
         const request = fromUpgrade(input);
+
+        // An HTTP request here would get a context that never sets a cookie
+        // and skips the CSRF token: ws belongs on the WebSocket adapter only.
+        if (request.header('upgrade')?.toLowerCase() !== 'websocket') {
+          throw new AuthConfigError(
+            'createAuthContext(...).ws got a request that is not a WebSocket upgrade: use it ' +
+              "only as the WebSocket adapter's createContext, and node or fetch for HTTP",
+          );
+        }
 
         // Before anything reads the session, whatever cookies the upgrade sent.
         refuseUpgrade(resolved, request);
