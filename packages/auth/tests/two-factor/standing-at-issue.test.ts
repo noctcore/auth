@@ -106,6 +106,16 @@ describe("'at-issue': stamps minted by 0.11.0", () => {
   });
 });
 
+describe("'at-issue': a version that is not well-formed text", () => {
+  it('stamps nothing, so every session is read live', async () => {
+    const t = app({ mode: 'at-issue', version: 'v\uD800' });
+    const { token, session } = await t.signedIn();
+
+    expect(session.attributes).toEqual({});
+    expect((await t.validate(token)).reads).toEqual({ factor: 1, user: 1, policy: 1 });
+  });
+});
+
 describe("'live' (the default)", () => {
   it('reads the factor, the user and the policy on every request, stamps nothing, and still refreshes', async () => {
     const t = app(undefined);

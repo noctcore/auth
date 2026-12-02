@@ -309,6 +309,61 @@ describe('A113: a stamp from a spell under another mode', () => {
 });
 
 describe('A113: a stamp the plugin did not make', () => {
+  it('reads live a stamp made for a user id that encodes to the same bytes as this one', async () => {
+    const t = app('at-issue', { required: true });
+    const { session } = await t.signedIn();
+
+    // UTF-8 turns a lone surrogate into U+FFFD: both ids are the same bytes,
+    // of the same length, so one keyed hash would fit both.
+    const minted = 'u\uFFFD';
+    const presented = 'u\uD800';
+    const issuedAt = t.clock.now();
+
+    const stamp = `${issuedAt}.${t.auth.context.keyedHash(
+      'two-factor-standing',
+      `unrestricted:${minted.length}:${minted}:1:1:0:${issuedAt}`,
+    )}`;
+
+    const token = generateToken();
+
+    await t.stores.sessions.create(
+      {
+        ...session,
+        id: sha256Hex(token),
+        userId: presented,
+        epoch: 0,
+        attributes: { twoFactorStanding: stamp } as never,
+      },
+      3600_000,
+    );
+
+    expect(await t.validate(token)).toMatchObject({ reads: { factor: 1 } });
+  });
+
+  it('stamps no session of a user whose id is not well-formed text', async () => {
+    let context: PluginContext<AuthUser, Record<string, never>> | undefined;
+
+    const appSessions = definePlugin({
+      id: 'appSessions',
+      flows: (c) => {
+        context = c as unknown as PluginContext<AuthUser, Record<string, never>>;
+
+        return {};
+      },
+    });
+
+    app('at-issue', { required: false }, { plugins: [appSessions] });
+
+    if (!context) throw new Error('setup');
+
+    const user: AuthUser = { id: 'u\uD800', email: EMAIL, emailVerified: true };
+    const issued = await context.issueSession(user, { via: 'app-issue', meta: meta() });
+
+    if (!issued.ok) throw new Error(issued.reason);
+
+    expect(issued.value.session.attributes).toEqual({});
+  });
+
   it('refuses a session whose stamp an app hook supplied, for a required user', async () => {
     const donor = app('at-issue');
     const { session: stamped } = await donor.signedIn('grace@example.com');

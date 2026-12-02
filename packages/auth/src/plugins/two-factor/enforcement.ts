@@ -142,15 +142,29 @@ const STAMP_SHAPE = /^(0|[1-9][0-9]{0,15})\.([0-9a-f]{64})$/u;
 
 type StandingSettings = NonNullable<Runtime['settings']['standing']>;
 
+/** A lone surrogate: UTF-8 encodes it as U+FFFD, so two such strings can share one encoding. */
+const LONE_SURROGATE = /\p{Cs}/u;
+
 /**
  * What the stamp's keyed hash covers: an unrestricted issue of this user,
  * version, epoch and time. The user id and the version are length-prefixed,
  * so no id or version with a colon in it can shift a field boundary and
- * spell another message. A stamp minted before this layout (0.11.0) no longer
- * verifies: its session is read live until its next issue, never trusted.
+ * spell another message. The message is hashed as UTF-8, which turns a lone
+ * surrogate into U+FFFD, so an id or version that is not well-formed text
+ * gets no message (null): its sessions are never stamped and always read
+ * live. A stamp minted before this layout (0.11.0) no longer verifies: its
+ * session is read live until its next issue, never trusted.
  */
-const stampMessage = (userId: string, version: string, epoch: number, issuedAt: number): string =>
-  `unrestricted:${userId.length}:${userId}:${version.length}:${version}:${epoch}:${issuedAt}`;
+function stampMessage(
+  userId: string,
+  version: string,
+  epoch: number,
+  issuedAt: number,
+): string | null {
+  if (LONE_SURROGATE.test(userId) || LONE_SURROGATE.test(version)) return null;
+
+  return `unrestricted:${userId.length}:${userId}:${version.length}:${version}:${epoch}:${issuedAt}`;
+}
 
 /**
  * Whether the session carries a stamp of the current version, issued for its
@@ -176,6 +190,8 @@ function stampedUnrestricted(runtime: Runtime, session: StoredSession<unknown>):
 
   const message = stampMessage(session.userId, standing.version, session.epoch, issuedAt);
 
+  if (message === null) return false;
+
   return runtime.core
     .keyedHashes(STANDING_PURPOSE, message)
     .some((expected) => hexDigestsEqual(expected, String(parts[2])));
@@ -184,10 +200,14 @@ function stampedUnrestricted(runtime: Runtime, session: StoredSession<unknown>):
 /**
  * The stamp each issue computed, by the issue object the core hands to both
  * hooks of one issue, so `beforeSessionCreate` can refuse a session whose
- * attribute some other hook replaced: with a stamp of another issue (refused,
- * in flight or earlier, even one minted in the same millisecond) as much as
- * with one an app hook made up. An issue whose `sessionAttributes` this
- * plugin did not run for has no entry, and only an absent stamp passes it.
+ * attribute was replaced by a `sessionAttributes` hook or set by a
+ * `beforeSessionCreate` hook ordered before this plugin's: with a stamp of
+ * another issue (refused, in flight or earlier, even one minted in the same
+ * millisecond) as much as with one made up. An issue whose
+ * `sessionAttributes` this plugin did not run for has no entry, and only an
+ * absent stamp passes it. Not covered: a `beforeSessionCreate` hook ordered
+ * after this plugin's (an app hook, a later plugin) writing the attribute
+ * after the check: an open gap.
  */
 const issueStamps = new WeakMap<object, string | undefined>();
 
@@ -209,9 +229,12 @@ export async function standingAtIssue(
   const unrestricted = await issuedUnrestricted(runtime, user);
   const issuedAt = runtime.core.clock.now();
 
-  const stamp = unrestricted
-    ? `${issuedAt}.${runtime.core.keyedHash(STANDING_PURPOSE, stampMessage(user.id, standing.version, epoch, issuedAt))}`
-    : undefined;
+  const message = unrestricted ? stampMessage(user.id, standing.version, epoch, issuedAt) : null;
+
+  const stamp =
+    message === null
+      ? undefined
+      : `${issuedAt}.${runtime.core.keyedHash(STANDING_PURPOSE, message)}`;
 
   issueStamps.set(issue, stamp);
 
@@ -227,9 +250,10 @@ async function issuedUnrestricted(runtime: Runtime, user: AuthUser): Promise<boo
 /**
  * The `beforeSessionCreate` check under `'at-issue'`: the session's
  * `twoFactorStanding` is the plugin's own, or absent (a schema that drops
- * it only costs reads). A value another hook put there is refused, so no
- * hook of the app's (one that spreads `inherited`, say) can carry a stamp
- * past the plugin's answer.
+ * it only costs reads). A value a `sessionAttributes` hook (one that
+ * spreads `inherited`, say) or an earlier `beforeSessionCreate` hook put
+ * there is refused, so neither can carry a stamp past the plugin's answer.
+ * A later `beforeSessionCreate` hook runs after this check: an open gap.
  */
 export function stampIsOurs(issue: object, attributes: unknown): boolean {
   const value =
