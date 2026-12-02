@@ -27,9 +27,12 @@
  * cookie (a desktop shell on its own scheme, a web app on another origin).
  *
  * A request this already let through is marked (`markCsrfPassed`, keyed by
- * the request object itself, which no client can name) and handed on
- * untouched the second time, so a request with the gate and the middleware in
- * its path is checked once and handed one token.
+ * the request object itself, which no client can name, with the method it was
+ * judged under) and handed on untouched the second time, so a request with the
+ * gate and the middleware in its path is checked once and handed one token.
+ * A request let through as a safe method that a middleware between the two
+ * rewrote to an unsafe one (a method override) is not passed: it is judged
+ * again, in full, and the guard refuses it if nothing judged it.
  *
  * The verdict and the handout are the core's (`csrfRequestAllowed`,
  * `handOutCsrfToken`), the same functions auth-trpc calls, so an app that
@@ -49,6 +52,7 @@ import {
   appendCookie,
   blankSessionCookie,
   csrfPassed,
+  forgetCsrfToken,
   handCsrfToken,
   header,
   markCsrfPassed,
@@ -130,6 +134,9 @@ async function check(
   if (state.clearCookie) appendCookie(res, blankSessionCookie(options, sameSite));
 
   if (!isSafeMethod(req.method ?? 'GET')) {
+    // A safe verdict's token is not this request's to hand out any more.
+    forgetCsrfToken(req);
+
     return csrfRequestAllowed(csrf, {
       session: state.session,
       cookies,
