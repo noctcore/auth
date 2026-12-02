@@ -1,5 +1,21 @@
 # @noctcore/auth
 
+## 0.12.0
+
+### Minor Changes
+
+- [#247](https://github.com/noctcore/auth/pull/247) [`89fa128`](https://github.com/noctcore/auth/commit/89fa128f0df046574c639a2d70a9abcb0433b86d) Thanks [@Shironex](https://github.com/Shironex)! - `auth.reauthenticate` now reports the session it ends to the `onSessionsRevoked` hooks, with the new reason `reauthenticate` (added to `RevocationReason`), and writes a `session.revoked` audit event with the same reason. Both happen right after the revoke, whether or not the reissue then succeeds.
+  
+  Behaviour change: the `onSessionsRevoked` hooks now run on every reauthentication, with the old session's id and handle. The built-in plugins treat a step-up as one session replaced by a fresh one, so the invitations plugin keeps pending invitations and the two-factor plugin keeps trusted devices, as they do for `revoke-one`. Check your own hooks, and any third-party plugin's: a hook that deletes data for every reason it does not list (a keep-list of reasons, say) will now run on every reauthentication, so add `reauthenticate` to that list. Apps that closed sockets by hand after `reauthenticate` can drop that code. A hook that throws is logged and still cannot fail the step-up.
+
+- [#249](https://github.com/noctcore/auth/pull/249) [`3a1df44`](https://github.com/noctcore/auth/commit/3a1df44fd412e7a11d394e4f5093308b09757edd) Thanks [@Shironex](https://github.com/Shironex)! - The `sessionAttributes` and `beforeSessionCreate` hook contexts carry a new `issue`: an empty object made for one issue and handed to both of its hooks, so a hook can key what it computed in `sessionAttributes` on it (a `WeakMap`) and find exactly that in `beforeSessionCreate`, even with other issues of the same user in flight. Each run of the hooks gets a new one (the run before a second-factor challenge and the session after it are two). Hooks you write need no change; code that calls a hook function itself with a context object has to pass an `issue`.
+  
+  Under `enforcementStanding: 'at-issue'`, the two-factor plugin now ties each `twoFactorStanding` stamp to its issue by that object instead of to the user object. Two sign-ins in flight that pass one cached user object to `issueSession` no longer refuse each other with `two_factor_standing_replaced`. A stamp the plugin did not compute for this issue is refused when it arrives through `sessionAttributes`: one of an earlier issue, one of an issue another hook refused (even one minted in the same millisecond), and one copied from another issue still in flight. The `beforeSessionCreate` context is shared by every hook, so a hook that replaces `issue`, or writes the attributes after the plugin's check, can still get a stamp through; that gap is tracked in [#253](https://github.com/noctcore/auth/issues/253).
+  
+  Behaviour change: the stamp is now stricter. Its issue time must be spelled without leading zeros, and its keyed hash covers the user id and the `version` with their lengths, so no field boundary can shift. A user id or `version` that is not well-formed text (a lone surrogate, which UTF-8 turns into U+FFFD, so two such ids could share one hash) gets no stamp, and its sessions are always read live. Stamps minted by 0.11.0 no longer verify after upgrading: those sessions read the standing live (a factor read, and for a user without a factor a user read and a policy call, on each request) until their next issue stamps them again. Nobody is signed out and no session gains access: an unverified stamp is only ever read live.
+  
+  The `enforcementStanding` JSDoc now says `createAuth` can check only a session attribute schema that accepts `{}`; one that requires keys of its own has to let `twoFactorStanding` through by your own check.
+
 ## 0.11.0
 
 ### Minor Changes

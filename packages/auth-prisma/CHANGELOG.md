@@ -1,5 +1,12 @@
 # @noctcore/auth-prisma
 
+## 0.12.0
+
+### Patch Changes
+
+- Updated dependencies [[`89fa128`](https://github.com/noctcore/auth/commit/89fa128f0df046574c639a2d70a9abcb0433b86d), [`3a1df44`](https://github.com/noctcore/auth/commit/3a1df44fd412e7a11d394e4f5093308b09757edd)]:
+  - @noctcore/auth@0.12.0
+
 ## 0.11.0
 
 ### Patch Changes
