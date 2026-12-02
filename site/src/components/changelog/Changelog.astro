@@ -166,7 +166,15 @@ const FOLD_AFTER = 4;
 <script>
   // A link to a folded upgrading list (or to anything inside one) opens it.
   function openFolds() {
-    const target = location.hash ? document.getElementById(decodeURIComponent(location.hash.slice(1))) : null;
+    let id = location.hash.slice(1);
+
+    try {
+      id = decodeURIComponent(id);
+    } catch {
+      return; // a malformed hash (#%E0%A4%A) matches nothing
+    }
+
+    const target = id ? document.getElementById(id) : null;
     const fold = target?.querySelector<HTMLDetailsElement>('details.nc-cl-fold') ?? target?.closest('details');
 
     if (fold) {
@@ -175,6 +183,6 @@ const FOLD_AFTER = 4;
     }
   }
 
-  openFolds();
   window.addEventListener('hashchange', openFolds);
+  openFolds();
 </script>
