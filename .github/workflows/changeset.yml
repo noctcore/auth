@@ -8,6 +8,10 @@ name: changeset
 # A change that should not release anything (tests or docs inside a package)
 # opts out explicitly with an empty changeset: `bun run changeset --empty`.
 #
+# The format check holds every pending changeset to the entry format the release
+# notes are rendered from (.changeset/README.md): a one-line summary first, and only
+# the labels Behaviour change:, Action needed: and Docs:.
+#
 # Skipped for the Version Packages PR (it consumes changesets) and for
 # Dependabot, whose dependency bumps are released with the next real change.
 on:
@@ -35,3 +39,4 @@ jobs:
       - run: bunx changeset status --since="origin/$BASE_REF"
         env:
           BASE_REF: ${{ github.base_ref }}
+      - run: bun run check:changesets
