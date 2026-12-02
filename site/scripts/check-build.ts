@@ -7,6 +7,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { idsIn, pageProblems } from './changelog-checks';
 import { checkSite, type Page } from './link-check';
 
 const BASE = '/auth';
@@ -49,6 +50,16 @@ const pages: Page[] = walk(DIST)
   .map((file) => ({ path: pagePath(file), html: readFileSync(file, 'utf8') }));
 
 const { failures, checked } = checkSite(pages, { base: BASE, exists: emitted });
+
+// The changelog page holds a section and an upgrading anchor for every published
+// version, and defines no id twice (changelog-checks.ts).
+const changelog = pages.find((p) => p.path === `${BASE}/changelog/`);
+
+if (!changelog) {
+  failures.push('the changelog page was not emitted');
+} else {
+  failures.push(...pageProblems(idsIn(changelog.html)).map((p) => `${changelog.path}: ${p}`));
+}
 
 console.log(`check-build: ${pages.length} HTML pages, ${checked} references checked`);
 
