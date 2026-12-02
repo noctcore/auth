@@ -249,7 +249,7 @@ export function stampIsOurs(user: AuthUser, attributes: unknown): boolean {
   if (value === undefined) return true;
 
   const pending = pendingStamps.get(user) ?? [];
-  const index = typeof value === 'string' ? pending.indexOf(value) : -1;
+  const index = pending.findIndex((stamp) => stamp === value);
 
   if (index === -1) return false;
 
