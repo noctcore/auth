@@ -134,14 +134,23 @@ export async function assessUser(runtime: Runtime, user: AuthUser): Promise<Asse
 /** The key purpose of the stamp's keyed hash. */
 const STANDING_PURPOSE = 'two-factor-standing';
 
-/** A stamp as stored: the issue time, a dot, and the keyed hash. */
-const STAMP_SHAPE = /^(\d{1,16})\.([0-9a-f]{64})$/u;
+/**
+ * A stamp as stored: the issue time (no leading zeros, so one time has one
+ * spelling), a dot, and the keyed hash.
+ */
+const STAMP_SHAPE = /^(0|[1-9][0-9]{0,15})\.([0-9a-f]{64})$/u;
 
 type StandingSettings = NonNullable<Runtime['settings']['standing']>;
 
-/** What the stamp's keyed hash covers: an unrestricted issue of this user, version, epoch and time. */
+/**
+ * What the stamp's keyed hash covers: an unrestricted issue of this user,
+ * version, epoch and time. The user id and the version are length-prefixed,
+ * so no id or version with a colon in it can shift a field boundary and
+ * spell another message. A stamp minted before this layout (0.11.0) no longer
+ * verifies: its session is read live until its next issue, never trusted.
+ */
 const stampMessage = (userId: string, version: string, epoch: number, issuedAt: number): string =>
-  `unrestricted:${userId}:${version}:${epoch}:${issuedAt}`;
+  `unrestricted:${userId.length}:${userId}:${version.length}:${version}:${epoch}:${issuedAt}`;
 
 /**
  * Whether the session carries a stamp of the current version, issued for its
