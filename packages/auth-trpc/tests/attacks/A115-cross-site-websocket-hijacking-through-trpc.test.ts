@@ -14,7 +14,8 @@
 //   with the same `allowedOrigins`, `crossSiteOrigins` and `allowSameSite`)
 //   on the upgrade request, before anything reads the session, and refuses
 //   the whole connection with `forbidden` when they fail. A missing Origin
-//   (no browser sends one) is refused unless `webSocket.allowMissingOrigin`.
+//   (no browser sends one) is refused unless `webSocket.allowMissingOrigin`;
+//   `Origin: null` (a sandboxed iframe, a file: page) is always refused.
 // Learn: CSRF (/auth/learn/csrf/); Build: Use with tRPC; auth-trpc A033, A080
 import { AuthConfigError } from '@noctcore/auth';
 import { describe, expect, it, vi } from 'vitest';
@@ -150,7 +151,7 @@ describe('A115 cross-site WebSocket hijacking through tRPC', () => {
     }
   });
 
-  it('refuses a missing or a null Origin by default', async () => {
+  it('refuses a missing Origin by default, and a null Origin always', async () => {
     const { server, session, validate } = await setup();
 
     try {
@@ -172,6 +173,10 @@ describe('A115 cross-site WebSocket hijacking through tRPC', () => {
 
       await expectRefused(await server.open({ origin: EVIL, cookie: session }));
       await expectRefused(await server.open({ cookie: session, 'sec-fetch-site': 'cross-site' }));
+
+      // A sandboxed iframe or a file: page sends `Origin: null` with the
+      // cookies: it is a browser, never a native client, so it stays refused.
+      await expectRefused(await server.open({ origin: 'null', cookie: session }));
     } finally {
       await server.close();
     }

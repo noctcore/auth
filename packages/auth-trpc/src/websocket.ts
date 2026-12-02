@@ -16,6 +16,8 @@
  *   browser sends `Origin` on the upgrade, so the allowlist decides.
  * - A missing `Origin` is refused unless `webSocket.allowMissingOrigin` is
  *   set: no browser sends an upgrade without one, so it is a native client.
+ *   `Origin: null` is a browser (a sandboxed iframe, a file: page) and is
+ *   always refused.
  * - It runs before anything reads the session, for a first visit with no
  *   cookies too, and a refusal ends the connection before any call runs
  *   (tRPC answers the context error and closes the socket).
@@ -49,6 +51,8 @@ export function upgradeAllowed(
   // is still held to the Origin rule, as over HTTP.
   const siteOk = fetchSiteOk || secFetchSite === undefined;
 
+  // Only an absent header counts as missing. `Origin: null` comes from a
+  // browser (a sandboxed iframe, a file: page) and the allowlist refuses it.
   if (origin === undefined) return options.webSocket.allowMissingOrigin && siteOk;
 
   return verifyRequestOrigin({ method, origin, allowedOrigins: csrf.allowedOrigins }) && siteOk;
