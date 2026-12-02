@@ -173,11 +173,24 @@ function stampedUnrestricted(runtime: Runtime, session: StoredSession<unknown>):
 }
 
 /**
- * The stamp each issue computed, by the user object the core hands to both
- * hooks of one issue, so `beforeSessionCreate` can refuse a session whose
- * attribute some other hook replaced.
+ * The stamps computed for issues still between their two hooks, by the user
+ * object the core hands to both hooks of one issue, so `beforeSessionCreate`
+ * can refuse a session whose attribute some other hook replaced. A list, not
+ * one value: two issues in flight with one cached user object (an app's own
+ * `issueSession`) each find their own stamp. A check takes its stamp out; one
+ * no check took (a schema dropped it, an earlier hook refused the issue) never
+ * reached a session, and only the latest `PENDING_STAMPS` are kept.
  */
-const computedStamps = new WeakMap<AuthUser, string | undefined>();
+const pendingStamps = new WeakMap<AuthUser, string[]>();
+
+const PENDING_STAMPS = 8;
+
+function rememberStamp(user: AuthUser, stamp: string): void {
+  const pending = pendingStamps.get(user) ?? [];
+
+  pending.push(stamp);
+  pendingStamps.set(user, pending.slice(-PENDING_STAMPS));
+}
 
 /**
  * The `sessionAttributes` hook under `'at-issue'`: the stamp when the user
@@ -200,7 +213,7 @@ export async function standingAtIssue(
     ? `${issuedAt}.${runtime.core.keyedHash(STANDING_PURPOSE, stampMessage(user.id, standing.version, epoch, issuedAt))}`
     : undefined;
 
-  computedStamps.set(user, stamp);
+  if (stamp !== undefined) rememberStamp(user, stamp);
 
   return { [STANDING_ATTRIBUTE]: stamp };
 }
@@ -224,7 +237,16 @@ export function stampIsOurs(user: AuthUser, attributes: unknown): boolean {
       ? (attributes as Record<string, unknown>)[STANDING_ATTRIBUTE]
       : undefined;
 
-  return value === undefined || value === computedStamps.get(user);
+  if (value === undefined) return true;
+
+  const pending = pendingStamps.get(user) ?? [];
+  const index = typeof value === 'string' ? pending.indexOf(value) : -1;
+
+  if (index === -1) return false;
+
+  pending.splice(index, 1);
+
+  return true;
 }
 
 /**
