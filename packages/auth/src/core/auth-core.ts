@@ -396,10 +396,15 @@ export class AuthCore<U extends AuthUser, A> implements PluginContext<U, A> {
     options: IssueOptions<A>,
     stage: { readonly reissueOf?: StoredSession<A>; readonly beforeChallenge?: true },
   ): Promise<AuthResult<A>> {
+    // One object per run of the hooks, so a hook can tie what it computed in
+    // `sessionAttributes` to this issue alone.
+    const issue = {};
+
     const resolved = await resolveSessionAttributes(
       { hooks: this.hooks, schema: this.#deps.attributeSchema, logger: this.logger },
       user,
       options,
+      issue,
     );
 
     // After a correct password, the app's broken schema must not answer
@@ -417,6 +422,7 @@ export class AuthCore<U extends AuthUser, A> implements PluginContext<U, A> {
       via: options.via,
       attributes: resolved.value,
       meta: options.meta,
+      issue,
       ...stage,
     });
 

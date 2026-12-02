@@ -100,6 +100,8 @@ export interface AuthHooks<U extends AuthUser, A> {
     user: U;
     via: IssueVia;
     inherited: A | undefined;
+    /** This issue: the same object in its `beforeSessionCreate` hooks (see there). */
+    issue: object;
   }) => MaybePromise<Partial<A>>;
   /**
    * Last check before any session is minted, on every path. With a
@@ -125,6 +127,14 @@ export interface AuthHooks<U extends AuthUser, A> {
     reissueOf?: StoredSession<A>;
     /** Set when this runs after a correct password, before any second-factor challenge, not before a session. */
     beforeChallenge?: true;
+    /**
+     * An empty object made for this one issue and handed to its
+     * `sessionAttributes` hooks too, so a hook can key what it computed for
+     * the issue on it (a `WeakMap`) and find exactly that here, even with
+     * other issues of the same user in flight. Each run of the hooks gets a
+     * new one: the run before a challenge and the issue after it are two.
+     */
+    issue: object;
   }) => MaybePromise<HookResult>;
   /** Runs on every validated request; a refusal revokes the session. Keep it cheap. */
   onSessionValidate: (context: {
