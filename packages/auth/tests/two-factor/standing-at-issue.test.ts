@@ -4,6 +4,8 @@
 import { describe, expect, it } from 'vitest';
 
 import { AuthConfigError, definePlugin, type AuthUser, type PluginContext } from '../../src';
+import { sha256Hex } from '../../src/crypto/hash';
+import { generateToken } from '../../src/crypto/random';
 import { stampIsOurs } from '../../src/plugins/two-factor/enforcement';
 import { meta, standingApp as app, twoFactorApp } from './setup';
 
@@ -67,6 +69,40 @@ describe("'at-issue': sessions that are read live", () => {
     t.policy.current = { required: false };
 
     expect(await t.validate(token)).toMatchObject({ ok: true, standing: null });
+  });
+});
+
+describe("'at-issue': stamps minted by 0.11.0", () => {
+  it('reads a session stamped in the 0.11.0 message layout live, without refusing it', async () => {
+    const t = app('at-issue');
+    const { session } = await t.signedIn();
+    const issuedAt = t.clock.now();
+
+    // The keyed hash as 0.11.0 computed it: no length prefixes.
+    const legacy = `${issuedAt}.${t.auth.context.keyedHash(
+      'two-factor-standing',
+      `unrestricted:${session.userId}:1:${session.epoch}:${issuedAt}`,
+    )}`;
+
+    const token = generateToken();
+
+    await t.stores.sessions.create(
+      { ...session, id: sha256Hex(token), attributes: { twoFactorStanding: legacy } as never },
+      3600_000,
+    );
+
+    expect(await t.validate(token)).toEqual({
+      ok: true,
+      standing: null,
+      reads: { factor: 1, user: 1, policy: 1 },
+    });
+
+    t.policy.current = { required: true };
+
+    expect(await t.validate(token)).toMatchObject({
+      ok: true,
+      standing: { state: 'enrollment-only' },
+    });
   });
 });
 

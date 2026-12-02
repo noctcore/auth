@@ -363,6 +363,34 @@ describe('A113: a stamp the plugin did not make', () => {
     expect(again.ok ? null : again.reason).toBe('two_factor_standing_replaced');
   });
 
+  it('reads live a stamp whose issue time is spelled with leading zeros', async () => {
+    const t = app('at-issue');
+    const { session } = await t.signedIn();
+    const stamp = String((session.attributes as Record<string, unknown>)['twoFactorStanding']);
+
+    expect(stamp).toMatch(/^[1-9]\d*\.[0-9a-f]{64}$/u);
+
+    t.policy.current = { required: true };
+
+    // The same issue time and keyed hash, another spelling of the time.
+    const token = generateToken();
+
+    await t.stores.sessions.create(
+      {
+        ...session,
+        id: sha256Hex(token),
+        attributes: { twoFactorStanding: `000${stamp}` } as never,
+      },
+      3600_000,
+    );
+
+    expect(await t.validate(token)).toMatchObject({
+      ok: true,
+      standing: { state: 'enrollment-only' },
+      reads: { factor: 1, user: 1, policy: 1 },
+    });
+  });
+
   it('reads live a session whose stamp was copied from another user or epoch', async () => {
     const t = app('at-issue');
     const donor = await t.signedIn('grace@example.com');
