@@ -14,7 +14,9 @@
 //   the user, the version, the epoch read before the answer and the issue
 //   time, verified on read and checked live after `maxAge`; `refreshStanding`
 //   ends the user's sessions in either mode; `stampIsOurs` refuses a stamp
-//   another hook supplied; the stamp is recomputed on every issue),
+//   the plugin did not compute for the issue when it arrives through
+//   `sessionAttributes` (the shared `beforeSessionCreate` context is an open
+//   gap); the stamp is recomputed on every issue),
 //   plugins/two-factor/management.ts (`reset` ends the sessions with
 //   `enforcement`), session/session-manager.ts (the epoch fence on the mint).
 // Learn: Second factors (/auth/learn/second-factors/)
@@ -337,7 +339,12 @@ describe('A113: a stamp the plugin did not make', () => {
       3600_000,
     );
 
-    expect(await t.validate(token)).toMatchObject({ reads: { factor: 1 } });
+    // Read live: no user holds the presented id, so the narrowest standing.
+    expect(await t.validate(token)).toEqual({
+      ok: true,
+      standing: { state: 'enrollment-only' },
+      reads: { factor: 1, user: 1, policy: 0 },
+    });
   });
 
   it('stamps no session of a user whose id is not well-formed text', async () => {
