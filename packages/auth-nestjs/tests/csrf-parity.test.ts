@@ -1,6 +1,9 @@
 // The shared CSRF table (packages/auth/tests/adapters/csrf-cases.ts), run
-// through CsrfMiddleware. auth-trpc runs the same rows through its context,
-// so the two adapters cannot give different answers for the same cookies.
+// through CsrfMiddleware and through csrfGate (built from a real module's
+// options). auth-trpc runs the same rows through its context, so neither the
+// two adapters nor the two Nest entry points can give different answers for
+// the same cookies.
+import { Test } from '@nestjs/testing';
 import { isSafeMethod } from '@noctcore/auth';
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -13,6 +16,7 @@ import {
   type ParityConfig,
   type ParitySession,
 } from '../../auth/tests/adapters/csrf-cases';
+import { AuthModule, csrfGate } from '../src';
 import { CsrfMiddleware } from '../src/csrf.middleware';
 import { resolveOptions } from '../src/options';
 import { handedCsrfToken, type RawResponse } from '../src/request';
@@ -33,16 +37,42 @@ class Response implements RawResponse {
   end() {}
 }
 
-describe('the CSRF table, through CsrfMiddleware', () => {
-  const { auth } = makeAuth();
+type Entry = (req: object, res: Response, next: () => void) => Promise<void>;
 
-  const middleware = (config: ParityConfig): CsrfMiddleware =>
-    new CsrfMiddleware(resolveOptions({ auth, trustedHops: 0, csrf: PARITY_CONFIGS[config] }));
+const { auth } = makeAuth();
+
+const entries: Record<string, (config: ParityConfig) => Promise<Entry>> = {
+  CsrfMiddleware: async (config) => {
+    const middleware = new CsrfMiddleware(
+      resolveOptions({ auth, trustedHops: 0, csrf: PARITY_CONFIGS[config] }),
+    );
+
+    return (req, res, next) => middleware.use(req, res, next);
+  },
+  csrfGate: async (config) => {
+    const moduleRef = await Test.createTestingModule({
+      imports: [AuthModule.forRoot({ auth, trustedHops: 0, csrf: PARITY_CONFIGS[config] })],
+    }).compile();
+
+    return csrfGate(moduleRef);
+  },
+};
+
+describe.each(Object.entries(entries))('the CSRF table, through %s', (name, build) => {
+  const built = new Map<ParityConfig, Promise<Entry>>();
+
+  const entry = (config: ParityConfig): Promise<Entry> => {
+    const cached = built.get(config) ?? build(config);
+
+    built.set(config, cached);
+
+    return cached;
+  };
 
   let session: ParitySession;
 
   beforeAll(async () => {
-    const credentials = { email: 'parity@example.com', password: 'correct horse battery' };
+    const credentials = { email: `${name}@example.com`, password: 'correct horse battery' };
 
     await auth.register({ ...credentials, meta: { ip: '192.0.2.1' } });
 
@@ -61,7 +91,9 @@ describe('the CSRF table, through CsrfMiddleware', () => {
     const res = new Response();
     let passed = false;
 
-    await middleware(request.config).use(req, res, () => {
+    await (
+      await entry(request.config)
+    )(req, res, () => {
       passed = true;
     });
 
