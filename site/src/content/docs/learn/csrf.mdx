@@ -110,6 +110,7 @@ The guide's first recommendation is the `Sec-Fetch-Site` check, then `Origin`, t
 | [A104](https://github.com/noctcore/auth/blob/main/packages/auth-trpc/tests/attacks/A104-writing-cookies-from-a-trpc-query.test.ts) | Writing the session from a tRPC query that a link on another site can run | `auth-trpc/middlewares.ts` |
 | [A106](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A106-keeping-a-previous-csrf-secret-in-use.test.ts) | Keeping a previous secret in use, so a leaked one cannot be retired without breaking every client | `http/csrf-adapter.ts` |
 | [A114](https://github.com/noctcore/auth/blob/main/packages/auth-nestjs/tests/attacks/A114-reading-a-refused-request-body-through-nest.test.ts) | Making a Nest app read the body of a cross-site request it is about to refuse | `auth-nestjs/csrf-gate.ts` |
+| [A115](https://github.com/noctcore/auth/blob/main/packages/auth-trpc/tests/attacks/A115-cross-site-websocket-hijacking-through-trpc.test.ts) | Opening a tRPC WebSocket from another origin with the user's cookies, to read every answer and send mutations without a token | `auth-trpc/websocket.ts` |
 
 </div>
 
