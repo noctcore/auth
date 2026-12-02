@@ -35,8 +35,11 @@ Where the entry goes:
 
 The PR link and the issues it closes are added from the commit that added the changeset, so do not
 write them in. `bun run check:changesets` checks every pending changeset against this format (the
-`changeset status` job runs it), and refuses any other label (a misspelled `Behavior change:` or a
-bold `**Behaviour change:**` included).
+`changeset status` job runs it). It refuses any paragraph that leads with one or two words and a
+colon unless it is exactly `Behaviour change: `, `Action needed: ` or `Docs: ` followed by text on
+the same line: so `behaviour change:`, `Behavior change:`, `Breaking change:`, `Behaviour change:`
+with the text on the next line, a bold `**Behaviour change:**` and `Note:` all fail. A labeled
+paragraph before the summary fails too.
 
 ```md
 ---

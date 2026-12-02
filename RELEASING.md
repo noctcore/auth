@@ -52,7 +52,10 @@ Never run `npm publish` by hand and never push release tags by hand. If a run fa
 re-run the failed workflow: `changeset publish` skips versions that already exist on npm, and the
 release step skips a release that exists. If every package was published but the GitHub release is
 missing, run the workflow by hand from `main`: with no changesets pending, it creates the release of
-the version whose `@noctcore/auth@<version>` tag exists.
+the version whose `@noctcore/auth@<version>` tag exists, and does nothing when that release is there.
+When the tag is missing it fails if the version is on npm (the publish run did not finish, so the tags
+and the release need you) or if npm cannot be asked; it does nothing only when the version is not on
+npm. `bun run release-notes release --recover` run by a person always fails without the tag.
 
 ## Release notes
 
@@ -61,16 +64,20 @@ The notes are written once, in the changesets, and rendered from one data file:
 - `changelog/releases.json` holds every version from 0.5.0 on (newest first), each entry with its
   section, packages, bump, summary, behaviour change, action needed, docs path, full text, PR, closed
   issues and commit, plus one summarised block for 0.2.0 to 0.4.0. The version step adds to it; never
-  edit it by hand. `bun run release-notes backfill` rebuilds 0.5.0 onward from git history (it needs
+  edit it by hand. A version's date is the day the Version Packages PR was last regenerated (each push
+  to `main` regenerates it), not the publish day, so expect the two to differ by however long the PR
+  waited before it was merged. `bun run release-notes backfill` rebuilds 0.5.0 onward from git history (it needs
   `gh auth login`).
 - The GitHub release of each version, the root `CHANGELOG.md` and the docs site's changelog page are
   rendered from it. Releases before 0.13.0 are per package and stay as they were.
 - The pre-1.0 warning is added to the top of every release while the version is 0.x. A release
   candidate (`1.0.0-rc.N`) is marked as a prerelease on GitHub and never as the latest release.
-- Each package's own `CHANGELOG.md` keeps its history and gets a short entry per change; a package
-  with no change of its own in a version points at that version's release notes.
-- In pre mode each candidate's notes list the changesets new in that candidate, and 1.0.0's notes
-  list those added after the last candidate.
+- Each package's own `CHANGELOG.md` keeps its history and gets a short entry per change. Every
+  package section of a version starts with a link to that version's release notes, which have each
+  entry's full text; a package with no change of its own gets only that link.
+- In pre mode each candidate's notes list the changesets new in that candidate. The stable version
+  after `changeset pre exit` lists every changeset since `pre enter` (the candidates' ones wait in
+  `.changeset/pre/` until then), the same set changesets puts in the package changelogs.
 
 ## Owner-only steps
 
