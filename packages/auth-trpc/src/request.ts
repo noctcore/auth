@@ -6,6 +6,8 @@
  *   route handlers) hands over a `Request` and the `Headers` of the response.
  * - The Node adapters (standalone, Express, nestjs-trpc on Express) hand over
  *   the Node request and response.
+ * - The WebSocket adapter hands over the upgrade request, read once per
+ *   connection, and a socket that is never written to.
  *
  * The client IP always comes from the core's `clientIp`, through the
  * configured trusted proxies (and the trusted client IP header, when one is
@@ -108,30 +110,56 @@ export function fromFetch(
   };
 }
 
+/** A Node request as the adapter reads it, for the HTTP adapters and the WebSocket upgrade. */
+function nodeRequest(req: NodeContextInput['req'], info: RequestCalls | undefined): HttpRequest {
+  return {
+    method: req.method ?? 'GET',
+    header: (name) => {
+      const value = req.headers[name];
+
+      return Array.isArray(value) ? value[0] : value;
+    },
+    forwardedFor: req.headers['x-forwarded-for'],
+    remoteAddress: req.socket?.remoteAddress,
+    calls: info?.calls ?? [],
+    subscription: info?.type === 'subscription',
+  };
+}
+
 export function fromNode(input: NodeContextInput): {
   request: HttpRequest;
   write: CookieWriter;
   setHeader: HeaderWriter;
 } {
-  const { req, res } = input;
+  const { res } = input;
 
   return {
-    request: {
-      method: req.method ?? 'GET',
-      header: (name) => {
-        const value = req.headers[name];
-
-        return Array.isArray(value) ? value[0] : value;
-      },
-      forwardedFor: req.headers['x-forwarded-for'],
-      remoteAddress: req.socket?.remoteAddress,
-      calls: input.info?.calls ?? [],
-      subscription: input.info?.type === 'subscription',
-    },
+    request: nodeRequest(input.req, input.info),
     // Adds a header, keeping the cookies already set on the response.
     write: (spec) => appendSetCookie(res, spec),
     setHeader: (name, value) => res.setHeader(name, value),
   };
+}
+
+/**
+ * The context options tRPC's WebSocket adapter (`applyWSSHandler`,
+ * `getWSConnectionHandler`) passes, as far as the adapter reads them: the
+ * upgrade request. The socket (`res`) and `info` are never read, so nothing
+ * is ever written to the connection.
+ */
+export interface WsContextInput {
+  readonly req: NodeContextInput['req'];
+  readonly res?: unknown;
+  readonly info?: unknown;
+}
+
+/**
+ * The upgrade request of a WebSocket connection. Its headers (the cookies,
+ * `Origin`, `Sec-Fetch-Site`, the user agent, `X-Forwarded-For`) and its
+ * socket address are read once, for the life of the connection.
+ */
+export function fromUpgrade(input: WsContextInput): HttpRequest {
+  return nodeRequest(input.req, undefined);
 }
 
 export function requestMeta(

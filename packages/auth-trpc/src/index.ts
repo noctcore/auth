@@ -2,8 +2,8 @@
  * @noctcore/auth-trpc: tRPC middlewares for @noctcore/auth.
  *
  * - `createAuthContext` checks the options once and returns the context
- *   creators for the fetch and Node adapters: `ctx.auth` holds the session the
- *   core accepted, the request meta and the cookie writers.
+ *   creators for the fetch, Node and WebSocket adapters: `ctx.auth` holds the
+ *   session the core accepted, the request meta and the cookie writers.
  * - `createAuthMiddlewares(t)` returns `csrf`, `authed`, `freshAuth`, `role`,
  *   `rateLimited` and `writesCookies`, plus `publicProcedure` (CSRF on mutations) and
  *   `protectedProcedure` (CSRF and a valid session).
@@ -73,8 +73,9 @@ export {
   type AuthContextOptions,
   type CsrfOptions,
   type TrpcAuth,
+  type WebSocketOptions,
 } from './options';
-export type { FetchContextInput, NodeContextInput } from './request';
+export type { FetchContextInput, NodeContextInput, WsContextInput } from './request';
 export { authResponseMeta } from './response-meta';
 export {
   acceptedOutput,

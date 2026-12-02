@@ -31,6 +31,10 @@
  * - `rateLimited` counts with the core's throttle by the client IP the core
  *   resolved (or, opted in, by the signed-in user), and refuses when the
  *   counter store cannot answer.
+ * - On a WebSocket connection (`ws`), where tRPC builds the context once per
+ *   connection, every body that reads the session validates it again for
+ *   the call and hands the procedure a `ctx.auth` of the session as it is
+ *   now, so a revocation refuses the next call on an open socket.
  *
  * A refusal is an `AuthTRPCError` naming only the public code.
  */
@@ -44,9 +48,12 @@ import {
   type ValidatedSession,
 } from '@noctcore/auth';
 import {
+  callView,
   claimCookieWriter,
   internalsOf,
+  refuseSocketWrite,
   refuseStreamedWrite,
+  touchesCall,
   writerView,
   type AuthState,
   type Internals,
@@ -58,6 +65,8 @@ import { revalidateSubscription } from './subscription';
 export interface MiddlewareCall<TResult> {
   readonly ctx: unknown;
   readonly type: string;
+  /** The procedure path, which tRPC passes; read for the touch rule on a WebSocket call. */
+  readonly path?: string | undefined;
   // `ctx` is optional, as both tRPC and nestjs-trpc type it, so the
   // nestjs-trpc options (`NestTrpcMiddlewareOptions`) pass as a call too.
   next(opts?: { ctx?: object }): Promise<TResult>;
@@ -88,7 +97,12 @@ export interface Principal<U extends AuthUser = AuthUser, A = unknown> {
   readonly session: ValidatedSession<A>;
 }
 
-function stateOf(ctx: unknown): { state: AuthState; internals: Internals } {
+interface Found {
+  readonly state: AuthState;
+  readonly internals: Internals;
+}
+
+function stateOf(ctx: unknown): Found {
   const state = (ctx as { auth?: unknown } | null | undefined)?.auth;
   const found = internalsOf(state);
 
@@ -134,21 +148,76 @@ export interface AuthProcedureMeta extends RateLimitMeta {
 const allowsEnrollmentOnly = (meta: unknown): boolean =>
   (meta as AuthProcedureMeta | null | undefined)?.twoFactorEnrollment === true;
 
+interface SessionCall {
+  readonly ctx: unknown;
+  readonly type: string;
+  readonly path?: string | undefined;
+  readonly meta?: unknown;
+}
+
+/**
+ * The request state a body reads. On a WebSocket connection, a view of it
+ * with the session validated again for this call (touching by the `touch`
+ * rule); a view a body earlier in the chain made is read as it is. A store
+ * failure answers `internal`, logging only the error's name.
+ */
+async function currentState(call: SessionCall): Promise<Found> {
+  const found = stateOf(call.ctx);
+  const { perCall, options } = found.internals;
+
+  if (!perCall) return found;
+
+  const { auth } = options;
+  // Read before the store is, so the session is known live as of this moment.
+  const validatedAt = auth.context.clock.now();
+  let session: ValidatedSession<unknown> | null;
+
+  try {
+    session = await perCall(touchesCall(options, call.path, call.meta));
+  } catch (error) {
+    auth.context.logger.error('auth-trpc could not validate a WebSocket call', {
+      error: error instanceof Error ? error.name : typeof error,
+    });
+
+    throw internalError();
+  }
+
+  const state = callView(found.state, found.internals, session, validatedAt);
+
+  return { state, internals: stateOf({ auth: state }).internals };
+}
+
+/** A session check's outcome: who, and the request state it was read from. */
+interface Checked extends Found {
+  readonly principal: Principal;
+}
+
 /**
  * The CSRF check on a mutation, then the session and its user, then an
  * enrollment-only session only on a procedure whose meta allows it.
  */
-export async function principalOf(call: {
-  readonly ctx: unknown;
-  readonly type: string;
-  readonly meta?: unknown;
-}): Promise<Principal> {
+async function principalOf(call: SessionCall): Promise<Checked> {
   checkCsrf(call);
 
-  const { state } = stateOf(call.ctx);
+  const found = await currentState(call);
+  const { state } = found;
   const user = state.session ? await state.user() : null;
 
-  return standing(state.session, user, call.meta);
+  return { ...found, principal: standing(state.session, user, call.meta) };
+}
+
+/**
+ * The CSRF check on a mutation, then the procedure, with the call's own
+ * `ctx.auth` on a WebSocket connection. For the bodies that need no session.
+ */
+async function nextAfterCsrf<TResult>(call: MetaCall<TResult>): Promise<TResult> {
+  checkCsrf(call);
+
+  if (!stateOf(call.ctx).internals.perCall) return call.next();
+
+  const { state } = await currentState(call);
+
+  return call.next({ ctx: { auth: state } });
 }
 
 /** The session check itself: a session, its user, and enrollment-only only where allowed. */
@@ -172,15 +241,13 @@ function standing(
  * refusals as when it opened. A store failure ends the stream with
  * `internal`, logging only the error's name.
  */
-async function nextChecked<TResult>(
-  call: MetaCall<TResult>,
-  principal: Principal,
-): Promise<TResult> {
-  const result = await call.next({ ctx: principal });
+async function nextChecked<TResult>(call: MetaCall<TResult>, checked: Checked): Promise<TResult> {
+  const { principal, state, internals } = checked;
+  // `auth` is the request state itself over HTTP, and the call's view on a socket.
+  const result = await call.next({ ctx: { ...principal, auth: state } });
 
   if (call.type !== 'subscription') return result;
 
-  const { internals } = stateOf(call.ctx);
   const { auth, revalidateEvery } = internals.options;
 
   if (revalidateEvery === false) return result;
@@ -212,23 +279,14 @@ async function nextChecked<TResult>(
   });
 }
 
-export const csrfBody = tagged(
-  'csrf',
-  async <TResult>(call: MiddlewareCall<TResult>): Promise<TResult> => {
-    checkCsrf(call);
-
-    return call.next();
-  },
+export const csrfBody = tagged('csrf', async <TResult>(call: MetaCall<TResult>): Promise<TResult> =>
+  nextAfterCsrf(call),
 );
 
 /** Marks a procedure as open without a session, for `describeProcedures`. CSRF still applies. */
 export const publicBody = tagged(
   'public',
-  async <TResult>(call: MiddlewareCall<TResult>): Promise<TResult> => {
-    checkCsrf(call);
-
-    return call.next();
-  },
+  async <TResult>(call: MetaCall<TResult>): Promise<TResult> => nextAfterCsrf(call),
 );
 
 export const authedBody = tagged(
@@ -292,6 +350,7 @@ export const writesCookiesBody = tagged(
     const { state, internals } = stateOf(call.ctx);
 
     refuseStreamedWrite(internals.streamed);
+    refuseSocketWrite(internals.socket);
     claimCookieWriter(internals);
 
     return call.next({ ctx: { auth: writerView(state, internals) } });
@@ -316,11 +375,7 @@ function refusePublic(meta: unknown, what: string): void {
 export async function guardBody<TResult>(
   call: MiddlewareCall<TResult> & { readonly meta?: unknown },
 ): Promise<TResult> {
-  if (isPublicMeta(call.meta)) {
-    checkCsrf(call);
-
-    return call.next();
-  }
+  if (isPublicMeta(call.meta)) return nextAfterCsrf(call);
 
   return nextChecked(call, await principalOf(call));
 }
@@ -335,8 +390,9 @@ export function freshAuthBody(maxAge?: Duration) {
   return tagged('session', async <TResult>(call: MetaCall<TResult>): Promise<TResult> => {
     refusePublic(call.meta, 'a fresh credential proof');
 
-    const principal = await principalOf(call);
-    const { auth } = stateOf(call.ctx).internals.options;
+    const checked = await principalOf(call);
+    const { principal } = checked;
+    const { auth } = checked.internals.options;
     const fresh = auth.requireFreshAuth(principal.session);
 
     const withinMaxAge =
@@ -345,7 +401,7 @@ export function freshAuthBody(maxAge?: Duration) {
 
     if (!fresh.ok || !withinMaxAge) throw toTRPCError(fail('fresh_auth_required', 'stale'));
 
-    return nextChecked(call, principal);
+    return nextChecked(call, checked);
   });
 }
 
@@ -356,18 +412,18 @@ export function roleBody(roles: readonly string[]) {
   return tagged('session', async <TResult>(call: MetaCall<TResult>): Promise<TResult> => {
     refusePublic(call.meta, 'a role');
 
-    const principal = await principalOf(call);
-    const { options } = stateOf(call.ctx).internals;
+    const checked = await principalOf(call);
+    const { options } = checked.internals;
 
     if (!options.roles) {
       throw new AuthConfigError('role() needs the `roles` option of createAuthContext');
     }
 
-    const held = await options.roles(principal.user);
+    const held = await options.roles(checked.principal.user);
 
     if (!roles.some((role) => held.includes(role))) throw toTRPCError(fail('forbidden', 'role'));
 
-    return nextChecked(call, principal);
+    return nextChecked(call, checked);
   });
 }
 
