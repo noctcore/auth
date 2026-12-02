@@ -25,6 +25,25 @@ test('an old hash verifies, a wrong password and a damaged hash do not, and none
   assert.equal(migratingHasher.needsRehash(stored), true);
 });
 
+test('a corrupt old row is a refusal, never a throw', async () => {
+  const salt = randomBytes(16).toString('hex');
+  const hash = 'ab'.repeat(32);
+  const rows = [
+    `pbkdf2$0$${salt}$${hash}`,
+    `pbkdf2$00$${salt}$${hash}`,
+    `pbkdf2$0000000$${salt}$${hash}`,
+    `pbkdf2$1000$${salt.slice(0, -1)}$${hash}`,
+    `pbkdf2$1000$${salt}$${hash.toUpperCase()}`,
+    'pbkdf2$',
+    '',
+  ];
+
+  for (const stored of rows) {
+    assert.equal(await migratingHasher.verify(stored, password), false, stored);
+    assert.equal(migratingHasher.needsRehash(stored), true, stored);
+  }
+});
+
 test('the next sign-in rewrites an old hash as Argon2id, and a wrong password leaves it alone', async () => {
   const stores = memoryStores();
   const auth = createAuth({

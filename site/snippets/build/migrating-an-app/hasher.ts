@@ -10,7 +10,7 @@ const pbkdf2Async = promisify(pbkdf2);
  * SHA-256 and a 32-byte output. Replace this with the format your own app
  * wrote; the shape of the function stays the same.
  */
-const OLD_FORMAT = /^pbkdf2\$(\d{1,7})\$([0-9a-f]{16,128})\$([0-9a-f]{64})$/u;
+const OLD_FORMAT = /^pbkdf2\$([1-9]\d{0,6})\$([0-9a-f]{16,128})\$([0-9a-f]{64})$/u;
 
 async function verifyOld(stored: string, password: string): Promise<boolean> {
   const match = OLD_FORMAT.exec(stored);
@@ -19,10 +19,23 @@ async function verifyOld(stored: string, password: string): Promise<boolean> {
   if (!match) return false;
 
   const [, iterations, salt, expected] = match as unknown as [string, string, string, string];
-  const derived = await pbkdf2Async(password, Buffer.from(salt, 'hex'), Number(iterations), 32, 'sha256');
 
-  // Equal lengths by the pattern above, and a constant-time compare.
-  return timingSafeEqual(derived, Buffer.from(expected, 'hex'));
+  try {
+    const derived = await pbkdf2Async(
+      password,
+      Buffer.from(salt, 'hex'),
+      Number(iterations),
+      32,
+      'sha256',
+    );
+
+    // Equal lengths by the pattern above, and a constant-time compare.
+    return timingSafeEqual(derived, Buffer.from(expected, 'hex'));
+  } catch {
+    // The contract: verify never throws, for a wrong password or a row it cannot use.
+    // Return false without logging: the error could quote the stored value.
+    return false;
+  }
 }
 
 const argon = argon2id();
