@@ -1,0 +1,207 @@
+---
+title: Migrating an existing app
+description: Moving an app that already has users, sessions and password hashes onto the packages one slice at a time, with the decisions to take first, a hasher that reads the old format, and what must hold for a rollback.
+---
+
+import { Aside, Code } from '@astrojs/starlight/components';
+import GuideSummary from '../../../components/docs/GuideSummary.astro';
+import hasherTs from '../../../../snippets/build/migrating-an-app/hasher.ts?raw';
+import hasherTestTs from '../../../../snippets/build/migrating-an-app/hasher.test.ts?raw';
+
+<GuideSummary>
+  <Fragment slot="build">
+    A plan for moving an app that already has signed-in users onto the packages without a flag day:
+    the order of the slices, the decisions to take before the first one, a hasher that reads the old
+    password format, and a rollback note per slice.
+  </Fragment>
+  <Fragment slot="needs">
+    [A Node server](/auth/build/node-server/), [NestJS](/auth/build/nestjs/) or
+    [tRPC](/auth/build/trpc/) for the wiring of your transport, a store for each of the four ports
+    ([Writing a store adapter](/auth/build/store-adapter/)), and the old app's user table.
+  </Fragment>
+  <Fragment slot="check">
+    `hasher.test.ts` passes: an old hash signs in, the stored value becomes Argon2id, and a wrong
+    password changes nothing.
+  </Fragment>
+</GuideSummary>
+
+An app that already has users cannot start from [Getting started](/auth/start/getting-started/): it has sessions in its own format, password hashes in its own format, two-factor enrolments and links in people's inboxes. This guide is for that app. It does not wire a transport (the guides above do), it orders the work so that each step can ship and be undone on its own.
+
+The advice is the shape of a first migration, written without the app that taught it: the details of yours will differ, the order and the questions will not.
+
+## The slice order
+
+Move one slice at a time, in this order. A slice is done when the app serves it from the packages in production and the old code for it is deleted or switched off.
+
+| Slice                        | Why it comes here                                                                                                                                                                  |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1. Sessions and cookies      | Every other slice reads the session, so the store and the cookie come first. Nothing else can be checked until a request knows who it is.                                          |
+| 2. CSRF                      | The session cookie now belongs to the package, and so does the token bound to it. Do it before any write path moves, so no moved route is ever open to a forged request.          |
+| 3. Login and logout          | The first slice that issues sessions. It brings the lockout and the password rehash, so the hasher below must be in place before it ships.                                        |
+| 4. Registration, verification | New accounts start in the package's format, and the verification link is the first token flow, which the store and the mailer must already support.                                |
+| 5. Reset and password change | Both write a password hash and revoke sessions, so they need login and the session store behind them, and they use the same hasher.                                               |
+| 6. Email change              | It needs a verified address, fresh authentication and a second mail, so it follows verification and the password slices.                                                           |
+| 7. Session management        | Listing and revoking devices reads what slices 1 and 3 write: `auth.sessions.list` shows nothing useful until sessions are the package's.                                         |
+| 8. Two-factor                | Last, because a factor sits on top of a working password login and challenge, and moving it first would lock people out of an app that cannot yet sign them in.                   |
+
+Each slice is its own change: its own pull request, its own deploy and its own rollback note (the last section).
+
+## Decisions before the first slice
+
+Three questions have no default. Answer them in writing, before slice 1, because each one shapes a slice that comes later.
+
+### The session cutover
+
+Pointing `stores.sessions` at the package's store makes every old session unknown to it. Two ways through:
+
+- **One forced re-login.** Switch the store and let everyone sign in once. Nothing else to build, and the cut is clean: no session of the old kind survives anywhere.
+- **Let old sessions age out, or adopt them.** `adoptLegacySessions` wraps the package's store and moves a session in from your old store the first time its cookie arrives. It needs the old cookie to carry a token the package accepts (64 lowercase hex characters) under the name the package reads, which is `__Host-session` while `session.cookie.secure` is on, and an old store that can find a session by the SHA-256 hex of that token. If your old cookie has another name or another token shape, the package cannot see it, and the honest choice is the forced re-login. The details, the race and the day to remove the wrapper are in [Switching from your own sessions](/auth/build/store-adapter/#switching-from-your-own-sessions).
+
+Without the wrapper the package never reads the old cookie. An app can still keep its old code serving it until those sessions expire; each user then signs in once on the packages, when their old session ends.
+
+### Existing two-factor enrolments
+
+A user with an authenticator app should not have to enrol again unless you decide so.
+
+- **Import.** Move each TOTP seed into the plugin's store already confirmed, encrypted with your cipher, so the authenticator keeps working. See [Moving existing TOTP users over](/auth/build/two-factor/#moving-existing-totp-users-over).
+- **Recovery codes** can come along only when your old scheme hashed each code the same way every time (an unsalted or peppered SHA-256, an HMAC, a hash salted per user). Codes hashed with a salt of their own (bcrypt, Argon2) cannot be looked up, so those users re-enrol: the seed moves, and they generate a new set after their next sign-in.
+- **Re-enrol everyone** when the old seeds are not recoverable (stored hashed, or in a system you cannot read), or when you would rather start from the package's recovery codes. Plan the support load: until a user enrols, nothing protects the account but the password.
+
+Whichever you pick, it is slice 8 that ships it. Decide now so that slice 1 to 7 do not store anything that blocks it.
+
+### Old tokens and links
+
+Password reset links, verification links and email change links sent by the old app point at a token the package's store does not hold: it stores only a hash of its own tokens, under its own purposes. There is no import for them. Decide per kind:
+
+- **Let them die at the switch,** and say so in the mail the user gets next ("the link in the earlier mail no longer works, request a new one"). This is the default and the safe one.
+- **Keep the old route alive** for a few days after the slice ships, serving only the old links, then remove it. The old route must still check the old token's expiry and consume it once.
+
+Do not try to translate old tokens into new ones by hand: a token the app mints itself skips the single-use, purpose and address binding the flows apply.
+
+## Existing password hashes
+
+The hasher is a contract (`PasswordHasher`: `hash`, `verify`, `needsRehash`), and `createAuth` takes any implementation as `password.hasher`. That contract is the seam for an old format. The package has no separate "legacy verify" option: a hasher of your own that reads both formats does the job, and the rest follows from what login already does.
+
+<Code code={hasherTs} lang="ts" title="src/migrating-hasher.ts" />
+
+Pass it where Getting started passes `argon2id()`:
+
+```ts
+password: { hasher: migratingHasher, breachCheck: pwnedPasswords() },
+```
+
+What happens, and why it is safe:
+
+- **Old hashes verify on a constant-time path.** `verify` compares with `timingSafeEqual` (or your old library's own compare, such as bcrypt's) and never throws: a stored value it cannot parse is a refusal, as the contract requires. Whatever your old format, keep the compare out of `===`.
+- **The next correct sign-in upgrades the hash.** After the password is proven, login asks `needsRehash(stored)`; for an old hash it is true (the Argon2id hasher answers true for anything that is not an Argon2id hash with the current parameters). The password is hashed again with `hash`, which is Argon2id only, and written as a compare-and-set on the old value (`setPasswordHash` with `expected`). A password change or reset that lands meanwhile wins, so a rehash can never bring an old password back ([A015](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A015-rehash-restores-old-password.test.ts)). A rehash that fails costs only the upgrade, never the sign-in.
+- **Every new password is Argon2id from the start.** Registration, reset and password change all go through `hash`.
+- **Neither value is logged.** A failed rehash is logged with the user id and the error's message, so a `hash` or `verify` of yours must never throw an error whose message quotes the password or a stored hash. Catch what your old library throws and return false.
+
+<Aside type="caution" title="Four limits of an old format">
+  The flows hand the hasher the **NFC-normalised** password, so an old hash made from a password in
+  another Unicode form does not verify: those users reset. **The minimum length is not checked at
+  sign-in**, so a short old password still works, and has to meet the policy only when it is changed.
+  **Cost differs by format**: an unknown address is verified against an Argon2id hash, an old-format
+  account pays the old cost, so while old hashes remain, response time can tell a not-yet-upgraded
+  account from an unknown one. Pick an old cost close to Argon2id's if your format allows it, or
+  accept the window until the old hashes are rehashed. **A pepper is not detected**: if you move to
+  `argon2id({ secret })` later, `needsRehash` cannot see a pepper change.
+</Aside>
+
+Accounts that never sign in keep their old hash. Decide when to stop reading the format: after a window (say, the longest period your users are away), email the remaining accounts a reset, then delete the old branch from the hasher.
+
+### Check it works
+
+The snippet's test signs a real user in over in-memory stores. It needs no Redis, no Postgres and no Argon2 setup beyond the optional `@node-rs/argon2` peer the package already uses. Run it with `bun run test:snippets` in `site/`.
+
+| Test                                                          | Passes when                                                                              |
+| ------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| an old hash verifies, a wrong or damaged one does not         | `verify` is true for the right password, false for the others, and never throws          |
+| the next sign-in rewrites an old hash as Argon2id             | the stored value starts with `$argon2id$` and `needsRehash` is false for it              |
+| a wrong password leaves the old hash alone                    | the stored value is unchanged after a refused sign-in                                    |
+
+<Code code={hasherTestTs} lang="ts" title="src/migrating-hasher.test.ts" />
+
+## Where an app usually has to change
+
+These are the places where an existing app most often differs from the packages. Each is already documented; this list says where to look, so none is found in production.
+
+### CSRF on every transport
+
+Every unsafe request needs the three checks of [CSRF](/auth/learn/csrf/) (the `Origin`, `Sec-Fetch-Site` and a signed double-submit token bound to the session, or before sign-in to a pre-session id), on every way the app takes a write, not only the one you moved first. Go through your transports one by one:
+
+- **Plain HTTP routes** run the checks in your own handler or middleware, as [the Node server guide](/auth/build/node-server/#csrf) does. Mount it before any route that changes state.
+- **NestJS.** `AuthModule` applies `CsrfMiddleware` to every route, and `SessionGuard` refuses any unsafe request the middleware did not see. A route that must skip it (a webhook proving itself by signature) goes in `csrf.exempt` and is marked `@Public()`. See [The guard order](/auth/build/nestjs/#the-guard-order).
+- **tRPC.** The CSRF check runs per mutation, on every procedure kind (`publicProcedure`, `authed`, `freshAuth`, `role`, `writesCookies`), once the context is built, and a query never changes state. Send mutations that write cookies one per request. See [Use with tRPC](/auth/build/trpc/).
+- **Mounted tRPC inside Nest.** The Nest middleware validates the session first and the tRPC context again, so a procedure that must stay passive is marked in both places. See [Use with tRPC](/auth/build/trpc/#build-it) on nestjs-trpc.
+
+{/* LANE C (#140): after it merges, add what actually landed for the Express level CSRF gate in auth-nestjs, mounted before the body parsers. Read the merged code and docs; do not paraphrase this comment. */}
+
+{/* LANE D (#160): after it merges, add what actually landed for the tRPC ws(opts) WebSocket entry point and how it answers CSRF. Read the merged code and docs; do not paraphrase this comment. */}
+
+A transport you forgot is the usual way a migration leaves one door open: list every place the old app accepted a write (forms, JSON, GraphQL, WebSocket messages, webhooks), and give each one a line in your decision log (below).
+
+### Cookie names and prefixes
+
+The package names its cookies for the browser's prefix rules. With `session.cookie.secure` on (the default), the session cookie is `__Host-session` and the trusted-device cookie is `__Host-device`; the adapters' CSRF and pre-session cookies are `__Host-csrf` and `__Host-presession`. With `secure: false` (local development over plain HTTP) the prefix is dropped: `session`, `device`, `csrf` and `presession`. A `__Host-` cookie must be Secure, have `Path=/` and no `Domain`, so a sibling subdomain cannot set it.
+
+If the old app set a cookie on a parent domain, or read the session cookie from another subdomain, that has to change: the package will not issue a `Domain` cookie. `session.cookie.name` sets the base name (letters, digits, `_` and `-`), and the old cookie can be left to expire under its own name. See [Cookies and desktop shells](/auth/learn/cookies-and-desktop-shells/) and the [session cookie options](/auth/reference/configuration/#session-cookie).
+
+### Trust proxy
+
+Every per-IP limit and audit row reads the client IP, so the number of proxies in front of the app has to be right from slice 3 on (login is the first slice that rate-limits by address). A reverse proxy the old app never counted is now the difference between one shared bucket and a bucket a client can choose. Set `TRUST_PROXY` as the guides do and find your hop count as in [Trust proxy and client IPs](/auth/learn/trust-proxy-and-client-ips/#finding-your-own-hop-count).
+
+### Email normalisation
+
+The package compares and stores one spelling per address (`email.normalize`, default `standard`: trimmed, ASCII lowercased, non-ASCII refused). Lookups by address are exact, so a user row whose stored email is not exactly what the normaliser produces counts as not found, however the row got there. Before slice 3, find the rows where the stored email differs from `auth.normalizeEmail(email)`, rewrite them, and merge the duplicates this reveals (two accounts that were one mailbox). Use `auth.normalizeEmail` wherever your own code stores or looks up an address. The full procedure is in [Email addresses](/auth/reference/configuration/#email-addresses) of the configuration reference.
+
+### Secrets and their rotation
+
+`secret` (`AUTH_SECRET`) derives the keys for codes, device cookies, session handles and the plugins' keyed hashes, and it must be 32 bytes or more and separate from the CSRF secret. Sessions themselves never depend on it, so rotating it signs nobody out; it voids outstanding codes, device cookies, handles and two-factor recovery codes unless the old value stays configured as `previousSecret` for a grace window. Two rules matter during a migration:
+
+- **Do not reuse an old app secret as `secret`** if it has ever been in a log, a backup or a repository. Make a new one.
+- **Rotate with two deploys** (the new value in `previousSecret`, then swapped into `secret`) so no instance rejects what another issued, and remove `previousSecret` once the longest-lived value has expired. After a suspected leak, rotate without `previousSecret`.
+
+Everything about it is in [What rotating the secret does](/auth/reference/configuration/#what-rotating-the-secret-does).
+
+## Recording the differences
+
+An existing app will differ from the packages in many small places. Keep a decision log, one row per difference, and fill every row before the slice that touches it ships:
+
+| Where the app differs | The library default | Decision | Why |
+| --------------------- | ------------------- | -------- | --- |
+| an example: remember-me sessions lasted 90 days | `session.rememberMeTtl`, 30 days | adopt the default | the longer life only made a stolen cookie worth more |
+| an example: users with non-ASCII addresses | `email.normalize: 'standard'` refuses them | library option: `'unicode'` or `'ascii'` | the option is the package's own answer, and it names its own refusal |
+
+Each row ends in exactly one of three outcomes:
+
+1. **Adopt the default.** The app changes. This is the answer whenever the difference was an accident of the old code.
+2. **Use a library option.** The package has a setting for it, so the app keeps its behaviour through a supported door. Read the option's page first: some options trade a protection away, and then the next outcome applies.
+3. **Open an issue in this repository.** The difference is real, the default does not fit and no option does. Describe the app's need, not its code.
+
+**Weakening a default is never the answer.** Not a longer lockout window, not a skipped CSRF layer, not a hash left in the old format for good. If the only way to keep a behaviour is to weaken a protection, the behaviour changes, or it is an issue. Do not work around a gap in your own wrapper either: a wrapper around a flow loses the guarantees the flow gives (the compare-and-set of the rehash, the equal work on an unknown address).
+
+## Rollback, slice by slice
+
+A rollback is safe only when no user is left with a session, a hash or a token that one side treats as valid and the other treats as invalid. These are the conditions that must hold before you roll each slice back. Write them into the slice's pull request.
+
+| Slice                          | What must hold so a rollback strands nobody                                                                                                                                                                                                                                                                                                                                        |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Sessions and cookies           | An adopted session is **removed from the old store as it is adopted**, so after a rollback the old code no longer knows those cookies: those users sign in again, and so does everyone who signed in on the packages. Plan for that one re-login, or keep a copy of the old table until you are sure. A session ended on the packages' side (a sign-out everywhere, a password change) stays valid in an old store you roll back to, so on rollback end every old session that belongs to a user who changed their password since the switch. |
+| CSRF                           | A rollback removes the checks the packages enforced, so the old routes must enforce their own CSRF protection by then, or every write is open to a forged request. The `csrf` and pre-session cookies the packages set are ignored by the old code and can be left to expire.                                                                                                                      |
+| Login and logout               | **Rehashed passwords do not verify in the old code.** Before the slice ships, teach the old code to verify Argon2id, and keep that change deployed until the old code is gone. Without it, every user who signed in since the switch is locked out after a rollback, and the only way back is a reset for each. A lockout the packages recorded lives in their counter store and is invisible to the old code: clear it for the accounts that are locked at the time of the rollback. |
+| Registration and verification  | An account created on the packages has an Argon2id hash and may have an unverified address. The old code must read both, and a verification link the packages sent must still be served until it expires: keep that route live for one link lifetime after a rollback.                                                                                                         |
+| Reset and password change      | A reset on the packages ends every session and lifts the lockout, in the packages' stores. On a rollback the old store still holds sessions that reset ended: end them there too, or the reset did not cover the account. A reset link in flight is a token only the packages hold: after a rollback it is dead, and the mail that sent it should say so.                           |
+| Email change                   | A pending change and its revert link live in the packages' token store. Finish or cancel pending changes before a rollback; a revert link still in an inbox must keep working for its lifetime, or the owner of a taken-over account cannot undo the change.                                                                                                                  |
+| Session management             | Nothing is stored here beyond the sessions themselves. A device list the old UI cannot show is a loss of a screen, not of an account, but a revoke on the packages' side does not reach the old store: see the first row.                                                                                                                                                          |
+| Two-factor                     | Keep the old seeds and the old recovery hashes until the decision window is over: an imported seed is a copy, and the old code needs its own. A user who enrolled on the packages after the switch has a factor only the packages hold: before a rollback, either keep the plugin's store readable by the old code, or reset those factors (`auth.twoFactor.reset`) and tell the owners. |
+
+The one rule under every row: **a revocation has to reach both sides for as long as both sides can authenticate a request.** If a slice can end a session, a hash or a token, then whatever you roll back to must either see that or be told.
+
+## Further reading
+
+- [Getting started](/auth/start/getting-started/) and the guides for your transport: [A Node server](/auth/build/node-server/), [NestJS](/auth/build/nestjs/), [tRPC](/auth/build/trpc/).
+- [Writing a store adapter](/auth/build/store-adapter/), for the four stores and for switching from your own sessions.
+- [Two-factor](/auth/build/two-factor/), for importing TOTP seeds and recovery codes.
+- [Passwords](/auth/learn/passwords/) and [Sessions and expiry](/auth/learn/sessions-and-expiry/), for the rules behind the hasher and the session cutover.
+- [Configuration](/auth/reference/configuration/), for every option named here.

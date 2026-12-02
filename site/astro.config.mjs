@@ -161,6 +161,7 @@ export default defineConfig({
             { label: 'Email change', link: '/build/email-change/' },
             { label: 'Membership guards', link: '/build/membership/' },
             { label: 'Invitations', link: '/build/invitations/' },
+            { label: 'Migrating an existing app', link: '/build/migrating-an-app/' },
           ],
         },
         {
