@@ -29,6 +29,7 @@ SessionCookies
 SessionGuard
 TwoFactorEnrollment
 configureTrustProxy
+csrfGate
 describeRoutes
 trustedHopsFromEnv
 
@@ -58,10 +59,10 @@ AuthModuleOptions [interface]<U extends AuthUser = AuthUser>
     readonly touch?: boolean | ((request: TouchRequest) => boolean)
     readonly trustedHops: TrustedHops
 configureTrustProxy [function]: (app: INestApplication, env: TrustProxyEnv) => TrustedHops
+csrfGate [function]: (app: Pick<INestApplicationContext, "get">) => CsrfGateHandler
+CsrfGateHandler [type] = (request: unknown, response: unknown, next: (error?: unknown) => void) => Promise<void>
 CsrfMiddleware [class]
     (new) (options: ResolvedOptions): CsrfMiddleware
-    private check
-    private isExempt
     private readonly options
     use(request: unknown, response: unknown, next: (error?: unknown) => void): Promise<void>
 CsrfOptions [interface]
