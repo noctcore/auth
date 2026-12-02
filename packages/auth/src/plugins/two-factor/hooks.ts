@@ -62,7 +62,12 @@ const PASSES_ENFORCEMENT: ReadonlySet<IssueVia> = new Set([
 ]);
 
 /** Revocations that leave the user's trusted devices alone: one session ended, nothing was compromised. */
-const KEEPS_TRUSTED_DEVICES: ReadonlySet<string> = new Set(['logout', 'revoke-one', 'evicted']);
+const KEEPS_TRUSTED_DEVICES: ReadonlySet<string> = new Set([
+  'logout',
+  'revoke-one',
+  'evicted',
+  'reauthenticate',
+]);
 
 export function twoFactorHooks(
   runtime: () => Runtime,
