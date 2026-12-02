@@ -33,7 +33,8 @@ export function upgradeAllowed(
   const { csrf } = options;
   const origin = request.header('origin');
   const secFetchSite = request.header('sec-fetch-site');
-  // Judged as an unsafe request, as the HTTP path judges every mutation.
+  // Judged once, as an unsafe request, whatever each call on the connection
+  // says it is, so no call rides a verdict given to a safer method.
   const method = 'POST';
 
   const fetchSiteOk = verifyFetchSite({
