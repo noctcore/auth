@@ -96,8 +96,10 @@ export interface TwoFactorOptions {
    * after a rollback), and their next sign-in is stamped from the new
    * answer. For a change to many users at once, pass a new `version`.
    * With a session attribute schema, let `twoFactorStanding` (a string)
-   * through: `createAuth` refuses a schema that refuses it. Needs
-   * `enforcement`.
+   * through: `createAuth` refuses a schema that accepts `{}` but refuses the
+   * stamp. A schema that requires keys of its own cannot be probed with the
+   * stamp alone, so check it yourself: one that refuses the stamp fails every
+   * sign-in. Needs `enforcement`.
    */
   readonly enforcementStanding?:
     | 'live'
