@@ -1,10 +1,16 @@
 name: release
 
 # Changesets two-phase release:
-#   - PRs land with a changeset (`bun run changeset`) describing which packages bump.
+#   - PRs land with a changeset (`bun run changeset`) describing which packages bump,
+#     in the entry format of .changeset/README.md (`bun run check:changesets`).
 #   - On push to main, if changesets are pending, the Changesets bot opens or updates a
-#     "Version Packages" PR (bumps versions and writes CHANGELOGs).
-#   - Merging that PR (no pending changesets) runs the publish step.
+#     "Version Packages" PR. Its version step (`bun run version-packages`, which runs
+#     scripts/release-notes.ts) reads the pending changesets and their PRs, runs
+#     `changeset version` (versions and package CHANGELOGs), then adds the version to
+#     changelog/releases.json and rewrites the root CHANGELOG.md, so the PR shows the
+#     exact notes that will be published.
+#   - Merging that PR (no pending changesets) runs the publish step, then creates one
+#     GitHub release for the version.
 #
 # Live publishing: the publish step is `bun run release`, which builds and runs
 # `changeset publish`. Each package goes to npm through trusted publishing (OIDC:
@@ -13,13 +19,22 @@ name: release
 # `noctcore/auth`, workflow `release.yml`) is registered on npm for every package;
 # a new package name needs one before its first publish (see RELEASING.md).
 #
-# changesets/action v2 creates the version commit, the release tags and their GitHub
-# releases through the GitHub API with the `github-token` input, so the checkout keeps
-# no git credentials. Tags and releases are created only for packages that were
+# changesets/action v2 creates the version commit and pushes the per-package release
+# tags (`@noctcore/<name>@<version>`) through the GitHub API with the `github-token`
+# input, so the checkout keeps no git credentials. It creates no GitHub releases
+# (`create-github-releases: false`): the step after it creates one combined release,
+# tagged `v<version>`, for all packages, with notes rendered from
+# changelog/releases.json. Tags and the release are created only when something was
 # published, so a run with nothing to publish creates none.
 #
+# If the publish succeeded but the release step did not (or failed before it), run
+# the workflow by hand from main: with no changesets pending, the release step
+# creates the missing release for the version whose per-package tag exists, and does
+# nothing when the release is already there.
+#
 # Prereleases (`changeset pre enter rc`) publish under the `rc` dist-tag; `next` is
-# moved by hand. See RELEASING.md.
+# moved by hand. Their GitHub release is marked as a prerelease and never as latest.
+# See RELEASING.md.
 on:
   push:
     branches: [main]
@@ -38,7 +53,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
-      contents: write # version commit, release tags and GitHub releases (via the API)
+      contents: write # version commit, release tags and the GitHub release (via the API)
       pull-requests: write # open and update the "Version Packages" PR
       id-token: write # npm provenance and trusted publishing (OIDC)
     steps:
@@ -68,11 +83,26 @@ jobs:
         with:
           version-script: bun run version-packages
           publish-script: bun run release
-          create-github-releases: true
+          create-github-releases: false
           push-git-tags: true
           github-token: ${{ secrets.GITHUB_TOKEN }}
         env:
           NPM_CONFIG_PROVENANCE: 'true'
+
+      # One GitHub release per version, `v<version>`, covering every package. The
+      # version comes from packages/auth/package.json and the notes from
+      # changelog/releases.json; no changeset text passes through the shell. The step
+      # skips a release that exists, so a re-run is safe. On a manual run with nothing
+      # pending (RELEASE_RECOVER) it creates a missing release for the version whose
+      # per-package tag exists.
+      - name: Create the GitHub release
+        if: steps.changesets.outputs.published == 'true' || (github.event_name == 'workflow_dispatch' && steps.changesets.outputs.has-changesets == 'false')
+        run: bun scripts/release-notes.ts release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          PUBLISHED_PACKAGES: ${{ steps.changesets.outputs.published-packages }}
+          RELEASE_RECOVER: ${{ steps.changesets.outputs.published != 'true' }}
 
       # changesets/action can't label the PR it opens. Its `pr-number` output is only set
       # on a versioning run. A failure here must not fail a run that may already have
