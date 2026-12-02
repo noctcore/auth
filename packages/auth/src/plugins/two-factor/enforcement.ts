@@ -199,15 +199,14 @@ function stampedUnrestricted(runtime: Runtime, session: StoredSession<unknown>):
 
 /**
  * The stamp each issue computed, by the issue object the core hands to both
- * hooks of one issue, so `beforeSessionCreate` can refuse a session whose
- * attribute was replaced by a `sessionAttributes` hook or set by a
- * `beforeSessionCreate` hook ordered before this plugin's: with a stamp of
- * another issue (refused, in flight or earlier, even one minted in the same
- * millisecond) as much as with one made up. An issue whose
- * `sessionAttributes` this plugin did not run for has no entry, and only an
- * absent stamp passes it. Not covered: a `beforeSessionCreate` hook ordered
- * after this plugin's (an app hook, a later plugin) writing the attribute
- * after the check: an open gap.
+ * hooks of one issue. A stamp the plugin did not compute for this issue (one
+ * of another issue, refused, in flight or earlier, even one minted in the
+ * same millisecond, or one made up) is refused when it arrives through
+ * `sessionAttributes`. An issue whose `sessionAttributes` this plugin did not
+ * run for has no entry, and only an absent stamp passes it. The
+ * `beforeSessionCreate` context is shared by every hook, so a hook that
+ * replaces `issue`, or writes the attributes after the plugin's check, can
+ * still get a stamp through; that gap is tracked as an open issue.
  */
 const issueStamps = new WeakMap<object, string | undefined>();
 
@@ -250,10 +249,12 @@ async function issuedUnrestricted(runtime: Runtime, user: AuthUser): Promise<boo
 /**
  * The `beforeSessionCreate` check under `'at-issue'`: the session's
  * `twoFactorStanding` is the plugin's own, or absent (a schema that drops
- * it only costs reads). A value a `sessionAttributes` hook (one that
- * spreads `inherited`, say) or an earlier `beforeSessionCreate` hook put
- * there is refused, so neither can carry a stamp past the plugin's answer.
- * A later `beforeSessionCreate` hook runs after this check: an open gap.
+ * it only costs reads). A stamp the plugin did not compute for this issue is
+ * refused when it arrives through `sessionAttributes` (a hook that spreads
+ * `inherited`, say). The `beforeSessionCreate` context is shared by every
+ * hook, so a hook that replaces `issue`, or writes the attributes after the
+ * plugin's check, can still get a stamp through; that gap is tracked as an
+ * open issue.
  */
 export function stampIsOurs(issue: object, attributes: unknown): boolean {
   const value =
