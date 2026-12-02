@@ -186,7 +186,7 @@ order, and how do I know it works".
    "Check it works": never a promise the guide does not test).
 2. **The intro** the guide already had: one or two short paragraphs, the "builds on" link among
    them.
-3. **How the pieces fit**: the wiring diagram, alone under the `##`.
+3. **How the pieces fit**: the wiring diagram, alone under the `##`. A migration plan guide, which wires no files of its own, may skip this section and its diagram, and then is not listed in `GUIDES`.
 4. **Build it**: one lead sentence at most, then `<Steps>`. One step per file the reader writes,
    in the order they would write them. Each step is a `###` (the right rail lists them and other
    pages link to them), then its `<Code>` sample, then what the reader must know about that file.
