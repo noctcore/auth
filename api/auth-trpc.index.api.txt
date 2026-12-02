@@ -68,6 +68,7 @@ AuthContext [interface]<U extends AuthUser = AuthUser, A = unknown>
 AuthContextFactory [interface]<U extends AuthUser, A = unknown>
     fetch(input: FetchContextInput, peer?: { remoteAddress?: string; }): Promise<{ auth: AuthState<U, A>; }>
     node(input: NodeContextInput): Promise<{ auth: AuthState<U, A>; }>
+    ws(input: WsContextInput): Promise<{ auth: AuthState<U, A>; }>
 AuthContextOf [type]<TAuth> = TAuth extends TrpcAuth<infer U, infer A> ? AuthContext<U, A> : never
 AuthContextOptions [interface]<U extends AuthUser = AuthUser, A = unknown>
     readonly auth: TrpcAuth<U, A>
@@ -77,6 +78,7 @@ AuthContextOptions [interface]<U extends AuthUser = AuthUser, A = unknown>
     readonly roles?: (user: U) => readonly string[] | Promise<readonly string[]>
     readonly touch?: boolean | ((path: string) => boolean)
     readonly trustedHops: TrustedHops
+    readonly webSocket?: WebSocketOptions
 AuthedMiddleware [const]: NestTrpcMiddlewareClass
 authErrorFormatter [function]: <TShape extends ShapeLike>(opts: { shape: TShape; error: TRPCError; }) => AuthErrorShape<TShape>
 AuthErrorShape [type]<TShape extends ShapeLike> = Omit<TShape, 'data' | 'message'> & { readonly message: string; readonly data: Omit<TShape['data'], 'stack'> & { /** Set on an auth refusal: the public code, and when to retry on `rate_limited`. */ readonly auth: PublicAuthError | null; /** Set when the input failed validation: where and what kind, never the value. */ readonly input: readonly PublicInputIssue[] | null; }; }
@@ -205,7 +207,13 @@ verificationRequestOutput [const]: z.ZodObject<{ sent: z.ZodBoolean; }, z.core.$
 verifyEmailCodeInput [const]: z.ZodObject<{ code: z.ZodString; }, z.core.$strip>
 verifyEmailLinkInput [const]: z.ZodObject<{ token: z.ZodString; }, z.core.$strip>
 verifyPasswordResetCodeInput [const]: z.ZodObject<{ email: z.ZodString; code: z.ZodString; }, z.core.$strip>
+WebSocketOptions [interface]
+    readonly allowMissingOrigin?: boolean
 WritesCookiesMiddleware [const]: NestTrpcMiddlewareClass
+WsContextInput [interface]
+    readonly info?: unknown
+    readonly req: NodeContextInput['req']
+    readonly res?: unknown
 
 ## types reached through the exports (not exported by name)
 PrincipalOf [type]<TContext> = TContext extends AuthContext<infer U, infer A> ? Principal<U, A> : Principal
