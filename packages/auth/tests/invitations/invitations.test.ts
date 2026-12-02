@@ -1312,6 +1312,7 @@ describe('invitations after revocation', () => {
       'evicted',
       'email-verified',
       'two-factor-enabled',
+      'reauthenticate',
     ]) {
       await t.auth.context.notifyRevoked(inviter.userId, [], reason);
     }
@@ -1320,6 +1321,24 @@ describe('invitations after revocation', () => {
 
     await t.auth.context.revokeAllSessions(inviter.userId, 'revoke-all');
     expect(await t.store.listByScope(SCOPE, t.clock.now())).toEqual([]);
+  });
+
+  it('keeps pending invitations in every scope across a reauthentication', async () => {
+    const t = invitationApp();
+    const inviter = await t.user({ canInvite: true });
+
+    await t.invite(inviter, 'bob@example.com');
+    await t.invite(inviter, 'bob@example.com', 'org_2');
+
+    const renewed = await t.auth.reauthenticate({
+      session: inviter.session,
+      password: PASSWORD,
+      meta: meta(),
+    });
+
+    expect(renewed.ok).toBe(true);
+    expect(await t.store.listByScope(SCOPE, t.clock.now())).toHaveLength(1);
+    expect(await t.store.listByScope('org_2', t.clock.now())).toHaveLength(1);
   });
 
   it('deletes only the scope a scoped revocation names, and every scope otherwise', async () => {

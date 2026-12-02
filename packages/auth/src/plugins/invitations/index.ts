@@ -65,7 +65,8 @@ export type { InvitationStore, StoredInvitation } from '../../ports/invitations'
  * Revocation reasons after which an inviter's pending invitations are kept:
  * ending sessions the user still controls says nothing about their right to
  * invite. `two-factor-enabled` (which signs out the other devices after an
- * upgrade) counts with them, like `revoke-others`. Every other reason (sign
+ * upgrade) and `reauthenticate` (a step-up replaces one session) count with
+ * them, like `revoke-others`. Every other reason (sign
  * out everywhere, a password reset or change, a membership change, any reason
  * the app adds) deletes them: in the revocation's scope when it names one,
  * otherwise in every scope.
@@ -75,6 +76,7 @@ const KEEPS_INVITATIONS: ReadonlySet<string> = new Set([
   'revoke-one',
   'revoke-others',
   'evicted',
+  'reauthenticate',
   'email-verified',
   'two-factor-enabled',
 ]);
