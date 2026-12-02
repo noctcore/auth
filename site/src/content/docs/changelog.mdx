@@ -1,0 +1,23 @@
+---
+title: Changelog
+description: What changed in each release of the @noctcore/auth packages, newest first, with the behaviour changes and the actions an upgrade needs called out.
+tableOfContents: false
+editUrl: false
+---
+
+import { Aside } from '@astrojs/starlight/components';
+import Changelog from '../../components/changelog/Changelog.astro';
+import { PRE_1_0 } from '../../release';
+
+{
+  PRE_1_0 && (
+    <Aside type="caution" title="Pre-1.0">
+      The packages are on npm, but they are not ready for production yet, and the API may change until 1.0. Read the
+      behaviour changes before you upgrade.
+    </Aside>
+  )
+}
+
+All five packages share one version, so each release covers every package. Each version ends with what an app has to read or do to upgrade.
+
+<Changelog />
