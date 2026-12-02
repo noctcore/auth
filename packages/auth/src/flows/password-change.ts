@@ -50,10 +50,18 @@ export async function reauthenticate<U extends AuthUser, A>(
 
   const ended = await core.sessions.revoke(live.userId, [live.id]);
 
-  // Reported before the reissue, so the app hears of the old session even when
-  // a hook or the store then refuses the new one. A throwing hook is logged
+  // Audited and reported before the reissue, so the end is on record and the
+  // app hears of it even when a hook or the store then refuses the new
+  // session (no other row says the old one is gone). A throwing hook is logged
   // inside `notifyRevoked` and cannot fail the step-up.
-  if (ended.length > 0) await core.notifyRevoked(live.userId, ended, 'reauthenticate');
+  if (ended.length > 0) {
+    await core.emit(
+      { type: 'session.revoked', userId: live.userId, reason: 'reauthenticate' },
+      input.meta,
+    );
+
+    await core.notifyRevoked(live.userId, ended, 'reauthenticate');
+  }
 
   return core.issueSession(proved.value, {
     via: 'reauthenticate',
