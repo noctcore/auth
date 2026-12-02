@@ -31,7 +31,7 @@ NestJS 11 and 12 are supported, on the Express platform, for HTTP controllers. G
 
 - provides the `createAuth` result under the `AUTH` token, for your controllers and services;
 - registers `SessionGuard` as a global guard;
-- applies `CsrfMiddleware` to every route;
+- applies `CsrfMiddleware` to every route (with `csrfGate` mounted in `main.ts`, it hands on what the gate already let through; see [CSRF before the body parsers](#csrf-before-the-body-parsers));
 - provides `SessionCookies`, which writes a new or ended session onto the response;
 - calls `auth.flush()` in `beforeApplicationShutdown`, so mail sends still in flight finish before your own `onApplicationShutdown` hooks close the database and Redis connections. Nest runs it on `app.close()`, and on SIGTERM once `main.ts` calls `app.enableShutdownHooks()`. The wait is bounded by the module's `shutdownTimeout` option (10 seconds by default), so a mailer whose `send` never settles cannot keep the app from closing: after that long, whatever is still running is logged through your `logger` as `Background flush stopped waiting`, with the task labels, and abandoned.
 
@@ -41,7 +41,7 @@ The module is global, so feature modules get the guard, the decorators and `AUTH
 
 Nest runs middleware before guards, and the module uses that order on every request:
 
-1. **`CsrfMiddleware`** reads the session cookie through the core (`readSessionToken`, then `validateRequest`) and keeps the result for the rest of the request, so the session is validated once. On an unsafe method it runs the three checks from [CSRF](/auth/learn/csrf/): the `Origin` must be on `allowedOrigins` (or `crossSiteOrigins`), `Sec-Fetch-Site` must say `same-origin` whenever the browser sends it (or `cross-site` from an origin on `crossSiteOrigins`, for a desktop shell; see [Cookies and desktop shells](/auth/learn/cookies-and-desktop-shells/)), and the `X-CSRF-Token` header must match the `csrf` cookie and be signed for this session, or before sign-in for this browser's pre-session id. A refusal is answered by the middleware itself, with `403` and the body `{"error":{"code":"forbidden"}}`, whichever check failed. It never calls `next(err)`, so no exception filter can turn the refusal into a message that says more.
+1. **`CsrfMiddleware`** (or [`csrfGate`](#csrf-before-the-body-parsers) ahead of the body parsers, when `main.ts` mounts it) reads the session cookie through the core (`readSessionToken`, then `validateRequest`) and keeps the result for the rest of the request, so the session is validated once. On an unsafe method it runs the three checks from [CSRF](/auth/learn/csrf/): the `Origin` must be on `allowedOrigins` (or `crossSiteOrigins`), `Sec-Fetch-Site` must say `same-origin` whenever the browser sends it (or `cross-site` from an origin on `crossSiteOrigins`, for a desktop shell; see [Cookies and desktop shells](/auth/learn/cookies-and-desktop-shells/)), and the `X-CSRF-Token` header must match the `csrf` cookie and be signed for this session, or before sign-in for this browser's pre-session id. A refusal is answered by the middleware itself, with `403` and the body `{"error":{"code":"forbidden"}}`, whichever check failed. It never calls `next(err)`, so no exception filter can turn the refusal into a message that says more.
 2. **`SessionGuard`** first refuses, with the same `403`, any unsafe request the middleware never saw. Which routes Nest hands to a middleware depends on its version and on the global prefix (Nest 11.0 to 11.2.7 and 12.0.0 to 12.1.2 skip the prefix root, such as `POST /api` under `setGlobalPrefix('api')`, and 11.0.0 also skips prefix-excluded routes), so the guard does not rely on that mapping: on those versions an unsafe request to such a route is refused even when it is legitimate, until you upgrade Nest. Then it refuses a route without a valid session with `401` and `{"error":{"code":"session_expired"}}`, unless the route or its controller carries `@Public()`. It loads the user from your user store on every request, so a deleted user is out at once.
 3. **`@TwoFactorEnrollment()`**: under the two-factor plugin's `enforcement`, a session past the grace window is `enrollment-only` and reaches only a route marked `@TwoFactorEnrollment()` (on the route or its controller); anything else answers `403` and `{"error":{"code":"two_factor_enrollment_required"}}`. The standing is read from this request's validation, so it follows the policy without a new sign-in. See [Enforcement with a grace period](/auth/build/two-factor/#enforcement-with-a-grace-period).
 4. **`@RequireRole()`** runs only after the session and the user are known. The module's `roles` function is called with the user just loaded, on every request, so a role taken away stops working on the next request. No role is ever copied into the cookie or the session.
@@ -66,6 +66,19 @@ AuthModule.forRoot({
 ```
 
 The predicate sees the method, the path (a global prefix included, no query string, and not normalised: a trailing slash or another case is a different path, so lower-case it and strip a trailing slash before comparing, or the poll touches) and the headers, and runs before the middleware validates the session. Under nestjs-trpc the tRPC context validates the same request again with its own `touch`, and a poll stays passive only when both say so (see [Use with tRPC](/auth/build/trpc/#background-polls)). It cannot read route decorators: the middleware validates the session before Nest picks a handler. A passive request is still answered with its session, and the CSRF checks and the guard's decisions do not change. `touch: false` touches on no request; the default, `true`, on every one.
+
+## CSRF before the body parsers
+
+<Code code={mainTs} lang="ts" title="src/main.ts" />
+
+Nest runs middleware, `CsrfMiddleware` included, after Express's body parsers. Without more, a forged unsafe request is read and parsed (up to the parser's size cap) before the middleware refuses it, and one over the cap is answered `413` by the parser instead of `403`. `csrfGate(app)` is the same check as plain Express middleware, for `main.ts`:
+
+- **Where.** Mount it after `NestFactory.create` and before `app.listen` (or `app.init`): Nest adds its own JSON and form parsers when the app starts, after everything `app.use` has mounted by then. With `bodyParser: false`, mount it before your own `app.use(json())` or `app.useBodyParser(...)`. Mounted after a parser, it still checks every request, but no longer before the body is read.
+- **What it checks.** The same three checks with the same options as the middleware, through the same function: the `Origin`, `Sec-Fetch-Site` and the double-submit token on an unsafe method, the token handout on a safe one, nothing on a `csrf.exempt` path. A refusal is the same `403` with `{"error":{"code":"forbidden"}}`, and a store failure the same `500`, both answered by the gate before anything after it reads the request.
+- **Once per request.** A request the gate lets through is marked on the request object itself, which no header or cookie can set, so the module's middleware hands it on without a second check, and a safe request gets one token from the gate. The guard's check that the request was seen is unchanged.
+- **Its options.** It reads the module's resolved options from the app, so there is nothing to configure twice. On an app without `AuthModule` it throws an `AuthConfigError` where it is mounted.
+
+The middleware stays on every route, so an app that never mounts the gate is checked exactly as before. The gate is Express middleware: on another platform, leave the check to the middleware.
 
 ## Signing in and out
 
@@ -92,7 +105,7 @@ The sessions routes name each session by its public `handle`, which is what `ses
 
 ## The trust-proxy rule
 
-<Code code={mainTs} lang="ts" title="src/main.ts" />
+The `main.ts` in [CSRF before the body parsers](#csrf-before-the-body-parsers) calls `configureTrustProxy(app, process.env)`.
 
 `TRUST_PROXY` is the number of reverse proxies in front of the app. `X-Forwarded-For` is written by the client up to the first proxy you run, so the module trusts exactly that many hops, counted from the right, the same rule as the core's `clientIp`. Trusting everything lets a client choose its own IP and its own rate-limit bucket; trusting nothing behind a proxy puts every client in one bucket, where one attacker blocks logins for everyone.
 
