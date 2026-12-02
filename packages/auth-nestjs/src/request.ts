@@ -21,6 +21,7 @@ import {
   appendSetCookie,
   clearsSessionCookie,
   clientIp,
+  isSafeMethod,
   resolveSameSite,
   type AuthUser,
   type CookieSpec,
@@ -64,17 +65,30 @@ export interface Principal extends SessionState {
 
 const states = new WeakMap<object, Promise<SessionState>>();
 const principals = new WeakMap<object, Principal>();
-const csrfChecked = new WeakSet<object>();
+// The method each request was judged under, so a later rewrite cannot reuse a safe verdict.
+const csrfJudged = new WeakMap<object, string>();
 const handedTokens = new WeakMap<object, string>();
 
-/** Recorded by CsrfMiddleware when a request passed its checks or is on an exempt path. */
+/**
+ * Recorded by `judgeCsrf` when a request passed its checks or is on an exempt
+ * path, with the method it was judged under.
+ */
 export function markCsrfPassed(req: RawRequest): void {
-  csrfChecked.add(req);
+  csrfJudged.set(req, req.method ?? 'GET');
 }
 
-/** False for a request the CSRF middleware never saw, whatever the reason. */
+/**
+ * False for a request no CSRF check let through, whatever the reason, and for
+ * one let through as a safe method that a later middleware (a method
+ * override) turned into an unsafe one: that request has not passed the
+ * unsafe check, so it is judged again or refused.
+ */
 export function csrfPassed(req: RawRequest): boolean {
-  return csrfChecked.has(req);
+  const judged = csrfJudged.get(req);
+
+  if (judged === undefined) return false;
+
+  return !isSafeMethod(judged) || isSafeMethod(req.method ?? 'GET');
 }
 
 /**
@@ -89,6 +103,11 @@ export function handCsrfToken(req: RawRequest, token: string): void {
 /** The token CsrfMiddleware handed this request, or undefined (an exempt path, an unsafe method). */
 export function handedCsrfToken(req: RawRequest): string | undefined {
   return handedTokens.get(req);
+}
+
+/** Drops a token handed out under a safe method, when the request is judged again as an unsafe one. */
+export function forgetCsrfToken(req: RawRequest): void {
+  handedTokens.delete(req);
 }
 
 /** Fastify hands Nest a wrapper with the Node request under `raw`; Express hands the request itself. */

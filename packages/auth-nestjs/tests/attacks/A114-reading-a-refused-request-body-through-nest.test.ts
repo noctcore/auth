@@ -12,8 +12,10 @@
 //   mounted in `main.ts` before Nest adds its parsers (or before the app's
 //   own), runs the module's CSRF check as plain Express middleware and
 //   answers a refusal with the same 403 and fixed body before anything after
-//   it reads the request; a request it lets through is marked, so
-//   `CsrfMiddleware` does not check it again.
+//   it reads the request; a request it lets through is marked with the method
+//   it was judged under, so `CsrfMiddleware` does not check it again, unless
+//   a middleware between them (a method override) rewrote a safe request to
+//   an unsafe one: that one is judged again in full (src/request.ts).
 // Learn: CSRF (/auth/learn/csrf/); Build: Use with NestJS; auth-nestjs A026
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -102,5 +104,47 @@ describe('A114: reading the body of a cross-site request before refusing it, on 
     });
 
     expect(seen).toEqual(['POST']);
+  });
+
+  it('judges again a safe request a later middleware rewrote to an unsafe method', async () => {
+    t = await boot({
+      beforeInit: (app) => {
+        app.use(csrfGate(app));
+
+        // A method override (X-HTTP-Method-Override) mounted after the gate.
+        app.use(
+          (
+            req: { method: string; headers: Record<string, string | undefined> },
+            _res: unknown,
+            next: () => void,
+          ) => {
+            const override = req.headers['x-http-method-override'];
+
+            if (override) req.method = override;
+
+            next();
+          },
+        );
+      },
+    });
+
+    const victim = new Browser(t.app);
+
+    await victim.signIn();
+
+    // A cross-site GET the gate let through as safe, turned into a POST behind it.
+    expect(
+      await victim.send('GET', '/api/echo', undefined, {
+        ...crossSite,
+        'x-csrf-token': null,
+        'x-http-method-override': 'POST',
+      }),
+    ).toMatchObject({ status: 403, body: FORBIDDEN });
+
+    // The page's own rewritten request still passes the full check behind the gate.
+    expect(
+      (await victim.send('GET', '/api/echo', undefined, { 'x-http-method-override': 'POST' }))
+        .status,
+    ).toBe(201);
   });
 });
