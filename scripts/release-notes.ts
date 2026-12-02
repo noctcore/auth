@@ -157,7 +157,7 @@ function gh(args: readonly string[]): { status: number | null; stdout: string } 
 }
 
 function release(args: readonly string[]): void {
-  const recover = args.includes('--recover');
+  const recover = args.includes('--recover') || process.env['RELEASE_RECOVER'] === 'true';
   const target = currentVersion(ROOT);
   const published = process.env['PUBLISHED_PACKAGES'];
 
