@@ -126,6 +126,33 @@ and Redis (after `services:up` and a build).
 A pull request that changes a published package carries a changeset (`bun run changeset`). Changes
 that release nothing opt out with `bun run changeset --empty`.
 
+The changeset's text is its entry in the release notes, so it follows one format (full rules in
+[.changeset/README.md](.changeset/README.md)):
+
+- the first paragraph is a one-line summary (at most 200 characters);
+- optional paragraphs start with `Behaviour change:`, `Action needed:` or `Docs:` (one site path);
+- every other paragraph is the full text, shown collapsed.
+
+An entry with a behaviour change or an action needed is listed first, under "Behaviour changes and
+actions needed"; otherwise a `minor` bump is "New", a `patch` bump is "Fixes" and an empty changeset
+with text is "Docs". The PR link is added for you. `bun run check:changesets` checks the format, and
+the `changeset status` job runs it.
+
+```md
+---
+'@noctcore/auth-trpc': minor
+---
+
+Add `createAuthContext(...).ws(opts)` for tRPC's WebSocket adapter.
+
+Behaviour change: `node(opts)` still refuses a WebSocket upgrade, and its error now points at `ws`.
+
+Docs: /build/trpc/
+
+The upgrade must pass the same `Origin` allowlist and `Sec-Fetch-Site` checks as an HTTP mutation, or
+the whole connection is refused before anything reads the session. No cookie is handed out on a socket.
+```
+
 ## Releasing
 
 Releases go out through the `release` workflow. The flow, the owner-only steps and how

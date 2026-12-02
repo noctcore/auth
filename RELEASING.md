@@ -16,22 +16,61 @@ milestone come release candidates during a soak, then 1.0.0.
 
 1. **Pull requests carry a changeset.** A PR that changes a published package runs
    `bun run changeset`; a PR that releases nothing runs `bun run changeset --empty`. The
-   `changeset status` check enforces it.
+   `changeset status` check enforces it, and checks each changeset's text against the entry format
+   in [.changeset/README.md](.changeset/README.md) (`bun run check:changesets`).
 2. **Merging to `main` opens or updates the "Version Packages" PR.** The workflow runs
-   `changeset version` (through `bun run version-packages`), which bumps versions, updates the
-   internal dependency pins and writes the CHANGELOGs, then refreshes `bun.lock`.
-3. **Review the Version Packages PR.** Check the versions and the changelog text. Edit a changeset
-   on `main` if the wording is wrong, and the PR updates itself.
+   `bun run version-packages`, which:
+   - reads the pending changesets, and looks up the PR that added each one and the issues that PR
+     closes (GitHub API, with the workflow token);
+   - runs `changeset version`, which bumps versions, updates the internal dependency pins and writes
+     each package's `CHANGELOG.md` through `.changeset/changelog.js` (no commit hashes, no
+     "Updated dependencies" lines; a package with no change of its own gets a pointer to the
+     combined notes);
+   - adds the new version to `changelog/releases.json` and rewrites the root `CHANGELOG.md` from it;
+   - refreshes `bun.lock`.
+3. **Review the Version Packages PR.** Its diff shows exactly the notes that will be published: the
+   new section of the root `CHANGELOG.md` has the same entries as the GitHub release body, and the new entry in
+   `changelog/releases.json` is what the docs site's changelog page shows. Check:
+   - the versions in every `package.json`;
+   - that each entry sits in the right section, and every behaviour change and action needed is
+     there, under "Behaviour changes and actions needed";
+   - that each entry has its PR link (a missing one means the lookup failed; the workflow log says
+     why) and that `Docs:` links point at pages that exist.
+
+   Edit a changeset on `main` if the wording is wrong, and the PR updates itself.
 4. **Merging the Version Packages PR publishes.** With no changesets pending, the workflow builds
    and tests, then runs `bun run release` (`changeset publish`). Each package that has a new
    version goes to npm with provenance, and the workflow pushes a `@noctcore/<name>@<version>` tag
-   and creates a GitHub release for it.
+   for it. Then it creates one GitHub release, tagged `v<version>`, for all the packages, with the
+   notes of that version rendered from `changelog/releases.json`
+   (`bun run release-notes render <version>` prints them locally).
 
 The release job runs only on `main`: dispatching the workflow from any other branch does nothing, so
 a manual dispatch is only for re-running a release from `main`.
 
 Never run `npm publish` by hand and never push release tags by hand. If a run fails halfway,
-re-run the failed workflow: `changeset publish` skips versions that already exist on npm.
+re-run the failed workflow: `changeset publish` skips versions that already exist on npm, and the
+release step skips a release that exists. If every package was published but the GitHub release is
+missing, run the workflow by hand from `main`: with no changesets pending, it creates the release of
+the version whose `@noctcore/auth@<version>` tag exists.
+
+## Release notes
+
+The notes are written once, in the changesets, and rendered from one data file:
+
+- `changelog/releases.json` holds every version from 0.5.0 on (newest first), each entry with its
+  section, packages, bump, summary, behaviour change, action needed, docs path, full text, PR, closed
+  issues and commit, plus one summarised block for 0.2.0 to 0.4.0. The version step adds to it; never
+  edit it by hand. `bun run release-notes backfill` rebuilds 0.5.0 onward from git history (it needs
+  `gh auth login`).
+- The GitHub release of each version, the root `CHANGELOG.md` and the docs site's changelog page are
+  rendered from it. Releases before 0.13.0 are per package and stay as they were.
+- The pre-1.0 warning is added to the top of every release while the version is 0.x. A release
+  candidate (`1.0.0-rc.N`) is marked as a prerelease on GitHub and never as the latest release.
+- Each package's own `CHANGELOG.md` keeps its history and gets a short entry per change; a package
+  with no change of its own in a version points at that version's release notes.
+- In pre mode each candidate's notes list the changesets new in that candidate, and 1.0.0's notes
+  list those added after the last candidate.
 
 ## Owner-only steps
 
