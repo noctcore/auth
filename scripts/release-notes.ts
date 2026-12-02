@@ -89,7 +89,11 @@ async function version(): Promise<void> {
 
   const origins = await resolveOrigins(
     pending.map((changeset) => changeset.id),
-    { addingCommit: (id) => addingCommit(ROOT, id), github: api(false), warn },
+    {
+      addingCommit: (id) => addingCommit(ROOT, id),
+      github: api(process.env['GITHUB_ACTIONS'] !== 'true'),
+      warn,
+    },
   );
 
   const scratch = mkdtempSync(join(tmpdir(), 'release-notes-'));

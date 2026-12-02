@@ -163,7 +163,10 @@ export function addingCommit(root: string, id: string, ref = 'HEAD'): string | n
   return sha === null || sha === '' ? null : sha;
 }
 
-/** A token for the GitHub API: the workflow's GITHUB_TOKEN, GH_TOKEN, or the gh CLI's login when asked. */
+/**
+ * A token for the GitHub API: the workflow's GITHUB_TOKEN, GH_TOKEN, or the gh
+ * CLI's login when asked (a local run; in Actions the token comes from the env).
+ */
 export function githubToken(options: { readonly allowGhCli: boolean }): string | null {
   const fromEnv = process.env['GITHUB_TOKEN'] ?? process.env['GH_TOKEN'];
 
