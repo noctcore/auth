@@ -176,6 +176,7 @@ export default defineConfig({
             trpcApiGroup,
           ],
         },
+        { label: 'Changelog', link: '/changelog/' },
         {
           label: 'Security',
           items: [

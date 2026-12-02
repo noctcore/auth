@@ -1,0 +1,127 @@
+---
+/**
+ * The changelog, generated from the release data at build time. One section
+ * per version (newest first), entries grouped by kind, behaviour changes in a
+ * caution aside, and an "upgrading" block per version that lists only what an
+ * app has to read or do. Anchors are documented in changelog/model.ts.
+ */
+import { Aside } from '@astrojs/starlight/components';
+import { renderBlock, renderInline } from '../../changelog/markdown';
+import { changelog } from '../../changelog/releases';
+import { formatDate } from '../../changelog/model';
+import Entry from './Entry.astro';
+import '../../styles/changelog.css';
+
+const { versions, summarised } = changelog;
+---
+
+<div class="nc-cl not-content">
+  <nav class="nc-cl-jump" aria-label="Versions">
+    <p class="nc-cl-jump__label">Jump to</p>
+    <ul>
+      {
+        versions.map((v) => (
+          <li>
+            <a href={`#${v.id}`}>{v.version}</a>
+          </li>
+        ))
+      }
+      {
+        summarised && (
+          <li>
+            <a href={`#${summarised.id}`}>
+              {summarised.from} to {summarised.to}
+            </a>
+          </li>
+        )
+      }
+    </ul>
+  </nav>
+
+  {
+    versions.map((v) => (
+      <section class="nc-cl-version" aria-labelledby={v.id}>
+        <header class="nc-cl-head">
+          <h2 id={v.id}>
+            {v.version}
+            <a class="nc-cl-anchor" href={`#${v.id}`} aria-label={`Link to ${v.version}`}>
+              #
+            </a>
+          </h2>
+          <time datetime={v.date}>{formatDate(v.date)}</time>
+        </header>
+
+        {v.groups.map((group) =>
+          group.kind === 'behaviour' ? (
+            <Aside type="caution" title={group.title}>
+              <ul class="nc-cl-list">
+                {group.entries.map((entry) => (
+                  <Entry entry={entry} />
+                ))}
+              </ul>
+            </Aside>
+          ) : (
+            <div class="nc-cl-group">
+              <h3>{group.title}</h3>
+              <ul class="nc-cl-list">
+                {group.entries.map((entry) => (
+                  <Entry entry={entry} />
+                ))}
+              </ul>
+            </div>
+          ),
+        )}
+
+        <div class="nc-cl-upgrade" id={v.upgradeId}>
+          <h3>
+            Upgrading{v.previous ? ` from ${v.previous}` : ''}
+            <a class="nc-cl-anchor" href={`#${v.upgradeId}`} aria-label={`Link to upgrading to ${v.version}`}>
+              #
+            </a>
+          </h3>
+          {v.upgrade.length === 0 ? (
+            <p class="nc-cl-none">
+              Nothing to change in your app for {v.version}: no behaviour change and no action needed.
+            </p>
+          ) : (
+            <ul class="nc-cl-todo">
+              {v.upgrade.map((entry) => (
+                <li>
+                  <p class="nc-cl-todo__what" set:html={renderInline(entry.summary)} />
+                  {entry.behaviourChange && (
+                    <div class="nc-cl-prose">
+                      <p class="nc-cl-label">Behaviour change</p>
+                      <Fragment set:html={renderBlock(entry.behaviourChange)} />
+                    </div>
+                  )}
+                  {entry.actionNeeded && (
+                    <div class="nc-cl-prose">
+                      <p class="nc-cl-label">Action needed</p>
+                      <Fragment set:html={renderBlock(entry.actionNeeded)} />
+                    </div>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </section>
+    ))
+  }
+
+  {
+    summarised && (
+      <section class="nc-cl-version nc-cl-version--summary" aria-labelledby={summarised.id}>
+        <header class="nc-cl-head">
+          <h2 id={summarised.id}>
+            {summarised.from} to {summarised.to}
+            <a class="nc-cl-anchor" href={`#${summarised.id}`} aria-label="Link to the earliest releases">
+              #
+            </a>
+          </h2>
+        </header>
+        <div class="nc-cl-prose" set:html={renderBlock(summarised.text)} />
+      </section>
+    )
+  }
+</div>
