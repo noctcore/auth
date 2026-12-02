@@ -70,4 +70,60 @@ describe('reauthenticate reports the session it ends', () => {
     await t.auth.reauthenticate({ session, password: 'wrong passphrase!', meta: meta() });
     expect(heard).toEqual([]);
   });
+
+  it('writes a session.revoked audit row for the ended session', async () => {
+    const t = setup();
+    const { session } = await t.signedInUser();
+
+    await t.auth.reauthenticate({ session, password: PASSWORD, meta: meta() });
+
+    expect(t.audit.events).toContainEqual(
+      expect.objectContaining({ type: 'session.revoked', reason: 'reauthenticate' }),
+    );
+  });
+
+  it('still reports the ended session when issuing the new one throws', async () => {
+    const heard: Heard[] = [];
+
+    const t = setup({
+      hooks: {
+        beforeSessionCreate: ({ via }) => {
+          if (via === 'reauthenticate') throw new Error('store down');
+        },
+        onSessionsRevoked: ({ sessionIds, reason }) => void heard.push({ sessionIds, reason }),
+      },
+    });
+
+    const { session } = await t.signedInUser();
+
+    await expect(
+      t.auth.reauthenticate({ session, password: PASSWORD, meta: meta() }),
+    ).rejects.toThrow('store down');
+
+    expect(heard).toEqual([{ sessionIds: [session.id], reason: 'reauthenticate' }]);
+  });
+
+  it('reports nothing when the revoke removed nothing (a lost race)', async () => {
+    const heard: Heard[] = [];
+
+    const t = setup({
+      hooks: {
+        onSessionsRevoked: ({ sessionIds, reason }) => void heard.push({ sessionIds, reason }),
+      },
+    });
+
+    const { session } = await t.signedInUser();
+    const remove = t.stores.sessions.delete.bind(t.stores.sessions);
+
+    // The delete runs but reports nothing removed, as when another call won the race.
+    t.stores.sessions.delete = async (userId, ids) => {
+      await remove(userId, ids);
+
+      return [];
+    };
+
+    await t.auth.reauthenticate({ session, password: PASSWORD, meta: meta() });
+    expect(heard).toEqual([]);
+    expect(t.audit.events.some((e) => e.type === 'session.revoked')).toBe(false);
+  });
 });
