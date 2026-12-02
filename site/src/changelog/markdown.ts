@@ -73,7 +73,9 @@ function clean(node: Node): Node[] {
 
   if (!KEPT.has(tag)) return children;
 
-  return [{ type: 'element', tagName: tag, properties: properties(tag, node.properties), children }];
+  return [
+    { type: 'element', tagName: tag, properties: properties(tag, node.properties), children },
+  ];
 }
 
 /** Block Markdown (paragraphs, lists, code) to safe HTML. */
@@ -95,4 +97,9 @@ export function renderInline(source: string): string {
   );
 
   return hastToHtml({ type: 'root', children } as Parameters<typeof hastToHtml>[0]);
+}
+
+/** Starts a labelled paragraph ("the hooks now run ...") with a capital letter. */
+export function capitalise(source: string): string {
+  return source.replace(/^[a-z]/u, (letter) => letter.toUpperCase());
 }
