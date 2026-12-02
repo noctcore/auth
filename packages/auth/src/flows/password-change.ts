@@ -26,7 +26,9 @@ import { accountKey } from '../throttle/counter-keys';
 
 /**
  * Proves the password again and re-issues the session with a fresh
- * `authenticatedAt`. The attempt spends login's lockout budget.
+ * `authenticatedAt`. The attempt spends login's lockout budget. The session
+ * it ends is reported to `onSessionsRevoked` (reason `reauthenticate`)
+ * right after the revoke, whether or not the reissue then succeeds.
  */
 export async function reauthenticate<U extends AuthUser, A>(
   core: AuthCore<U, A>,
@@ -46,7 +48,12 @@ export async function reauthenticate<U extends AuthUser, A>(
 
   if (!proved.ok) return proved;
 
-  await core.sessions.revoke(live.userId, [live.id]);
+  const ended = await core.sessions.revoke(live.userId, [live.id]);
+
+  // Reported before the reissue, so the app hears of the old session even when
+  // a hook or the store then refuses the new one. A throwing hook is logged
+  // inside `notifyRevoked` and cannot fail the step-up.
+  if (ended.length > 0) await core.notifyRevoked(live.userId, ended, 'reauthenticate');
 
   return core.issueSession(proved.value, {
     via: 'reauthenticate',
