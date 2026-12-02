@@ -50,6 +50,8 @@ export type RevocationReason =
   | 'revoke-all'
   | 'password-reset'
   | 'password-change'
+  /** A step-up ended the caller's session before issuing a fresh one. */
+  | 'reauthenticate'
   | 'email-verified'
   | 'email-changed'
   | 'email-reverted'
