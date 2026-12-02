@@ -13,6 +13,7 @@ import fetchTs from '../../../../snippets/build/trpc/fetch.ts?raw';
 import routerTestTs from '../../../../snippets/build/trpc/router.test.ts?raw';
 import routerTs from '../../../../snippets/build/trpc/router.ts?raw';
 import serverTs from '../../../../snippets/build/trpc/server.ts?raw';
+import wsTs from '../../../../snippets/build/trpc/ws.ts?raw';
 
 <GuideSummary>
   <Fragment slot="build">
@@ -92,7 +93,7 @@ This guide builds on [A Node server with Redis and Prisma](/auth/build/node-serv
 
    A failure while building the context (a store down) answers `internal`, and only the error's name is logged: a store error can carry the session key.
 
-   The WebSocket adapter (`applyWSSHandler`) is not supported yet. It builds the context once per connection and passes the socket as `res`, so the cookies a first visit needs could not be set, and a session would be validated once and kept after a sign-out, a password change or a revocation until the socket closed. `node(opts)` refuses a `res` that cannot set headers with an `AuthConfigError` before it reads anything: the client sees `internal` and the connection is closed.
+   The WebSocket adapter has its own entry point, `ws(opts)`; see [On the WebSocket adapter](#on-the-websocket-adapter). `node(opts)` refuses the socket that adapter passes as `res` (it cannot set headers) with an `AuthConfigError` pointing at `ws`, before it reads anything: the client sees `internal` and the connection is closed.
 
    The Fastify adapter is not supported yet either. A Fastify reply has `getHeader` but no `setHeader` (that is on `reply.raw`), so `node(opts)` refuses it the same way, on every request.
 
@@ -102,14 +103,27 @@ This guide builds on [A Node server with Redis and Prisma](/auth/build/node-serv
 
    A fetch `Request` carries no peer address, so pass it from your server (on Bun, `server.requestIP(req)?.address`). Behind proxies, count them in `trustedHops` as on Node (without a peer address the count picks the same `X-Forwarded-For` entry it would with one), or list them by address: with a list and no peer address, nothing is trusted.
 
+   #### On the WebSocket adapter
+
+   <Code code={wsTs} lang="ts" title="src/ws.ts" />
+
+   tRPC's WebSocket adapter (`applyWSSHandler`, `getWSConnectionHandler`) builds the context once per connection, from the upgrade request, and a socket cannot set a cookie. So `ws(opts)` builds a context of its own:
+
+   - **The upgrade's Origin decides whether the connection opens.** A WebSocket has no CORS: a page on any origin can open one, the browser sends the cookies with the upgrade, and that page reads every message, queries and subscriptions included (cross-site WebSocket hijacking). So the upgrade must pass the `Origin` allowlist and `Sec-Fetch-Site` checks the HTTP path runs on a mutation, with the same `csrf.allowedOrigins`, `csrf.crossSiteOrigins` and `csrf.allowSameSite`, or the whole connection is refused with `forbidden` before any call runs and before anything reads the session, on a first visit with no cookies too. The double-submit token is the one check left out: a browser WebSocket cannot send a header, and every browser sends `Origin` on the upgrade. Mutations on a connection that passed run without a token.
+   - **A missing Origin is refused.** No browser sends an upgrade without one, so a missing `Origin` is a native client (a mobile app, a server). Accept those with `webSocket: { allowMissingOrigin: true }` on `createAuthContext`, checked at startup; a browser is still held to the allowlist.
+   - **No cookies.** No pre-session, CSRF cookie or blank session cookie is handed out. `ctx.auth.csrfToken()` throws an `AuthConfigError` saying why, and a `writesCookies` procedure is refused before its flow runs: sign in, sign out and rotate over HTTP (send those procedures through `httpLink` with `splitLink`), then reconnect, since the socket keeps the session cookie its upgrade sent.
+   - **The session, on every call.** The connection's own `ctx.auth` has no session. Every adapter middleware that reads it (`publicProcedure`, `protectedProcedure`, `csrf`, `authed`, `freshAuth`, `role`) validates the upgrade's session token again for each call and hands the procedure a `ctx.auth` of the session as it is now, with a `user()` loaded for that call (once, however many checks the chain holds). A sign-out, a password change or a revocation refuses the next call on the open socket with `session_expired`, a role taken away refuses it with `forbidden`, and the socket stays open, so public procedures go on working. A procedure with none of these middlewares sees no session at all, never a stale one, and a `rateLimited` with `keyBy: 'user'` ahead of them counts by IP.
+   - **Subscriptions.** A subscription on the socket is checked when it starts, like any call, and its events stay behind the same check as over SSE (see [Subscriptions](#subscriptions)): a revoked session ends it at its next event check.
+   - **Touch.** Each call counts as activity by the same rule as one HTTP request carrying it: the `touch` option and a procedure's `touch: false` meta make it passive, and the core writes the last-active time at most once per `touchInterval`. The event checks of a running subscription never touch.
+   - **Per connection.** `ctx.auth.meta` (the client IP through `trustedHops` and `clientIpHeader`, the user agent and the origin) and `ctx.auth.deviceToken` come from the upgrade request and stay the same for the connection's life.
+
    #### Background polls
 
    Every request that carries a session counts as activity and refreshes its last-active time, at most once per `touchInterval`. For procedures the page calls on its own, such as a poll on a timer, mark them passive so an idle session still expires while only they are called (see [Background polls](/auth/learn/sessions-and-expiry/#background-polls)): set `touch: false` in the procedure's meta, or pass `createAuthContext` a `touch` predicate over procedure paths, such as `touch: (path) => path !== 'notifications.count'`. Both are read from the calls tRPC parsed before it built the context, and a batch touches when any of its procedures is active. A passive call is still answered with its session, and the CSRF verdict and the guarded procedures do not change. `touch: false` on `createAuthContext` touches on no request; the default touches on every one.
 
-   Three cases where the option or the meta has no effect:
+   Two cases where the option or the meta has no effect:
 
    - **nestjs-trpc with `AuthModule` mounted.** The session is validated twice, and each validation decides on its own whether to touch: first the Nest `CsrfMiddleware` (on every route), with `AuthModule`'s `touch` option, then the tRPC context, with `createAuthContext`'s `touch` and the procedure meta. The last-active time is written when either says touch, so a poll stays passive only when it is marked in both: in `AuthModule`'s predicate (the path it sees is the HTTP path, such as `/trpc/notifications.count`, where a batch joins its procedures in one path with commas) and by `meta({ touch: false })` or the `createAuthContext` predicate. If `/trpc` is in `csrf.exempt`, the middleware returns before it validates, and the tRPC side is the only switch (see [Use with NestJS](/auth/build/nestjs/#background-polls)).
-   - **The WebSocket adapter.** It is not supported yet, and `node(opts)` refuses its connections (see [The context](#the-context)). On `@trpc/server` 11.28.0, the version checked, it builds the context once per connection and names no call, so the option and the meta could not apply to a subscription on it.
    - **A predicate that returns a promise.** The result is compared with `false` only, so an async predicate always touches.
 
    The meta flag is read from tRPC's `call.procedure`, which tRPC marks `@internal`; the meta test in `packages/auth-trpc/tests/background-polls.test.ts` fails if a tRPC upgrade drops the field.
