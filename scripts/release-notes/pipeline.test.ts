@@ -10,8 +10,8 @@ import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
 
 import { githubApi, resolveOrigins, type FetchResponse, type GitHubApi } from './origins.js';
-import { publishedVersion, releaseArgs } from './release.js';
-import { pointPackagesWithoutChanges } from './repo.js';
+import { decideRecovery, publishedVersion, releaseArgs } from './release.js';
+import { pointPackagesToNotes } from './repo.js';
 import { getDependencyReleaseLine, getReleaseLine } from '../../.changeset/changelog.js';
 
 const scratch = mkdtempSync(join(tmpdir(), 'release-notes-test-'));
@@ -121,6 +121,29 @@ void describe('githubApi', () => {
     );
   });
 
+  void test('gives up on a call that hangs, so the lookup warns instead of waiting', async () => {
+    const api = githubApi({
+      token: 't',
+      repo: 'noctcore/auth',
+      timeoutMs: 20,
+      fetch: (_url, init) =>
+        new Promise((_resolve, reject) => {
+          init.signal.addEventListener('abort', () => reject(new Error('aborted')));
+        }),
+    });
+
+    const warnings: string[] = [];
+
+    const origins = await resolveOrigins(['a'], {
+      addingCommit: () => 'c1',
+      github: api,
+      warn: (message) => warnings.push(message),
+    });
+
+    assert.deepEqual(origins, { a: { pr: null, issues: [], commit: 'c1' } });
+    assert.match(warnings[0] ?? '', /aborted/u);
+  });
+
   void test('throws on a server error so the caller can warn', async () => {
     const api = githubApi({
       token: 't',
@@ -163,8 +186,44 @@ void describe('release step', () => {
   });
 });
 
-void describe('pointPackagesWithoutChanges', () => {
-  void test('replaces the empty section of the new version only', () => {
+void describe('recovery', () => {
+  const npm = (answer: boolean | null) => () => Promise.resolve(answer);
+  const base = { version: '0.13.0', explicit: false };
+
+  void test('creates the release on the tag commit when the tag exists', async () => {
+    assert.deepEqual(await decideRecovery({ ...base, tagCommit: 'abc', onNpm: npm(null) }), {
+      action: 'create',
+      commit: 'abc',
+    });
+  });
+
+  void test('fails without a tag when a person asked, or when the version is on npm or npm cannot answer', async () => {
+    const asked = await decideRecovery({
+      ...base,
+      explicit: true,
+      tagCommit: null,
+      onNpm: npm(false),
+    });
+
+    const published = await decideRecovery({ ...base, tagCommit: null, onNpm: npm(true) });
+    const unknown = await decideRecovery({ ...base, tagCommit: null, onNpm: npm(null) });
+
+    assert.equal(asked.action, 'fail');
+    assert.equal(published.action, 'fail');
+    assert.equal(unknown.action, 'fail');
+    assert.ok('message' in published && published.message.includes('is on npm'));
+  });
+
+  void test('does nothing without a tag when the version is not on npm', async () => {
+    assert.equal(
+      (await decideRecovery({ ...base, tagCommit: null, onNpm: npm(false) })).action,
+      'noop',
+    );
+  });
+});
+
+void describe('pointPackagesToNotes', () => {
+  void test('points every package section of the new version at the combined notes, once', () => {
     const root = join(scratch, 'repo');
 
     mkdirSync(join(root, 'packages', 'auth-redis'), { recursive: true });
@@ -180,12 +239,20 @@ void describe('pointPackagesWithoutChanges', () => {
       '# @noctcore/auth\n\n## 0.13.0\n\n### Minor Changes\n',
     );
 
-    const changed = pointPackagesWithoutChanges(root, '0.13.0');
+    const changed = pointPackagesToNotes(root, '0.13.0');
     const redis = readFileSync(join(root, 'packages', 'auth-redis', 'CHANGELOG.md'), 'utf8');
+    const core = readFileSync(join(root, 'packages', 'auth', 'CHANGELOG.md'), 'utf8');
 
-    assert.deepEqual(changed, [join(root, 'packages', 'auth-redis', 'CHANGELOG.md')]);
+    assert.equal(changed.length, 2);
     assert.match(redis, /## 0\.13\.0\n\nNo changes of its own: .*releases\/tag\/v0\.13\.0\)\./u);
     assert.match(redis, /## 0\.12\.0\n\nNo changes in this release\./u);
+
+    assert.match(
+      core,
+      /## 0\.13\.0\n\nRelease notes for every .*\[v0\.13\.0\]\(.*releases\/tag\/v0\.13\.0\)\.\n\n### Minor Changes\n/u,
+    );
+
+    assert.deepEqual(pointPackagesToNotes(root, '0.13.0'), []);
   });
 });
 

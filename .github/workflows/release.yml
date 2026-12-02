@@ -30,7 +30,8 @@ name: release
 # If the publish succeeded but the release step did not (or failed before it), run
 # the workflow by hand from main: with no changesets pending, the release step
 # creates the missing release for the version whose per-package tag exists, and does
-# nothing when the release is already there.
+# nothing when the release is already there. Without the tag it fails when the version
+# is on npm (or npm cannot be asked), and does nothing only when it is not on npm.
 #
 # Prereleases (`changeset pre enter rc`) publish under the `rc` dist-tag; `next` is
 # moved by hand. Their GitHub release is marked as a prerelease and never as latest.

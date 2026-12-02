@@ -27,13 +27,13 @@ import { join } from 'node:path';
 import {
   REPO,
   compareVersions,
-  parseChangesetFile,
   parseEntryBody,
   renderReleaseNotes,
   upsertVersion,
   type ReleaseData,
 } from './release-notes/notes.js';
 import { todayUtc } from './release-notes/clock.js';
+import { parseChangesetFile } from './release-notes/changeset-file.js';
 import { githubApi, resolveOrigins, type GitHubApi } from './release-notes/origins.js';
 import {
   ROOT,
@@ -43,13 +43,18 @@ import {
   git,
   githubToken,
   packageNames,
-  pointPackagesWithoutChanges,
+  pointPackagesToNotes,
   readData,
   readPendingChangesets,
   writeData,
   type PendingChangeset,
 } from './release-notes/repo.js';
-import { releaseArgs, SUMMARISED, publishedVersion } from './release-notes/release.js';
+import {
+  decideRecovery,
+  publishedVersion,
+  releaseArgs,
+  SUMMARISED,
+} from './release-notes/release.js';
 
 const FIRST_FULL_VERSION = '0.5.0';
 
@@ -121,7 +126,7 @@ async function version(): Promise<void> {
   const record = buildVersionRecord(pending, origins, after, todayUtc());
 
   await writeData(ROOT, upsertVersion(readData(ROOT), record));
-  pointPackagesWithoutChanges(ROOT, after);
+  pointPackagesToNotes(ROOT, after);
   console.log(`release-notes: added ${after} to changelog/releases.json and CHANGELOG.md\n`);
   console.log(renderReleaseNotes(record, { packages: packageNames(ROOT) }));
 }
@@ -156,8 +161,24 @@ function gh(args: readonly string[]): { status: number | null; stdout: string } 
   return { status: result.status, stdout: result.stdout };
 }
 
-function release(args: readonly string[]): void {
-  const recover = args.includes('--recover') || process.env['RELEASE_RECOVER'] === 'true';
+/** Whether a version of the core package is on npm; null when npm cannot be asked. */
+async function onNpm(version: string): Promise<boolean | null> {
+  try {
+    const response = await fetch(`https://registry.npmjs.org/@noctcore%2Fauth/${version}`, {
+      signal: AbortSignal.timeout(15_000),
+    });
+
+    if (response.status === 404) return false;
+
+    return response.ok ? true : null;
+  } catch {
+    return null;
+  }
+}
+
+async function release(args: readonly string[]): Promise<void> {
+  const explicit = args.includes('--recover');
+  const recover = explicit || process.env['RELEASE_RECOVER'] === 'true';
   const target = currentVersion(ROOT);
   const published = process.env['PUBLISHED_PACKAGES'];
 
@@ -179,17 +200,24 @@ function release(args: readonly string[]): void {
   let commit = process.env['GITHUB_SHA'] ?? git(ROOT, ['rev-parse', 'HEAD']);
 
   if (recover) {
-    // A re-run after the publish: only for a version that was published, which
-    // the per-package tag pushed by changesets/action proves, and on its commit.
-    commit = git(ROOT, ['rev-list', '-n', '1', `refs/tags/@noctcore/auth@${target}`]);
+    const tagCommit = git(ROOT, ['rev-list', '-n', '1', `refs/tags/@noctcore/auth@${target}`]);
 
-    if (commit === null || commit === '') {
-      console.log(
-        `release-notes: no tag @noctcore/auth@${target}, so ${target} was not published; nothing to do`,
-      );
+    const decision = await decideRecovery({
+      version: target,
+      tagCommit: tagCommit === '' ? null : tagCommit,
+      explicit,
+      onNpm: () => onNpm(target),
+    });
+
+    if (decision.action !== 'create') {
+      if (decision.action === 'fail') fail(decision.message);
+
+      console.log(`release-notes: ${decision.message}`);
 
       return;
     }
+
+    commit = decision.commit;
   }
 
   if (commit === null) fail('cannot tell which commit to tag');
@@ -308,7 +336,7 @@ switch (command) {
     render(rest);
     break;
   case 'release':
-    release(rest);
+    await release(rest);
     break;
   case 'check':
     check();

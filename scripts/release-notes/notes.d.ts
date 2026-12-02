@@ -59,7 +59,6 @@ export declare function parseEntryBody(
   body: string,
   options?: { readonly strict?: boolean },
 ): { fields: EntryFields; problems: string[] };
-export declare function parseChangesetFile(text: string): Changeset;
 export declare function highestBump(releases: readonly ChangesetRelease[]): Bump | null;
 export declare function classify(input: {
   readonly packages: readonly string[];
@@ -89,3 +88,4 @@ export declare function renderPackageLine(
   options?: { readonly pr?: number | null },
 ): string;
 export declare function packagePointer(version: string): string;
+export declare function packageNotesPointer(version: string): string;
