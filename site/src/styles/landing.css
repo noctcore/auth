@@ -475,6 +475,15 @@
   margin-top: 3.5rem;
 }
 
+.nc-next__more {
+  margin: 1.25rem 0 0;
+  color: var(--nc-muted);
+}
+
+.nc-next__more a {
+  color: var(--nc-accent);
+}
+
 .nc-next__link {
   display: grid;
   gap: 0.35rem;
