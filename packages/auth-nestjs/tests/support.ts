@@ -14,6 +14,7 @@ import {
   type INestApplication,
   type Type,
 } from '@nestjs/common';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import {
   createAuth,
@@ -331,6 +332,10 @@ export interface BootOptions {
   readonly maxPerUser?: number;
   /** App hooks for the core (a `sessionStanding` hook, say). */
   readonly hooks?: Hooks;
+  /** `bodyParser: false` turns off the parsers Nest adds at init. */
+  readonly bodyParser?: false;
+  /** Runs after the app is created and before `app.init()`, as `main.ts` does before `listen`. */
+  readonly beforeInit?: (app: NestExpressApplication) => void;
 }
 
 /** Under a global prefix: a handler at the prefix root, and a route excluded from the prefix. */
@@ -402,7 +407,12 @@ export async function boot(overrides: BootOptions = {}) {
     ],
   }).compile();
 
-  const app = moduleRef.createNestApplication({ logger: false });
+  const app = moduleRef.createNestApplication<NestExpressApplication>({
+    logger: false,
+    ...(overrides.bodyParser === false ? { bodyParser: false } : {}),
+  });
+
+  overrides.beforeInit?.(app);
 
   if (overrides.globalPrefix) {
     app.setGlobalPrefix(overrides.globalPrefix.prefix, {
