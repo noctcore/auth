@@ -1,0 +1,27 @@
+{
+  "nestjs-csrf-gate": {
+    "pr": 248,
+    "issues": [140],
+    "commit": "b0df773c35b3dab5ddb0581b9eec5ebb6d9aa9eb"
+  },
+  "reauthenticate-reports-revoke": {
+    "pr": 247,
+    "issues": [242],
+    "commit": "89fa128f0df046574c639a2d70a9abcb0433b86d"
+  },
+  "trpc-websocket-context": {
+    "pr": 251,
+    "issues": [160],
+    "commit": "fc42147dac2d5f1c89072571da1c0a9bb9d2c91e"
+  },
+  "two-factor-stamp-per-issue": {
+    "pr": 249,
+    "issues": [236],
+    "commit": "3a1df44fd412e7a11d394e4f5093308b09757edd"
+  },
+  "vast-paws-clap": {
+    "pr": null,
+    "issues": [],
+    "commit": "624d169f6c08537080a82c005ab459f33da5c640"
+  }
+}

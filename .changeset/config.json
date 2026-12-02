@@ -1,6 +1,6 @@
 {
   "$schema": "https://unpkg.com/@changesets/config@4.0.1/schema.json",
-  "changelog": ["@changesets/changelog-github", { "repo": "noctcore/auth" }],
+  "changelog": "./changelog.js",
   "commit": false,
   "fixed": [["@noctcore/auth", "@noctcore/auth-*"]],
   "linked": [],
