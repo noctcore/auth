@@ -19,6 +19,7 @@ on:
       # The API reference, the code samples and the schema on the site come from these.
       - 'packages/*/src/**'
       - 'packages/auth-prisma/prisma/**'
+      - 'changelog/**'
       - 'package.json'
       - 'bun.lock'
       - '.github/workflows/docs.yml'
@@ -28,6 +29,7 @@ on:
       # The API reference, the code samples and the schema on the site come from these.
       - 'packages/*/src/**'
       - 'packages/auth-prisma/prisma/**'
+      - 'changelog/**'
       - 'package.json'
       - 'bun.lock'
       - '.github/workflows/docs.yml'
