@@ -15,7 +15,7 @@ import {
   type ReleasesData,
 } from '../src/changelog/model';
 import { releaseData } from '../src/changelog/releases';
-import { renderBlock, renderInline } from '../src/changelog/markdown';
+import { capitalise, renderBlock, renderInline } from '../src/changelog/markdown';
 import {
   duplicates,
   idsIn,
@@ -189,6 +189,13 @@ describe('Markdown rendering', () => {
 
     expect(html).not.toContain('<h1');
     expect(html).not.toContain('<img');
+  });
+});
+
+describe('capitalise', () => {
+  it('capitalises a labelled paragraph that starts in lower case and leaves code alone', () => {
+    expect(capitalise('the hooks now run')).toBe('The hooks now run');
+    expect(capitalise('`auth.x` now runs')).toBe('`auth.x` now runs');
   });
 });
 
