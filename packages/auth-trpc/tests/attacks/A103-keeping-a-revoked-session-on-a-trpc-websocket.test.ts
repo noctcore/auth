@@ -9,10 +9,14 @@
 // a password change or a revocation, every query and subscription on that
 // socket still runs as the user until the socket closes.
 //
-// Stopped by: auth-trpc src/context.ts: `createAuthContext(...).node` refuses
-//   a `res` that cannot set headers with an `AuthConfigError` naming the
-//   reason, before it reads a cookie or validates a session, so no WebSocket
-//   connection gets a context at all. WebSocket is not supported yet.
+// Stopped by: auth-trpc src/context.ts and src/middlewares.ts:
+//   `createAuthContext(...).ws(opts)` is the WebSocket entry point. It hands
+//   out no cookie, and every adapter middleware that reads the session
+//   validates the upgrade's session token again on each call, handing the
+//   procedure the session as it is now, so a sign-out or a revocation refuses
+//   the next call on an open socket. `node` still refuses a `res` that cannot
+//   set headers (the socket), before it reads a cookie or validates a
+//   session, with an `AuthConfigError` pointing at `ws`.
 // Learn: Sessions and expiry (/auth/learn/sessions-and-expiry/); Build: Use with tRPC
 import { EventEmitter } from 'node:events';
 import { AuthConfigError } from '@noctcore/auth';
@@ -20,6 +24,7 @@ import { getWSConnectionHandler } from '@trpc/server/adapters/ws';
 import { describe, expect, it, vi } from 'vitest';
 import { createAuthContext } from '../../src';
 import { buildRouter, CSRF_SECRET, EMAIL, makeAuth, ORIGIN, PASSWORD } from '../support';
+import { serveWs } from '../ws-support';
 
 /** Just enough of a `ws` socket for tRPC's connection handler. */
 class FakeSocket extends EventEmitter {
@@ -83,8 +88,8 @@ async function setup() {
   return { env, authContext, errors, open };
 }
 
-describe('A103 a tRPC WebSocket connection', () => {
-  it('is refused on a first visit with a config error naming the reason, not a crash', async () => {
+describe('A103 a tRPC WebSocket connection through node', () => {
+  it('is refused on a first visit with a config error pointing at ws, not a crash', async () => {
     const { errors, open } = await setup();
 
     const socket = open();
@@ -96,7 +101,7 @@ describe('A103 a tRPC WebSocket connection', () => {
     expect(socket.sent[0]).toMatchObject({ id: null, error: { message: 'internal' } });
     expect(errors).toHaveLength(1);
     expect(errors[0]).toBeInstanceOf(AuthConfigError);
-    expect((errors[0] as Error).message).toMatch(/WebSocket and Fastify are not supported yet/);
+    expect((errors[0] as Error).message).toMatch(/use createAuthContext\(\.\.\.\)\.ws\(opts\)/);
   });
 
   it('is refused for a signed-in browser too, so a revoked session cannot live on in it', async () => {
@@ -185,5 +190,133 @@ describe('A103 a tRPC WebSocket connection', () => {
     }
 
     expect(validate).not.toHaveBeenCalled();
+  });
+});
+
+const META = { ip: '203.0.113.1' };
+
+/** A real `ws` server serving the test router through `ws(opts)`, and a signed-in session. */
+async function serveSigned() {
+  const env = makeAuth();
+
+  await env.auth.register({ email: EMAIL, password: PASSWORD, meta: META });
+
+  const authContext = createAuthContext({
+    auth: env.auth,
+    trustedHops: 0,
+    csrf: { secrets: [CSRF_SECRET], allowedOrigins: [ORIGIN] },
+  });
+
+  const server = await serveWs({
+    router: buildRouter(env.auth),
+    createContext: (opts) => authContext.ws(opts),
+  });
+
+  const signIn = async () => {
+    const login = await env.auth.login({ email: EMAIL, password: PASSWORD, meta: META });
+
+    if (!login.ok || login.value.kind !== 'session') throw new Error('could not sign in');
+
+    const { cookie } = login.value.session;
+
+    return { token: cookie.value, cookie: `${cookie.name}=${cookie.value}` };
+  };
+
+  return { env, server, signIn };
+}
+
+describe('A103 a tRPC WebSocket connection through ws(opts)', () => {
+  it('refuses the next call on an open socket after a sign-out, and keeps the socket', async () => {
+    const { env, server, signIn } = await serveSigned();
+
+    try {
+      const session = await signIn();
+      const socket = await server.open({ origin: ORIGIN, cookie: session.cookie });
+      const before = await socket.call('query', 'me');
+
+      expect(before.result?.data).toMatchObject({ email: EMAIL });
+
+      await env.auth.logout({ token: session.token, meta: META });
+
+      // Before per-call validation this answered as the user until the socket closed.
+      const after = await socket.call('query', 'me');
+
+      expect(after.result).toBeUndefined();
+      expect(after.error?.message).toBe('session_expired');
+
+      // Public procedures go on, seeing the session as it is now: gone.
+      const whoami = await socket.call('query', 'whoami');
+
+      expect(whoami.result?.data).toEqual({ user: null });
+      expect(socket.isOpen).toBe(true);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('refuses the next call after every session is revoked from another browser', async () => {
+    const { env, server, signIn } = await serveSigned();
+
+    try {
+      const onSocket = await signIn();
+      const elsewhere = await signIn();
+      const socket = await server.open({ origin: ORIGIN, cookie: onSocket.cookie });
+
+      expect((await socket.call('mutation', 'echo', { note: 'hi' })).result?.data).toEqual({
+        note: 'hi',
+      });
+
+      const validated = await env.auth.validateRequest({ token: elsewhere.token, meta: META });
+
+      if (!validated.ok) throw new Error('could not validate the other session');
+
+      await env.auth.sessions.revokeAll({ session: validated.value, meta: META });
+
+      const refused = await socket.call('mutation', 'echo', { note: 'hi' });
+
+      expect(refused.error?.message).toBe('session_expired');
+      expect(socket.isOpen).toBe(true);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('connects on a first visit with no cookies, and nothing tries to write a header', async () => {
+    const env = makeAuth();
+
+    const authContext = createAuthContext({
+      auth: env.auth,
+      trustedHops: 0,
+      csrf: { secrets: [CSRF_SECRET], allowedOrigins: [ORIGIN] },
+    });
+
+    // Any read of the socket throws, so a cookie or header write would end
+    // the connection with `internal` instead of answering.
+    const trap = new Proxy(
+      {},
+      {
+        get: (_target, key) => {
+          throw new Error(`the socket was read: ${String(key)}`);
+        },
+      },
+    );
+
+    const server = await serveWs({
+      router: buildRouter(env.auth),
+      createContext: (opts) => authContext.ws({ ...opts, res: trap }),
+    });
+
+    try {
+      const socket = await server.open({ origin: ORIGIN });
+
+      expect(socket.upgrade?.headers).toBeDefined();
+      expect(socket.upgrade?.headers['set-cookie']).toBeUndefined();
+      expect((await socket.call('query', 'whoami')).result?.data).toEqual({ user: null });
+      expect((await socket.call('query', 'health')).result?.data).toEqual({ ok: true });
+      expect(server.errors).toEqual([]);
+      expect(socket.isOpen).toBe(true);
+    } finally {
+      await server.close();
+    }
   });
 });

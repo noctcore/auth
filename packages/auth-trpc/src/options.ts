@@ -146,6 +146,24 @@ export interface AuthContextOptions<U extends AuthUser = AuthUser, A = unknown> 
    * before every event. `false` turns it off. Default `30s`.
    */
   readonly revalidateSubscriptions?: Duration | false;
+  /** Settings for tRPC's WebSocket adapter, served through `createAuthContext(...).ws`. */
+  readonly webSocket?: WebSocketOptions;
+}
+
+/**
+ * How `createAuthContext(...).ws` checks a WebSocket upgrade. A WebSocket has
+ * no CORS, so a page on any origin can open one and read what it answers: the
+ * upgrade must pass the same `Origin` allowlist and `Sec-Fetch-Site` checks as
+ * an HTTP mutation, or the connection is refused before any call runs.
+ */
+export interface WebSocketOptions {
+  /**
+   * Accept an upgrade that sends no `Origin` header. Every browser sends one
+   * on a WebSocket upgrade, so a missing `Origin` is a native client (a
+   * mobile app, a server, a CLI). Set it only when such clients connect; a
+   * browser is still held to the allowlist. Default false.
+   */
+  readonly allowMissingOrigin?: boolean;
 }
 
 /** The options after the boot checks, with secrets as bytes and cookie names fixed. */
@@ -162,6 +180,7 @@ export interface ResolvedOptions {
   readonly csrf: CsrfSettings;
   /** Milliseconds a subscription's session check stays good for, or false when off. */
   readonly revalidateEvery: number | false;
+  readonly webSocket: { readonly allowMissingOrigin: boolean };
 }
 
 /**
@@ -209,7 +228,25 @@ export function resolveOptions<U extends AuthUser, A>(
     touch,
     csrf: resolvedCsrf,
     revalidateEvery: resolveRevalidateEvery(options.revalidateSubscriptions),
+    webSocket: resolveWebSocket(options.webSocket),
   };
+}
+
+/** The `webSocket` option resolved; anything but the documented shape stops the boot. */
+function resolveWebSocket(
+  webSocket: AuthContextOptions['webSocket'],
+): ResolvedOptions['webSocket'] {
+  if (webSocket === undefined) return { allowMissingOrigin: false };
+
+  if (typeof webSocket !== 'object' || webSocket === null)
+    throw new AuthConfigError('webSocket must be an object such as { allowMissingOrigin: true }');
+
+  const { allowMissingOrigin } = webSocket;
+
+  if (allowMissingOrigin !== undefined && typeof allowMissingOrigin !== 'boolean')
+    throw new AuthConfigError('webSocket.allowMissingOrigin must be true or false');
+
+  return { allowMissingOrigin: allowMissingOrigin === true };
 }
 
 /** The default bound on how long an open subscription keeps a revoked session. */

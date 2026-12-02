@@ -39,6 +39,23 @@
  *
  * A failure to resolve (a store down) answers `internal`, logging only the
  * error's name: a store error can carry the session key.
+ *
+ * tRPC's WebSocket adapter builds the context once per connection, from the
+ * upgrade request, and a socket cannot set a cookie, so `ws(opts)` builds a
+ * different one:
+ *
+ * - The upgrade passes the `Origin` check first (`websocket.ts`), or the
+ *   connection is refused before anything reads the session.
+ * - No cookie is handed out or written: no pre-session, no CSRF cookie, no
+ *   blank session cookie. `csrfToken()` and the writers refuse, saying why.
+ * - The connection's own `ctx.auth` has no session. Each adapter middleware
+ *   that reads it (`csrf`, `authed`, `freshAuth`, `role`, the nestjs-trpc
+ *   guard) validates the session token of the upgrade again, per call, and
+ *   hands the procedure a `ctx.auth` view of the session as it
+ *   is now, so a sign-out, a password change or a revocation reaches an open
+ *   socket on its next call. A procedure with no adapter middleware sees no
+ *   session at all, never a stale one. Each call counts as activity by the
+ *   `touch` rule, as one HTTP request would.
  */
 import {
   AuthConfigError,
@@ -61,13 +78,16 @@ import { resolveOptions, type AuthContextOptions, type ResolvedOptions } from '.
 import {
   fromFetch,
   fromNode,
+  fromUpgrade,
   requestMeta,
   type CookieWriter,
   type FetchContextInput,
   type HeaderWriter,
   type HttpRequest,
   type NodeContextInput,
+  type WsContextInput,
 } from './request';
+import { refuseUpgrade } from './websocket';
 
 /**
  * `ctx.auth`: what the adapter knows about the request. It cannot write
@@ -78,7 +98,9 @@ export interface AuthState<U extends AuthUser = AuthUser, A = unknown> {
   /**
    * The session the core accepted, or null when there is none or it was
    * refused. Under the two-factor plugin's `enforcement` it carries
-   * `twoFactor` (grace or enrollment-only) for this request.
+   * `twoFactor` (grace or enrollment-only) for this request. On a WebSocket
+   * connection (`ws`) it is validated per call by the adapter's middlewares,
+   * and null in a procedure that has none of them.
    */
   readonly session: ValidatedSession<A> | null;
   /** Client IP through the trusted hops, user agent and origin: pass it to the flows. */
@@ -111,7 +133,8 @@ export interface AuthState<U extends AuthUser = AuthUser, A = unknown> {
    * useless cross-site. Throws an `AuthConfigError` on a request
    * sent with an unsafe method (where nothing is minted), on a streamed
    * batch (`httpBatchStreamLink`) and on a subscription, whose headers go
-   * out before any procedure runs.
+   * out before any procedure runs, and on a WebSocket connection, which sets
+   * no cookies.
    */
   csrfToken(): { csrfToken: string };
 }
@@ -178,6 +201,14 @@ export interface Internals {
    * Null when there is no token or the core refuses it now.
    */
   revalidate(): Promise<ValidatedSession<unknown> | null>;
+  /** True on a WebSocket connection's context, where no cookie can be written. */
+  readonly socket: boolean;
+  /**
+   * On a WebSocket connection's own context: validates the upgrade's session
+   * token for one call, touching when the call is active. Missing on an HTTP
+   * context, and on the per-call view it produced (already validated).
+   */
+  readonly perCall?: ((touch: boolean) => Promise<ValidatedSession<unknown> | null>) | undefined;
 }
 
 /** The header value `httpBatchStreamLink` sends; tRPC answers it with a streamed body. */
@@ -211,6 +242,16 @@ export function refuseStreamedWrite(streamed: boolean): void {
       'This procedure writes cookies, and a streamed batch (httpBatchStreamLink) sends its ' +
         'headers before any procedure runs. Send it through httpBatchLink or httpLink, for ' +
         'example with splitLink.',
+    );
+  }
+}
+
+/** Refuses a cookie write on a WebSocket connection, which cannot set a cookie after its upgrade. */
+export function refuseSocketWrite(socket: boolean): void {
+  if (socket) {
+    throw new AuthConfigError(
+      'This procedure writes cookies, and a WebSocket connection cannot set a cookie after its ' +
+        'upgrade. Send it over HTTP (httpLink or httpBatchLink, for example with splitLink).',
     );
   }
 }
@@ -266,9 +307,56 @@ export function writerView(state: AuthState, found: Internals): AuthWriter {
   return view;
 }
 
+/**
+ * `ctx.auth` for one call on a WebSocket connection: the connection's state
+ * with the session just validated and a user loaded for this call only. Its
+ * internals carry no `perCall`, so a second session check in the same chain
+ * (`role` after `authed`) reads this view instead of validating again.
+ */
+export function callView(
+  state: AuthState,
+  found: Internals,
+  session: ValidatedSession<unknown> | null,
+  validatedAt: number,
+): AuthState {
+  const { users } = found.options.auth.context;
+  let user: Promise<AuthUser | null> | undefined;
+
+  const view: AuthState = {
+    ...state,
+    session,
+    user: () => {
+      user ??= session ? users.findById(session.userId) : Promise.resolve(null);
+
+      return user;
+    },
+  };
+
+  internals.set(view, { ...found, validatedAt, perCall: undefined });
+
+  return view;
+}
+
 /** A procedure whose meta says `touch: false` never counts as activity. */
 const isPassiveMeta = (meta: unknown): boolean =>
   (meta as { touch?: unknown } | null | undefined)?.touch === false;
+
+/**
+ * Whether one call on a WebSocket connection counts as activity: the rule of
+ * an HTTP request with that one call. A call whose path tRPC did not pass
+ * touches unless its meta says `touch: false`.
+ */
+export function touchesCall(
+  options: ResolvedOptions,
+  path: string | undefined,
+  meta: unknown,
+): boolean {
+  const { touch } = options;
+
+  if (touch === false || isPassiveMeta(meta)) return false;
+
+  return path === undefined || touch(path);
+}
 
 /**
  * Whether the request refreshes the session's last-active time: when any of
@@ -445,6 +533,69 @@ async function resolveState(
     tokenHandedOut,
     validatedAt,
     revalidate,
+    socket: false,
+  });
+
+  return state;
+}
+
+function onSocket(what: string): never {
+  throw new AuthConfigError(
+    `${what} cannot run on a WebSocket connection: a socket sets no cookies, and its calls are ` +
+      "checked against the upgrade's Origin instead of a CSRF token. Call it over HTTP " +
+      '(httpLink or httpBatchLink, for example with splitLink).',
+  );
+}
+
+/** What a socket's context finds in place of the writers; `writesCookies` refuses before them. */
+const socketWriters: Writers = {
+  setSession: () => onSocket('setSession'),
+  signOut: () => onSocket('signOut'),
+  clearSession: () => onSocket('clearSession'),
+};
+
+/**
+ * The context of one WebSocket connection, built after its upgrade passed
+ * the Origin check. Nothing is read from the store here: the session is
+ * validated per call, by the middlewares, through `perCall`.
+ */
+function socketState(options: ResolvedOptions, request: HttpRequest): AuthState {
+  const { auth } = options;
+  const meta = requestMeta(request, options);
+  const cookieHeader = request.header('cookie');
+  // Fixed for the connection: a socket never receives a rotated cookie.
+  const token = auth.readSessionToken(cookieHeader);
+
+  const validate = async (touch: boolean): Promise<ValidatedSession<unknown> | null> => {
+    if (token === null) return null;
+
+    const validated = await auth.validateRequest({ token, meta, touch });
+
+    return validated.ok ? validated.value : null;
+  };
+
+  const state: AuthState = {
+    session: null,
+    meta,
+    deviceToken: auth.readDeviceToken(cookieHeader),
+    csrfToken: () => onSocket('ctx.auth.csrfToken()'),
+    user: () => Promise.resolve(null),
+    // Not on the type; here so a call from untyped code gets the reason.
+    ...socketWriters,
+  };
+
+  internals.set(state, {
+    options,
+    // The upgrade passed the Origin check, or there would be no connection.
+    csrfOk: true,
+    streamed: false,
+    writers: socketWriters,
+    slot: { claimed: false },
+    tokenHandedOut: { value: false },
+    validatedAt: auth.context.clock.now(),
+    revalidate: () => validate(false),
+    socket: true,
+    perCall: validate,
   });
 
   return state;
@@ -453,12 +604,12 @@ async function resolveState(
 /**
  * Refuses a Node `res` that cannot read and set headers. The socket tRPC's
  * WebSocket adapter (`applyWSSHandler`) passes is one: that adapter builds
- * the context once per connection, while the context hands out cookies and
+ * the context once per connection, while `node` hands out cookies and
  * validates the session once per request, so on a socket a first visit would
  * crash and a signed-in connection would keep its session after a sign-out
- * or a revocation. A Fastify reply is another (`setHeader` lives on
- * `reply.raw`); Fastify is not supported yet either. Thrown before anything
- * is read, so no such request gets a context.
+ * or a revocation. The socket goes to `ws` instead. A Fastify reply is
+ * another (`setHeader` lives on `reply.raw`); Fastify is not supported yet.
+ * Thrown before anything is read, so no such request gets a context.
  */
 function refuseHeaderlessResponse(res: unknown): void {
   const { getHeader, setHeader } = (res ?? {}) as Partial<NodeContextInput['res']>;
@@ -466,10 +617,10 @@ function refuseHeaderlessResponse(res: unknown): void {
   if (typeof getHeader !== 'function' || typeof setHeader !== 'function') {
     throw new AuthConfigError(
       'createAuthContext(...).node needs a Node HTTP response, and got a response that cannot ' +
-        "set headers (for example the WebSocket adapter's socket or a Fastify reply). The " +
-        'context sets cookies and validates the session once per request, so a WebSocket ' +
-        'connection would fail on a first visit and keep a revoked session until it closes. ' +
-        'WebSocket and Fastify are not supported yet.',
+        "set headers (for example the WebSocket adapter's socket or a Fastify reply). For " +
+        "tRPC's WebSocket adapter use createAuthContext(...).ws(opts): it sets no cookies, " +
+        'checks the Origin of the upgrade and validates the session on every call. Fastify is ' +
+        'not supported yet.',
     );
   }
 }
@@ -489,11 +640,33 @@ export interface AuthContextFactory<U extends AuthUser, A = unknown> {
   }>;
   /**
    * For the Node adapters (standalone, Express, nestjs-trpc): `createContext: (opts) => authContext.node(opts)`.
-   * The WebSocket and Fastify adapters are not supported yet: a `res` that
-   * cannot set headers (the socket, a Fastify reply) is refused with an
-   * `AuthConfigError`.
+   * A `res` that cannot set headers is refused with an `AuthConfigError`:
+   * the WebSocket adapter's socket (use `ws`) or a Fastify reply (Fastify is
+   * not supported yet).
    */
   node(input: NodeContextInput): Promise<{ auth: AuthState<U, A> }>;
+  /**
+   * For tRPC's WebSocket adapter (`applyWSSHandler`, `getWSConnectionHandler`):
+   * `createContext: (opts) => authContext.ws(opts)`. tRPC calls it once per
+   * connection, with the upgrade request.
+   *
+   * - The upgrade must pass the CSRF `Origin` allowlist and `Sec-Fetch-Site`
+   *   checks (a missing `Origin` only with `webSocket.allowMissingOrigin`),
+   *   or the connection is refused with `forbidden` before any call runs,
+   *   for a first visit too. A WebSocket has no CORS, so this guards reads
+   *   as well as mutations; mutations need no CSRF token on a connection
+   *   that passed it.
+   * - No cookie is set, and `ctx.auth.csrfToken()` and `writesCookies`
+   *   procedures refuse: sign in, out and rotate over HTTP, then reconnect.
+   * - The session cookie of the upgrade is validated again on every call by
+   *   the adapter's middlewares, which hand the procedure the session and
+   *   user as they are now. A revoked session refuses the call with
+   *   `session_expired` and the socket stays open; a running subscription
+   *   ends at its next event check (`revalidateSubscriptions`).
+   * - `ctx.auth.meta` (client IP through `trustedHops`, user agent, origin)
+   *   comes from the upgrade request, once per connection.
+   */
+  ws(input: WsContextInput): Promise<{ auth: AuthState<U, A> }>;
 }
 
 /**
@@ -530,5 +703,22 @@ export function createAuthContext<U extends AuthUser, A = unknown>(
 
       return create(fromNode(input));
     },
+    // A refusal thrown in the executor becomes the promise's rejection.
+    ws: (input) =>
+      new Promise((resolve) => {
+        if (typeof input?.req?.headers !== 'object' || input.req.headers === null) {
+          throw new AuthConfigError(
+            "createAuthContext(...).ws needs the WebSocket adapter's context options, with the " +
+              'upgrade request as req',
+          );
+        }
+
+        const request = fromUpgrade(input);
+
+        // Before anything reads the session, whatever cookies the upgrade sent.
+        refuseUpgrade(resolved, request);
+
+        resolve({ auth: socketState(resolved, request) as AuthState<U, A> });
+      }),
   };
 }
