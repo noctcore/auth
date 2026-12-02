@@ -103,7 +103,7 @@
   font-family: var(--nc-font-mono);
   font-size: 0.7em;
   font-weight: 400;
-  color: var(--nc-faint);
+  color: var(--nc-muted);
   text-decoration: none;
   opacity: 0;
 }
