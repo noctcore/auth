@@ -456,6 +456,27 @@ describe('the core hooks', () => {
     ).toEqual(device);
   });
 
+  it('keeps trusted devices across a reauthentication', async () => {
+    const t = twoFactorApp();
+    const { userId, secret } = await t.enrolled();
+    const session = await t.passed(secret);
+    const hash = sha256Hex(unknownToken());
+
+    await t.store.addTrustedDevice(
+      { userId, hash, epoch: 0, createdAt: t.clock.now(), expiresAt: t.clock.now() + 60_000 },
+      5,
+    );
+
+    const renewed = await t.auth.reauthenticate({
+      session: session.session,
+      password: PASSWORD,
+      meta: meta(),
+    });
+
+    expect(renewed.ok).toBe(true);
+    expect(await t.store.findTrustedDevice(userId, hash)).not.toBeNull();
+  });
+
   it('keeps trusted devices for the revocations of single sessions only', async () => {
     const t = twoFactorApp();
     const { userId } = await t.enrolled();
@@ -469,7 +490,7 @@ describe('the core hooks', () => {
 
     await add();
 
-    for (const reason of ['logout', 'revoke-one', 'evicted']) {
+    for (const reason of ['logout', 'revoke-one', 'evicted', 'reauthenticate']) {
       await t.auth.context.notifyRevoked(userId, [], reason);
       expect(await t.store.findTrustedDevice(userId, hash)).not.toBeNull();
     }
