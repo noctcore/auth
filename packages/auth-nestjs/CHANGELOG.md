@@ -1,5 +1,16 @@
 # @noctcore/auth-nestjs
 
+## 0.12.0
+
+### Minor Changes
+
+- [#248](https://github.com/noctcore/auth/pull/248) [`b0df773`](https://github.com/noctcore/auth/commit/b0df773c35b3dab5ddb0581b9eec5ebb6d9aa9eb) Thanks [@Shironex](https://github.com/Shironex)! - Add `csrfGate(app)`, the module's CSRF check as plain Express middleware for `main.ts`. Nest runs middleware after Express's body parsers, so `CsrfMiddleware` refused a forged unsafe request only after its body was read (up to the parser cap), and one over the cap was answered 413 by the parser. Mounted with `app.use(csrfGate(app))` after `NestFactory.create` and before `app.listen`, the gate runs the same checks with the module's resolved options ahead of the parsers, and answers a refusal with the same 403 before anything reads the body. A request it lets through is marked on the request object, so `CsrfMiddleware` hands it on without a second check or a second CSRF token. The mark records the method it was judged under: a safe request that a middleware after the gate rewrites to an unsafe method (a method override) is judged again in full by `CsrfMiddleware`, and refused by the guard if nothing judged it. The middleware stays on every route, so an app without the gate is checked as before. On an app without `AuthModule`, `csrfGate` throws an `AuthConfigError` where it is mounted.
+
+### Patch Changes
+
+- Updated dependencies [[`89fa128`](https://github.com/noctcore/auth/commit/89fa128f0df046574c639a2d70a9abcb0433b86d), [`3a1df44`](https://github.com/noctcore/auth/commit/3a1df44fd412e7a11d394e4f5093308b09757edd)]:
+  - @noctcore/auth@0.12.0
+
 ## 0.11.0
 
 ### Patch Changes

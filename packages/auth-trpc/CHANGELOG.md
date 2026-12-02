@@ -1,5 +1,16 @@
 # @noctcore/auth-trpc
 
+## 0.12.0
+
+### Minor Changes
+
+- [#251](https://github.com/noctcore/auth/pull/251) [`fc42147`](https://github.com/noctcore/auth/commit/fc42147dac2d5f1c89072571da1c0a9bb9d2c91e) Thanks [@Shironex](https://github.com/Shironex)! - New `createAuthContext(...).ws(opts)` for tRPC's WebSocket adapter (`applyWSSHandler`, `getWSConnectionHandler`). The upgrade must pass the same `Origin` allowlist and `Sec-Fetch-Site` checks as an HTTP mutation (`csrf.allowedOrigins`, `csrf.crossSiteOrigins`, `csrf.allowSameSite`), or the whole connection is refused with `forbidden` before anything reads the session: a WebSocket has no CORS, so a page on another origin could otherwise read every answer (cross-site WebSocket hijacking). A missing `Origin` is refused unless the new `webSocket: { allowMissingOrigin: true }` option is set, and `Origin: null` is always refused. A request that is not a WebSocket upgrade is refused with an `AuthConfigError`. No cookie is handed out on a socket: `ctx.auth.csrfToken()` and `writesCookies` procedures refuse with an `AuthConfigError` saying why. Every adapter middleware that reads the session validates the upgrade's session token again on each call, touching by the `touch` rule, and hands the procedure the session and user as they are now, so a sign-out, a password change or a revocation refuses the next call on an open socket with `session_expired` while the socket stays open; a running subscription ends at its next event check. `node(opts)` still refuses the socket, now pointing at `ws`. New exported types: `WebSocketOptions`, `WsContextInput`.
+
+### Patch Changes
+
+- Updated dependencies [[`89fa128`](https://github.com/noctcore/auth/commit/89fa128f0df046574c639a2d70a9abcb0433b86d), [`3a1df44`](https://github.com/noctcore/auth/commit/3a1df44fd412e7a11d394e4f5093308b09757edd)]:
+  - @noctcore/auth@0.12.0
+
 ## 0.11.0
 
 ### Patch Changes
