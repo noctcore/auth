@@ -20,11 +20,21 @@
 // Learn: Second factors (/auth/learn/second-factors/)
 import { describe, expect, it } from 'vitest';
 
-import { definePlugin, type AuthUser, type PluginContext } from '../../src';
+import { definePlugin, type AuthUser, type IssueOptions, type PluginContext } from '../../src';
+import { refuse } from '../../src/core/hooks';
 import { sha256Hex } from '../../src/crypto/hash';
 import { generateToken } from '../../src/crypto/random';
-import type { TwoFactorPolicy } from '../../src/plugins/two-factor';
-import { EMAIL, meta, PASSWORD, standingApp as app, twoFactorApp } from '../two-factor/setup';
+import { twoFactor, type TwoFactorPolicy } from '../../src/plugins/two-factor';
+import { MemoryTwoFactorStore } from '../../src/testing';
+import { setup } from '../flows/setup';
+import {
+  EMAIL,
+  meta,
+  PASSWORD,
+  standingApp as app,
+  testCipher,
+  twoFactorApp,
+} from '../two-factor/setup';
 
 const MINUTE = 60_000;
 
@@ -430,5 +440,189 @@ describe('A113: a stamp the plugin did not make', () => {
         ok: true,
         standing: { state: 'enrollment-only' },
       });
+  });
+});
+
+/**
+ * An app whose own plugin runs before the two-factor plugin: its
+ * `beforeSessionCreate` sees each issue's stamp and can refuse the issue (or
+ * hold it) before the two-factor check runs. `appHooks` are the app's own,
+ * given the stamp the gate last kept.
+ */
+function gatedApp(appHooks: (kept: () => unknown) => Record<string, unknown>) {
+  let context: PluginContext<AuthUser, Record<string, never>> | undefined;
+
+  const gate = {
+    /** Refuses the next issue, after keeping its stamp. */
+    refuseNext: false,
+    /** Holds the next issue here, after keeping its stamp, until `release`. */
+    holdNext: false,
+    held: Promise.resolve(),
+    release: () => undefined as void,
+    reached: Promise.resolve(),
+    kept: undefined as unknown,
+  };
+
+  let reached: () => void = () => undefined;
+
+  const appSessions = definePlugin({
+    id: 'appSessions',
+    hooks: {
+      beforeSessionCreate: async ({ attributes }: { attributes: Record<string, unknown> }) => {
+        if (gate.refuseNext) {
+          gate.refuseNext = false;
+          gate.kept = attributes['twoFactorStanding'];
+
+          return refuse('app_refused', 'forbidden');
+        }
+
+        if (gate.holdNext) {
+          gate.holdNext = false;
+          gate.kept = attributes['twoFactorStanding'];
+          reached();
+          await gate.held;
+        }
+
+        return undefined;
+      },
+    } as never,
+    flows: (c) => {
+      context = c as unknown as PluginContext<AuthUser, Record<string, never>>;
+
+      return {};
+    },
+  });
+
+  /** Arms a hold: the next issue stops in the gate until `gate.release()`. */
+  function hold() {
+    gate.holdNext = true;
+    gate.held = new Promise<void>((resolve) => (gate.release = resolve));
+    gate.reached = new Promise<void>((resolve) => (reached = resolve));
+  }
+
+  const policy = { current: { required: false } as TwoFactorPolicy };
+
+  const tf = twoFactor({
+    store: new MemoryTwoFactorStore(),
+    cipher: testCipher().cipher,
+    issuer: 'Acme',
+    enforcement: () => policy.current,
+    enforcementStanding: 'at-issue',
+  });
+
+  const env = setup({ plugins: [appSessions, tf], hooks: appHooks(() => gate.kept) } as never);
+
+  async function start() {
+    const { session } = await env.signedInUser(EMAIL, '203.0.113.7');
+    const user = await env.stores.users.findById(session.userId);
+
+    if (!user || !context) throw new Error('setup');
+
+    const issue = (options: Partial<IssueOptions<Record<string, never>>> = {}) =>
+      (context as PluginContext<AuthUser, Record<string, never>>).issueSession(user, {
+        via: 'app-issue',
+        meta: meta(),
+        ...options,
+      });
+
+    return { user, issue };
+  }
+
+  /** The standing `validateRequest` attaches to the token, or the refusal. */
+  async function standingOf(token: string) {
+    const result = await env.auth.validateRequest({ token, meta: meta() });
+
+    return result.ok ? (result.value.twoFactor ?? null) : result.reason;
+  }
+
+  return { ...env, gate, hold, policy, start, standingOf };
+}
+
+describe('A113: a stamp of another issue', () => {
+  it('refuses the stamp of an issue another hook refused, put back on a later restricted issue', async () => {
+    let replay = false;
+
+    const t = gatedApp((kept) => ({
+      sessionAttributes: () => (replay ? { twoFactorStanding: kept() } : {}),
+    }));
+
+    const { issue } = await t.start();
+
+    t.gate.refuseNext = true;
+    expect((await issue()).ok).toBe(false);
+    expect(t.gate.kept).toMatch(/^\d+\.[0-9a-f]{64}$/u);
+
+    // The user now needs a factor; nobody refreshed, so the epoch is the same.
+    t.policy.current = { required: true };
+    replay = true;
+    t.clock.advance(1);
+
+    const again = await issue();
+
+    expect(again.ok ? await t.standingOf(again.value.token) : again.reason).toBe(
+      'two_factor_standing_replaced',
+    );
+  });
+
+  it('refuses a twin stamp of a refused issue minted in the same millisecond, carried by a re-issue', async () => {
+    let spread = false;
+
+    const t = gatedApp(() => ({
+      // An app hook that spreads `inherited` on its own re-issue.
+      sessionAttributes: ({ inherited }: { inherited?: Record<string, unknown> }) =>
+        spread ? { ...inherited } : {},
+    }));
+
+    const { issue } = await t.start();
+
+    // Two issues in one millisecond get the same stamp; the first is refused.
+    t.gate.refuseNext = true;
+    expect((await issue()).ok).toBe(false);
+
+    const twin = await issue();
+
+    if (!twin.ok) throw new Error(twin.reason);
+
+    expect(twin.value.session.attributes).toEqual({ twoFactorStanding: t.gate.kept });
+
+    t.policy.current = { required: true };
+    spread = true;
+    t.clock.advance(1);
+
+    const renewed = await issue({ via: 'app-renew', inherit: twin.value.session });
+
+    expect(renewed.ok ? await t.standingOf(renewed.value.token) : renewed.reason).toBe(
+      'two_factor_standing_replaced',
+    );
+  });
+
+  it('refuses a stamp copied from another issue still in flight with the same user object', async () => {
+    let copy = false;
+
+    const t = gatedApp((kept) => ({
+      sessionAttributes: () => (copy ? { twoFactorStanding: kept() } : {}),
+    }));
+
+    const { issue } = await t.start();
+
+    // The first issue stops between its two hooks, its stamp computed.
+    t.hold();
+
+    const first = issue();
+
+    await t.gate.reached;
+    t.clock.advance(1);
+    copy = true;
+
+    // The second issue carries the first one's stamp instead of its own.
+    const second = await issue();
+
+    copy = false;
+    t.gate.release();
+
+    const firstIssued = await first;
+
+    expect(second.ok ? 'issued' : second.reason).toBe('two_factor_standing_replaced');
+    expect(firstIssued.ok ? 'issued' : firstIssued.reason).toBe('issued');
   });
 });

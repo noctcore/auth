@@ -246,11 +246,12 @@ describe('the session attribute schema at startup', () => {
 
 describe('stampIsOurs', () => {
   it('reads attributes a schema turned into something other than an object as carrying no stamp', () => {
-    const user = { id: 'u1' } as AuthUser;
+    // An issue the plugin computed no stamp for.
+    const issue = {};
 
-    expect(stampIsOurs(user, null)).toBe(true);
-    expect(stampIsOurs(user, 'attributes')).toBe(true);
-    expect(stampIsOurs(user, { twoFactorStanding: 'anything' })).toBe(false);
+    expect(stampIsOurs(issue, null)).toBe(true);
+    expect(stampIsOurs(issue, 'attributes')).toBe(true);
+    expect(stampIsOurs(issue, { twoFactorStanding: 'anything' })).toBe(false);
   });
 });
 

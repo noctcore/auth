@@ -182,24 +182,14 @@ function stampedUnrestricted(runtime: Runtime, session: StoredSession<unknown>):
 }
 
 /**
- * The stamps computed for issues still between their two hooks, by the user
- * object the core hands to both hooks of one issue, so `beforeSessionCreate`
- * can refuse a session whose attribute some other hook replaced. A list, not
- * one value: two issues in flight with one cached user object (an app's own
- * `issueSession`) each find their own stamp. A check takes its stamp out; one
- * no check took (a schema dropped it, an earlier hook refused the issue) never
- * reached a session, and only the latest `PENDING_STAMPS` are kept.
+ * The stamp each issue computed, by the issue object the core hands to both
+ * hooks of one issue, so `beforeSessionCreate` can refuse a session whose
+ * attribute some other hook replaced: with a stamp of another issue (refused,
+ * in flight or earlier, even one minted in the same millisecond) as much as
+ * with one an app hook made up. An issue whose `sessionAttributes` this
+ * plugin did not run for has no entry, and only an absent stamp passes it.
  */
-const pendingStamps = new WeakMap<AuthUser, string[]>();
-
-const PENDING_STAMPS = 8;
-
-function rememberStamp(user: AuthUser, stamp: string): void {
-  const pending = pendingStamps.get(user) ?? [];
-
-  pending.push(stamp);
-  pendingStamps.set(user, pending.slice(-PENDING_STAMPS));
-}
+const issueStamps = new WeakMap<object, string | undefined>();
 
 /**
  * The `sessionAttributes` hook under `'at-issue'`: the stamp when the user
@@ -210,6 +200,7 @@ function rememberStamp(user: AuthUser, stamp: string): void {
 export async function standingAtIssue(
   runtime: Runtime,
   user: AuthUser,
+  issue: object,
   standing: StandingSettings,
 ): Promise<Record<string, string | undefined>> {
   // The epoch first: an answer read after it cannot predate a revocation
@@ -222,7 +213,7 @@ export async function standingAtIssue(
     ? `${issuedAt}.${runtime.core.keyedHash(STANDING_PURPOSE, stampMessage(user.id, standing.version, epoch, issuedAt))}`
     : undefined;
 
-  if (stamp !== undefined) rememberStamp(user, stamp);
+  issueStamps.set(issue, stamp);
 
   return { [STANDING_ATTRIBUTE]: stamp };
 }
@@ -240,22 +231,13 @@ async function issuedUnrestricted(runtime: Runtime, user: AuthUser): Promise<boo
  * hook of the app's (one that spreads `inherited`, say) can carry a stamp
  * past the plugin's answer.
  */
-export function stampIsOurs(user: AuthUser, attributes: unknown): boolean {
+export function stampIsOurs(issue: object, attributes: unknown): boolean {
   const value =
     typeof attributes === 'object' && attributes !== null
       ? (attributes as Record<string, unknown>)[STANDING_ATTRIBUTE]
       : undefined;
 
-  if (value === undefined) return true;
-
-  const pending = pendingStamps.get(user) ?? [];
-  const index = pending.findIndex((stamp) => stamp === value);
-
-  if (index === -1) return false;
-
-  pending.splice(index, 1);
-
-  return true;
+  return value === undefined || value === issueStamps.get(issue);
 }
 
 /**
