@@ -78,8 +78,8 @@ export function twoFactorHooks(
 
   return {
     loginChallenge: (context) => loginChallenge(runtime(), context),
-    beforeSessionCreate: ({ user, via, attributes, reissueOf, beforeChallenge }) => {
-      if (standing !== null && !stampIsOurs(user, attributes))
+    beforeSessionCreate: ({ user, via, attributes, reissueOf, beforeChallenge, issue }) => {
+      if (standing !== null && !stampIsOurs(issue, attributes))
         return standingNotOurs(runtime(), user);
 
       // Before the challenge the factor is still to come: the challenge is it.
@@ -92,7 +92,9 @@ export function twoFactorHooks(
     // Only with `enforcementStanding: 'at-issue'`: the stamp of an unrestricted issue.
     ...(standing === null
       ? {}
-      : { sessionAttributes: ({ user }) => standingAtIssue(runtime(), user, standing) }),
+      : {
+          sessionAttributes: ({ user, issue }) => standingAtIssue(runtime(), user, issue, standing),
+        }),
     passwordResetRequirements: async ({ user }) => ({
       secondFactor: (await runtime().store.findFactor(user.id))?.confirmed === true,
     }),
