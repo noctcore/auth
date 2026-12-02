@@ -149,7 +149,10 @@ describe('ws(opts): what a socket cannot do', () => {
     const { authContext } = await setup();
 
     const { auth } = await authContext.ws({
-      req: { headers: { origin: ORIGIN }, socket: { remoteAddress: '127.0.0.1' } },
+      req: {
+        headers: { origin: ORIGIN, upgrade: 'websocket' },
+        socket: { remoteAddress: '127.0.0.1' },
+      },
     });
 
     const writer = auth as unknown as Record<'setSession' | 'signOut' | 'clearSession', () => void>;
@@ -157,6 +160,22 @@ describe('ws(opts): what a socket cannot do', () => {
     for (const name of ['setSession', 'signOut', 'clearSession'] as const) {
       expect(() => writer[name]()).toThrow(/cannot run on a WebSocket connection/);
     }
+  });
+
+  it('refuses a request that is not a WebSocket upgrade', async () => {
+    const { authContext } = await setup();
+
+    // An HTTP request with an allowed Origin, as an app wiring ws into the HTTP adapter sends.
+    for (const headers of [{ origin: ORIGIN }, { origin: ORIGIN, upgrade: 'h2c' }]) {
+      await expect(authContext.ws({ req: { method: 'POST', headers } })).rejects.toThrow(
+        /got a request that is not a WebSocket upgrade/,
+      );
+    }
+
+    // The header is matched without regard to case, as browsers and proxies vary.
+    await expect(
+      authContext.ws({ req: { headers: { origin: ORIGIN, upgrade: 'WebSocket' } } }),
+    ).resolves.toHaveProperty('auth');
   });
 
   it('refuses context options with no upgrade request', async () => {
