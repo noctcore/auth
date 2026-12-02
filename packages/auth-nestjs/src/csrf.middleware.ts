@@ -1,131 +1,26 @@
 /**
- * Cross-site request forgery, checked before any guard or handler runs.
+ * Cross-site request forgery, checked before any guard or handler runs, for
+ * an app that does not mount `csrfGate`.
  *
- * For every unsafe method on a route that is not exempt, all three of the
- * core's checks must pass: the `Origin` is on the allowlist
- * (`verifyRequestOrigin`), `Sec-Fetch-Site` says `same-origin` whenever the
- * browser sends it, or `cross-site` from an origin on `crossSiteOrigins`
- * (`verifyFetchSite`), and the double-submit token matches its cookie and is
- * bound to this session or pre-session (`verifyCsrfToken`). The cookies set
- * here take the session cookie's `SameSite` for the request's `Origin`.
- *
- * A refusal is answered here, with 403 and one fixed body, instead of
- * `next(err)`: an error handed on could reach a filter that echoes its
- * message, and the answer must not say which check failed.
- *
- * Safe methods skip the CSRF check but never the session check (that is the
- * guard's job). On a safe request the middleware hands out what the page
- * needs to make unsafe ones: a pre-session id when the browser has no session
- * and no id yet, and a CSRF cookie bound to the current binding. Both happen
- * only after the exempt check, so an exempt route never mints anything. The
- * token the response sets or keeps is recorded for the request, so
- * `SessionCookies.csrfToken` can return it to a client that cannot read the
- * cookie (a desktop shell on its own scheme, a web app on another origin).
- *
- * The verdict and the handout are the core's (`csrfRequestAllowed`,
- * `handOutCsrfToken`), the same functions auth-trpc calls, so an app that
- * mounts both adapters applies one rule to one cookie. This file decides
- * only which requests are judged and how a refusal is answered.
+ * The module applies this to every route. It runs after Express's body
+ * parsers, so a request it refuses has had its body read first (bounded by
+ * the parser caps): `csrfGate`, mounted in `main.ts`, refuses before that.
+ * Both call the same `judgeCsrf` with the same resolved options, and a
+ * request the gate already let through is handed on here untouched, so one
+ * request is judged once and gets one CSRF token.
  *
  * Guide: Learn, "CSRF".
  */
 import { Inject, Injectable, type NestMiddleware } from '@nestjs/common';
-import {
-  csrfRequestAllowed,
-  handOutCsrfToken,
-  isSafeMethod,
-  readCsrfCookies,
-} from '@noctcore/auth';
+import { judgeCsrf } from './csrf-check';
 import type { ResolvedOptions } from './options';
-import {
-  appendCookie,
-  blankSessionCookie,
-  handCsrfToken,
-  header,
-  markCsrfPassed,
-  pathOf,
-  rawRequest,
-  rawResponse,
-  sameSiteFor,
-  sessionState,
-  type RawRequest,
-  type RawResponse,
-} from './request';
 import { AUTH_OPTIONS } from './tokens';
-
-const FORBIDDEN = JSON.stringify({ error: { code: 'forbidden' } });
-const INTERNAL = JSON.stringify({ error: { code: 'internal' } });
-
-function send(res: RawResponse, status: number, body: string): void {
-  res.statusCode = status;
-  res.setHeader('content-type', 'application/json; charset=utf-8');
-  res.setHeader('cache-control', 'no-store');
-  res.end(body);
-}
 
 @Injectable()
 export class CsrfMiddleware implements NestMiddleware {
   constructor(@Inject(AUTH_OPTIONS) private readonly options: ResolvedOptions) {}
 
-  async use(request: unknown, response: unknown, next: (error?: unknown) => void): Promise<void> {
-    const req = rawRequest(request);
-    const res = rawResponse(response);
-
-    if (this.isExempt(pathOf(req))) {
-      markCsrfPassed(req);
-
-      return next();
-    }
-
-    try {
-      if (!(await this.check(req, res))) return send(res, 403, FORBIDDEN);
-
-      markCsrfPassed(req);
-      next();
-    } catch (error) {
-      // Only the error's name: a store error can carry the session key.
-      this.options.auth.context.logger.error('CSRF middleware could not check the request', {
-        error: error instanceof Error ? error.name : typeof error,
-      });
-
-      send(res, 500, INTERNAL);
-    }
-  }
-
-  private isExempt(path: string): boolean {
-    return this.options.csrf.exempt.some((rule) =>
-      typeof rule === 'string' ? rule === path : rule.test(path),
-    );
-  }
-
-  /** True when the request may go on. Sets the cookies a safe request should carry back. */
-  private async check(req: RawRequest, res: RawResponse): Promise<boolean> {
-    const { csrf } = this.options;
-    const state = await sessionState(req, this.options);
-    const cookies = readCsrfCookies(csrf, header(req, 'cookie'));
-    // Every cookie set here travels with the session cookie, so takes its SameSite.
-    const sameSite = sameSiteFor(req, this.options);
-
-    // A token the core refused for good is cleared, so the browser stops
-    // sending it. One another request may still be adopting is kept.
-    if (state.clearCookie) appendCookie(res, blankSessionCookie(this.options, sameSite));
-
-    if (!isSafeMethod(req.method ?? 'GET')) {
-      return csrfRequestAllowed(csrf, {
-        session: state.session,
-        cookies,
-        origin: header(req, 'origin'),
-        secFetchSite: header(req, 'sec-fetch-site'),
-        headerToken: header(req, csrf.headerName),
-      });
-    }
-
-    const handout = handOutCsrfToken(this.options, { session: state.session, cookies, sameSite });
-
-    for (const cookie of handout.cookies) appendCookie(res, cookie);
-
-    handCsrfToken(req, handout.token);
-
-    return true;
+  use(request: unknown, response: unknown, next: (error?: unknown) => void): Promise<void> {
+    return judgeCsrf(this.options, request, response, () => next());
   }
 }
