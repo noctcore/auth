@@ -6,13 +6,26 @@
  * app has to read or do. Anchors are documented in changelog/model.ts.
  */
 import { Aside } from '@astrojs/starlight/components';
-import { renderBlock, renderInline } from '../../changelog/markdown';
+import { capitalise, renderBlock, renderInline } from '../../changelog/markdown';
 import { changelog } from '../../changelog/releases';
 import { formatDate } from '../../changelog/model';
 import Entry from './Entry.astro';
 import '../../styles/changelog.css';
 
 const { versions, summarised } = changelog;
+
+/** "15 need attention, 12 others": what a reader scans for first. */
+function counts(v: (typeof versions)[number]): string {
+  const total = v.groups.reduce((n, g) => n + g.entries.length, 0);
+  const noun = (n: number) => `${n} ${n === 1 ? 'change' : 'changes'}`;
+
+  return v.upgrade.length === 0
+    ? noun(total)
+    : `${noun(total)}, ${v.upgrade.length} to read before upgrading`;
+}
+
+/** A long upgrading list is folded; a link to its anchor opens it. */
+const FOLD_AFTER = 4;
 ---
 
 <div class="nc-cl not-content">
@@ -49,6 +62,7 @@ const { versions, summarised } = changelog;
             </a>
           </h2>
           <time datetime={v.date}>{formatDate(v.date)}</time>
+          <p class="nc-cl-count">{counts(v)}</p>
         </header>
 
         {v.groups.map((group) =>
@@ -83,6 +97,29 @@ const { versions, summarised } = changelog;
             <p class="nc-cl-none">
               Nothing to change in your app for {v.version}: no behaviour change and no action needed.
             </p>
+          ) : v.upgrade.length > FOLD_AFTER ? (
+            <details class="nc-cl-fold" data-upgrade={v.upgradeId}>
+              <summary>Show all {v.upgrade.length} behaviour changes and actions</summary>
+              <ul class="nc-cl-todo">
+                {v.upgrade.map((entry) => (
+                  <li>
+                    <p class="nc-cl-todo__what" set:html={renderInline(entry.summary)} />
+                    {entry.behaviourChange && (
+                      <div class="nc-cl-prose">
+                        <p class="nc-cl-label">Behaviour change</p>
+                        <Fragment set:html={renderBlock(capitalise(entry.behaviourChange))} />
+                      </div>
+                    )}
+                    {entry.actionNeeded && (
+                      <div class="nc-cl-prose">
+                        <p class="nc-cl-label">Action needed</p>
+                        <Fragment set:html={renderBlock(capitalise(entry.actionNeeded))} />
+                      </div>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </details>
           ) : (
             <ul class="nc-cl-todo">
               {v.upgrade.map((entry) => (
@@ -91,13 +128,13 @@ const { versions, summarised } = changelog;
                   {entry.behaviourChange && (
                     <div class="nc-cl-prose">
                       <p class="nc-cl-label">Behaviour change</p>
-                      <Fragment set:html={renderBlock(entry.behaviourChange)} />
+                      <Fragment set:html={renderBlock(capitalise(entry.behaviourChange))} />
                     </div>
                   )}
                   {entry.actionNeeded && (
                     <div class="nc-cl-prose">
                       <p class="nc-cl-label">Action needed</p>
-                      <Fragment set:html={renderBlock(entry.actionNeeded)} />
+                      <Fragment set:html={renderBlock(capitalise(entry.actionNeeded))} />
                     </div>
                   )}
                 </li>
@@ -125,3 +162,19 @@ const { versions, summarised } = changelog;
     )
   }
 </div>
+
+<script>
+  // A link to a folded upgrading list (or to anything inside one) opens it.
+  function openFolds() {
+    const target = location.hash ? document.getElementById(decodeURIComponent(location.hash.slice(1))) : null;
+    const fold = target?.querySelector<HTMLDetailsElement>('details.nc-cl-fold') ?? target?.closest('details');
+
+    if (fold) {
+      fold.open = true;
+      target?.scrollIntoView();
+    }
+  }
+
+  openFolds();
+  window.addEventListener('hashchange', openFolds);
+</script>

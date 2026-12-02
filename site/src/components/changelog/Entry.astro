@@ -4,7 +4,7 @@
  * (PR, issues, the docs page, the commit) and the full text collapsed.
  * Markdown is rendered by changelog/markdown.ts, which lets no raw HTML through.
  */
-import { renderBlock, renderInline } from '../../changelog/markdown';
+import { capitalise, renderBlock, renderInline } from '../../changelog/markdown';
 import { PACKAGES, type Entry } from '../../changelog/model';
 
 interface Props {
@@ -23,12 +23,13 @@ const packages =
       : entry.packages;
 
 const full = [
-  entry.behaviourChange && `**Behaviour change.** ${entry.behaviourChange}`,
-  entry.actionNeeded && `**Action needed.** ${entry.actionNeeded}`,
+  entry.behaviourChange && `**Behaviour change.** ${capitalise(entry.behaviourChange)}`,
+  entry.actionNeeded && `**Action needed.** ${capitalise(entry.actionNeeded)}`,
   entry.body,
 ]
   .filter(Boolean)
   .join('\n\n');
+const hasDetails = full !== '' || Boolean(entry.commit);
 ---
 
 <li class="nc-cl-entry">
@@ -43,24 +44,22 @@ const full = [
     {
       entry.issues.map((issue) => (
         <a href={`${REPO}/issues/${issue}`}>
-          <span class="nc-cl-closes">closes </span>#{issue}
+          <span class="nc-cl-closes">closes&nbsp;</span>#{issue}
         </a>
       ))
     }
     {entry.docs && <a href={`${base}${entry.docs}`}>Docs</a>}
-    {
-      entry.commit && (
-        <a class="nc-cl-sha" href={`${REPO}/commit/${entry.commit}`}>
-          {entry.commit.slice(0, 7)}
-        </a>
-      )
-    }
   </p>
   {
-    full !== '' && (
+    hasDetails && (
       <details class="nc-cl-details">
         <summary>Full text</summary>
         <div class="nc-cl-prose" set:html={renderBlock(full)} />
+        {entry.commit && (
+          <p class="nc-cl-commit">
+            Commit <a href={`${REPO}/commit/${entry.commit}`}>{entry.commit.slice(0, 7)}</a>
+          </p>
+        )}
       </details>
     )
   }
