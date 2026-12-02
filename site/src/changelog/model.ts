@@ -158,7 +158,9 @@ export function buildChangelog(data: ReleasesData): ChangelogView {
   });
 
   const { summarised } = data;
-  const block = summarised ? { ...summarised, id: summaryId(summarised.from, summarised.to) } : null;
+  const block = summarised
+    ? { ...summarised, id: summaryId(summarised.from, summarised.to) }
+    : null;
 
   if (block) claim(block.id);
 
