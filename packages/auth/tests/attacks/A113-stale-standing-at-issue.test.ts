@@ -318,6 +318,51 @@ describe('A113: a stamp the plugin did not make', () => {
     expect(login.ok ? null : login.reason).toBe('two_factor_standing_replaced');
   });
 
+  it('refuses a stamp of an earlier issue an app hook replays with the same user object', async () => {
+    let context: PluginContext<AuthUser, Record<string, never>> | undefined;
+    let seen: unknown;
+    let replay = false;
+
+    const appSessions = definePlugin({
+      id: 'appSessions',
+      flows: (c) => {
+        context = c as unknown as PluginContext<AuthUser, Record<string, never>>;
+
+        return {};
+      },
+    });
+
+    const t = app('at-issue', { required: false }, {
+      plugins: [appSessions],
+      hooks: {
+        // Keeps the stamp an issue carried, and hands it to a later issue.
+        beforeSessionCreate: ({ attributes }: { attributes: Record<string, unknown> }) => {
+          seen ??= attributes['twoFactorStanding'];
+        },
+        sessionAttributes: () => (replay ? { twoFactorStanding: seen } : {}),
+      },
+    } as never);
+
+    const { session } = await t.signedIn();
+    const user = await t.stores.users.findById(session.userId);
+
+    if (!user || !context) throw new Error('setup');
+
+    seen = undefined;
+
+    const first = await context.issueSession(user, { via: 'app-issue', meta: meta() });
+
+    expect(first.ok).toBe(true);
+    expect(seen).toMatch(/^\d+\.[0-9a-f]{64}$/u);
+
+    replay = true;
+    t.clock.advance(1);
+
+    const again = await context.issueSession(user, { via: 'app-issue', meta: meta() });
+
+    expect(again.ok ? null : again.reason).toBe('two_factor_standing_replaced');
+  });
+
   it('reads live a session whose stamp was copied from another user or epoch', async () => {
     const t = app('at-issue');
     const donor = await t.signedIn('grace@example.com');

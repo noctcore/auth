@@ -3,7 +3,7 @@
 // changes that could restrict a stamped session are in attack A113.
 import { describe, expect, it } from 'vitest';
 
-import { AuthConfigError, type AuthUser } from '../../src';
+import { AuthConfigError, definePlugin, type AuthUser, type PluginContext } from '../../src';
 import { stampIsOurs } from '../../src/plugins/two-factor/enforcement';
 import { meta, standingApp as app, twoFactorApp } from './setup';
 
@@ -215,5 +215,72 @@ describe('stampIsOurs', () => {
     expect(stampIsOurs(user, null)).toBe(true);
     expect(stampIsOurs(user, 'attributes')).toBe(true);
     expect(stampIsOurs(user, { twoFactorStanding: 'anything' })).toBe(false);
+  });
+});
+
+describe("'at-issue': concurrent issues", () => {
+  it('lets two overlapping issues that share one user object both through, each with its own stamp', async () => {
+    let context: PluginContext<AuthUser, Record<string, never>> | undefined;
+
+    const appSessions = definePlugin({
+      id: 'appSessions',
+      flows: (c) => {
+        context = c as unknown as PluginContext<AuthUser, Record<string, never>>;
+
+        return {};
+      },
+    });
+
+    // The first issue pauses after the plugin computed its stamp, until the
+    // second issue has computed its own and been minted.
+    let paused = false;
+    let release: () => void = () => undefined;
+    let reached: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const atPause = new Promise<void>((resolve) => (reached = resolve));
+
+    const t = app('at-issue', { required: false }, {
+      plugins: [appSessions],
+      hooks: {
+        sessionAttributes: async () => {
+          if (paused) {
+            paused = false;
+            reached();
+            await gate;
+          }
+
+          return {};
+        },
+      },
+    } as never);
+
+    const { session } = await t.signedIn();
+    // One cached user object, handed to both issues (an app's own `issueSession`).
+    const user = await t.stores.users.findById(session.userId);
+
+    if (!user || !context) throw new Error('setup');
+
+    paused = true;
+
+    const first = context.issueSession(user, { via: 'app-issue', meta: meta() });
+
+    // The first issue holds its stamp; the second computes its own meanwhile.
+    await atPause;
+    t.clock.advance(1);
+
+    const second = await context.issueSession(user, { via: 'app-issue', meta: meta() });
+
+    release();
+
+    const firstIssued = await first;
+
+    expect(second.ok).toBe(true);
+    expect(firstIssued.ok ? null : firstIssued.reason).toBeNull();
+
+    for (const issued of [firstIssued, second]) {
+      if (!issued.ok) throw new Error(issued.reason);
+
+      expect((await t.validate(issued.value.token)).reads).toEqual(NO_READS);
+    }
   });
 });
