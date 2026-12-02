@@ -546,7 +546,7 @@ resolveCsrfSettings [function]: (input: CsrfSettingsInput, secure: boolean) => C
 resolveSameSite [function]: (config: SessionCookieConfig, origin: string | undefined) => SameSite
 resolveTrustedHops [function]: (value: TrustedHops, maxHops: number) => TrustedHops
 resolveTrustedProxies [function]: (entries: string | readonly string[]) => readonly string[]
-RevocationReason [type] = 'logout' | 'revoke-one' | 'revoke-others' | 'revoke-all' | 'password-reset' | 'password-change' | 'email-verified' | 'email-changed' | 'email-reverted' | 'evicted' /** The opt-in permanent lockout tier locked the account. */ | 'locked-permanently' /** The two-factor plugin's sweep: a factor is required, the grace window is over and none is set up. */ | 'two-factor-required' | (string & {})
+RevocationReason [type] = 'logout' | 'revoke-one' | 'revoke-others' | 'revoke-all' | 'password-reset' | 'password-change' /** A step-up ended the caller's session before issuing a fresh one. */ | 'reauthenticate' | 'email-verified' | 'email-changed' | 'email-reverted' | 'evicted' /** The opt-in permanent lockout tier locked the account. */ | 'locked-permanently' /** The two-factor plugin's sweep: a factor is required, the grace window is over and none is set up. */ | 'two-factor-required' | (string & {})
 RevokeSessionOutcome [type] = { readonly revoked: true; readonly sessionId: string; } | { readonly revoked: false; }
 SameSite [type] = 'lax' | 'strict' | 'none'
 SecretCipher [interface]
