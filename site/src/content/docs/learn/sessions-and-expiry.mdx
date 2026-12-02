@@ -83,7 +83,7 @@ So `auth.sessions.list(session)` names each session by a **handle** instead: an 
 
 **The current session** is the entry with `current: true`. Signing it out is better done with `logout`, which also clears the cookie.
 
-**Correlating server-side.** `onSessionsRevoked` receives `sessionHandles` beside `sessionIds`, in the same order, so a socket server or a client cache keyed by handle can drop the right entries, whatever the reason (`revoke-one`, `evicted`, `password-change`, `reauthenticate` and the rest). `auth.sessions.handle(session.id)` gives the handle of any session id you hold on the server.
+**Correlating server-side.** `onSessionsRevoked` receives `sessionHandles` beside `sessionIds`, in the same order, so a socket server or a client cache keyed by handle can drop the right entries, whatever the reason (`revoke-one`, `evicted`, `password-change`, `reauthenticate` and the rest). `reauthenticate` is one session replaced by a fresh one, so the built-in plugins keep invitations and trusted devices on it, as on `revoke-one`. `auth.sessions.handle(session.id)` gives the handle of any session id you hold on the server.
 
 **Rotating the server secret** changes every handle (sessions themselves survive it). A client holding an old handle gets `{ revoked: false }` and lists again.
 
