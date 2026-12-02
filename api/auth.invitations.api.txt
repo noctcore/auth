@@ -298,7 +298,7 @@ RequestMeta [interface]
     readonly ip: string
     readonly origin?: string | undefined
     readonly userAgent?: string | undefined
-RevocationReason [type] = 'logout' | 'revoke-one' | 'revoke-others' | 'revoke-all' | 'password-reset' | 'password-change' | 'email-verified' | 'email-changed' | 'email-reverted' | 'evicted' /** The opt-in permanent lockout tier locked the account. */ | 'locked-permanently' /** The two-factor plugin's sweep: a factor is required, the grace window is over and none is set up. */ | 'two-factor-required' | (string & {})
+RevocationReason [type] = 'logout' | 'revoke-one' | 'revoke-others' | 'revoke-all' | 'password-reset' | 'password-change' /** A step-up ended the caller's session before issuing a fresh one. */ | 'reauthenticate' | 'email-verified' | 'email-changed' | 'email-reverted' | 'evicted' /** The opt-in permanent lockout tier locked the account. */ | 'locked-permanently' /** The two-factor plugin's sweep: a factor is required, the grace window is over and none is set up. */ | 'two-factor-required' | (string & {})
 SameSite [type] = 'lax' | 'strict' | 'none'
 SessionAccess [type]<A> = Pick<SessionManager<A>, 'absoluteTtlMs' | 'rememberMeTtlMs' | 'epochTtlMs' | 'readEpoch' | 'validate' | 'findActive' | 'listActive' | 'revoke' | 'revokeToken' | 'revokeAll'>
 SessionCookieConfig [interface]
