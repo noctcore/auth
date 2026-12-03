@@ -3,7 +3,7 @@
   "site": "https://noctcore.github.io/auth",
   "shape": "fixed",
   "label": "`@noctcore/auth*`",
-  "preOneWarning": "Early 0.x releases are not meant for production apps yet.",
+  "preOneWarning": "Early 0.x releases are not meant for production apps yet. The API may have breaking changes before 1.0.",
   "packages": [
     "@noctcore/auth",
     "@noctcore/auth-nestjs",

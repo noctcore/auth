@@ -1,6 +1,6 @@
 # Changelog
 
-<!-- Generated from changelog/releases.json by scripts/release-notes.ts. Edit the changesets, not this file. -->
+<!-- Generated from changelog/releases.json by harness release-notes. Edit the changesets, not this file. -->
 
 Every `@noctcore/auth*` package shares one version, so one section covers all of them. The same notes are on the [docs site](https://noctcore.github.io/auth/changelog/) and in the GitHub release of each version.
 
