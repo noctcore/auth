@@ -1,12 +1,14 @@
 /*
- * The changelog page (components/changelog/). Same family as the Learn pages:
- * open bands between hairlines instead of boxes, Manrope for headings, DM Mono
- * for chips. A version is a band; behaviour changes sit in Starlight's caution
- * aside; the full text of an entry is a details element.
+ * The changelog page (components/changelog/). Open bands between hairlines
+ * instead of boxes, Manrope for headings, DM Mono for chips. A release is a
+ * band; behaviour changes sit in Starlight's caution aside and the upgrading
+ * list carries the brand's stop color; the full text of an entry is a details
+ * element.
  */
 
 .nc-cl {
   --cl-gap: 1.75rem;
+  --cl-warn: var(--nc-stop);
   max-width: 46rem;
 }
 
@@ -46,8 +48,32 @@
   text-decoration: none;
 }
 
+/* A run's jump link: its date, then what it published. */
+.nc-cl-jump a.nc-cl-jump__run {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  padding: 0.35rem 0.65rem;
+  font-family: var(--nc-font);
+  line-height: 1.3;
+}
+
+.nc-cl-jump__date {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--nc-text-strong);
+}
+
+.nc-cl-jump__versions {
+  font-family: var(--nc-font-mono);
+  font-size: 0.75rem;
+  color: var(--nc-muted);
+}
+
 .nc-cl-jump a:focus-visible,
-.nc-cl-meta a:focus-visible {
+.nc-cl-meta a:focus-visible,
+.nc-cl-tag:focus-visible,
+.nc-cl-published a:focus-visible {
   outline: 2px solid var(--nc-accent);
   outline-offset: 2px;
 }
@@ -96,6 +122,61 @@
   font-family: var(--nc-font-mono);
   font-size: 0.8125rem;
   color: var(--nc-muted);
+}
+
+/* The release tag of a run, linking to its GitHub release. */
+.nc-cl .nc-cl-tag {
+  font-size: 0.875rem;
+  color: var(--nc-muted);
+  text-underline-offset: 0.18em;
+}
+
+.nc-cl .nc-cl-tag:hover {
+  color: var(--nc-accent-strong);
+}
+
+/* What a run published: one chip per package, each its own anchor. */
+.nc-cl-published {
+  display: flex;
+  flex-basis: 100%;
+  flex-wrap: wrap;
+  gap: 0.4rem 0.5rem;
+  margin: 0.35rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.nc-cl-published li {
+  margin: 0;
+  scroll-margin-top: calc(var(--sl-nav-height, 3.5rem) + 1rem);
+}
+
+.nc-cl-published a {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.45rem;
+  padding: 0.2rem 0.6rem;
+  border: 1px solid var(--nc-line);
+  border-radius: var(--nc-radius);
+  font-family: var(--nc-font-mono);
+  font-size: 0.875rem;
+  color: var(--nc-text-soft);
+  text-decoration: none;
+}
+
+.nc-cl-published a:hover {
+  border-color: var(--nc-accent);
+}
+
+.nc-cl-published li:target a {
+  border-color: var(--nc-accent);
+  background: var(--nc-accent-soft);
+}
+
+.nc-cl-published__version {
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--nc-text-strong);
 }
 
 .nc-cl-anchor {
@@ -155,7 +236,7 @@
 }
 
 .nc-cl .starlight-aside .nc-cl-entry {
-  border-top-color: color-mix(in oklab, var(--nc-amber) 25%, transparent);
+  border-top-color: color-mix(in oklab, var(--cl-warn) 25%, transparent);
 }
 
 .nc-cl .nc-cl-line {
@@ -286,10 +367,6 @@
   overflow-wrap: anywhere;
 }
 
-.nc-cl .starlight-aside code {
-  color: var(--nc-amber);
-}
-
 .nc-cl-prose pre {
   overflow-x: auto;
   padding: 0.8rem 1rem;
@@ -354,10 +431,12 @@
   list-style: none;
 }
 
+/* Each thing to read is its own hairline box, edged in the stop color. */
 .nc-cl-todo > li {
-  margin: 0 0 1.1rem;
-  padding-inline-start: 0.9rem;
-  border-inline-start: 2px solid var(--nc-amber);
+  margin: 0 0 0.75rem;
+  padding: 0.8rem 1rem;
+  border: 1px solid color-mix(in oklab, var(--cl-warn) 45%, var(--nc-line));
+  border-radius: var(--nc-radius);
 }
 
 .nc-cl .nc-cl-todo__what {
@@ -448,6 +527,7 @@
 /* ---------- Touch targets (44px) ---------- */
 @media (pointer: coarse), (max-width: 40rem) {
   .nc-cl-jump a,
+  .nc-cl-published a,
   .nc-cl-details > summary,
   .nc-cl-fold > summary {
     display: inline-flex;
@@ -457,6 +537,11 @@
 
   .nc-cl-jump ul {
     gap: 0.1rem 0.5rem;
+  }
+
+  .nc-cl-jump a.nc-cl-jump__run {
+    align-items: flex-start;
+    justify-content: center;
   }
 
   .nc-cl-meta {

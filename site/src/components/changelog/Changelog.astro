@@ -1,27 +1,64 @@
 ---
 /**
- * The changelog, generated from the release data at build time. One section
- * per version (newest first), entries grouped by kind, behaviour changes in a
- * caution aside, and an "upgrading" block per version that lists only what an
- * app has to read or do. Anchors are documented in changelog/model.ts.
+ * The changelog, generated from the release data at build time by the shared
+ * model of `@noctcore/harness/release-notes`, for either shape: one section per
+ * version (`fixed`) or per publish run (`independent`), newest first. Entries
+ * are grouped by kind, behaviour changes sit in a caution aside, and each
+ * section ends with what an app has to read or do before upgrading. A run
+ * lists the versions it published, each with its own anchor
+ * (`harness-v0.9.0`). The anchors are documented in the model (site.ts).
  */
 import { Aside } from '@astrojs/starlight/components';
-import { capitalise, renderBlock, renderInline } from '../../changelog/markdown';
-import { changelog } from '../../changelog/releases';
-import { formatDate } from '../../changelog/model';
+import { formatDate, shortName, type SectionView } from '@noctcore/harness/release-notes';
+import { renderBlock } from '../../changelog/markdown';
+import { changelog, config } from '../../changelog/releases';
 import Entry from './Entry.astro';
+import UpgradeList from './UpgradeList.astro';
 import '../../styles/changelog.css';
 
-const { versions, summarised } = changelog;
+const { sections, summarised, shape } = changelog;
+const independent = shape === 'independent';
+const REPO = `https://github.com/${config.repo}`;
 
-/** "15 need attention, 12 others": what a reader scans for first. */
-function counts(v: (typeof versions)[number]): string {
-  const total = v.groups.reduce((n, g) => n + g.entries.length, 0);
+/** Which run of the day a run id names ("2026-11-17.4" is run 4), or null for the first. */
+function runOfDay(section: SectionView): string | null {
+  return /\.(\d+)$/u.exec(section.title)?.[1] ?? null;
+}
+
+/** A run's heading: its date, and which run of the day when there were several. */
+function heading(section: SectionView): string {
+  if (!independent) return section.title;
+  const run = runOfDay(section);
+
+  return run === null ? formatDate(section.date) : `${formatDate(section.date)}, run ${run}`;
+}
+
+/** A run's jump label: "2 Dec", or "17 Nov, run 4" for a later run that day. */
+function shortHeading(section: SectionView): string {
+  const day = new Date(`${section.date}T00:00:00Z`).toLocaleDateString('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    timeZone: 'UTC',
+  });
+  const run = runOfDay(section);
+
+  return run === null ? day : `${day}, run ${run}`;
+}
+
+/** "15 changes, 2 to read before upgrading": what a reader scans for first. */
+function counts(section: SectionView): string {
+  const total = section.groups.reduce((n, g) => n + g.entries.length, 0);
   const noun = (n: number) => `${n} ${n === 1 ? 'change' : 'changes'}`;
 
-  return v.upgrade.length === 0
+  return section.upgrade.length === 0
     ? noun(total)
-    : `${noun(total)}, ${v.upgrade.length} to read before upgrading`;
+    : `${noun(total)}, ${section.upgrade.length} to read before upgrading`;
+}
+
+function upgradeTitle(section: SectionView): string {
+  if (independent) return 'Before you upgrade';
+
+  return `Upgrading${section.previous ? ` from ${section.previous}` : ''}`;
 }
 
 /** A long upgrading list is folded; a link to its anchor opens it. */
@@ -29,15 +66,26 @@ const FOLD_AFTER = 4;
 ---
 
 <div class="nc-cl not-content">
-  <nav class="nc-cl-jump" aria-label="Versions">
+  <nav class="nc-cl-jump" aria-label={independent ? 'Releases' : 'Versions'}>
     <p class="nc-cl-jump__label">Jump to</p>
     <ul>
       {
-        versions.map((v) => (
-          <li>
-            <a href={`#${v.id}`}>{v.version}</a>
-          </li>
-        ))
+        sections.map((s) =>
+          independent ? (
+            <li>
+              <a class="nc-cl-jump__run" href={`#${s.id}`}>
+                <span class="nc-cl-jump__date">{shortHeading(s)}</span>
+                <span class="nc-cl-jump__versions">
+                  {s.packages.map((pkg) => `${shortName(pkg.name)} ${pkg.version}`).join(', ')}
+                </span>
+              </a>
+            </li>
+          ) : (
+            <li>
+              <a href={`#${s.id}`}>{s.title}</a>
+            </li>
+          ),
+        )
       }
       {
         summarised && (
@@ -52,20 +100,38 @@ const FOLD_AFTER = 4;
   </nav>
 
   {
-    versions.map((v) => (
-      <section class="nc-cl-version" aria-labelledby={v.id}>
+    sections.map((s) => (
+      <section class="nc-cl-version" aria-labelledby={s.id}>
         <header class="nc-cl-head">
-          <h2 id={v.id}>
-            {v.version}
-            <a class="nc-cl-anchor" href={`#${v.id}`} aria-label={`Link to ${v.version}`}>
+          <h2 id={s.id}>
+            {heading(s)}
+            <a class="nc-cl-anchor" href={`#${s.id}`} aria-label={`Link to ${heading(s)}`}>
               #
             </a>
           </h2>
-          <time datetime={v.date}>{formatDate(v.date)}</time>
-          <p class="nc-cl-count">{counts(v)}</p>
+          {independent ? (
+            <a class="nc-cl-tag" href={`${REPO}/releases/tag/${s.title}`}>
+              GitHub release
+            </a>
+          ) : (
+            <time datetime={s.date}>{formatDate(s.date)}</time>
+          )}
+          {s.packages.length > 0 && (
+            <ul class="nc-cl-published" aria-label="Published">
+              {s.packages.map((pkg) => (
+                <li id={pkg.id}>
+                  <a href={`#${pkg.id}`}>
+                    <span class="nc-cl-published__name">{shortName(pkg.name)}</span>
+                    <span class="nc-cl-published__version">{pkg.version}</span>
+                  </a>
+                </li>
+              ))}
+            </ul>
+          )}
+          <p class="nc-cl-count">{counts(s)}</p>
         </header>
 
-        {v.groups.map((group) =>
+        {s.groups.map((group) =>
           group.kind === 'behaviour' ? (
             <Aside type="caution" title={group.title}>
               <ul class="nc-cl-list">
@@ -86,60 +152,25 @@ const FOLD_AFTER = 4;
           ),
         )}
 
-        <div class="nc-cl-upgrade" id={v.upgradeId}>
+        <div class="nc-cl-upgrade" id={s.upgradeId}>
           <h3>
-            Upgrading{v.previous ? ` from ${v.previous}` : ''}
-            <a class="nc-cl-anchor" href={`#${v.upgradeId}`} aria-label={`Link to upgrading to ${v.version}`}>
+            {upgradeTitle(s)}
+            <a class="nc-cl-anchor" href={`#${s.upgradeId}`} aria-label={`Link to upgrading to ${heading(s)}`}>
               #
             </a>
           </h3>
-          {v.upgrade.length === 0 ? (
+          {s.upgrade.length === 0 ? (
             <p class="nc-cl-none">
-              Nothing to change in your app for {v.version}: no behaviour change and no action needed.
+              Nothing to change in your setup for {independent ? 'these versions' : s.title}: no behaviour change
+              and no action needed.
             </p>
-          ) : v.upgrade.length > FOLD_AFTER ? (
-            <details class="nc-cl-fold" data-upgrade={v.upgradeId}>
-              <summary>Show all {v.upgrade.length} behaviour changes and actions</summary>
-              <ul class="nc-cl-todo">
-                {v.upgrade.map((entry) => (
-                  <li>
-                    <p class="nc-cl-todo__what" set:html={renderInline(entry.summary)} />
-                    {entry.behaviourChange && (
-                      <div class="nc-cl-prose">
-                        <p class="nc-cl-label">Behaviour change</p>
-                        <Fragment set:html={renderBlock(capitalise(entry.behaviourChange))} />
-                      </div>
-                    )}
-                    {entry.actionNeeded && (
-                      <div class="nc-cl-prose">
-                        <p class="nc-cl-label">Action needed</p>
-                        <Fragment set:html={renderBlock(capitalise(entry.actionNeeded))} />
-                      </div>
-                    )}
-                  </li>
-                ))}
-              </ul>
+          ) : s.upgrade.length > FOLD_AFTER ? (
+            <details class="nc-cl-fold" data-upgrade={s.upgradeId}>
+              <summary>Show all {s.upgrade.length} behaviour changes and actions</summary>
+              <UpgradeList entries={s.upgrade} />
             </details>
           ) : (
-            <ul class="nc-cl-todo">
-              {v.upgrade.map((entry) => (
-                <li>
-                  <p class="nc-cl-todo__what" set:html={renderInline(entry.summary)} />
-                  {entry.behaviourChange && (
-                    <div class="nc-cl-prose">
-                      <p class="nc-cl-label">Behaviour change</p>
-                      <Fragment set:html={renderBlock(capitalise(entry.behaviourChange))} />
-                    </div>
-                  )}
-                  {entry.actionNeeded && (
-                    <div class="nc-cl-prose">
-                      <p class="nc-cl-label">Action needed</p>
-                      <Fragment set:html={renderBlock(capitalise(entry.actionNeeded))} />
-                    </div>
-                  )}
-                </li>
-              ))}
-            </ul>
+            <UpgradeList entries={s.upgrade} />
           )}
         </div>
       </section>
