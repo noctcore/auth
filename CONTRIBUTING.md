@@ -135,8 +135,9 @@ The changeset's text is its entry in the release notes, so it follows one format
 
 An entry with a behaviour change or an action needed is listed first, under "Behaviour changes and
 actions needed"; otherwise a `minor` bump is "New", a `patch` bump is "Fixes" and an empty changeset
-with text is "Docs". The PR link is added for you. `bun run check:changesets` checks the format, and
-the `changeset status` job runs it.
+with text is "Docs". The PR link is added for you. `bun run check:changesets` (`harness release-notes
+check`) checks the format, and the `changeset status` job runs it, followed by a dry run of the version
+step on a throwaway changeset.
 
 ```md
 ---
