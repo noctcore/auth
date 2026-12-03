@@ -446,6 +446,11 @@
   color: var(--nc-text-strong);
 }
 
+.nc-cl .nc-cl-todo__what code {
+  font-weight: 500;
+  font-size: 0.9em;
+}
+
 .nc-cl-todo .nc-cl-prose + .nc-cl-prose {
   margin-top: 0.6rem;
 }
