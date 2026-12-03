@@ -4,162 +4,98 @@
 // the summarised block, and no anchor may appear twice. The same checks run on
 // the built HTML in check-build.ts, and here too when a build is present.
 import { describe, expect, it } from 'bun:test';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  buildChangelog,
+  buildChangelogView,
   compareVersions,
-  formatDate,
-  PACKAGES,
-  type Entry,
-  type ReleasesData,
-} from '../src/changelog/model';
-import { releaseData } from '../src/changelog/releases';
-import { capitalise, renderBlock, renderInline } from '../src/changelog/markdown';
-import {
-  duplicates,
-  idsIn,
-  pageProblems,
+  isIndependent,
   publishedVersions,
-  requiredVersions,
-} from './changelog-checks';
+  renderInline as renderInlineShared,
+  type FixedReleaseData,
+} from '@noctcore/harness/release-notes';
+import { capitalise, renderBlock, renderInline } from '../src/changelog/markdown';
+import { changelog, releaseData } from '../src/changelog/releases';
+import { changelogProblems, config, FIRST_IN_FULL, REPO, requiredIds } from './changelog-checks';
 
 const SITE = join(import.meta.dir, '..');
-const REPO = join(SITE, '..');
+const FIRST = FIRST_IN_FULL['@noctcore/auth'] ?? '';
 
-const entry = (over: Partial<Entry> = {}): Entry => ({
-  kind: 'new',
-  packages: ['@noctcore/auth'],
-  bump: 'minor',
-  summary: 'Adds a thing.',
-  behaviourChange: null,
-  actionNeeded: null,
-  docs: null,
-  body: '',
-  pr: 1,
-  issues: [],
-  commit: null,
-  ...over,
-});
+function fixedData(): FixedReleaseData {
+  if (isIndependent(releaseData)) throw new Error('auth releases every package at one version');
 
-const data = (...versions: [string, Entry[]][]): ReleasesData => ({
-  versions: versions.map(([version, entries]) => ({ version, date: '2026-01-01', entries })),
-  summarised: null,
-});
+  return releaseData;
+}
 
 describe('the page holds every published version', () => {
-  const view = buildChangelog(releaseData);
-  const { ids } = view;
+  const ids = changelog.ids;
+  const authVersions = (): string[] => publishedVersions(REPO, config).get('@noctcore/auth') ?? [];
 
-  it('reads a CHANGELOG.md with versions in it', () => {
-    expect(publishedVersions().length).toBeGreaterThan(5);
-    expect(requiredVersions()).toContain('0.5.0');
+  it('reads the package changelogs', () => {
+    expect(authVersions().length).toBeGreaterThan(5);
+    expect(requiredIds()).toContain(`v${FIRST}`);
+    expect(requiredIds()).toContain(`upgrading-to-v${FIRST}`);
   });
 
-  for (const version of requiredVersions()) {
-    it(`has a section and an upgrading anchor for ${version}`, () => {
-      expect(pageProblems(ids, [version])).toEqual([]);
+  for (const id of requiredIds()) {
+    it(`has #${id}`, () => {
+      expect(ids).toContain(id);
     });
   }
 
   it('lists the versions newest first', () => {
-    const shown = view.versions.map((v) => v.version);
+    const shown = fixedData().versions.map((v) => v.version);
 
-    expect(shown.slice(0, requiredVersions().length)).toEqual(requiredVersions());
     expect(shown).toEqual([...shown].sort((a, b) => compareVersions(b, a)));
   });
 
   it('covers 0.2.0 to 0.4.0 in one summarised block', () => {
     const { summarised } = releaseData;
 
-    expect(summarised).not.toBeNull();
     expect(summarised?.from).toBe('0.2.0');
     expect(summarised?.to).toBe('0.4.0');
     expect(summarised?.text.trim()).not.toBe('');
 
-    for (const version of publishedVersions().filter((v) => compareVersions(v, '0.5.0') < 0)) {
+    for (const version of authVersions().filter((v) => compareVersions(v, FIRST) < 0)) {
       expect(compareVersions(version, summarised?.from ?? '99.0.0')).toBeGreaterThanOrEqual(0);
       expect(compareVersions(version, summarised?.to ?? '0.0.0')).toBeLessThanOrEqual(0);
     }
   });
 
   it('defines no anchor twice', () => {
-    expect(duplicates(ids)).toEqual([]);
+    expect(changelogProblems(ids.map((id) => ` id="${id}"`).join(''))).toEqual([]);
   });
 
   it('fails when a published version is missing', () => {
-    const [newest, ...rest] = releaseData.versions;
-    const without = { ...releaseData, versions: rest };
-    const rebuilt = buildChangelog(without);
+    const data = fixedData();
+    const [newest, ...rest] = data.versions;
+    const rebuilt = buildChangelogView({ ...data, versions: rest }, config);
+    const problems = changelogProblems(rebuilt.ids.map((id) => ` id="${id}"`).join(''));
 
     expect(newest).toBeDefined();
-    expect(pageProblems(rebuilt.ids)).toContain(`missing #v${newest?.version}`);
-    expect(pageProblems(rebuilt.ids)).toContain(`missing #upgrading-to-v${newest?.version}`);
+    expect(problems).toContain(`missing #v${newest?.version}`);
+    expect(problems).toContain(`missing #upgrading-to-v${newest?.version}`);
+  });
+
+  it('fails when an id appears twice', () => {
+    expect(changelogProblems(' id="a" id="a"', [])).toEqual(['duplicate id "a"']);
   });
 
   const built = join(SITE, 'dist', 'changelog', 'index.html');
 
   it.skipIf(!existsSync(built))('has them all in the built HTML too', () => {
-    expect(pageProblems(idsIn(readFileSync(built, 'utf8')))).toEqual([]);
+    expect(changelogProblems(readFileSync(built, 'utf8'))).toEqual([]);
   });
 });
 
 describe('the data', () => {
-  it('names only the five packages', () => {
-    const names = readdirSync(join(REPO, 'packages'))
-      .filter((dir) => existsSync(join(REPO, 'packages', dir, 'package.json')))
-      .map((dir) => (JSON.parse(readFileSync(join(REPO, 'packages', dir, 'package.json'), 'utf8')) as { name: string }).name)
-      .sort();
+  it('names only the five packages this repository releases', () => {
+    const known = new Set(config.packages);
 
-    expect([...(PACKAGES as readonly string[])].sort()).toEqual(names);
-  });
-
-  it('builds without a refused entry', () => {
-    expect(() => buildChangelog(releaseData)).not.toThrow();
-  });
-});
-
-describe('buildChangelog', () => {
-  it('groups in display order and lists only behaviour entries for the upgrade', () => {
-    const view = buildChangelog(
-      data([
-        '0.2.0',
-        [
-          entry({ kind: 'docs', packages: [], summary: 'd' }),
-          entry({ kind: 'fix', bump: 'patch', summary: 'f' }),
-          entry({ kind: 'behaviour', summary: 'b', behaviourChange: 'It refuses now.' }),
-          entry({ kind: 'new', summary: 'n' }),
-        ],
-      ]),
-    );
-    const [v] = view.versions;
-
-    expect(v?.groups.map((g) => g.kind)).toEqual(['behaviour', 'new', 'fix', 'docs']);
-    expect(v?.upgrade.map((e) => e.summary)).toEqual(['b']);
-  });
-
-  it('refuses a duplicate version', () => {
-    expect(() => buildChangelog(data(['0.2.0', []], ['0.2.0', []]))).toThrow(/duplicate changelog version/u);
-  });
-
-  it('refuses versions that are not newest first', () => {
-    expect(() => buildChangelog(data(['0.2.0', []], ['0.3.0', []]))).toThrow(/newest first/u);
-  });
-
-  it('refuses a behaviour entry with nothing to read or do', () => {
-    expect(() => buildChangelog(data(['0.2.0', [entry({ kind: 'behaviour' })]]))).toThrow(/behaviour entry/u);
-  });
-
-  it('refuses a docs link that is not a site path', () => {
-    for (const docs of ['https://example.com/', '//example.com/', 'learn/csrf/']) {
-      expect(() => buildChangelog(data(['0.2.0', [entry({ docs })]]))).toThrow(/docs must be a path/u);
+    expect(config.packages).toHaveLength(5);
+    for (const version of fixedData().versions) {
+      for (const entry of version.entries) for (const name of entry.packages) expect(known.has(name)).toBe(true);
     }
-  });
-
-  it('keeps 0.1.10 and 0.11.0 apart and writes the dots into the ids', () => {
-    const view = buildChangelog(data(['0.11.0', []], ['0.1.10', []]));
-
-    expect(view.ids).toEqual(['v0.11.0', 'upgrading-to-v0.11.0', 'v0.1.10', 'upgrading-to-v0.1.10']);
   });
 });
 
@@ -190,17 +126,20 @@ describe('Markdown rendering', () => {
     expect(html).not.toContain('<h1');
     expect(html).not.toContain('<img');
   });
+
+  // The package's zero dependency renderInline is what a site without satteri
+  // uses; on every summary of this repository's data it must agree with this one.
+  it('agrees with the shared inline renderer on every summary', () => {
+    const summaries = fixedData().versions.flatMap((v) => v.entries.map((entry) => entry.summary));
+
+    expect(summaries.length).toBeGreaterThan(80);
+    for (const summary of summaries) expect(renderInlineShared(summary)).toBe(renderInline(summary));
+  });
 });
 
 describe('capitalise', () => {
   it('capitalises a labelled paragraph that starts in lower case and leaves code alone', () => {
-    expect(capitalise('the hooks now run')).toBe('The hooks now run');
-    expect(capitalise('`auth.x` now runs')).toBe('`auth.x` now runs');
-  });
-});
-
-describe('formatDate', () => {
-  it('reads the date as UTC', () => {
-    expect(formatDate('2026-12-02')).toBe('2 December 2026');
+    expect(capitalise('the runner now fails')).toBe('The runner now fails');
+    expect(capitalise('`harness ci` now runs')).toBe('`harness ci` now runs');
   });
 });

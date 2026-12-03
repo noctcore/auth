@@ -7,7 +7,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { idsIn, pageProblems } from './changelog-checks';
+import { changelogProblems } from './changelog-checks';
 import { checkSite, type Page } from './link-check';
 
 const BASE = '/auth';
@@ -58,7 +58,7 @@ const changelog = pages.find((p) => p.path === `${BASE}/changelog/`);
 if (!changelog) {
   failures.push('the changelog page was not emitted');
 } else {
-  failures.push(...pageProblems(idsIn(changelog.html)).map((p) => `${changelog.path}: ${p}`));
+  failures.push(...changelogProblems(changelog.html).map((p) => `${changelog.path}: ${p}`));
 }
 
 console.log(`check-build: ${pages.length} HTML pages, ${checked} references checked`);
