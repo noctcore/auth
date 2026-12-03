@@ -23,10 +23,12 @@ milestone come release candidates during a soak, then 1.0.0.
    - reads the pending changesets, and looks up the PR that added each one and the issues that PR
      closes (GitHub API, with the workflow token);
    - runs `changeset version`, which bumps versions, updates the internal dependency pins and writes
-     each package's `CHANGELOG.md` through `.changeset/changelog.js` (no commit hashes, no
+     each package's `CHANGELOG.md` through the `@noctcore/harness/changesets-changelog` hook set in
+     `.changeset/config.json` (no commit hashes, no
      "Updated dependencies" lines; a package with no change of its own gets a pointer to the
      combined notes);
-   - adds the new version to `changelog/releases.json` and rewrites the root `CHANGELOG.md` from it;
+   - adds the new version to `changelog/releases.json` and rewrites the root `CHANGELOG.md` from it
+     (`harness release-notes version`, from the `@noctcore/harness` root devDependency);
    - refreshes `bun.lock`.
 3. **Review the Version Packages PR.** Its diff shows exactly the notes that will be published: the
    new section of the root `CHANGELOG.md` has the same entries as the GitHub release body, and the new entry in
@@ -43,7 +45,8 @@ milestone come release candidates during a soak, then 1.0.0.
    version goes to npm with provenance, and the workflow pushes a `@noctcore/<name>@<version>` tag
    for it. Then it creates one GitHub release, tagged `v<version>`, for all the packages, with the
    notes of that version rendered from `changelog/releases.json`
-   (`bun run release-notes render <version>` prints them locally).
+   (`bun run release-notes render <version>` prints them locally; `bun run release-notes check` checks
+   the pending changesets).
 
 The release job runs only on `main`: dispatching the workflow from any other branch does nothing, so
 a manual dispatch is only for re-running a release from `main`.
@@ -59,15 +62,19 @@ npm. `bun run release-notes release --recover` run by a person always fails with
 
 ## Release notes
 
-The notes are written once, in the changesets, and rendered from one data file:
+The notes are written once, in the changesets, and rendered from one data file by the `harness
+release-notes` command of `@noctcore/harness` (a root devDependency, so the changesets hook resolves
+from the repository root; the settings are in `.noctcore/release-notes.json`: one fixed version group,
+the five packages, the pre-1.0 warning). The command's guide is on the
+[harness docs site](https://noctcore.github.io/harness/guides/release-notes/).
 
 - `changelog/releases.json` holds every version from 0.5.0 on (newest first), each entry with its
   section, packages, bump, summary, behaviour change, action needed, docs path, full text, PR, closed
   issues and commit, plus one summarised block for 0.2.0 to 0.4.0. The version step adds to it; never
   edit it by hand. A version's date is the day the Version Packages PR was last regenerated (each push
   to `main` regenerates it), not the publish day, so expect the two to differ by however long the PR
-  waited before it was merged. `bun run release-notes backfill` rebuilds 0.5.0 onward from git history (it needs
-  `gh auth login`).
+  waited before it was merged. `bun run release-notes backfill --from 0.5.0` rebuilds 0.5.0 onward from git
+  history (it needs `gh auth login`).
 - The GitHub release of each version, the root `CHANGELOG.md` and the docs site's changelog page are
   rendered from it. Releases before 0.13.0 are per package and stay as they were.
 - The pre-1.0 warning is added to the top of every release while the version is 0.x. A release

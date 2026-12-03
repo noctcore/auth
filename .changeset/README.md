@@ -58,5 +58,6 @@ The hooks run right after the revoke, whether or not the reissue then succeeds, 
 audit event is written with the same reason. A hook that throws is logged and cannot fail the step-up.
 ```
 
-`.changeset/changelog.js` renders the package changelog entries, and `scripts/release-notes.ts`
-the rest; both read entries through `scripts/release-notes/notes.js`. See `RELEASING.md`.
+The `@noctcore/harness/changesets-changelog` hook (set in `config.json`) renders the package changelog
+entries, and `harness release-notes` (`bun run release-notes`) the rest, both from this format. See
+`RELEASING.md`.
