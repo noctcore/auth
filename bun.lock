@@ -7,7 +7,6 @@
       "devDependencies": {
         "@arethetypeswrong/cli": "0.18.5",
         "@changesets/cli": "^3.0.3",
-        "@changesets/parse": "^1.0.0",
         "@eslint/js": "^10.0.0",
         "@noctcore/eslint-plugin-architecture": "^1.1.0",
         "@noctcore/eslint-plugin-async-safety": "^1.0.0",
@@ -17,6 +16,7 @@
         "@noctcore/eslint-plugin-observability": "^1.0.0",
         "@noctcore/eslint-plugin-prisma": "^1.0.0",
         "@noctcore/eslint-plugin-security": "^1.0.0",
+        "@noctcore/harness": "^0.10.0",
         "@stylistic/eslint-plugin": "^5.10.0",
         "@types/node": "22.20.5",
         "eslint": "^10.14.0",
@@ -698,6 +698,8 @@
     "@noctcore/example-basic": ["@noctcore/example-basic@workspace:examples/basic"],
 
     "@noctcore/example-nestjs": ["@noctcore/example-nestjs@workspace:examples/nestjs"],
+
+    "@noctcore/harness": ["@noctcore/harness@0.10.0", "", { "bin": { "harness": "dist/cli.js" } }, "sha512-BtAKTzbwSnjsHO0feKeI/xl/OkBpdpxcylMIH084chXlvYotIS4jGujosL3AU1KAgksfWM3lg+fVx9Wl+z7QNA=="],
 
     "@node-rs/argon2": ["@node-rs/argon2@2.2.2", "", { "optionalDependencies": { "@node-rs/argon2-android-arm-eabi": "2.2.2", "@node-rs/argon2-android-arm64": "2.2.2", "@node-rs/argon2-darwin-arm64": "2.2.2", "@node-rs/argon2-darwin-x64": "2.2.2", "@node-rs/argon2-freebsd-x64": "2.2.2", "@node-rs/argon2-linux-arm-gnueabihf": "2.2.2", "@node-rs/argon2-linux-arm64-gnu": "2.2.2", "@node-rs/argon2-linux-arm64-musl": "2.2.2", "@node-rs/argon2-linux-x64-gnu": "2.2.2", "@node-rs/argon2-linux-x64-musl": "2.2.2", "@node-rs/argon2-win32-arm64-msvc": "2.2.2", "@node-rs/argon2-win32-ia32-msvc": "2.2.2", "@node-rs/argon2-win32-x64-msvc": "2.2.2" } }, "sha512-NtdlPPWtR5U4BxX5EGJYza+UklNaoWORmkaKCMqf/nyKeXWKVwNt8KfQoRpNT7OB1DcEwmePafO4wZyW+sbfCQ=="],
 

@@ -5,7 +5,7 @@ name: release
 #     in the entry format of .changeset/README.md (`bun run check:changesets`).
 #   - On push to main, if changesets are pending, the Changesets bot opens or updates a
 #     "Version Packages" PR. Its version step (`bun run version-packages`, which runs
-#     scripts/release-notes.ts) reads the pending changesets and their PRs, runs
+#     `harness release-notes version`) reads the pending changesets and their PRs, runs
 #     `changeset version` (versions and package CHANGELOGs), then adds the version to
 #     changelog/releases.json and rewrites the root CHANGELOG.md, so the PR shows the
 #     exact notes that will be published.
@@ -98,7 +98,7 @@ jobs:
       # per-package tag exists.
       - name: Create the GitHub release
         if: steps.changesets.outputs.published == 'true' || (github.event_name == 'workflow_dispatch' && steps.changesets.outputs.has-changesets == 'false')
-        run: bun scripts/release-notes.ts release
+        run: bun run release-notes release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}

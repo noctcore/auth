@@ -1,0 +1,14 @@
+{
+  "repo": "noctcore/auth",
+  "site": "https://noctcore.github.io/auth",
+  "shape": "fixed",
+  "label": "`@noctcore/auth*`",
+  "preOneWarning": "Early 0.x releases are not meant for production apps yet.",
+  "packages": [
+    "@noctcore/auth",
+    "@noctcore/auth-nestjs",
+    "@noctcore/auth-prisma",
+    "@noctcore/auth-redis",
+    "@noctcore/auth-trpc"
+  ]
+}
