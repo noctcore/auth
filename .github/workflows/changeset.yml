@@ -9,8 +9,14 @@ name: changeset
 # opts out explicitly with an empty changeset: `bun run changeset --empty`.
 #
 # The format check holds every pending changeset to the entry format the release
-# notes are rendered from (.changeset/README.md): a one-line summary first, and only
-# the labels Behaviour change:, Action needed: and Docs:.
+# notes are rendered from (.changeset/README.md): a one-line summary, then the
+# `Behaviour change:`, `Action needed:` and `Docs:` paragraphs, and only the packages
+# this repository releases. It runs `harness release-notes check`.
+#
+# The version dry run runs the real version step (`bun run version-packages`)
+# with the repository's own .changeset/config.json on a throwaway changeset, so a
+# changelog hook that cannot be resolved fails on the pull request instead of on
+# the next push to main. Nothing is committed or pushed; it is the job's last step.
 #
 # Skipped for the Version Packages PR (it consumes changesets) and for
 # Dependabot, whose dependency bumps are released with the next real change.
@@ -40,3 +46,8 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref }}
       - run: bun run check:changesets
+      - name: Dry run the version step
+        run: |
+          printf -- "---\n'@noctcore/auth': patch\n---\n\nA throwaway entry for the version dry run.\n" > .changeset/zz-version-dry-run.md
+          bun run version-packages
+          git status --short
