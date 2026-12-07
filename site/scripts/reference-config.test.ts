@@ -167,6 +167,22 @@ const keyGrantMaxMinutes = Number(
   read(KEYS, /MAX_GRANT_TTL_MS = (\d+) \* 60_000;/u),
 );
 
+const DEVICE = 'auth/src/plugins/device-code/options.ts';
+const deviceDefault = (name: string) => read(DEVICE, new RegExp(`options\\.${name},\\s*'(\\w+)'`, 'u'));
+function deviceRule(name: string): string {
+  const match = new RegExp(`options\\.${name} \\?\\? \\{ limit: (\\d+), window: '(\\w+)' \\}`, 'u').exec(
+    source(DEVICE),
+  );
+
+  expect(match).not.toBeNull();
+
+  return rule(Number(match?.[1]), match?.[2] ?? '');
+}
+const deviceMaxTtlMinutes = Number(read(DEVICE, /MAX_TTL_MS = (\d+) \* 60_000;/u));
+const deviceIntervalRange = /intervalMs < ([\d_]+) \|\| intervalMs > ([\d_]+)/u.exec(source(DEVICE));
+const deviceClientId = Number(read(DEVICE, /const CLIENT_ID = \/\^\[a-z0-9\]\[a-z0-9\._-\]\{0,(\d+)\}\$\/u;/u)) + 1;
+const deviceClientName = Number(read(DEVICE, /name\.length > (\d+)/u));
+
 // What create-auth.ts falls back to for each collaborator.
 const fallback = (name: string) => read(CREATE, new RegExp(`config\\.${name} \\?\\? (\\w+);`, 'u'));
 
@@ -317,6 +333,19 @@ const EXPECTED: Record<string, Record<string, string>> = {
     'apikeys-maxperuser': lit(num(KEYS, /options\.maxPerUser \?\? (\d+)/u)),
     'apikeys-grantttl': str(keyDefault('grantTtl')),
   },
+  deviceCodeOptions: {
+    'devicecode-store': 'required',
+    'devicecode-verificationuri': 'required',
+    'devicecode-clients': 'required',
+    'devicecode-credential': 'required',
+    'devicecode-scopes': /scopes = resolveScopes\(options\.scopes\)/u.test(source(DEVICE)) ? 'none' : '',
+    'devicecode-ttl': str(deviceDefault('ttl')),
+    'devicecode-interval': str(deviceDefault('interval')),
+    'devicecode-locate': /locate: options\.locate \?\? null/u.test(source(DEVICE)) ? 'none' : '',
+    'devicecode-startsperip': deviceRule('startsPerIp'),
+    'devicecode-approvalsperuser': deviceRule('approvalsPerUser'),
+    'devicecode-approvalsperip': deviceRule('approvalsPerIp'),
+  },
   turnstileOptions: {
     'turnstile-secret': 'required',
     'turnstile-expectedhostnames': 'none',
@@ -417,6 +446,7 @@ const PREFIX: Record<string, string> = {
   trpcAdapterOptions: 'trpc-createauthcontext',
   csrfHandout: 'csrf-handout',
   apiKeysOptions: 'apikeys',
+  deviceCodeOptions: 'devicecode',
   turnstileOptions: 'turnstile',
   oauthOptions: 'oauth',
   oidcOptions: 'oidc',
@@ -445,6 +475,14 @@ const DOES_FACTS: Record<string, readonly string[]> = {
   'apikeys-prefix': [`${Number(keyPrefix?.[1]) + 1} to ${Number(keyPrefix?.[2]) + 1} lowercase letters`],
   'apikeys-scopes': [`each ${keyScope?.[1]} to ${keyScope?.[2]} characters`],
   'apikeys-grantttl': [`at most ${keyGrantMaxMinutes} minutes`],
+  'devicecode-clients': [
+    `an id of 1 to ${deviceClientId} lowercase letters`,
+    `a name of 1 to ${deviceClientName} characters`,
+  ],
+  'devicecode-ttl': [`at most ${deviceMaxTtlMinutes} minutes`],
+  'devicecode-interval': [
+    `whole seconds from ${Number(deviceIntervalRange?.[1]?.replaceAll('_', '')) / 1000} to ${Number(deviceIntervalRange?.[2]?.replaceAll('_', '')) / 1000}`,
+  ],
 };
 
 // The tests -------------------------------------------------------------------

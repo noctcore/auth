@@ -827,6 +827,65 @@ export const apiKeysOptions: readonly ConfigRow[] = [
   },
 ];
 
+export const deviceCodeOptions: readonly ConfigRow[] = [
+  {
+    key: 'store',
+    type: 'TokenStore',
+    default: 'required',
+    does: 'The token store the flows keep their state in; the one you give `createAuth` works. It needs `incrementAttemptsByHash`.',
+  },
+  {
+    key: 'verificationUri',
+    type: 'string',
+    default: 'required',
+    does: 'The page where a signed-in user types the code: `https`, or `http` on `localhost`, `.localhost` and `.test` names. No credentials or fragment. The start answer hands it to the CLI.',
+  },
+  {
+    key: 'clients',
+    type: 'Record<string, { name }>',
+    default: 'required',
+    does: 'The clients that may start a login: an id of 1 to 64 lowercase letters, digits and `. _ -`, and a name of 1 to 64 characters shown on the approval screen. A device code works only for the client that started it.',
+  },
+  {
+    key: 'credential',
+    type: "{ kind: 'session' } | { kind: 'api-key', apiKeys, expiresIn }",
+    default: 'required',
+    does: "What the CLI receives once approved: a session, or an API key made by the `apiKeys` plugin, which must be listed before `deviceCode`. `expiresIn` is at most that plugin's `maxTtl`.",
+  },
+  {
+    key: 'scopes',
+    type: 'string[]',
+    default: 'none',
+    does: 'Every scope a CLI may ask for at start, each also on the API keys allowlist. Closed by default, and not allowed with the session credential.',
+  },
+  { key: 'ttl', type: 'Duration', default: "`'10m'`", does: 'How long a code can be approved and polled; positive and at most 15 minutes.' },
+  {
+    key: 'interval',
+    type: 'Duration',
+    default: "`'5s'`",
+    does: 'The poll interval the CLI is told to keep and the server enforces, whole seconds from 1 to 60.',
+  },
+  {
+    key: 'locate',
+    type: '(ip) => string | null',
+    default: 'none',
+    does: 'A rough location for the address a login started from, shown on the approval screen. Called once at start; `null`, junk or a throw shows none.',
+  },
+  { key: 'startsPerIp', type: 'AttemptRule', default: "10 per `'15m'`", does: 'Logins started per client IP.' },
+  {
+    key: 'approvalsPerUser',
+    type: 'AttemptRule',
+    default: "10 per `'15m'`",
+    does: 'Code lookups and decisions per signed-in user, counted before the code is compared, right or wrong.',
+  },
+  {
+    key: 'approvalsPerIp',
+    type: 'AttemptRule',
+    default: "20 per `'15m'`",
+    does: 'Code lookups and decisions per client IP, counted before the code is compared, right or wrong.',
+  },
+];
+
 export const redisStoresOptions: readonly ConfigRow[] = [
   {
     key: 'prefix',
