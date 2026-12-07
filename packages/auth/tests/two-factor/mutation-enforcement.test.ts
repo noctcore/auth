@@ -201,4 +201,28 @@ describe('sweepUnenrolled over users that do not exist', () => {
       failed: 0,
     });
   });
+
+  it('skips revoking a user whose policy threw on the first read even if a second read would pass', async () => {
+    let calls = 0;
+
+    const t = twoFactorApp({
+      enforcement: () => {
+        calls++;
+
+        if (calls === 1) throw new Error('transient');
+
+        return { required: true };
+      },
+    });
+
+    const { session, token } = await t.signedIn();
+
+    expect(await t.auth.twoFactor.sweepUnenrolled({ userIds: [session.userId] })).toEqual({
+      checked: 1,
+      revoked: [],
+      failed: 1,
+    });
+
+    expect((await t.auth.context.sessions.validate(token)).ok).toBe(true);
+  });
 });

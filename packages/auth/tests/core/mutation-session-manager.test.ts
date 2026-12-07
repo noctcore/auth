@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { cryptoRandom } from '../../src/crypto/random';
+import type { Logger } from '../../src/ports/logger';
 import { silentLogger } from '../../src/ports/logger';
 import type { SessionStore, StoredSession } from '../../src/ports/stores';
 import { SessionManager } from '../../src/session/session-manager';
@@ -27,6 +28,7 @@ function wrapped(
   hooks: {
     answer?: (real: unknown) => unknown;
     afterList?: () => Promise<void>;
+    failDelete?: Error;
   },
 ): SessionStore {
   let listed = false;
@@ -54,6 +56,12 @@ function wrapped(
 
           return result;
         };
+      }
+
+      if (name === 'delete' && hooks.failDelete !== undefined) {
+        const failure = hooks.failDelete;
+
+        return () => Promise.reject(failure);
       }
 
       return call.bind(target);
@@ -125,5 +133,82 @@ describe('the cap, with a login landing mid-mint', () => {
 
     expect(minted.ok && minted.evicted).toEqual([]);
     expect(await store.listByUser('u1')).toHaveLength(2);
+  });
+});
+
+describe('session reap and fence edge cases', () => {
+  it('logs userId and error details when deleting a refused or stale session fails', async () => {
+    const clock = manualClock();
+    const store = new MemorySessionStore(clock);
+    const warnings: { message: string; details: unknown }[] = [];
+
+    const logger: Logger = {
+      warn: (message, details) => void warnings.push({ message, details }),
+      error: () => undefined,
+    };
+
+    const failDelete = Object.assign(new Error('db down'), { code: 'ECONN' });
+
+    const m = new SessionManager<Record<string, never>>(
+      wrapped(store, { failDelete }),
+      { absoluteTtl: '10m' },
+      clock,
+      cryptoRandom,
+      logger,
+    );
+
+    const minted = await mint(m);
+
+    if (!minted.ok) throw new Error('mint failed');
+
+    await store.bumpEpoch('u1');
+
+    expect(await m.validate(minted.token)).toMatchObject({ ok: false, reason: 'epoch' });
+    expect(await m.listActive('u1')).toEqual([]);
+
+    expect(warnings).toContainEqual({
+      message: 'Could not delete a refused session; it stays refused',
+      details: { userId: 'u1', error: 'Error ECONN' },
+    });
+
+    expect(warnings).toContainEqual({
+      message: 'Could not delete stale sessions; they stay refused',
+      details: { userId: 'u1', error: 'Error ECONN' },
+    });
+  });
+
+  it('excludes sessions from older epochs or expiring at now when fencing a failed sign-out', async () => {
+    const clock = manualClock();
+    const store = new MemorySessionStore(clock);
+    const failDelete = new Error('delete failed');
+
+    const m = new SessionManager<Record<string, never>>(
+      wrapped(store, { failDelete }),
+      { absoluteTtl: '10m', idleTimeout: '20m' },
+      clock,
+      cryptoRandom,
+      silentLogger,
+    );
+
+    await store.bumpEpoch('u1');
+
+    const current = await mint(m);
+
+    if (!current.ok) throw new Error('current mint failed');
+
+    // A row on an older epoch that is still unexpired and not idle at the fence instant.
+    await store.create({ ...current.session, id: 'e'.repeat(64), epoch: 0 }, 20 * 60_000);
+
+    // A row on the current epoch whose expiresAt equals now (store TTL kept longer, as in SQL stores).
+    await store.create(
+      { ...current.session, id: 'd'.repeat(64), expiresAt: clock.now() + 5 * 60_000 },
+      20 * 60_000,
+    );
+
+    clock.advance(5 * 60_000);
+
+    const ended = await m.endToken(current.token);
+
+    expect(ended).toMatchObject({ fenced: true, ended: [current.session.id] });
   });
 });

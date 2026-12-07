@@ -77,4 +77,39 @@ describe('a passed challenge that spent no imported code', () => {
   });
 });
 
+describe('factor lockout escalation', () => {
+  it('does not escalate again on attempts made while the factor is already locked', async () => {
+    const t = twoFactorApp(
+      { attempts: { limit: 1, window: '15m' } },
+      { throttle: { lockout: { permanent: { afterLocks: 1 } } } },
+    );
+
+    const { userId } = await t.enrolled();
+
+    const first = await t.challenged();
+
+    // First wrong code uses the single attempt; second locks the factor (escalation 1).
+    await t.auth.twoFactor.verifyChallenge({
+      challenge: first.challenge,
+      proof: { kind: 'totp', code: '000000' },
+      meta: meta(),
+    });
+
+    await t.auth.twoFactor.verifyChallenge({
+      challenge: first.challenge,
+      proof: { kind: 'totp', code: '000000' },
+      meta: meta(),
+    });
+
+    // Already locked: retrying again must not count as a second lock toward permanent lockout.
+    await t.auth.twoFactor.verifyChallenge({
+      challenge: first.challenge,
+      proof: { kind: 'totp', code: '000000' },
+      meta: meta(),
+    });
+
+    expect(await t.auth.context.throttle.isPermanentlyLocked(userId)).toBe(false);
+  });
+});
+
 void EMAIL;

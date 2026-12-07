@@ -80,3 +80,55 @@ describe('a sessionAttributes hook that replaces the standing stamp', () => {
     });
   });
 });
+
+describe('session re-issue after email verification or email change with a confirmed factor', () => {
+  it('allows the re-issued session after email verification once step-up has expired', async () => {
+    const t = twoFactorApp();
+    const { session } = await t.enrolled();
+    const verifyCode = t.mailer.last('verify-email')?.code ?? '';
+
+    // Expire the 10m step-up while keeping the 15m verification code live.
+    t.clock.advance(10 * 60_000);
+
+    const verified = await t.auth.verifyEmailCode({
+      session,
+      code: verifyCode,
+      meta: meta(),
+    });
+
+    expect(verified.ok && verified.value.session !== null).toBe(true);
+  });
+
+  it('allows the re-issued session after email change without a step-up on the current session', async () => {
+    const t = twoFactorApp();
+    const { session, secret } = await t.enrolled();
+    const verifyCode = t.mailer.last('verify-email')?.code ?? '';
+
+    const verified = await t.auth.verifyEmailCode({
+      session,
+      code: verifyCode,
+      meta: meta(),
+    });
+
+    if (!verified.ok || !verified.value.session) throw new Error('email verify failed');
+
+    const requested = await t.auth.requestEmailChange({
+      session: verified.value.session.session,
+      newEmail: 'ada-new@example.com',
+      secondFactor: t.codeFor(secret),
+      meta: meta(),
+    });
+
+    if (!requested.ok) throw new Error(`email change request failed: ${requested.reason}`);
+
+    const changeCode = t.mailer.last('email-change-confirm')?.code ?? '';
+
+    const changed = await t.auth.confirmEmailChangeCode({
+      session: verified.value.session.session,
+      code: changeCode,
+      meta: meta(),
+    });
+
+    expect(changed.ok).toBe(true);
+  });
+});
