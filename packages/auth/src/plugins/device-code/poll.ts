@@ -223,6 +223,9 @@ async function session(
   const issued = await r.core.issueSession(user.value, {
     via: 'device-code',
     inherit: approving,
+    // The CLI never authenticated: it is only as fresh as the approval was,
+    // so it cannot approve another login or pass a fresh-auth gate later.
+    authenticatedAt: approving.authenticatedAt,
     meta,
   });
 
