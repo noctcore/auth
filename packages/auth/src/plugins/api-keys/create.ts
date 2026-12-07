@@ -203,12 +203,24 @@ export async function createFromGrant(
   const { userId, data } = redeemed;
   const sessionId = data['session'] ?? '';
 
-  if (!(await sessionLive(r, sessionId, userId)))
+  const approving = sessionId ? await r.core.sessions.findActive(sessionId) : null;
+
+  if (approving?.userId !== userId)
     return refused(r, 'invalid_token', 'grant_session_ended', userId, meta);
 
   const owner = await activeOwner(r, userId, meta);
 
   if (!owner.ok) return owner;
+
+  // The approving session's standing now: a factor the owner came to owe
+  // since the approval (a requirement switched on) stops the key too.
+  const views = handedOver(r, owner.value, approving);
+
+  if (!views.ok) return refused(r, views.code, views.reason, userId, meta);
+
+  const owed = await factorOwed(r, views.value.session, meta);
+
+  if (owed) return enrollmentRefusal(r, owed, userId, meta);
 
   const scopes = data['scopes'] ? data['scopes'].split(' ') : [];
 
@@ -257,9 +269,17 @@ async function prepare<A>(r: Runtime, input: CreateApiKeyInput<A>): Promise<Auth
   if (!views.ok) return refused(r, views.code, views.reason, live.userId, meta);
 
   const { user, session } = views.value;
-  const limited = await limit(r, 'user', user.id, r.settings.perUser, meta);
 
-  if (limited) return limited;
+  // Refused second-factor attempts have a window of their own, read before
+  // the hooks and counted only on a refusal: a wrong code never spends the
+  // owner's create budget, and guessing codes here is still capped (on top
+  // of whatever the second-factor plugin limits itself).
+  const stepUps = await r.core.throttle.peek(`api-key-step-up:${user.id}`, r.settings.perUser);
+
+  if (!stepUps.allowed)
+    return fail('rate_limited', 'rate_limited:api-key-step-up', {
+      retryAfterSeconds: stepUps.retryAfterSeconds,
+    });
 
   const refusal = await firstRefusal(r.core.hooks.beforeSensitiveAction, {
     user,
@@ -269,18 +289,23 @@ async function prepare<A>(r: Runtime, input: CreateApiKeyInput<A>): Promise<Auth
     meta,
   });
 
-  if (refusal) return refused(r, refusal.code, refusal.reason, user.id, meta);
+  if (refusal) {
+    const hit = await r.core.throttle.hit(`api-key-step-up:${user.id}`, r.settings.perUser);
+
+    // One audit row when this refusal fills the window.
+    if (hit.count === r.settings.perUser.limit)
+      await r.core.emit({ type: 'rate_limit.exceeded', reason: 'api-key-step-up' }, meta);
+
+    return refused(r, refusal.code, refusal.reason, user.id, meta);
+  }
+
+  const limited = await limit(r, 'user', user.id, r.settings.perUser, meta);
+
+  if (limited) return limited;
 
   const owed = await factorOwed(r, session, meta);
 
-  if (owed)
-    return refused(
-      r,
-      'two_factor_enrollment_required',
-      owed === 'grace' ? 'enrollment_pending' : 'enrollment_only',
-      user.id,
-      meta,
-    );
+  if (owed) return enrollmentRefusal(r, owed, user.id, meta);
 
   const request = await checkRequest(r, user, input);
 
@@ -291,6 +316,22 @@ async function prepare<A>(r: Runtime, input: CreateApiKeyInput<A>): Promise<Auth
   if (full) return full;
 
   return ok({ owner: user, id: newKeyId(r.core.random), sessionId: live.id, ...request.value });
+}
+
+/** The refusal for an owner who owes a second factor. */
+function enrollmentRefusal(
+  r: Runtime,
+  owed: 'grace' | 'enrollment-only',
+  userId: string,
+  meta: RequestMeta,
+): Promise<AuthFailure> {
+  return refused(
+    r,
+    'two_factor_enrollment_required',
+    owed === 'grace' ? 'enrollment_pending' : 'enrollment_only',
+    userId,
+    meta,
+  );
 }
 
 /** The session as the hooks take it. */
@@ -417,9 +458,9 @@ async function factorOwed(
 
 /** Whether the session with this store key is live and still this user's. */
 async function sessionLive(r: Runtime, sessionId: string, userId: string): Promise<boolean> {
-  const live = sessionId ? await r.core.sessions.findActive(sessionId) : null;
+  const live = await r.core.sessions.findActive(sessionId);
 
-  return live !== null && live.userId === userId;
+  return live?.userId === userId;
 }
 
 /** A refusal when the user already holds `maxPerUser` keys. */

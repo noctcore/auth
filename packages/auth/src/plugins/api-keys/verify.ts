@@ -257,6 +257,8 @@ export async function verifyApiKey(
   const { id, secret } = presented;
   // Read before the compare, so a counter store that fails throws; it only
   // answers a mismatch, so knowing a key id cannot switch the key off.
+  // The key window shapes the answer only: every guess still reaches the
+  // compare, so only the address window (perIp) limits guessing.
   const keyFull = await full(r, 'key', id, perKey);
   const stored = await r.store.find(id);
   const matches = secretMatches(secret, stored);

@@ -17,6 +17,7 @@ const base = (overrides: Partial<ApiKeysOptions> = {}): ApiKeysOptions => ({
   prefix: PREFIX,
   scopes: SCOPES,
   permits: () => true,
+  isActive: 'no-disabled-accounts',
   ...overrides,
 });
 
@@ -28,7 +29,11 @@ describe('api keys: startup checks', () => {
     [{ prefix: 'abcdefghijklm' }, 'apiKeys: prefix must be'],
     [{ prefix: 7 as never }, 'apiKeys: prefix must be'],
     [{ permits: undefined as never }, 'apiKeys: permits is required'],
-    [{ isActive: 'yes' as never }, 'apiKeys: isActive must be a function'],
+    [{ isActive: 'yes' as never }, 'apiKeys: isActive is required'],
+    [
+      { isActive: undefined as never },
+      "apiKeys: isActive is required: your check for a disabled account, or 'no-disabled-accounts'",
+    ],
     [{ scopes: [] }, 'apiKeys: scopes must list at least one scope'],
     [{ scopes: 'repo:read' as never }, 'apiKeys: scopes must be a list'],
     [{ scopes: undefined as never }, 'apiKeys: scopes must list at least one scope'],
@@ -548,7 +553,11 @@ describe('api keys: revoked with sessions', () => {
     expect(t.audit.events.some((e) => e.reason === 'revoke_with_sessions_failed')).toBe(false);
   });
 
-  it('knows every revocation reason a built-in flow sends', () => {
+  // What it can see: the members of the RevocationReason type, and every
+  // reason the source passes to revokeAllSessions or notifyRevoked as a
+  // literal or a *_REVOCATION constant. A reason built at run time and
+  // passed in a variable (a refusal's reason) is not visible to it.
+  it('knows the RevocationReason members and the reasons the source names', () => {
     const files = readdirSync(SRC, { recursive: true, encoding: 'utf8' }).filter((f) =>
       f.endsWith('.ts'),
     );
@@ -563,6 +572,14 @@ describe('api keys: revoked with sessions', () => {
 
       for (const m of text.matchAll(/_REVOCATION = '([a-z-]+)'/gu)) sent.add(m[1] ?? '');
     }
+
+    const hooks = readFileSync(join(SRC, 'core/hooks.ts'), 'utf8');
+    const type = /export type RevocationReason =([^;]+);/u.exec(hooks)?.[1] ?? '';
+    const members = [...type.matchAll(/\| '([a-z-]+)'/gu)].map((m) => m[1] ?? '');
+
+    expect(members.length).toBeGreaterThan(10);
+
+    for (const member of members) sent.add(member);
 
     expect(sent.size).toBeGreaterThan(5);
     expect([...sent].filter((reason) => !KNOWN_REASONS.has(reason))).toEqual([]);
@@ -632,6 +649,16 @@ describe('api keys: grants and session standing', () => {
       code: 'forbidden',
       reason: 'session_too_deep',
     });
+
+    const grant = await t.auth.apiKeys.authorizeCreation(input);
+
+    if (!grant.ok) throw new Error(`authorize failed: ${grant.reason}`);
+
+    findUser.mockResolvedValueOnce({ ...user, extra: deep() } as never);
+
+    expect(
+      await t.auth.apiKeys.createFromGrant({ grant: grant.value.grant, meta: meta() }),
+    ).toMatchObject({ ok: false, code: 'forbidden', reason: 'user_too_deep' });
 
     expect(t.lines.map((l) => l.message)).toContain(
       'A user or session handed to the hooks could not be frozen; refused',
@@ -767,5 +794,89 @@ describe('api keys: startup warnings and settling a new key', () => {
     ).toEqual({ ok: false, code: 'forbidden', reason: 'too_many_keys' });
 
     expect((await t.store.listByUser(owner.userId)).map((k) => k.name)).toEqual(['parallel']);
+  });
+});
+
+describe('api keys: budgets', () => {
+  it('counts a request with no key against no window at all', async () => {
+    const t = apiKeyApp({
+      plugin: { perIp: { limit: 1, window: '5m' }, perKey: { limit: 1, window: '15m' } },
+    });
+
+    const { token } = await t.key(await t.user());
+    const ip = '198.51.100.50';
+    const hit = vi.spyOn(t.auth.context.throttle, 'hit');
+    const peek = vi.spyOn(t.auth.context.throttle, 'peek');
+
+    for (let i = 0; i < 5; i++)
+      expect(await t.auth.apiKeys.verify({ headers: {}, meta: meta(ip) })).toMatchObject({
+        reason: 'api_key_missing',
+      });
+
+    expect(hit).not.toHaveBeenCalled();
+    expect(peek).not.toHaveBeenCalled();
+    expect(await t.verify(token, ip)).toMatchObject({ ok: true });
+  });
+
+  /** An app whose own second factor is the code 'right'. */
+  const ownFactor = (limit: number) =>
+    apiKeyApp({
+      plugin: { perUser: { limit, window: '1h' } },
+      overrides: {
+        hooks: {
+          beforeSensitiveAction: [
+            ({ secondFactor }) =>
+              secondFactor === 'right'
+                ? undefined
+                : {
+                    refuse: true as const,
+                    code: 'invalid_second_factor' as const,
+                    reason: 'wrong',
+                  },
+          ],
+        },
+      },
+    });
+
+  const create = (t: ReturnType<typeof ownFactor>, session: object, secondFactor: string) =>
+    t.auth.apiKeys.create({
+      session: session as never,
+      name: 'CI',
+      scopes: [],
+      expiresIn: '1d',
+      secondFactor,
+      meta: meta(),
+    });
+
+  it('spends the create budget only after the second factor passed', async () => {
+    const t = ownFactor(3);
+    const owner = await t.user();
+
+    for (let i = 0; i < 2; i++)
+      expect(await create(t, owner.session, 'wrong')).toMatchObject({ reason: 'wrong' });
+
+    for (let i = 0; i < 3; i++)
+      expect(await create(t, owner.session, 'right')).toMatchObject({ ok: true });
+
+    expect(await create(t, owner.session, 'right')).toMatchObject({
+      code: 'rate_limited',
+      reason: 'rate_limited:api-key-user',
+    });
+  });
+
+  it('still caps refused second-factor attempts, apart from the create budget', async () => {
+    const t = ownFactor(2);
+    const owner = await t.user();
+
+    expect(await create(t, owner.session, 'wrong')).toMatchObject({ reason: 'wrong' });
+    expect(await create(t, owner.session, 'wrong')).toMatchObject({ reason: 'wrong' });
+
+    for (const code of ['wrong', 'right'])
+      expect(await create(t, owner.session, code)).toMatchObject({
+        code: 'rate_limited',
+        reason: 'rate_limited:api-key-step-up',
+      });
+
+    expect(t.audit.events.filter((e) => e.reason === 'api-key-step-up')).toHaveLength(1);
   });
 });
