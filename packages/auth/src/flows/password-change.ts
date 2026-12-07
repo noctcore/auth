@@ -152,6 +152,9 @@ export async function changePassword<U extends AuthUser, A>(
     written = await writePasswordHash(core, user.id, hashed.value, 'password-change', {
       expected: proved.value.passwordHash,
       email: user.email as NormalizedEmail,
+      // Only over the same password rehashed: a newer password the owner set
+      // while this change hashed stands, and this change is refused.
+      retryOver: (hash) => core.verifyPassword(hash, input.currentPassword),
     });
   } catch (error) {
     // The password may or may not have changed (a write can commit and still
