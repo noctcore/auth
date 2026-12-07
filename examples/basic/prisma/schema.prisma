@@ -88,6 +88,22 @@ model AuthCounter {
   @@index([validUntil])
 }
 
+// Copied from @noctcore/auth-prisma/prisma/auth.prisma: the API keys plugin's table.
+model AuthApiKey {
+  id         String    @id
+  userId     String
+  name       String
+  hash       String
+  // The granted scopes, a JSON array of strings.
+  scopes     Json
+  createdAt  DateTime
+  expiresAt  DateTime?
+  lastUsedAt DateTime?
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
 // Copied from @noctcore/auth-prisma/prisma/auth.prisma: the OAuth plugin's tables.
 model AuthProviderAccount {
   provider             String

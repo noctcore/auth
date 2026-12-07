@@ -31,6 +31,17 @@
  *   POST /api/oauth/:id/unlink                 signed in, fresh
  *   GET  /api/oauth/accounts                   signed in: the linked providers
  *
+ * Signing a CLI in through the browser (`@noctcore/auth/device-code`), with
+ * an API key as the credential (`@noctcore/auth/api-keys`). The two CLI
+ * routes take no cookie, so they skip the CSRF check; the browser routes
+ * keep it. `src/device-cli.ts` is the CLI side.
+ *   POST /api/device/code     { client_id, device_name, scope? }       the CLI starts
+ *   POST /api/device/token    { client_id, device_code }               the CLI polls
+ *   POST /api/device/lookup   { user_code }                            signed in: what asks
+ *   POST /api/device/approve  { user_code, started_on_my_device, second_factor? }   signed in, fresh
+ *   POST /api/device/deny     { user_code }                            signed in
+ *   GET  /api/keys/whoami     Authorization: Bearer <key>              the key's owner and scopes
+ *
  * There is no route that adds someone by user id: adding a user who never
  * asked to join is app policy, and this example leaves it out. A full app
  * lets members join through an invitation they accept
@@ -50,14 +61,18 @@ import {
   verifyRequestOrigin,
   type AuthFailure,
   type CookieSpec,
+  type Duration,
   type Mailer,
   type RequestMeta,
   type StoredSession,
 } from '@noctcore/auth';
+import { apiKeys } from '@noctcore/auth/api-keys';
 import { argon2id } from '@noctcore/auth/argon2';
+import { deviceCode } from '@noctcore/auth/device-code';
 import { membership } from '@noctcore/auth/membership';
 import { discord, github, google, oauth, oidc, type OAuthProvider } from '@noctcore/auth/oauth';
 import {
+  PrismaApiKeyStore,
   PrismaMembershipStore,
   PrismaProviderAccountStore,
   prismaStores,
@@ -90,6 +105,8 @@ export interface AppOptions {
     /** The fetch the plugin sends discovery, keys and the code exchange through. Default: the global one. */
     readonly fetch?: typeof fetch;
   };
+  /** The device-code poll interval. Default 5 seconds; the tests use 1. */
+  readonly deviceInterval?: Duration;
   /** Google, GitHub and Discord, each on when its credentials are given. */
   readonly providers?: {
     readonly google?: ProviderCredentials;
@@ -120,7 +137,19 @@ const STATUS: Record<string, number> = {
   self_target: 403,
   last_admin: 409,
   captcha_unavailable: 503,
+  invalid_token: 400,
+  second_factor_required: 403,
+  invalid_second_factor: 403,
 };
+
+/** What a CLI may ask for; each must also be on the API key allowlist. */
+const CLI_SCOPES = ['repo:read', 'repo:write'];
+
+/** The device-code routes the CLI calls: no cookie is read, so no CSRF check applies. */
+const CLI_ROUTES: ReadonlySet<string> = new Set([
+  'POST /api/device/code',
+  'POST /api/device/token',
+]);
 
 /** /api/oauth/:provider/:action */
 const OAUTH = /^\/api\/oauth\/([a-z0-9-]{1,32})\/(authorize|callback|link|unlink)$/u;
@@ -196,6 +225,16 @@ export function createApp(options: AppOptions) {
       })
     : null;
 
+  // Keys for CLIs, made only through a device login here. Every signed-in
+  // user may hold the CLI scopes; a real app asks its own permission model.
+  const keys = apiKeys({
+    store: new PrismaApiKeyStore(options.prisma.authApiKey),
+    prefix: 'example',
+    scopes: CLI_SCOPES,
+    permits: ({ scope }) => CLI_SCOPES.includes(scope),
+    isActive: 'no-disabled-accounts',
+  });
+
   const auth = createAuth({
     stores: { users, tokens, sessions, counters },
     password: { hasher: argon2id(), breachCheck: false },
@@ -221,6 +260,16 @@ export function createApp(options: AppOptions) {
         // sessions, so a role change has no session to revoke.
       }),
       ...(oauthPlugin ? [oauthPlugin] : []),
+      keys,
+      // Listed after the keys plugin it mints through.
+      deviceCode({
+        store: tokens,
+        verificationUri: `${options.origin}/device`,
+        clients: { 'example-cli': { name: 'Example CLI' } },
+        scopes: CLI_SCOPES,
+        credential: { kind: 'api-key', apiKeys: keys, expiresIn: '90d' },
+        ...(options.deviceInterval === undefined ? {} : { interval: options.deviceInterval }),
+      }),
     ],
   });
 
@@ -302,7 +351,7 @@ export function createApp(options: AppOptions) {
     // must say same-origin whenever the browser sends it, and the
     // double-submit token must match the cookie and be bound to this session
     // (or, signed out, to this browser's pre-session id).
-    if (method !== 'GET' && method !== 'HEAD') {
+    if (method !== 'GET' && method !== 'HEAD' && !CLI_ROUTES.has(`${method} ${url.pathname}`)) {
       const secFetchSite = req.headers['sec-fetch-site'];
 
       const originOk = verifyRequestOrigin({
@@ -460,6 +509,67 @@ export function createApp(options: AppOptions) {
         return result.ok ? send(res, 200, { accounts: result.value }) : failure(res, result);
       }
 
+      case 'POST /api/device/code': {
+        const result = await auth.deviceCode.start({
+          clientId: str(body['client_id']),
+          deviceName: str(body['device_name']),
+          scopes: str(body['scope']).split(' ').filter(Boolean),
+          meta,
+        });
+
+        if (!result.ok) return failure(res, result);
+
+        // RFC 8628 names; no verification_uri_complete, so the code is never in a link.
+        return send(res, 200, {
+          device_code: result.value.deviceCode,
+          user_code: result.value.userCode,
+          verification_uri: result.value.verificationUri,
+          expires_in: result.value.expiresIn,
+          interval: result.value.interval,
+        });
+      }
+
+      case 'POST /api/device/token': {
+        const result = await auth.deviceCode.poll({
+          clientId: str(body['client_id']),
+          deviceCode: str(body['device_code']),
+          meta,
+        });
+
+        if (!result.ok)
+          return send(res, 400, {
+            error: result.error,
+            ...(result.interval === undefined ? {} : { interval: result.interval }),
+          });
+
+        const credential = result.value;
+
+        if (credential.kind !== 'api-key') return send(res, 500, { error: 'server_error' });
+
+        return send(res, 200, {
+          access_token: credential.token,
+          token_type: 'Bearer',
+          scope: credential.key.scopes.join(' '),
+        });
+      }
+
+      case 'POST /api/device/lookup':
+      case 'POST /api/device/approve':
+      case 'POST /api/device/deny':
+        return handleDevice(res, url.pathname, body, session, meta);
+
+      case 'GET /api/keys/whoami': {
+        const key = await auth.apiKeys.verify({
+          headers: req.headersDistinct,
+          url: url.href,
+          meta,
+        });
+
+        if (!key.ok) return failure(res, key);
+
+        return send(res, 200, { email: key.value.user.email, scopes: key.value.scopes });
+      }
+
       default:
         if (OAUTH.test(url.pathname)) return handleOAuth(req, res, url, method, session, meta);
 
@@ -555,6 +665,51 @@ export function createApp(options: AppOptions) {
     }
 
     return send(res, 404, { error: { code: 'not_found' } });
+  }
+
+  /**
+   * The browser side of a device login: what the code asks for, then approve
+   * or deny. The approval answers a confirmation only; the key goes to the
+   * CLI's next poll.
+   */
+  async function handleDevice(
+    res: ServerResponse,
+    path: string,
+    body: Record<string, unknown>,
+    session: StoredSession<Record<string, never>> | null,
+    meta: RequestMeta,
+  ): Promise<void> {
+    if (!session) return failure(res, { ok: false, code: 'session_expired', reason: 'no_session' });
+
+    const userCode = str(body['user_code']);
+
+    if (path === '/api/device/lookup') {
+      const result = await auth.deviceCode.lookup({ session, userCode, meta });
+
+      return result.ok ? send(res, 200, { login: result.value }) : failure(res, result);
+    }
+
+    if (path === '/api/device/deny') {
+      const result = await auth.deviceCode.deny({ session, userCode, meta });
+
+      return result.ok ? send(res, 200, { denied: true }) : failure(res, result);
+    }
+
+    // The page asks "I started this on my own device" as its own unchecked box.
+    if (body['started_on_my_device'] !== true)
+      return send(res, 400, { error: { code: 'confirmation_required' } });
+
+    const secondFactor = str(body['second_factor']);
+
+    const result = await auth.deviceCode.approve({
+      session,
+      userCode,
+      startedOnMyDevice: true,
+      ...(secondFactor ? { secondFactor } : {}),
+      meta,
+    });
+
+    return result.ok ? send(res, 200, { approved: true }) : failure(res, result);
   }
 
   /** The member routes. The flows refuse self-targets and the last admin, and revoke on change. */
