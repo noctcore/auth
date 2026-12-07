@@ -898,6 +898,51 @@ describe('api keys: startup warnings and settling a new key', () => {
 
     expect((await t.store.listByUser(owner.userId)).map((k) => k.name)).toEqual(['parallel']);
   });
+
+  it('tries the delete of a refused key again, then audits and throws when it still fails', async () => {
+    const t = apiKeyApp({ plugin: { maxPerUser: 1 } });
+    const owner = await t.user();
+    const create = t.store.create.bind(t.store);
+    const input = { session: owner.session, name: 'CI', scopes: [], expiresIn: '1d', meta: meta() };
+
+    t.store.create = async (key) => {
+      await create({ ...key, id: `${key.id}x`, name: 'parallel' });
+
+      return create(key);
+    };
+
+    const revoke = vi.spyOn(t.store, 'revoke').mockRejectedValueOnce(new Error('store down'));
+
+    expect(await t.auth.apiKeys.create(input)).toMatchObject({
+      ok: false,
+      reason: 'too_many_keys',
+    });
+
+    expect(revoke).toHaveBeenCalledTimes(2);
+    expect((await t.store.listByUser(owner.userId)).map((k) => k.name)).toEqual(['parallel']);
+
+    await t.auth.apiKeys.revokeAll({ session: owner.session, meta: meta() });
+    revoke.mockClear();
+    revoke.mockRejectedValue(new Error('store down'));
+
+    await expect(t.auth.apiKeys.create(input)).rejects.toThrow('store down');
+    expect(revoke).toHaveBeenCalledTimes(2);
+
+    const [stray] = (await t.store.listByUser(owner.userId)).filter((k) => k.name === 'CI');
+
+    expect(t.audit.events).toContainEqual(
+      expect.objectContaining({
+        type: 'api_key.refused',
+        userId: owner.userId,
+        reason: 'refused_key_not_deleted',
+        data: { key: stray?.id, cause: 'too_many_keys' },
+      }),
+    );
+
+    expect(t.lines.map((l) => l.message)).toContain(
+      'apiKeys: a refused key was not deleted; revoke it',
+    );
+  });
 });
 
 describe('api keys: budgets', () => {

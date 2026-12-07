@@ -46,6 +46,7 @@ import {
 import { firstRefusal } from '../../core/hooks';
 import type { StoredApiKey } from '../../ports/api-keys';
 import type { AuthUser, StoredSession } from '../../ports/stores';
+import { describeError } from '../../shared/describe-error';
 import { toMilliseconds, type Duration } from '../../shared/duration';
 import { fail, ok, type AuthFailure, type AuthResult } from '../../shared/errors';
 import { frozenUser, tryFrozenView } from '../../shared/frozen';
@@ -492,6 +493,45 @@ async function settled(
 }
 
 /** Stores the key and returns it with its secret. */
+/**
+ * Deletes a key the re-check after its write refused. The store is asked
+ * twice; after a second failure an error log and an `api_key.refused` row
+ * name the key for the app to revoke, and the error is thrown: the caller
+ * never got the secret, but the row must not stay unnoticed.
+ */
+async function revokeRefused(
+  r: Runtime,
+  key: StoredApiKey,
+  cause: string,
+  meta: RequestMeta,
+): Promise<void> {
+  try {
+    await r.store.revoke(key.userId, key.id);
+  } catch {
+    try {
+      await r.store.revoke(key.userId, key.id);
+    } catch (error) {
+      r.core.logger.error('apiKeys: a refused key was not deleted; revoke it', {
+        userId: key.userId,
+        key: key.id,
+        error: describeError(error),
+      });
+
+      await r.core.emit(
+        {
+          type: 'api_key.refused',
+          userId: key.userId,
+          reason: 'refused_key_not_deleted',
+          data: { key: key.id, cause },
+        },
+        meta,
+      );
+
+      throw error;
+    }
+  }
+}
+
 async function mint(r: Runtime, plan: Plan, meta: RequestMeta): Promise<AuthResult<CreatedApiKey>> {
   const secret = newSecret(r.core.random);
   const now = r.core.clock.now();
@@ -517,7 +557,7 @@ async function mint(r: Runtime, plan: Plan, meta: RequestMeta): Promise<AuthResu
   const after = await settled(r, plan);
 
   if (after) {
-    await r.store.revoke(plan.owner.id, key.id);
+    await revokeRefused(r, key, after.reason, meta);
 
     return refused(r, after.code, after.reason, plan.owner.id, meta);
   }
