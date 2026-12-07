@@ -47,7 +47,7 @@ Timeouts and drops are counted on your `metrics` as `auth_background_task`, with
 | `email-change-confirm` | an email change was requested for a free address; sent to the new address | `code` (code mode) or `url` (link mode), `expiresAt` |
 | `email-change-in-use` | an email change named an address that already has an account; sent to that address, `userId` is its account | none |
 | `email-changed` | an email change was confirmed; sent to the address it replaced | `newEmail`, `at`, `revertUrl`, `revertExpiresAt` |
-| `email-change-reverted` | a revert link restored the address; every session ended and the password must be reset | `at`, `passwordKept` (a retry of a revert that failed partway kept a password set since: tell the owner to reset it unless they set it) |
+| `email-change-reverted` | a revert link restored the address; every session ended and the password must be reset | `at` |
 | `two-factor-enabled` | the two-factor plugin: a second factor was turned on | `at` |
 | `two-factor-disabled` | the two-factor plugin: the second factor was turned off, by the owner or by an admin's `twoFactor.reset` | `at`, `reset` (`true` when an admin reset it) |
 | `recovery-code-used` | the two-factor plugin: a recovery code was spent | `remaining` (null when the count could not be read), `at` |
