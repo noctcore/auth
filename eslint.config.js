@@ -228,12 +228,6 @@ export default tseslint.config(
     rules: { 'noctcore-contracts/no-direct-process-env': 'off' },
   },
   {
-    // The Postgres store tests' shared setup reads DATABASE_URL and
-    // AUTH_REQUIRE_SERVICES, as the `*.int.test.ts` files it serves do.
-    files: ['packages/auth-prisma/tests/postgres.ts'],
-    rules: { 'noctcore-contracts/no-direct-process-env': 'off' },
-  },
-  {
     // Command-line scripts (and the timing benchmark) print for a person
     // reading a terminal, not for a log pipeline, so a sentence with the value
     // in it is the right output.
