@@ -30,12 +30,13 @@ import {
   loginView,
   refused,
   type DeviceLoginView,
+  type KeyCredential,
   type Runtime,
 } from './runtime';
 import type { PendingLogin } from '../../ports/device-logins';
 import { firstRefusal } from '../../core/hooks';
 import type { StoredSession } from '../../ports/stores';
-import { fail, ok, type AuthFailure, type AuthResult } from '../../shared/errors';
+import { ok, type AuthFailure, type AuthResult } from '../../shared/errors';
 import { tryFrozenView } from '../../shared/frozen';
 import type { RequestMeta } from '../../shared/meta';
 
@@ -140,8 +141,8 @@ export async function approveDeviceLogin<A>(
   if ((input.startedOnMyDevice as unknown) !== true)
     return refused(r, 'forbidden', 'confirmation_missing', live.userId, meta);
 
-  const checked = r.grants
-    ? await grantFor(r, live, login, input)
+  const checked = r.keys
+    ? await grantFor(r, r.keys, live, login, input)
     : await checkApprover(r, live, input);
 
   if (!checked.ok) return checked;
@@ -157,7 +158,7 @@ export async function approveDeviceLogin<A>(
   // is voided: the device code (and the key id in the audit row) would
   // otherwise redeem it until it expires.
   if (!decided) {
-    if (r.grants && checked.value) await r.grants.voidGrant(checked.value, login.grantHash);
+    if (r.keys && checked.value) await r.keys.grants.voidGrant(checked.value, login.grantHash);
 
     return invalid(r, live.userId, meta);
   }
@@ -217,23 +218,19 @@ export async function denyDeviceLogin<A>(
  */
 async function grantFor<A>(
   r: Runtime,
+  keys: KeyCredential,
   live: StoredSession<A>,
   login: PendingLogin,
   input: ApproveDeviceLoginInput<A>,
 ): Promise<AuthResult<string>> {
-  const credential = r.settings.credential;
-  const grants = r.grants;
-
-  if (!grants || credential.kind !== 'api-key') return fail('forbidden', 'no_api_keys');
-
   const client = r.settings.clients.get(login.clientId) ?? login.clientId;
 
-  const grant = await grants.authorizeCreation(
+  const grant = await keys.grants.authorizeCreation(
     {
       session: live,
       name: `${client} on ${login.deviceName}`.slice(0, 100),
       scopes: login.scopes,
-      expiresIn: credential.expiresIn,
+      expiresIn: keys.expiresIn,
       ...(input.secondFactor === undefined ? {} : { secondFactor: input.secondFactor }),
       meta: input.meta,
     },

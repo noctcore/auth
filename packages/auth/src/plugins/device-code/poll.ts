@@ -21,7 +21,7 @@
  */
 import { deviceHash, grantToken, isDeviceCode } from './codes';
 import { MAX_SLOW_DOWNS, SLOW_DOWN_STEP_MS } from './options';
-import type { Runtime } from './runtime';
+import type { KeyCredential, Runtime } from './runtime';
 import type { Decision, PendingLogin } from '../../ports/device-logins';
 import type { RequestMeta } from '../../shared/meta';
 import type { ApiKeyView } from '../api-keys/runtime';
@@ -156,8 +156,8 @@ async function mint(
   decision: Extract<Decision, { kind: 'approved' }>,
   meta: RequestMeta,
 ): Promise<DevicePollResult> {
-  const credential = r.grants
-    ? await apiKey(r, login, deviceCode, decision, meta)
+  const credential = r.keys
+    ? await apiKey(r.keys, login, deviceCode, decision, meta)
     : await session(r, decision, meta);
 
   if (typeof credential === 'string') {
@@ -188,15 +188,15 @@ async function mint(
 
 /** The key the approval's grant was issued for, or why it was refused. */
 async function apiKey(
-  r: Runtime,
+  keys: KeyCredential,
   login: PendingLogin,
   deviceCode: string,
   decision: Extract<Decision, { kind: 'approved' }>,
   meta: RequestMeta,
 ): Promise<DeviceLoginCredential | string> {
-  if (!r.grants || decision.keyId === null) return 'grant_missing';
+  if (decision.keyId === null) return 'grant_missing';
 
-  const created = await r.grants.createFromGrant({
+  const created = await keys.grants.createFromGrant({
     grant: `${decision.keyId}.${grantToken(login.clientId, deviceCode)}`,
     meta,
   });

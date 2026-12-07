@@ -46,7 +46,7 @@ import {
 } from './approve';
 import { resolveSettings, type DeviceCodeOptions } from './options';
 import { pollDeviceLogin, type PollDeviceLoginInput } from './poll';
-import type { Context, Runtime } from './runtime';
+import type { Context, KeyCredential, Runtime } from './runtime';
 import { startDeviceLogin, type StartDeviceLoginInput } from './start';
 import { DeviceLogins } from '../../ports/device-logins';
 import { definePlugin } from '../../core/plugins';
@@ -89,13 +89,19 @@ export function deviceCode<A = Record<string, never>>(options: DeviceCodeOptions
           'deviceCode: the token store needs incrementAttemptsByHash, which counts slow_down answers',
         );
 
-      const grants =
-        settings.credential.kind === 'api-key' ? grantFlowsOf(settings.credential.apiKeys) : null;
+      const { credential } = settings;
+      let keys: KeyCredential | null = null;
 
-      if (settings.credential.kind === 'api-key' && grants?.context !== core)
-        throw new AuthConfigError(
-          'deviceCode: list the apiKeys plugin given as credential.apiKeys before deviceCode, in the same createAuth',
-        );
+      if (credential.kind === 'api-key') {
+        const grants = grantFlowsOf(credential.apiKeys);
+
+        if (grants?.context !== core)
+          throw new AuthConfigError(
+            'deviceCode: list the apiKeys plugin given as credential.apiKeys before deviceCode, in the same createAuth',
+          );
+
+        keys = { grants, expiresIn: credential.expiresIn };
+      }
 
       // Without a hook, approval asks for fresh authentication only; an app
       // with a second factor of its own must implement this hook.
@@ -112,7 +118,7 @@ export function deviceCode<A = Record<string, never>>(options: DeviceCodeOptions
         core,
         settings,
         logins: new DeviceLogins(settings.store, core.clock),
-        grants,
+        keys,
       };
 
       return {
