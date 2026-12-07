@@ -23,8 +23,26 @@ export default defineConfig({
     },
   },
   test: {
-    include: ['tests/**/*.test.ts'],
     setupFiles: ['tests/setup.ts'],
+    projects: [
+      {
+        extends: true,
+        test: { name: 'unit', include: ['tests/**/*.test.ts'], exclude: ['tests/rsc/**'] },
+      },
+      // React's `cache` only remembers inside a Server Components render, and
+      // that renderer only loads under the react-server condition, as in
+      // Next.js. Node resolves `react` for the tests with it here.
+      {
+        extends: true,
+        resolve: { conditions: ['react-server'] },
+        ssr: { resolve: { conditions: ['react-server'], externalConditions: ['react-server'] } },
+        test: {
+          name: 'rsc',
+          include: ['tests/rsc/**/*.test.ts'],
+          execArgv: ['--conditions=react-server'],
+        },
+      },
+    ],
     coverage: {
       provider: 'v8',
       include: ['src/**/*.ts'],
