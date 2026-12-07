@@ -72,6 +72,7 @@ describe('the store error mapping', () => {
     expect(clean.message).toBe(
       'Drizzle session store: the lookup failed before the database answered',
     );
+
     expect(clean.cause).toBe(refused);
     expect(clean.message).not.toContain(HASH);
   });

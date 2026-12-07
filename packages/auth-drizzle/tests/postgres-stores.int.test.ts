@@ -226,6 +226,7 @@ describe.skipIf(!databaseUrl)('postgres session and counter stores', () => {
       createdAt: now - 10,
       lastActiveAt: now - 31 * 60_000,
     });
+
     const live = session({ userId, epoch: 1, createdAt: now - 5, lastActiveAt: now - 5 });
 
     await sessions.create(idle, 60_000);
