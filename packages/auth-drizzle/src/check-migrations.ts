@@ -8,13 +8,16 @@
  *
  * Run it over your migrations folder in CI (`auth-drizzle-check-migrations
  * drizzle/`) or call `checkMigrationSql` yourself. It reads the SQL text
- * drizzle-kit writes (one statement per `--> statement-breakpoint`, or
- * statements ended by `;`), lowercased, with quotes and a `public.` prefix
- * taken off. It is a guard against the usual mistakes, not a SQL parser: a
- * statement built at run time, or a table reached through another schema
- * name, is not seen.
+ * the way PostgreSQL's lexer splits it (`readSql`: comments, strings, quoted
+ * names and dollar-quoted bodies, which are read as SQL too), then each
+ * statement lowercased, with a `public.` prefix taken off. A file with a
+ * comment, string or body that never closes is refused, since the rest of it
+ * cannot be read. It is a guard against the usual mistakes, not a SQL
+ * parser: a statement built at run time (`EXECUTE 'DROP ...'`), or a table
+ * reached through another schema name, is not seen.
  */
 import { getTableConfig, type PgTable } from 'drizzle-orm/pg-core';
+import { readSql } from './sql-text';
 import { authCounters, authSessionEpochs, authSessions, authTokens } from './tables';
 
 /** A table the check protects: its name, the columns it must keep, and its keys. */
@@ -23,7 +26,10 @@ export interface ProtectedTable {
   readonly columns: readonly string[];
   /** Columns whose NOT NULL a store relies on. */
   readonly notNull?: readonly string[];
-  /** Constraint names (primary and unique keys) that must not be dropped. */
+  /**
+   * Names of the keys (primary and unique constraints, unique indexes) that
+   * must not be dropped, by `DROP CONSTRAINT` or `DROP INDEX`.
+   */
   readonly constraints?: readonly string[];
 }
 
@@ -35,10 +41,22 @@ export interface MigrationProblem {
 
 export interface CheckMigrationOptions {
   /**
-   * Your user table and the columns the user store maps, by their SQL names.
+   * Your user table and the columns the user store maps, by their SQL names,
+   * in the order id, email, email verified, password hash, soft-delete mark.
    * Leave out to check only the library's tables.
+   *
+   * The id and the email keep their NOT NULL, and the keys that make them
+   * unique may not be dropped: the table's primary key (`<table>_pkey`) and
+   * the email's unique key under PostgreSQL's and drizzle-kit's default
+   * names (`<table>_<email>_key`, `<table>_<email>_unique`). Name a key
+   * called otherwise in `constraints`: sign-up's race against itself is
+   * decided by that unique index.
    */
-  readonly userTable?: { readonly name: string; readonly columns: readonly string[] };
+  readonly userTable?: {
+    readonly name: string;
+    readonly columns: readonly string[];
+    readonly constraints?: readonly string[];
+  };
 }
 
 function describe(table: PgTable): ProtectedTable {
@@ -47,8 +65,9 @@ function describe(table: PgTable): ProtectedTable {
   const constraints = [
     ...config.primaryKeys.map((key) => key.getName()),
     ...config.uniqueConstraints.flatMap((key) => key.getName() ?? []),
+    ...config.indexes.filter((index) => index.config.unique).map((index) => index.config.name),
     ...config.columns.filter((column) => column.primary).map(() => `${config.name}_pkey`),
-  ];
+  ].filter((name): name is string => typeof name === 'string');
 
   return {
     name: config.name,
@@ -66,54 +85,29 @@ export const LIBRARY_TABLES: readonly ProtectedTable[] = [
   authCounters,
 ].map(describe);
 
-/**
- * The text with each closed block comment replaced by a space, in one linear
- * pass. An unclosed opener alone is dropped and everything after it is kept,
- * so nothing it hides escapes the check (PostgreSQL refuses such a file
- * anyway). A lazy regex here is quadratic on a file of many unclosed openers.
- */
-function withoutBlockComments(text: string): string {
-  let out = '';
-  let at = 0;
-
-  for (;;) {
-    const open = text.indexOf('/*', at);
-
-    if (open === -1) return out + text.slice(at);
-
-    const close = text.indexOf('*/', open + 2);
-
-    out += `${text.slice(at, open)} `;
-
-    if (close === -1) return out + text.slice(open + 2);
-
-    at = close + 2;
-  }
+/** One statement normalised for matching: lowercased, spaces collapsed, no `public.` prefix. */
+function normalise(statement: string): string {
+  return statement
+    .replace(/\bpublic\./gu, '')
+    .replace(/\s+/gu, ' ')
+    .trim()
+    .toLowerCase();
 }
 
-/** The line up to its `--` comment. */
-function withoutLineComment(line: string): string {
-  const at = line.indexOf('--');
+/** The statements of a migration file, normalised; see `readSql` for how it is split. */
+export function migrationStatements(text: string): {
+  statements: string[];
+  bodyStatements: string[];
+  unclosed?: string;
+} {
+  const read = readSql(text);
+  const keep = (list: readonly string[]) => list.map(normalise).filter((s) => s !== '');
 
-  return at === -1 ? line : line.slice(0, at);
-}
-
-/** The statements of a migration file, comments removed, normalised for matching. */
-export function migrationStatements(text: string): string[] {
-  return withoutBlockComments(text)
-    .split('\n')
-    .map((line) => (line.trimStart().startsWith('-->') ? ';' : withoutLineComment(line)))
-    .join('\n')
-    .split(';')
-    .map((statement) =>
-      statement
-        .replace(/"/gu, '')
-        .replace(/\bpublic\./gu, '')
-        .replace(/\s+/gu, ' ')
-        .trim()
-        .toLowerCase(),
-    )
-    .filter((statement) => statement !== '');
+  return {
+    statements: keep(read.statements),
+    bodyStatements: keep(read.bodyStatements),
+    ...(read.unclosed === undefined ? {} : { unclosed: read.unclosed }),
+  };
 }
 
 const NAME = '([a-z_][a-z0-9_$]*)';
@@ -164,7 +158,20 @@ function actionsOf(body: string): string[] {
 /** Every problem in one statement, against the protected tables. */
 function problemsIn(statement: string, tables: readonly ProtectedTable[]): string[] {
   const byName = new Map(tables.map((table) => [table.name, table]));
+  const keys = new Map(tables.flatMap((t) => (t.constraints ?? []).map((k) => [k, t.name])));
   const reasons: string[] = [];
+
+  const droppedIndex = /^drop index (?:concurrently )?(?:if exists )?/u.exec(statement);
+
+  if (droppedIndex)
+    for (const name of tableNames(statement.slice(droppedIndex[0].length), [
+      ' cascade',
+      ' restrict',
+    ])) {
+      const owner = keys.get(name);
+
+      if (owner) reasons.push(`drops the key ${name} of ${owner}`);
+    }
 
   const dropped = new RegExp(`^drop table ${IF_EXISTS}`, 'u').exec(statement);
 
@@ -236,17 +243,60 @@ export function checkMigrationSql(
 ): MigrationProblem[] {
   const tables = [
     ...LIBRARY_TABLES,
-    ...(options.userTable
-      ? [
-          {
-            name: options.userTable.name.toLowerCase(),
-            columns: options.userTable.columns.map((c) => c.toLowerCase()),
-          },
-        ]
-      : []),
+    ...(options.userTable ? [userTableOf(options.userTable)] : []),
   ];
 
-  return migrationStatements(text).flatMap((statement) =>
-    problemsIn(statement, tables).map((reason) => ({ statement, reason })),
-  );
+  const read = migrationStatements(text);
+
+  const problems = [
+    ...read.statements.flatMap((statement) =>
+      problemsIn(statement, tables).map((reason) => ({ statement, reason })),
+    ),
+    // Inside a body a statement may follow BEGIN, THEN or a label, so it is
+    // checked from every verb that could start one.
+    ...read.bodyStatements.flatMap((statement) =>
+      fromEachVerb(statement).flatMap((part) =>
+        problemsIn(part, tables).map((reason) => ({ statement, reason })),
+      ),
+    ),
+  ];
+
+  if (read.unclosed)
+    problems.push({
+      statement: '(the rest of the file)',
+      reason: `has ${read.unclosed} that never closes, so the rest cannot be checked (PostgreSQL refuses it too)`,
+    });
+
+  return problems;
+}
+
+const VERBS = ['drop ', 'alter ', 'truncate '];
+
+/** The statement from each word that starts a verb the check reads. */
+function fromEachVerb(statement: string): string[] {
+  const parts: string[] = [];
+
+  for (const verb of VERBS)
+    for (let at = statement.indexOf(verb); at !== -1; at = statement.indexOf(verb, at + 1))
+      if (at === 0 || statement[at - 1] === ' ') parts.push(statement.slice(at));
+
+  return parts;
+}
+
+/** The protected entry for the app's user table (see `CheckMigrationOptions.userTable`). */
+function userTableOf(userTable: NonNullable<CheckMigrationOptions['userTable']>): ProtectedTable {
+  const name = userTable.name.toLowerCase();
+  const columns = userTable.columns.map((c) => c.toLowerCase());
+  const email = columns[1];
+
+  return {
+    name,
+    columns,
+    notNull: columns.slice(0, 2),
+    constraints: [
+      `${name}_pkey`,
+      ...(email ? [`${name}_${email}_key`, `${name}_${email}_unique`] : []),
+      ...(userTable.constraints ?? []).map((c) => c.toLowerCase()),
+    ],
+  };
 }

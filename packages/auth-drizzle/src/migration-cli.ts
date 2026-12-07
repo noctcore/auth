@@ -1,12 +1,15 @@
 /**
- * auth-drizzle-check-migrations [--user-table <name>] [--user-columns <a,b,...>] <file or folder>...
+ * auth-drizzle-check-migrations [--user-table <name>] [--user-columns <a,b,...>] [--user-keys <a,b,...>] <file or folder>...
  *
  * Checks every `.sql` file it is given (folders are read recursively) with
  * `checkMigrationSql` and exits 1 when one would drop, rename or retype what
  * the stores need. Files named `*.down.sql` are rollbacks and are skipped.
  * `--user-table` adds your user table, with the columns the user store maps
  * (default `id,email,email_verified,password_hash,deleted_at`, the
- * `authUserColumns()` names).
+ * `authUserColumns()` names, in that order), and `--user-keys` names the
+ * keys of that table that must stay beyond the defaults (see
+ * `CheckMigrationOptions.userTable`), such as a unique index on the email
+ * under a name of your own.
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -36,18 +39,28 @@ export function parseArguments(args: readonly string[]): {
   const paths: string[] = [];
   let userTable: string | undefined;
   let userColumns = DEFAULT_USER_COLUMNS;
+  let userKeys: string[] = [];
 
   for (let i = 0; i < args.length; i++) {
     const arg = args[i] ?? '';
 
     if (arg === '--user-table') userTable = args[++i];
     else if (arg === '--user-columns') userColumns = (args[++i] ?? '').split(',').filter(Boolean);
+    else if (arg === '--user-keys') userKeys = (args[++i] ?? '').split(',').filter(Boolean);
     else paths.push(arg);
   }
 
   return {
     paths,
-    options: userTable ? { userTable: { name: userTable, columns: userColumns } } : {},
+    options: userTable
+      ? {
+          userTable: {
+            name: userTable,
+            columns: userColumns,
+            ...(userKeys.length > 0 ? { constraints: userKeys } : {}),
+          },
+        }
+      : {},
   };
 }
 
@@ -57,7 +70,7 @@ export function run(args: readonly string[], log: (line: string) => void): numbe
 
   if (paths.length === 0) {
     log(
-      'usage: auth-drizzle-check-migrations [--user-table <name>] [--user-columns <a,b>] <path>...',
+      'usage: auth-drizzle-check-migrations [--user-table <name>] [--user-columns <a,b>] [--user-keys <a,b>] <path>...',
     );
 
     return 2;
