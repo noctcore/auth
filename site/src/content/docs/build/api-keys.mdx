@@ -12,17 +12,17 @@ The API keys plugin, `@noctcore/auth/api-keys`, gives a user keys that a bot, a 
 ## What it guarantees
 
 - **The secret is shown once and stored as a hash.** A key is `acme_<key id>_<secret>`: your prefix, a public id of 12 random bytes in hex, and a secret of 256 random bits in hex. Only the secret's SHA-256 is stored; the plain key exists only in the answer to `create`. Audit rows and log lines name a key by its id.
-- **Only a fresh owner creates a key.** `create` needs a live session read from the session store (a key can never create a key), fresh authentication under `session.freshAuthAge`, and whatever the `beforeSensitiveAction` hooks ask: with the two-factor plugin installed, a step-up made in this session or a code passed as `secondFactor`. A session confined to enrolling a factor is refused.
+- **Only a fresh owner creates a key.** `create` needs a live session read from the session store (a key can never create a key), fresh authentication under `session.freshAuthAge`, and whatever the `beforeSensitiveAction` hooks ask: with the two-factor plugin installed, a step-up made in this session or a code passed as `secondFactor`. An owner who still owes a factor is refused, whether the session is confined to enrolling one or still inside its enrollment grace.
 - **A key never outranks its owner.** Scopes come from your allowlist, `permits` is asked for each one at creation, and asked again on every `requireScope` with the owner as the user store has them now. A demoted owner's keys lose what the owner lost; a deleted owner's keys, and those of an owner your `isActive` turns down, stop at once.
 - **Every key expires.** `expiresIn` is required and capped by `maxTtl`. `'never'` is accepted only when you set `allowNonExpiring: 'keys-never-expire'`, and the plugin warns at startup while it is set.
-- **Keys come only from the `Authorization` header.** A key found in the query string or a cookie refuses the request, even beside a valid header. A session cookie never authenticates a key route.
+- **Keys come only from the `Authorization` header.** A key found in the query string, the URL path or a cookie refuses the request, even beside a valid header, and counts against the address. The header sent twice is no key. A session cookie never authenticates a key route.
 - **An unknown key id and a wrong secret look the same.** Same store calls, same constant-time compare (against a dummy digest for an unknown id), same throttle windows, same audit row, same answer. The audit row's `data.cause` (`unknown_key` or `wrong_secret`) tells them apart on the server only.
-- **Guessing is throttled and fails closed.** Failures count per client IP and per key id; a full window refuses even the right secret, and a counter store outage throws. Successes count nothing.
+- **Guessing is throttled and fails closed.** Failures count per client IP and per key id. A full address window refuses even the right secret; a full key window refuses only wrong secrets, so nobody who knows a public key id can lock its owner out. A counter store outage throws. Successes count nothing.
 - **Revoking is immediate.** Nothing is cached, and a last-use write never brings a revoked key back.
 
 ## What it does not do
 
-It does not tie a key to an IP address or a device: check `meta.ip` after `verify` if your keys should work only from known networks. It does not rotate keys: create the new one, move the caller over, revoke the old one. It does not decide what a scope means: a route that forgets `requireScope` is open to every valid key. And it does not delete expired keys: they stay listed, and count toward `maxPerUser`, until the owner revokes them or you sweep them (below).
+It does not tie a key to an IP address or a device: check `meta.ip` after `verify` if your keys should work only from known networks. It does not rotate keys: create the new one, move the caller over, revoke the old one. It does not decide what a scope means: a route that forgets `requireScope` is open to every valid key. And it does not delete expired keys: they stay listed, and count toward `maxPerUser`, until the owner revokes them or you sweep them (below). Nor does it notice a user you delete: call `revokeAllForUser` when you delete one, and never hand a deleted user's id to a new account, or the old keys would work for the new owner.
 
 ## The store
 
@@ -34,7 +34,7 @@ Your own store must pass `apiKeyStoreConformance` (see [Writing a store adapter]
 
 <Code code={authTs} lang="ts" title="src/auth.ts" />
 
-`permits` reads the member's role from the membership store on every call, so a role change takes effect on a key's next request with no work of yours. The two-factor plugin is what makes creation ask for the second factor: without it, `beforeSensitiveAction` has no hook and fresh authentication is the only extra check.
+`permits` reads the member's role from the membership store on every call, so a role change takes effect on a key's next request with no work of yours. The two-factor plugin is what makes creation ask for the second factor: without it, `beforeSensitiveAction` has no hook and fresh authentication is the only extra check. If your app asks a second factor of its own through `beforePasswordChange`, add the same check as a `beforeSensitiveAction` hook, or keys are created without it; the plugin warns at startup when it sees the first hook without the second.
 
 | Option | Default | |
 | --- | --- | --- |
@@ -45,10 +45,10 @@ Your own store must pass `apiKeyStoreConformance` (see [Writing a store adapter]
 | `isActive` | every user the store finds | `(user) => boolean`, asked on every verification after the secret matched. Return `false` for a user your app disabled. A throw refuses. |
 | `maxTtl` | `'365d'` | The longest `expiresIn` allowed. |
 | `allowNonExpiring` | off | `'keys-never-expire'` allows `expiresIn: 'never'`. Any other value is refused at startup. |
-| `revokeWithSessions` | `['email-reverted']` | Revocation reasons that also revoke every key of the user. Add `'revoke-all'` for sign out everywhere, `'password-reset'` for a reset. |
+| `revokeWithSessions` | `['email-reverted']` | Revocation reasons that also revoke every key of the user. Add `'revoke-all'` for sign out everywhere, `'password-reset'` for a reset. A reason the core never sends is logged as a warning at startup. |
 | `lastUsedInterval` | `'5m'` | How stale `lastUsedAt` may get before a request writes it again. |
 | `perIp` | 20 per 5 minutes | Failed verifications per client IP. |
-| `perKey` | 10 per 15 minutes | Failed verifications per key id, known or not. |
+| `perKey` | 10 per 15 minutes | Failed verifications per key id, known or not. A full window refuses wrong secrets only; the right one still verifies. |
 | `perUser` | 10 per hour | Keys one user may create. |
 | `maxPerUser` | `50` | Keys one user may hold at once, expired ones included until revoked. |
 | `grantTtl` | `'10m'` | How long a creation grant can be redeemed; at most 15 minutes. |
@@ -61,16 +61,18 @@ One `apiKeys` plugin per `createAuth`: a second instance is refused at startup.
 
 | Flow | Answers | Refusals |
 | --- | --- | --- |
-| `create({ session, name, scopes, expiresIn, secondFactor?, meta })` | `{ key, token }`: `token` is the full key, shown once | `session_expired`, `fresh_auth_required`, `second_factor_required` and `invalid_second_factor` (two-factor plugin), `two_factor_enrollment_required`, `forbidden` (a name of 1 to 100 characters with no control characters, a scope off the allowlist or not permitted, an expiry missing or over `maxTtl`, `maxPerUser` reached, a disabled owner), `rate_limited` |
+| `create({ session, name, scopes, expiresIn, secondFactor?, meta })` | `{ key, token }`: `token` is the full key, shown once | `session_expired`, `fresh_auth_required`, `second_factor_required` and `invalid_second_factor` (two-factor plugin), `two_factor_enrollment_required` (an enrollment-only session, or one in its enrollment grace), `forbidden` (a name of 1 to 100 characters with no control characters, a scope off the allowlist or not permitted, an expiry missing or over `maxTtl`, `maxPerUser` reached, a disabled owner), `rate_limited` |
 | `list({ session, meta })` | the owner's keys, newest first: `id`, `prefix`, `name`, `scopes`, `createdAt`, `expiresAt`, `lastUsedAt` | `session_expired` |
 | `revoke({ session, id, meta })` | `{ revoked }`, false for an id that is not one of the owner's keys | `session_expired` |
 | `revokeAll({ session, meta })` | `{ revoked }`, a count | `session_expired` |
-| `verify({ headers, url, meta })` | the verified key: `user`, `keyId`, `name`, `scopes`, `expiresAt` | `invalid_token` (no key, a malformed, unknown, wrong, expired or revoked key, a deleted or disabled owner, a key in the query string or a cookie), `rate_limited` |
-| `requireScope(key, scope, meta?)` | | `forbidden` (the key lacks the scope, `permits` says no for the owner now, or the object did not come from `verify`) |
+| `verify({ headers, url, meta })` | the verified key: `user`, `keyId`, `name`, `scopes`, `expiresAt` | `invalid_token` (no key, a malformed, unknown, wrong, expired or revoked key, a deleted or disabled owner, a key in the query string, the URL path or a cookie, the header sent twice), `rate_limited` |
+| `requireScope(key, scope, meta?)` | | `invalid_token` (the key expired since `verify`), `forbidden` (the key lacks the scope, `permits` says no for the owner now, or the object did not come from `verify`) |
 | `revokeAllForUser({ userId, meta? })` | `{ revoked }` | none: your admin or support tool, after your own checks |
 | `revokeLeaked({ token, meta? })` | `{ revoked }` | none: your scanner alert endpoint ([Secret scanners](#secret-scanners)) |
 
-`headers` takes a Fetch `Headers` or Node's `req.headers`. Pass `url`, the full request URL with its query string, or a key sent in the query string cannot be caught. A missing `Authorization` header answers `invalid_token` without counting against any window, so a route that serves both sessions and keys can try the session first.
+`headers` takes a Fetch `Headers` or, on Node, `req.headersDistinct`: `req.headers` keeps only the first of two `Authorization` headers, so the refusal of a doubled header cannot work from it. Pass `url`, the full request URL with its path and query string, or a key sent in the URL cannot be caught. A missing `Authorization` header answers `invalid_token` (`api_key_missing`) before any window is read or counted, even for an address whose window is full, so a route that serves both sessions and keys can try the session first.
+
+`create` reads the session and `maxPerUser` again once the key is stored. A sign out everywhere that lands meanwhile answers `session_expired` and leaves no key, and a burst of parallel creates near the cap may refuse more of them than strictly needed, never fewer.
 
 <Aside type="caution" title="Every key route calls requireScope">
 `verify` proves who sent the key, not what they may do. Call `requireScope` with the scope the route needs on every route a key can reach, as `withKey` does above.
@@ -82,7 +84,7 @@ Every outcome writes an audit row: `api_key.created` (`data.key`, `scopes`, `exp
 
 A CLI that signs in through the browser (the device authorization flow) cannot be handed a key at the moment the user approves: it polls for it later, with no session. For that, the approving route calls `authorizeCreation` with the same input as `create`: it runs every check of `create`, including fresh authentication and the second factor, and answers with a one-time grant, `{ grant, expiresAt, key }`, valid for `grantTtl`. Keep the grant on the server with the device code; when the CLI polls and the code is approved, call `createFromGrant({ grant, meta })` and hand the CLI the `token` it answers.
 
-The grant works once. Redeeming it checks the owner, the scopes against the allowlist and `permits`, the expiry rules and `maxPerUser` again, so an owner demoted, disabled or out of room since the approval gets no key. An edited, unknown, spent or expired grant answers `invalid_token`. The approving browser never sees the secret.
+The grant works once, and is tied to the session that approved it: if that session has ended by the time the CLI polls (signed out, revoked, or swept by a sign out everywhere), redeeming answers `invalid_token` and makes no key. Redeeming also checks the owner, the scopes against the allowlist and `permits`, the expiry rules and `maxPerUser` again, so an owner demoted, disabled or out of room since the approval gets no key. An edited, unknown, spent or expired grant answers `invalid_token`. The approving browser never sees the secret.
 
 ## Secret scanners
 
