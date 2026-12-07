@@ -16,7 +16,8 @@ The OAuth plugin, `@noctcore/auth/oauth`, signs users in through identity provid
 - **ID tokens are verified, not decoded.** The signature against the provider's key set, then `iss`, `aud` (and `azp`, when there are several audiences or the token carries one), `exp`, `iat` and the nonce. `alg: none` and HMAC algorithms are never accepted; the default is `RS256` only. An `iss` parameter on the callback (RFC 9207) must match, and is required when discovery says the provider sends it.
 - **Discovery and keys are fetched carefully.** https only, the issuer in the document must equal yours exactly, every request has a timeout and a body size cap, and the document and key set are cached for a bounded time. Every endpoint the plugin calls comes from the discovery document at the issuer you configured, never from a request. Concurrent sign-ins share one discovery fetch, and a failed one is remembered for 30 seconds, so an unreachable provider is not asked again by every request. An unknown `kid` refetches the key set at most once a minute.
 - **Accounts are keyed on the provider's subject, never on an address.** An address only matters for the first link, under the rules below. Each account also stores its provider's issuer; if a provider id is later pointed at another issuer, its stored accounts are refused (`oauth_failed`, logged as an error) instead of signing in as whoever holds the same subject there.
-- **An account recovery takes every link back.** A password reset, or the revert of an email change, removes every provider link of the account, so a provider an intruder linked while holding the account does not outlive the recovery. Every link to an existing account mails the owner (`provider-linked`).
+- **Taking the account back takes every link back.** A password reset or the revert of an email change removes every provider link of the account, and so do a password change and signing out everywhere for an account with a password. The links go before the sessions are revoked and again after, through the core's `secureAccount` hook; if they cannot be removed, the flow fails instead of answering success. A link that adds a sign-in method to an account that had one mails the owner (`provider-linked`).
+- **Hooks see one frozen user.** A callback takes one frozen view of the user and uses it for every hook, the link, the mail and the session, so no hook can point a link or a session at another account.
 - **No second factor is skipped.** A provider sign-in runs your `beforeSessionCreate` refusals and the `loginChallenge` hooks like a password sign-in, so an account with a factor gets a challenge, and the session is issued through the core's one seam with `via: 'oauth'`.
 - **Provider tokens are not kept unless you ask**, and then only encrypted with your `SecretCipher`, bound to the user, the provider, the subject and the field (in the cipher's context and inside the plaintext, so a ciphertext moved to another row, field or table never opens, even with a cipher that binds only the user id).
 
@@ -34,7 +35,20 @@ Your own store must pass `providerAccountStoreConformance` (see [Writing a store
 
 A user signing up through a provider has no password: your `UserStore.create` must accept `passwordHash: null` (the Prisma store does, with a nullable column).
 
-The provider rows have no foreign key to your user table. When you delete a user, call `store.unlinkAll(userId)` on the same store you passed to the plugin (or add relations with `onDelete: Cascade` to your schema), so no provider account keeps pointing at a deleted id that a new user could one day receive.
+The provider rows have no foreign key to your user table. When you delete a user, call `store.unlinkAll(userId)` on the same store you passed to the plugin (or add relations with `onDelete: Cascade` to your schema), so no provider account keeps pointing at a deleted id that a new user could one day receive. `unlinkAll` serves the owner too: a support action that secures an account, or an owner who got a `provider-linked` mail for a link they did not make ([what to do](/auth/learn/account-linking/#a-link-you-did-not-make-what-to-do)).
+
+### Moving an issuer
+
+Each account stores the issuer its provider had when it was linked, and a sign-in under another issuer is refused (`oauth_failed`, reason `issuer_changed`, logged as an error). When the provider itself moved (the same accounts at a new issuer URL, a tenant renamed), deploy the new `issuer` and rewrite the column in the same step:
+
+```ts
+await prisma.authProviderAccount.updateMany({
+  where: { provider: 'acme', issuer: 'https://old-idp.example' },
+  data: { issuer: 'https://idp.example' },
+});
+```
+
+Rows linked before the column existed hold `null` and are refused too; set them the same way (`where: { provider: 'acme', issuer: null }`). Only do this when the provider confirms the subjects carried over: under a new issuer, the same subject can be another person. Until the column is rewritten, users of that provider cannot sign in with it. A user with a password signs in with it; a user without one has no way in but a password reset through their address, which then also removes their provider links (they link again afterwards). Rewrite the column before you switch the configuration, or in the same deploy, to keep that window short.
 
 Every `authorize` writes the flow's state to the token store, also for visitors who never come back. The rows expire after ten minutes: on Redis the keys expire by themselves, and on Postgres the sweep [the Node server guide](/auth/build/node-server/) recommends, a `deleteMany` on `expiresAt`, removes them with the other expired tokens. The per-IP limit bounds how fast one client can add them.
 
@@ -89,9 +103,9 @@ Serve the callback route on the exact `redirectUri`, pass it the raw query, and 
 
 A signed-in user links a provider through `authorizeLink`, which needs fresh authentication and a verified address. The callback must arrive in the same session that started it, still fresh; the link then belongs to that account, or answers `oauth_account_in_use` when the provider account is linked to someone else. `unlink` also needs fresh authentication, and refuses to remove the last way in of an account with no password (`last_sign_in_method`). The [Account linking](/auth/learn/account-linking/) page has the whole rules table.
 
-Every outcome writes an audit row: `oauth.linked`, `oauth.unlinked` (with the revocation as the reason when a recovery removed it), `oauth.link_refused`, `oauth.failed` (with the reason), `login.success` with the provider, and `register.created` for an account made by a provider sign-in.
+Every outcome writes an audit row: `oauth.linked`, `oauth.unlinked` (with the revocation as the reason when securing the account removed it, or `link_raced` when a link written while the account was being secured was taken back), `oauth.link_refused`, `oauth.failed` (with the reason), `login.success` with the provider, and `register.created` for an account made by a provider sign-in.
 
-The `provider-linked` mail goes to the account's address for every link to an existing account, from a session or by auto-link, with `provider`, `at` and the request's `meta`; a new account made by a provider sign-in gets none. Tell the owner to reset their password if it was not them: the reset removes the link ([Mail](/auth/build/mail/)).
+The `provider-linked` mail goes to the account's address for a link that adds a sign-in method to an account that had one (a password or another provider), from a session or by auto-link, with `provider`, `at` and the request's `meta`. A new account made by a provider sign-in gets none, and neither does the account such a sign-up left behind when its link failed. Tell the owner what to do if it was not them: reset the password, or change it and sign out everywhere, which removes every link; an account without a password removes the provider with `unlink` ([what to do](/auth/learn/account-linking/#a-link-you-did-not-make-what-to-do), [Mail](/auth/build/mail/)).
 
 ## Writing a provider
 
