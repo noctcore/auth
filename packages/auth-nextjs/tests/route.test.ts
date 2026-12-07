@@ -185,6 +185,31 @@ describe('route()', () => {
     expect((await auth.validateRequest({ token: issued.token, meta: META })).ok).toBe(false);
   });
 
+  it('logs a failed sign-out that threw something other than an Error by its type', async () => {
+    const { auth, next } = setup();
+    const browser = new Browser();
+
+    browser.hold(await issue(auth));
+    await browser.fetch(next.route(() => new Response('page')));
+
+    const error = vi.spyOn(auth.context.logger, 'error');
+
+    vi.spyOn(auth, 'logout').mockRejectedValue('store down');
+
+    const logout = next.route(async (_request, ctx) => Response.json(await ctx.signOut()));
+
+    const response = await browser.fetch(logout, 'POST', {
+      'x-csrf-token': browser.cookie('csrf') ?? '',
+    });
+
+    expect(response.status).toBe(500);
+    expect(browser.cookies.has(auth.cookieName)).toBe(false);
+
+    expect(error).toHaveBeenCalledWith('Could not sign out; the cookies were cleared', {
+      error: 'string',
+    });
+  });
+
   it('passes a handler error that is not a failed sign-out through', async () => {
     const { next } = setup();
     const browser = new Browser();
