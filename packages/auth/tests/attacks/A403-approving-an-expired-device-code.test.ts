@@ -6,7 +6,7 @@
 // longer than its ttl, and an attacker could take their time getting it
 // approved.
 //
-// Stopped by: plugins/device-code/state.ts (every row expires with the login;
+// Stopped by: ports/device-logins.ts (every row expires with the login;
 //   `byUserCode` finds no expired one, and `decide` writes a decision only
 //   if the user code it consumed was still live), plugins/device-code/options.ts
 //   (ttl 10 minutes by default, at most 15), plugins/device-code/approve.ts

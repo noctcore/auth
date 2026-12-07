@@ -6,7 +6,7 @@
 // while the CLI got the credential, or the decision would flip after the
 // fact.
 //
-// Stopped by: plugins/device-code/state.ts (`decide` consumes the user code
+// Stopped by: ports/device-logins.ts (`decide` consumes the user code
 //   atomically and only the call that took it writes a decision, so of an
 //   approve and a deny racing exactly one decides; a decided login has no
 //   user code left to decide again), plugins/device-code/approve.ts (the

@@ -8,7 +8,7 @@
 //   throttle window per login and level; a poll inside it answers
 //   `slow_down` and adds 5 seconds for the rest of the code's life; after
 //   `MAX_SLOW_DOWNS` the next early poll ends the login with
-//   `access_denied`), plugins/device-code/state.ts (the `slow_down` count
+//   `access_denied`), ports/device-logins.ts (the `slow_down` count
 //   is an atomic, capped increment on the device code's row).
 // Learn: Device codes (/auth/learn/device-codes/)
 import { describe, expect, it } from 'vitest';
