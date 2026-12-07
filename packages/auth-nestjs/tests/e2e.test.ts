@@ -1,6 +1,6 @@
 // The module in a real Nest app: signing in and out, the closed default, the
 // CSRF layer, expired and revoked sessions, rotation, roles and fresh auth.
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Browser, boot, EMAIL, PASSWORD, type Booted } from './support';
 
 let t: Booted;
@@ -170,6 +170,45 @@ describe('expired and revoked sessions', () => {
     expect(browser.cookies.has('presession')).toBe(true);
     expect((await t.auth.validateRequest({ token })).ok).toBe(false);
     expect((await browser.send('GET', '/api/me')).status).toBe(401);
+  });
+
+  it('signs out when the store cannot delete the session: the core fences it', async () => {
+    t = await boot();
+    const browser = new Browser(t.app);
+
+    await browser.signIn();
+    const token = browser.cookies.get('session') ?? '';
+    const failing = vi.spyOn(t.stores.sessions, 'delete').mockRejectedValue(new Error('down'));
+    const out = await browser.send('POST', '/api/logout');
+
+    expect(out.status).toBe(201);
+    expect(browser.cookies.has('session')).toBe(false);
+    expect((await t.auth.validateRequest({ token })).ok).toBe(false);
+
+    failing.mockRestore();
+    expect((await t.auth.validateRequest({ token })).ok).toBe(false);
+  });
+
+  it('clears the session and CSRF cookies even when the sign-out fails, then answers the error', async () => {
+    t = await boot();
+    const browser = new Browser(t.app);
+
+    await browser.signIn();
+    const token = browser.cookies.get('session') ?? '';
+    const csrf = browser.csrf;
+
+    vi.spyOn(t.stores.sessions, 'delete').mockRejectedValue(new Error('down'));
+    vi.spyOn(t.stores.sessions, 'bumpEpoch').mockRejectedValue(new Error('down'));
+
+    const out = await browser.send('POST', '/api/logout');
+
+    expect(out.status).toBe(500);
+    expect(browser.cookies.has('session')).toBe(false);
+    expect(browser.cookies.has('presession')).toBe(true);
+    expect(browser.csrf).not.toBe(csrf);
+    expect(browser.csrf).not.toBe('');
+    // Documented: with the fence failed too, the session itself stays valid.
+    expect((await t.auth.validateRequest({ token })).ok).toBe(true);
   });
 });
 
