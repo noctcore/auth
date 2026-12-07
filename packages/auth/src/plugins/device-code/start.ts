@@ -60,12 +60,14 @@ export async function startDeviceLogin(
   const { meta } = input;
   const clientId: unknown = input.clientId;
 
-  if (typeof clientId !== 'string' || !r.settings.clients.has(clientId))
-    return refused(r, 'forbidden', 'unknown_client', null, meta);
-
+  // Counted first, for any client id: a flood of junk starts is throttled
+  // like real ones and cannot fill the audit log with refusal rows.
   const limited = await limit(r, 'start-ip', meta.ip, r.settings.startsPerIp, meta);
 
   if (limited) return limited;
+
+  if (typeof clientId !== 'string' || !r.settings.clients.has(clientId))
+    return refused(r, 'forbidden', 'unknown_client', null, meta);
 
   const deviceName: unknown = input.deviceName;
 

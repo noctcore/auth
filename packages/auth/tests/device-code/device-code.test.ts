@@ -163,6 +163,24 @@ describe('device code: start', () => {
     expect(await t.start({ meta: cliMeta('198.51.100.99') })).toMatchObject({ interval: 5 });
   });
 
+  it('counts a start for an unknown client, and writes no refusal row once the window is spent', async () => {
+    const t = deviceApp({ plugin: { startsPerIp: { limit: 2, window: '15m' } } });
+
+    const unknown = () =>
+      t.auth.deviceCode.start({ clientId: 'nobody', deviceName: 'x', meta: cliMeta() });
+
+    expect(await unknown()).toMatchObject({ ok: false, reason: 'unknown_client' });
+    expect(await unknown()).toMatchObject({ ok: false, reason: 'unknown_client' });
+
+    const refusals = t.audit.events.filter((e) => e.type === 'device_code.refused').length;
+
+    for (let i = 0; i < 5; i++)
+      expect(await unknown()).toMatchObject({ ok: false, code: 'rate_limited' });
+
+    expect(t.audit.events.filter((e) => e.type === 'device_code.refused')).toHaveLength(refusals);
+    await expect(t.start()).rejects.toThrow('rate_limited:device-start-ip');
+  });
+
   it('shows no location when locate throws or answers junk, and logs the throw', async () => {
     const thrown = deviceApp({
       plugin: {
