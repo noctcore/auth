@@ -190,6 +190,15 @@ export async function authorizeCreation<A>(
 }
 
 /**
+ * Voids a grant issued to a token hash (`authorizeCreation` with
+ * `tokenHash`) that will never be redeemed: the device-code approval that
+ * lost its decision.
+ */
+export async function voidGrant(r: Runtime, keyId: string, tokenHash: string): Promise<void> {
+  await r.core.tokens.voidLinkByHash(`${GRANT_PURPOSE}:${keyId}`, tokenHash);
+}
+
+/**
  * Creates the key a grant was issued for, once. The grant is spent first;
  * then the approving session must still be live, and the owner, the scopes
  * and the cap are checked again, so a session revoked, or an owner disabled,

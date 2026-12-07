@@ -108,6 +108,11 @@ export class OneTimeTokens {
     return { expiresAt };
   }
 
+  /** Removes a link stored with `issueLinkToHash`, by the hash it was issued to. */
+  async voidLinkByHash(purpose: string, hash: string): Promise<void> {
+    await this.store.consume(purpose, hash);
+  }
+
   /** Looks a link up without consuming it (cheap checks before expensive work). */
   async peekLink(purpose: string, token: unknown): Promise<TokenRedemption> {
     if (!isTokenShape(token)) return { status: 'unknown' };
