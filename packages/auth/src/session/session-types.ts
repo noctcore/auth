@@ -54,7 +54,16 @@ export type MintResult<A> =
        */
       readonly evicted: readonly string[];
     }
-  | { readonly ok: false; readonly reason: 'epoch_fence' };
+  | {
+      readonly ok: false;
+      readonly reason: 'epoch_fence';
+      /**
+       * Sessions a store that caps in its own write deleted before the fence
+       * refused this login: still evictions, reported once like any other.
+       * Usually empty.
+       */
+      readonly evicted: readonly string[];
+    };
 
 export type ValidateResult<A> =
   | { readonly ok: true; readonly session: StoredSession<A> }

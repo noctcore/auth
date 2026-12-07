@@ -529,6 +529,10 @@ export class AuthCore<U extends AuthUser, A> implements PluginContext<U, A> {
     });
 
     if (!minted.ok) {
+      // Sessions a capping store evicted before the fence refused this login
+      // are gone all the same, so the hooks still hear of them.
+      if (minted.evicted.length > 0) await this.notifyRevoked(user.id, minted.evicted, 'evicted');
+
       await this.#loginFailure(user, minted.reason, options);
 
       return fail('session_expired', minted.reason);

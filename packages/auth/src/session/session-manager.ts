@@ -155,6 +155,10 @@ export class SessionManager<A> {
       ? reported.filter((id): id is string => typeof id === 'string')
       : [];
 
+    // The store fenced in its own write: nothing was written, so there is
+    // nothing to re-read or delete.
+    if (created?.fenced === true) return this.lostFence(input.userId, evictedByStore);
+
     // Second half of the fence: a revocation that landed after the epoch was
     // captured has already walked (or is walking) the user's sessions and
     // cannot see this one. Re-reading the epoch turns that survivor into a
@@ -164,11 +168,9 @@ export class SessionManager<A> {
     if (epochNow !== epoch) {
       await this.store.delete(input.userId, [session.id]);
 
-      this.logger.warn('Session mint lost the epoch fence; a revocation landed mid-login', {
-        userId: input.userId,
-      });
-
-      return { ok: false, reason: 'epoch_fence' };
+      // What the store evicted in its write stays deleted, so it is still
+      // reported, on the refusal.
+      return this.lostFence(input.userId, evictedByStore);
     }
 
     const evicted = [
@@ -177,6 +179,14 @@ export class SessionManager<A> {
     ];
 
     return { ok: true, token, session, evicted };
+  }
+
+  private lostFence(userId: string, evicted: readonly string[]): MintResult<A> {
+    this.logger.warn('Session mint lost the epoch fence; a revocation landed mid-login', {
+      userId,
+    });
+
+    return { ok: false, reason: 'epoch_fence', evicted };
   }
 
   /** Validates a cookie token. `touch: false` for traffic the client makes on its own (polls, socket handshakes). */

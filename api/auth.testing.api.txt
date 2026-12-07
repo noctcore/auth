@@ -222,6 +222,7 @@ SessionCreateOptions [interface]
     readonly maxPerUser: number | null
 SessionCreateResult [interface]
     readonly evicted: readonly string[]
+    readonly fenced?: boolean
 SessionStore [interface]
     bumpEpoch(userId: string): Promise<number>
     create(session: StoredSession, ttlMs: number, options?: SessionCreateOptions): Promise<void | SessionCreateResult>

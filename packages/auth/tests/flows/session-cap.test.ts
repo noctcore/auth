@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { Logger } from '../../src/ports/logger';
+import type { SessionStore } from '../../src/ports/stores';
 import type { RevocationReason } from '../../src';
 import { meta, PASSWORD, setup } from './setup';
 
@@ -154,5 +155,35 @@ describe('the per-user session cap', () => {
     expect(await t.sessionOf(second.token)).not.toBeNull();
     expect(await t.sessionOf(first.token)).toBeNull();
     expect(lines).toContain('onSessionsRevoked hook failed');
+  });
+
+  it('reports what a capping store evicted on a sign-in the epoch fence refused', async () => {
+    const t = cappedApp(1);
+    const first = await t.signedInUser(EMAIL);
+    const sessions: SessionStore = t.stores.sessions;
+    const create = sessions.create.bind(sessions);
+
+    // A store that caps in its own write; a revoke-all lands right after it.
+    sessions.create = async (session, ttlMs) => {
+      await create(session, ttlMs);
+      await sessions.delete(session.userId, [first.session.id]);
+      await sessions.bumpEpoch(session.userId);
+
+      return { evicted: [first.session.id] };
+    };
+
+    t.clock.advance(1000);
+    const refused = await t.auth.login({ email: EMAIL, password: PASSWORD, meta: meta() });
+
+    expect(refused).toMatchObject({ ok: false, reason: 'epoch_fence' });
+
+    expect(t.evictions()).toEqual([
+      {
+        userId: first.session.userId,
+        sessionIds: [first.session.id],
+        sessionHandles: [t.auth.sessions.handle(first.session.id)],
+        reason: 'evicted',
+      },
+    ]);
   });
 });

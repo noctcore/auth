@@ -114,6 +114,62 @@ describe('SessionManager.mint', () => {
     expect((await m.listActive('u1')).map((s) => s.id)).not.toContain(first.session.id);
   });
 
+  it('reports what a capping store evicted when the epoch fence then refuses the login', async () => {
+    const m = manager({ maxPerUser: 1 });
+    const first = await mintFor(m);
+
+    clock.advance(1000);
+
+    if (!first.ok) throw new Error('mint failed');
+
+    // The store caps in its write, then a revoke-all lands before the re-read.
+    const create = store.create.bind(store);
+    const capping: SessionStore = store;
+
+    capping.create = async (session, ttlMs) => {
+      await create(session, ttlMs);
+      await store.delete(session.userId, [first.session.id]);
+      await store.bumpEpoch(session.userId);
+
+      return { evicted: [first.session.id] };
+    };
+
+    const refused = await mintFor(m);
+
+    expect(refused).toEqual({ ok: false, reason: 'epoch_fence', evicted: [first.session.id] });
+    expect(await m.listActive('u1')).toEqual([]);
+  });
+
+  it('refuses the login without a re-read when the store says it fenced', async () => {
+    const m = manager();
+    const reads: string[] = [];
+    const getEpoch = store.getEpoch.bind(store);
+    const deletes: string[][] = [];
+    const remove = store.delete.bind(store);
+    const fencing: SessionStore = store;
+
+    fencing.create = () => Promise.resolve({ evicted: [], fenced: true });
+
+    fencing.getEpoch = (userId) => {
+      reads.push(userId);
+
+      return getEpoch(userId);
+    };
+
+    fencing.delete = (userId, ids) => {
+      deletes.push([...ids]);
+
+      return remove(userId, ids);
+    };
+
+    const refused = await mintFor(m);
+
+    expect(refused).toEqual({ ok: false, reason: 'epoch_fence', evicted: [] });
+    // One read: the epoch the mint stamps. No re-read, and nothing to delete.
+    expect(reads).toEqual(['u1']);
+    expect(deletes).toEqual([]);
+  });
+
   it('validates its options', () => {
     expect(() => manager({ maxPerUser: 0 })).toThrow(AuthConfigError);
     expect(() => manager({ idleTimeout: '1m', touchInterval: '2m' })).toThrow(AuthConfigError);

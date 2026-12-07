@@ -100,10 +100,16 @@ export interface SessionCreateOptions {
   readonly maxPerUser: number | null;
 }
 
-/** What a store that enforces the cap itself answers from `SessionStore.create`. */
+/** What a store that enforces the fence or the cap itself answers from `SessionStore.create`. */
 export interface SessionCreateResult {
   /** The ids of the user's older sessions this write deleted to stay within `maxPerUser`. */
   readonly evicted: readonly string[];
+  /**
+   * True when the store wrote nothing because `session.epoch` was no longer
+   * the user's epoch (a revocation landed mid-login): the session manager
+   * then refuses the login. Left out, or false, when the session was written.
+   */
+  readonly fenced?: boolean;
 }
 
 export interface SessionStore {
@@ -127,13 +133,15 @@ export interface SessionStore {
    * Stores the session with a TTL of `ttlMs` and indexes it under its user.
    *
    * A store may also enforce the epoch fence and the per-user cap in the same
-   * write (the Postgres store in `@noctcore/auth-prisma` does): it writes
-   * nothing when `session.epoch` is no longer the user's epoch, and deletes
-   * the user's oldest live sessions beyond `options.maxPerUser`, never the one
-   * it writes. It then returns the ids it deleted as `evicted`, so each
-   * eviction is still reported once. A store that returns nothing leaves both
-   * to the session manager, which re-reads the epoch and evicts after the
-   * write either way.
+   * write (the Postgres store in `@noctcore/auth-prisma` does). When
+   * `session.epoch` is no longer the user's epoch it writes nothing and
+   * returns `{ evicted: [], fenced: true }`. Otherwise it deletes the user's
+   * oldest live sessions beyond `options.maxPerUser`, never the one it
+   * writes, and returns their ids as `evicted`. The session manager reports
+   * those ids once, as evictions, even when its own epoch re-read then
+   * refuses the login. A store that returns nothing leaves both to the
+   * session manager, which re-reads the epoch and evicts after the write
+   * either way.
    */
   create(
     session: StoredSession,

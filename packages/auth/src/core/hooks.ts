@@ -226,7 +226,9 @@ export interface AuthHooks<U extends AuthUser, A> {
    * thrown into the flow. Reason `evicted`: a new session pushed these past
    * `session.maxPerUser`; it fires once per issued session that evicted any,
    * with the ids that issue removed (`IssuedSession.evicted`, and their handles
-   * as `IssuedSession.evictedHandles`).
+   * as `IssuedSession.evictedHandles`). With a store that caps in its own
+   * write, it also fires for a sign-in the epoch fence then refused, with the
+   * ids that write removed.
    * Awaited on the response path (on sign-in when the cap evicts): keep it fast
    * and queue slow work.
    */
