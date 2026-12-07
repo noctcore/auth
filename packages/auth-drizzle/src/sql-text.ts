@@ -11,13 +11,18 @@
  * - `'...'` strings end at a quote that is not doubled (`''`), and an
  *   `E'...'` string also skips a backslash escape; a string becomes `''`,
  *   so SQL held in a string (`EXECUTE '...'`, a single-quoted `DO` or
- *   function body) is not read here: the check refuses those bodies instead;
+ *   function body) is not read here: the check refuses those bodies instead.
+ *   What a statement's strings held is given back on the side (`literals`),
+ *   for the few checks that look inside them. A plain string with a
+ *   backslash right before a quote stops the pass: with
+ *   `standard_conforming_strings` off PostgreSQL would end it elsewhere;
  * - `"..."` names end at a quote that is not doubled; the name is kept as it
- *   is written, with a space on each side, so it is a token of its own and
- *   cannot join the words around it, and with a NUL in place of any space,
- *   dot, comma, parenthesis, `*`, `;` or `=` in it, so it cannot pass for
- *   several words either. A `U&"..."` name is not decoded: it stops the
- *   pass, and the check refuses the file;
+ *   is written, in its quotes and with a space on each side, so it is a token
+ *   of its own that can neither join the words around it nor pass for a
+ *   keyword, and with a NUL in place of any space, dot, comma, parenthesis,
+ *   `*`, `;`, `=` or quote in it, so it cannot pass for several words either.
+ *   A `U&"..."` name is not decoded: it stops the pass, and the check refuses
+ *   the file;
  * - text outside quotes is lowercased (PostgreSQL folds unquoted names);
  * - `$tag$ ... $tag$` (or `$$ ... $$`) is code only right after `DO` (or
  *   `DO LANGUAGE name`) or `AS` (a function or procedure body): it is read as
@@ -36,14 +41,20 @@
 export interface SqlText {
   /** The statements: comments removed, strings emptied, quoted names spaced, the rest lowercased. */
   readonly statements: string[];
+  /** What the strings of each statement held, joined by newlines: one entry per statement. */
+  readonly literals: string[];
   /** The statements read inside code bodies (a `DO` block, a function), at any depth. */
   readonly bodyStatements: string[];
+  /** What the strings of each body statement held, as `literals`. */
+  readonly bodyLiterals: string[];
   /** What never closed, when the pass had to stop: `a block comment`, `a string`, and so on. */
   readonly unclosed?: string;
   /** Set when code bodies nest deeper than the pass reads: the rest is not read either. */
   readonly tooDeep?: true;
   /** Set when a `U&"..."` name stopped the pass: it is not decoded, so the rest is not read. */
   readonly unicodeName?: true;
+  /** Set when a plain string with a backslash before a quote stopped the pass. */
+  readonly backslashQuote?: true;
 }
 
 /** Code bodies inside bodies are read this deep; a deeper one stops the pass. */
@@ -57,14 +68,14 @@ const DOLLAR_TAG = /\$(?:[A-Za-z_\u0080-\u{10FFFF}][\w\u0080-\u{10FFFF}]*)?\$/uy
 const WORD_CHAR = /[\w$\u0080-\u{10FFFF}]/u;
 
 /** What comes right before a dollar quote that makes it a code body. */
-const CODE_BEFORE = /(?:^|[^\w$])(?:do|as|do\s+language\s+[^\s()]+)\s*$/u;
+const CODE_BEFORE = /(?:^|[^\w$"])(?:do|as|do\s+language\s+[^\s()]+)\s*$/u;
 
 /**
  * What would split a quoted name into several words or a qualified name
  * (`"x on users"`, `"public.users"`): written as `QUOTED_SEPARATOR` instead,
  * so the name stays one token. PostgreSQL allows no NUL in a name.
  */
-const NAME_SEPARATORS = /[\s.,()*;=]/gu;
+const NAME_SEPARATORS = /[\s.,()*;="]/gu;
 
 export const QUOTED_SEPARATOR = '\u0000';
 
@@ -91,23 +102,29 @@ function blockCommentEnd(text: string, start: number): number {
   return -1;
 }
 
-/** Where a string opened at `start` ends (just past its closing quote), or -1. */
-function stringEnd(text: string, start: number): number {
+/**
+ * Where a string opened at `start` ends (just past its closing quote), or
+ * null, and whether a plain string has a backslash right before a quote.
+ */
+function stringEnd(text: string, start: number): { end: number; backslashQuote: boolean } | null {
   const prefix = text[start - 1] ?? '';
   const escapes = (prefix === 'E' || prefix === 'e') && !WORD_CHAR.test(text[start - 2] ?? '');
+  let backslashQuote = false;
 
   for (let at = start + 1; at < text.length; at++) {
     const char = text[at];
 
     if (escapes && char === '\\') at++;
     else if (char === "'") {
-      if (text[at + 1] !== "'") return at + 1;
+      if (text[at - 1] === '\\') backslashQuote = true;
+
+      if (text[at + 1] !== "'") return { end: at + 1, backslashQuote };
 
       at++;
     }
   }
 
-  return -1;
+  return null;
 }
 
 /** The name quoted at `start` and where it ends (just past its closing quote), or null. */
@@ -151,8 +168,11 @@ function dollarTag(text: string, start: number): string | null {
 /** The statements of `text` (see the module comment). */
 export function readSql(text: string, depth = 0): SqlText {
   const statements: string[] = [];
+  const literals: string[] = [];
   const bodyStatements: string[] = [];
+  const bodyLiterals: string[] = [];
   let parts: string[] = [];
+  let held: string[] = [];
   // The last few characters written, to tell a code body from a string.
   let recent = '';
   let plainFrom = 0;
@@ -170,15 +190,19 @@ export function readSql(text: string, depth = 0): SqlText {
 
   const endStatement = () => {
     statements.push(parts.join(''));
+    literals.push(held.join('\n'));
     parts = [];
+    held = [];
     recent = '';
   };
 
-  const stop = (end: Pick<SqlText, 'unclosed' | 'tooDeep' | 'unicodeName'>): SqlText => {
+  const stop = (
+    end: Pick<SqlText, 'unclosed' | 'tooDeep' | 'unicodeName' | 'backslashQuote'>,
+  ): SqlText => {
     flushPlain(at);
     endStatement();
 
-    return { statements, bodyStatements, ...end };
+    return { statements, literals, bodyStatements, bodyLiterals, ...end };
   };
 
   while (at < text.length) {
@@ -206,12 +230,15 @@ export function readSql(text: string, depth = 0): SqlText {
     } else if (char === "'") {
       flushPlain(at);
 
-      const end = stringEnd(text, at);
+      const string = stringEnd(text, at);
 
-      if (end === -1) return stop({ unclosed: 'a string' });
+      if (!string) return stop({ unclosed: 'a string' });
 
+      if (string.backslashQuote) return stop({ backslashQuote: true });
+
+      held.push(text.slice(at + 1, string.end - 1));
       write("''");
-      skipTo = end;
+      skipTo = string.end;
     } else if (char === '"') {
       flushPlain(at);
 
@@ -221,7 +248,7 @@ export function readSql(text: string, depth = 0): SqlText {
 
       if (!quoted) return stop({ unclosed: 'a quoted name' });
 
-      write(` ${quoted.name.replace(NAME_SEPARATORS, QUOTED_SEPARATOR)} `);
+      write(` "${quoted.name.replace(NAME_SEPARATORS, QUOTED_SEPARATOR)}" `);
       skipTo = quoted.end;
     } else if (char === '$') {
       const tag = dollarTag(text, at);
@@ -239,15 +266,21 @@ export function readSql(text: string, depth = 0): SqlText {
           const inner = readSql(text.slice(at + tag.length, close), depth + 1);
 
           bodyStatements.push(...inner.statements, ...inner.bodyStatements);
+          bodyLiterals.push(...inner.literals, ...inner.bodyLiterals);
 
           if (inner.tooDeep) return stop({ tooDeep: true });
 
           if (inner.unicodeName) return stop({ unicodeName: true });
 
+          if (inner.backslashQuote) return stop({ backslashQuote: true });
+
           if (inner.unclosed) return stop({ unclosed: `${inner.unclosed} inside a code body` });
 
           write(' $$ ');
-        } else write("''");
+        } else {
+          held.push(text.slice(at + tag.length, close));
+          write("''");
+        }
 
         skipTo = close + tag.length;
       }
@@ -272,5 +305,5 @@ export function readSql(text: string, depth = 0): SqlText {
   flushPlain(at);
   endStatement();
 
-  return { statements, bodyStatements };
+  return { statements, literals, bodyStatements, bodyLiterals };
 }

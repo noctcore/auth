@@ -1,52 +1,79 @@
 /**
- * Refuses a migration that could take away something the stores need. It is
- * an allowlist: a statement that touches a protected table is refused unless
- * it is one of a few additive forms.
+ * Catches a migration that would break or empty the library's tables by
+ * mistake. It is not a security boundary: whoever writes migrations can
+ * already change the database at will, and a migration written on purpose to
+ * do harm can get past it. Review migrations as code; this check is the
+ * second pair of eyes for the usual slips.
  *
- * A statement touches a protected table when it names, anywhere in it, one
- * of the library's tables, one of their keys or indexes, or (with
- * `userTable`) your user table, its keys or its id sequence. Names are
- * matched as whole words, without regard to case or schema, inside `DO`
- * blocks and function bodies too. Such a statement passes only when it is:
+ * It is an allowlist: a statement that touches a protected table is refused
+ * unless it is one of a few additive forms. A statement touches a protected
+ * table when it names, anywhere in it, one of the library's tables, one of
+ * their keys or indexes, or (with `userTable`) your user table, its keys or
+ * its id sequence. Names are matched as whole words, without regard to case
+ * or schema, inside `DO` blocks and function bodies too. Such a statement
+ * passes only when it is:
  *
- * - `CREATE TABLE [IF NOT EXISTS]` of a protected table (no `INHERITS`, no
- *   `PARTITION OF`), or of another table that names a protected one only in
- *   `REFERENCES` (a foreign key);
- * - `CREATE [UNIQUE] INDEX`;
- * - `ALTER TABLE` of a protected table whose every action is an `ADD`: a
- *   column (on a library table, nullable or with a default, and not a key or
- *   check) or a constraint (on a library table, only a foreign key); or
+ * - `CREATE TABLE` of a library table exactly as the package's own migration
+ *   defines it (`IF NOT EXISTS` or not), of your user table (no `INHERITS`,
+ *   no `PARTITION OF`), or of another table that names a protected one only
+ *   in `REFERENCES` (a foreign key);
+ * - on a library table, a plain `CREATE INDEX` of its columns (not unique, no
+ *   expression, no `WHERE`); on your user table any `CREATE INDEX`;
+ * - `ALTER TABLE` of a library table whose every action is `ADD [COLUMN]
+ *   name type [NULL] [DEFAULT constant]` with a built-in type; `ALTER TABLE`
+ *   of your user table whose every action adds a column or a constraint; or
  *   `ALTER TABLE` of another table that names a protected one only in
  *   `REFERENCES`;
  * - `UPDATE`, `DELETE`, `MERGE` or a plain `INSERT` (no `ON CONFLICT DO
  *   UPDATE`) whose target is another table, or a plain `INSERT` into your
  *   user table; never one into a library table;
- * - a view, a policy, a function or procedure of another table (the body is
- *   checked statement by statement), `COMMENT ON`, `GRANT`, a `SELECT`, or a
- *   PL/pgSQL expression (`IF`, `WHEN`, `CASE`, `RAISE`, `PERFORM`, `RETURN`
- *   without `QUERY`, an assignment).
+ * - a materialized view of your user table, or a view of it whose query
+ *   joins it to another (neither can be written through); a policy of
+ *   another table; a function or procedure (its body is checked statement by
+ *   statement); `COMMENT ON`, `GRANT`, a `SELECT`, or a PL/pgSQL expression
+ *   (`IF`, `WHEN`, `CASE`, `RAISE`, `PERFORM`, `RETURN` without `QUERY`, an
+ *   assignment).
  *
  * Everything else that names a protected table is refused: `DROP`,
- * `TRUNCATE`, `RENAME`, `ALTER COLUMN`, `UPDATE` or `DELETE` of it, `MERGE`
- * into it, `COPY`, a rule, a trigger, `REVOKE`, row level security, a key or
- * index renamed or dropped, and forms this list does not know. Some
- * statements are refused without naming one, since they can take a
- * protected table, column or default with them: `DROP SCHEMA`, `DROP
- * EXTENSION`, `DROP TYPE` and the like with `CASCADE`, `DROP OWNED`, and
- * `ALTER SCHEMA ... RENAME`. So is a `DO` block or function whose body is a
- * single-quoted string (the check cannot read SQL inside a string), a
- * `U&"..."` name (not decoded), and a file with a comment, string or body
- * that never closes.
+ * `TRUNCATE`, `RENAME`, `ALTER COLUMN`, a foreign key or other constraint
+ * added to a library table, `UPDATE` or `DELETE` of it, `MERGE` into it,
+ * `COPY`, any view of a library table, a view of your user table that could
+ * be written through, a rule, a trigger, `REVOKE`, row level security, a key
+ * or index renamed or dropped, and forms this list does not know.
+ *
+ * Some statements are refused whether or not they name one:
+ *
+ * - a foreign key to `auth_session`, `auth_token` or `auth_counter` without
+ *   `ON DELETE CASCADE` or `ON DELETE SET NULL` (the library deletes those
+ *   rows: a sign-out, a used token and the cleanup would fail), and one to
+ *   `auth_token (purpose, hash)` without `ON UPDATE CASCADE` or `SET NULL`
+ *   (a new token for the same purpose replaces the hash);
+ * - `DROP SCHEMA`, `DROP EXTENSION`, `DROP TYPE` and the like with
+ *   `CASCADE`, `DROP OWNED` and `ALTER SCHEMA ... RENAME`, which can take a
+ *   protected table, column or default with them;
+ * - `ALTER ROLE`, `DATABASE` or `SYSTEM` that sets the `search_path`, which
+ *   can put other tables in front of the protected ones;
+ * - anything that names `standard_conforming_strings` (`SET`, `set_config`,
+ *   `ALTER ... SET`): with it off, strings would end elsewhere than the check
+ *   reads them;
+ * - `setval` with a protected name in a string;
+ * - a `DO` block or function whose body is a single-quoted string (the check
+ *   cannot read SQL inside a string).
+ *
+ * And a file stops being read, and is refused, at a `U&"..."` name (not
+ * decoded), a plain string with a backslash before a quote, and a comment,
+ * string or body that never closes.
  *
  * Run it over your migrations folder in CI (`auth-drizzle-check-migrations
  * drizzle/`) or call `checkMigrationSql` yourself; see `readSql` for how the
- * text is split. It is a guard against the usual mistakes, not a SQL parser:
- * SQL built at run time (`EXECUTE`), a function defined elsewhere and called
- * here, and changes around the tables that name none of them (privileges
- * granted or revoked in bulk, the `search_path`) are not seen. A reviewed
- * file it refuses can be left out with the command's `--allow`.
+ * text is split. It reads names, it does not parse SQL: SQL built at run time
+ * (`EXECUTE`), a function defined elsewhere and called here, and changes
+ * that name none of the tables (privileges granted or revoked in bulk, a
+ * `public.now()` that shadows the clock) are not seen. A reviewed file it
+ * refuses can be left out with the command's `--allow`.
  */
 import { getTableConfig, type PgTable } from 'drizzle-orm/pg-core';
+import { LIBRARY_MIGRATION } from './library-migration';
 import { QUOTED_SEPARATOR, readSql } from './sql-text';
 import { authCounters, authSessionEpochs, authSessions, authTokens } from './tables';
 
@@ -122,6 +149,9 @@ export const LIBRARY_TABLES: readonly ProtectedTable[] = [
   authCounters,
 ].map(describe);
 
+/** The library tables whose rows the stores delete: a foreign key to one must let them go. */
+const DELETED_FROM = new Set(['auth_session', 'auth_token', 'auth_counter']);
+
 /** One statement for matching: spaces collapsed, none around a dot. */
 function normalise(statement: string): string {
   return statement
@@ -130,23 +160,35 @@ function normalise(statement: string): string {
     .trim();
 }
 
+interface Statement {
+  readonly text: string;
+  /** What its strings held (see `readSql`). */
+  readonly literals: string;
+}
+
 /** The statements of a migration file, normalised; see `readSql` for how it is split. */
 export function migrationStatements(text: string): {
-  statements: string[];
-  bodyStatements: string[];
+  statements: Statement[];
+  bodyStatements: Statement[];
   unclosed?: string;
   tooDeep?: true;
   unicodeName?: true;
+  backslashQuote?: true;
 } {
   const read = readSql(text);
-  const keep = (list: readonly string[]) => list.map(normalise).filter((s) => s !== '');
+
+  const keep = (list: readonly string[], literals: readonly string[]): Statement[] =>
+    list
+      .map((s, i) => ({ text: normalise(s), literals: literals[i] ?? '' }))
+      .filter((s) => s.text !== '');
 
   return {
-    statements: keep(read.statements),
-    bodyStatements: keep(read.bodyStatements),
+    statements: keep(read.statements, read.literals),
+    bodyStatements: keep(read.bodyStatements, read.bodyLiterals),
     ...(read.unclosed === undefined ? {} : { unclosed: read.unclosed }),
     ...(read.tooDeep ? { tooDeep: true as const } : {}),
     ...(read.unicodeName ? { unicodeName: true as const } : {}),
+    ...(read.backslashQuote ? { backslashQuote: true as const } : {}),
   };
 }
 
@@ -156,9 +198,17 @@ const WORD = '[^\\s.,()*;=]+';
 const QUALIFIED = `(${WORD}(?:\\.${WORD})*)`;
 /** `[ONLY] name`, `ONLY (name)` or `name *`, before the rest of the statement. */
 const RELATION = `(?:only ?\\(? ?|\\( ?)?${QUALIFIED}(?: ?\\))?(?: ?\\*)?`;
+/** A column name: an unquoted identifier, or a quoted name (which can never be a keyword). */
+const COLUMN = '(?:[a-z_][a-z0-9_$]*|"[^"\\s]+")';
 
 const CREATE_TABLE = new RegExp(
   `^create (?:(?:global |local )?(?:temp|temporary) |unlogged )?table (?:if not exists )?${QUALIFIED}`,
+  'u',
+);
+
+/** A plain `CREATE TABLE [IF NOT EXISTS] name (...)`, nothing before or after. */
+const PLAIN_CREATE_TABLE = new RegExp(
+  `^create table (?:if not exists )?${QUALIFIED} ?\\((.*)\\)$`,
   'u',
 );
 
@@ -166,17 +216,28 @@ const ALTER_TABLE = new RegExp(`^alter table (?:if exists )?${RELATION} ?(.*)$`,
 const WRITE = new RegExp(`^(update|delete from|merge into|insert into) ${RELATION}`, 'u');
 
 const VIEW = new RegExp(
-  `^create (?:or replace )?(?:(?:temp|temporary) )?(?:recursive )?(?:materialized )?view (?:if not exists )?${QUALIFIED}`,
+  `^create (?:or replace )?(?:(?:temp|temporary) )?(?:recursive )?(materialized )?view (?:if not exists )?${QUALIFIED}`,
   'u',
 );
 
 const POLICY = new RegExp(`^(?:create|alter) policy ${WORD} on ${QUALIFIED}`, 'u');
-const REFERENCES = new RegExp(`(?<![\\w$])references ${QUALIFIED}`, 'gu');
 
-/** Statements that only read, add an index or object of their own, or say who may read. */
+const INDEX = new RegExp(
+  `^create (unique )?index (?:concurrently )?(?:if not exists )?(?:(?!on )${WORD} )?on (?:only )?${QUALIFIED} ?(.*)$`,
+  'u',
+);
+
+/** What may follow the table in an index of a library table: a method and plain columns. */
+const PLAIN_INDEX_COLUMNS = new RegExp(
+  `^(?:using (?:btree|hash|brin|gist|gin|spgist) ?)?\\( ?${COLUMN}(?: ?, ?${COLUMN})* ?\\)$`,
+  'u',
+);
+
+const REFERENCES = new RegExp(`(?<![\\w$])references (?:only )?${QUALIFIED}`, 'gu');
+
+/** Statements that only read, add a function of their own, or say who may read. */
 const ALWAYS = [
   /^select /u,
-  /^create (?:unique )?index /u,
   /^create (?:or replace )?(?:function|procedure) /u,
   /^comment on /u,
   /^grant /u,
@@ -186,11 +247,24 @@ const ALWAYS = [
   /^[^\s:]+ ?:= /u,
 ];
 
+/** The built-in types a column added to a library table may have. */
+const BUILTIN_TYPE =
+  '(?:text|varchar|character varying|character|char|bpchar|smallint|integer|int|int2|int4|int8|bigint|boolean|bool|real|float4|float8|double precision|float|numeric|decimal|date|timestamptz|timestamp|timetz|time|interval|uuid|jsonb|json|bytea|inet|cidr|macaddr|money)' +
+  '(?: ?\\( ?\\d+(?: ?, ?\\d+)? ?\\))?(?: with(?:out)? time zone)?(?: ?\\[ ?\\])*';
+
+/** A constant: a number, a string, a boolean or NULL, cast to a built-in type or not. */
+const CONSTANT = `(?:-?\\d+(?:\\.\\d+)?|e?''|true|false|null)(?: ?:: ?${BUILTIN_TYPE})?`;
+
+/** The one action `ALTER TABLE` of a library table may have. */
+const ADD_LIBRARY_COLUMN = new RegExp(
+  `^add (?:column )?(?:if not exists )?${COLUMN} ${BUILTIN_TYPE}(?: null)?(?: default ${CONSTANT})?(?: null)?$`,
+  'u',
+);
+
 const ADD_COLUMN =
   /^add (?:column )?(?:if not exists )?(?!constraint )(?!(?:primary|unique|check|foreign|exclude) )\S/u;
 
-const ADD_CONSTRAINT = /^add (?:constraint \S+ )?(primary key|unique|check|foreign key|exclude)/u;
-const KEY_OR_CHECK = /(?<![\w$])(?:primary key|unique|check|exclude)(?![\w$])/u;
+const ADD_CONSTRAINT = /^add (?:constraint \S+ )?(?:primary key|unique|check|foreign key|exclude)/u;
 
 /** A `DO` block has one body: when it is not dollar-quoted, it is a string. */
 const DO_BLOCK = /^do (?:\$\$|[a-z&]*''|language )/u;
@@ -198,6 +272,12 @@ const FUNCTION_STRING_BODY = /^create (?:or replace )?(?:function|procedure) .*\
 
 const DROP_CASCADE =
   /^drop (?:schema|extension|type|domain|function|procedure|routine|aggregate|operator|collation|sequence) /u;
+
+const SEARCH_PATH =
+  /^alter (?:role|user|database|system)(?: |$).*(?<![\w$])(?:set|reset) (?:"?search_path(?![\w$])|all$)/u;
+
+const STANDARD_STRINGS = /(?<![\w$])standard_conforming_strings(?![\w$])/iu;
+const SETVAL = /(?<![\w$])setval ?\(/u;
 
 /** Where a body statement may hold another: after BEGIN, THEN, ELSE, LOOP, EXCEPTION, DECLARE. */
 const BODY_BREAK = /(?<![\w$])(?:begin|then|else|loop|exception|declare|atomic)(?![\w$])/u;
@@ -208,36 +288,132 @@ function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
 }
 
-/** The actions of an ALTER TABLE, split on the commas outside parentheses. */
-function actionsOf(body: string): string[] {
-  const actions: string[] = [];
+/** `text` split on the commas outside parentheses. */
+function splitTopLevel(text: string): string[] {
+  const parts: string[] = [];
   let depth = 0;
   let start = 0;
 
-  for (let i = 0; i < body.length; i++) {
-    const char = body[i];
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i];
 
     if (char === '(') depth++;
     else if (char === ')') depth = Math.max(0, depth - 1);
     else if (char === ',' && depth === 0) {
-      actions.push(body.slice(start, i));
+      parts.push(text.slice(start, i));
       start = i + 1;
     }
   }
 
-  actions.push(body.slice(start));
+  parts.push(text.slice(start));
 
-  return actions.map((action) => action.trim());
+  return parts.map((part) => part.trim());
 }
 
-/** The last word of a qualified name, lowercased. */
+/** What follows `from` up to the end of its clause: a `,` or `)` outside the parentheses opened in it. */
+function clauseAfter(text: string, from: number): string {
+  let depth = 0;
+
+  for (let i = from; i < text.length; i++) {
+    const char = text[i];
+
+    if (char === '(') depth++;
+    else if (char === ')') {
+      if (depth === 0) return text.slice(from, i);
+
+      depth--;
+    } else if (char === ',' && depth === 0) return text.slice(from, i);
+  }
+
+  return text.slice(from);
+}
+
+/** `text` with whatever is inside parentheses taken out. */
+function outsideParentheses(text: string): string {
+  let depth = 0;
+  let out = '';
+
+  for (const char of text) {
+    if (char === '(') depth++;
+    else if (char === ')') depth = Math.max(0, depth - 1);
+    else if (depth === 0) out += char;
+  }
+
+  return out;
+}
+
+/** The last word of a qualified name, lowercased and out of its quotes. */
 function lastWord(qualified: string | undefined): string {
-  return (qualified ?? '').split('.').pop()?.toLowerCase() ?? '';
+  return (qualified ?? '').split('.').pop()?.replaceAll('"', '').toLowerCase() ?? '';
+}
+
+/** A table definition compared without regard to quotes, spacing or the order of its parts. */
+function definitionOf(body: string): string {
+  return splitTopLevel(body)
+    .map((part) =>
+      part
+        .replaceAll('"', '')
+        .replace(/ ?([(),]) ?/gu, '$1')
+        .toLowerCase(),
+    )
+    .sort()
+    .join('\n');
+}
+
+/** The library's tables as its own migration creates them. */
+const LIBRARY_DEFINITIONS = new Map(
+  migrationStatements(LIBRARY_MIGRATION).statements.flatMap((statement) => {
+    const created = PLAIN_CREATE_TABLE.exec(statement.text);
+
+    return created ? [[lastWord(created[1]), definitionOf(created[2] ?? '')] as const] : [];
+  }),
+);
+
+/** Where the parenthesis opened at `start` closes, or -1. */
+function closingParenthesis(text: string, start: number): number {
+  let depth = 0;
+
+  for (let i = start; i < text.length; i++) {
+    if (text[i] === '(') depth++;
+    else if (text[i] === ')' && --depth === 0) return i;
+  }
+
+  return -1;
+}
+
+/**
+ * True when a view's query joins tables at its top level. PostgreSQL writes
+ * through a view only when its query reads a single table, so such a view
+ * cannot be written through.
+ */
+function joinsAtTop(view: string): boolean {
+  let depth = 0;
+  let query = '';
+
+  // The query starts after the first AS outside parentheses (not one in the
+  // column list or the options).
+  for (let i = 0; i < view.length; i++) {
+    if (view[i] === '(') depth++;
+    else if (view[i] === ')') depth--;
+    else if (depth === 0 && view.startsWith(' as ', i)) {
+      query = view.slice(i + 4).trim();
+      break;
+    }
+  }
+
+  while (query.startsWith('(') && closingParenthesis(query, 0) === query.length - 1)
+    query = query.slice(1, -1).trim();
+
+  // A quoted name is never the keyword.
+  const top = outsideParentheses(query).replace(/"[^"]*"/gu, '_');
+
+  return /(?<![\w$])join(?![\w$])/u.test(top);
 }
 
 /** The names the check protects, and how it tells them apart. */
 class Protected {
   private readonly mention: RegExp;
+  private readonly libraryMention: RegExp;
   private readonly tables: Set<string>;
   private readonly library: Set<string>;
 
@@ -253,6 +429,11 @@ class Protected {
 
     this.mention = new RegExp(
       `(?<![\\w$])(?:${names.map(escapeRegExp).join('|')})(?![\\w$])`,
+      'iu',
+    );
+
+    this.libraryMention = new RegExp(
+      `(?<![\\w$])(?:${[...this.library].map(escapeRegExp).join('|')})(?![\\w$])`,
       'iu',
     );
   }
@@ -281,62 +462,129 @@ class Protected {
 
     return (
       body !== '' &&
-      actionsOf(body).every((action) => {
-        if (ADD_COLUMN.test(action))
-          return (
-            !library ||
-            (!KEY_OR_CHECK.test(action) &&
-              (!/(?<![\w$])not null(?![\w$])/u.test(action) ||
-                /(?<![\w$])default(?![\w$])/u.test(action)))
-          );
-
-        const constraint = ADD_CONSTRAINT.exec(action);
-
-        return constraint !== null && (!library || constraint[1] === 'foreign key');
-      })
+      splitTopLevel(body).every((action) =>
+        library
+          ? ADD_LIBRARY_COLUMN.test(action)
+          : ADD_COLUMN.test(action) || ADD_CONSTRAINT.test(action),
+      )
     );
   }
 
-  /** True when `segment`, which names a protected table, is one of the allowed forms. */
-  allows(segment: string): boolean {
-    if (ALWAYS.some((form) => form.test(segment))) return true;
+  /**
+   * Null when `segment`, which names a protected table, is one of the allowed
+   * forms; otherwise why it is refused.
+   */
+  refusal(segment: string, name: string): string | null {
+    const generic = `touches ${name} and is not one of the additive forms the check allows`;
+
+    if (ALWAYS.some((form) => form.test(segment))) return null;
 
     const created = CREATE_TABLE.exec(segment);
 
-    if (created)
-      return this.isTable(created[1])
+    if (created) {
+      const table = lastWord(created[1]);
+
+      if (this.isLibrary(table)) {
+        const plain = PLAIN_CREATE_TABLE.exec(segment);
+
+        return plain && definitionOf(plain[2] ?? '') === LIBRARY_DEFINITIONS.get(table)
+          ? null
+          : `creates ${table} otherwise than the package's migration (migrations/0000_auth_tables.sql) defines it`;
+      }
+
+      const allowed = this.isTable(table)
         ? !/ inherits | partition of /u.test(` ${segment} `)
         : this.onlyReferenced(segment);
 
+      return allowed ? null : generic;
+    }
+
+    const indexed = INDEX.exec(segment);
+
+    if (indexed) {
+      const plain = indexed[1] === undefined && PLAIN_INDEX_COLUMNS.test(indexed[3] ?? '');
+
+      return !this.isLibrary(indexed[2]) || plain ? null : generic;
+    }
+
     const altered = ALTER_TABLE.exec(segment);
 
-    if (altered)
-      return this.isTable(altered[1])
+    if (altered) {
+      const allowed = this.isTable(altered[1])
         ? this.addsOnly(altered[1], altered[2] ?? '')
         : this.onlyReferenced(segment);
+
+      return allowed ? null : generic;
+    }
 
     const written = WRITE.exec(segment);
 
     if (written) {
-      if (!this.isTable(written[2])) return true;
-
       // A seed row in the user table; never a library table, never an upsert.
-      return (
-        written[1] === 'insert into' &&
-        !this.isLibrary(written[2]) &&
-        !/(?<![\w$])do update(?![\w$])/u.test(segment)
-      );
+      const allowed =
+        !this.isTable(written[2]) ||
+        (written[1] === 'insert into' &&
+          !this.isLibrary(written[2]) &&
+          !/(?<![\w$])do update(?![\w$])/u.test(segment));
+
+      return allowed ? null : generic;
     }
 
-    const view = VIEW.exec(segment) ?? POLICY.exec(segment);
+    const view = VIEW.exec(segment);
 
-    return view !== null && !this.isTable(view[1]);
+    if (view) {
+      if (this.isTable(view[2])) return generic;
+
+      const library = this.libraryMention.exec(segment)?.[0].toLowerCase();
+
+      if (library !== undefined)
+        return `builds a view on ${library}, a library table: its rows could be changed through the view`;
+
+      return view[1] !== undefined || joinsAtTop(segment)
+        ? null
+        : `builds a view on ${name} that could be written through; make it a materialized view, join it to another table, or review it and use --allow`;
+    }
+
+    const policy = POLICY.exec(segment);
+
+    return policy !== null && !this.isTable(policy[1]) ? null : generic;
   }
 }
 
-/** The reasons a statement is refused whether or not it names a protected table. */
-function refusedAnyway(segment: string): string[] {
+/** Why a foreign key in `segment` would keep the library from deleting or rewriting its rows. */
+function referenceProblems(segment: string): string[] {
   const reasons: string[] = [];
+
+  for (const match of segment.matchAll(REFERENCES)) {
+    const table = lastWord(match[1]);
+
+    if (!DELETED_FROM.has(table)) continue;
+
+    const clause = clauseAfter(segment, match.index + match[0].length);
+
+    if (!/(?<![\w$])on delete (?:cascade|set null)(?![\w$])/u.test(clause))
+      reasons.push(
+        `refers to ${table} without ON DELETE CASCADE or ON DELETE SET NULL: the library deletes its rows (a sign-out, a used token, the cleanup), and the foreign key would make those deletes fail`,
+      );
+
+    const columns = /^ ?\(([^)]*)\)/u.exec(clause)?.[1] ?? '';
+
+    if (
+      table === 'auth_token' &&
+      /(?<![\w$])"?hash(?![\w$])/u.test(columns) &&
+      !/(?<![\w$])on update (?:cascade|set null)(?![\w$])/u.test(clause)
+    )
+      reasons.push(
+        'refers to auth_token (purpose, hash) without ON UPDATE CASCADE or ON UPDATE SET NULL: a new token for the same user and purpose replaces the hash, and the foreign key would make that fail',
+      );
+  }
+
+  return reasons;
+}
+
+/** The reasons a statement is refused whether or not it names a protected table. */
+function refusedAnyway(segment: string, literals: string, guard: Protected): string[] {
+  const reasons = referenceProblems(segment);
 
   if (DROP_CASCADE.test(segment) && segment.endsWith(' cascade'))
     reasons.push('drops with CASCADE, which can take a protected table, column or default with it');
@@ -347,6 +595,20 @@ function refusedAnyway(segment: string): string[] {
   if (/^alter schema \S+ rename to /u.test(segment))
     reasons.push('renames a schema, which moves the protected tables out of reach');
 
+  if (SEARCH_PATH.test(segment))
+    reasons.push(
+      'changes the search_path of a role, a database or the server, which can put other tables in front of the protected ones',
+    );
+
+  if (STANDARD_STRINGS.test(segment) || STANDARD_STRINGS.test(literals))
+    reasons.push(
+      'names standard_conforming_strings: turned off, strings end elsewhere than the check reads them',
+    );
+
+  const sequence = SETVAL.test(segment) ? guard.named(literals) : null;
+
+  if (sequence !== null) reasons.push(`touches ${sequence} through setval`);
+
   if (DO_BLOCK.test(segment) && !segment.includes('$$'))
     reasons.push('runs a DO block whose body is a string, which the check cannot read');
 
@@ -356,7 +618,7 @@ function refusedAnyway(segment: string): string[] {
   return reasons;
 }
 
-/** The problems in one migration's SQL text: an empty list when it is safe to apply. */
+/** The problems in one migration's SQL text: an empty list when the check finds none. */
 export function checkMigrationSql(
   text: string,
   options: CheckMigrationOptions = {},
@@ -368,21 +630,21 @@ export function checkMigrationSql(
 
   const read = migrationStatements(text);
 
-  const check = (statement: string, breaks: RegExp): MigrationProblem[] => {
+  const check = (statement: Statement, breaks: RegExp): MigrationProblem[] => {
     const reasons = new Set<string>();
 
-    for (const part of statement.split(breaks)) {
+    for (const part of statement.text.split(breaks)) {
       const segment = part.trim();
 
-      for (const reason of refusedAnyway(segment)) reasons.add(reason);
+      for (const reason of refusedAnyway(segment, statement.literals, guard)) reasons.add(reason);
 
       const name = guard.named(segment);
+      const refusal = name === null ? null : guard.refusal(segment, name);
 
-      if (name !== null && !guard.allows(segment))
-        reasons.add(`touches ${name} and is not one of the additive forms the check allows`);
+      if (refusal !== null) reasons.add(refusal);
     }
 
-    const shown = statement.replaceAll(QUOTED_SEPARATOR, ' ');
+    const shown = statement.text.replaceAll(QUOTED_SEPARATOR, ' ');
 
     return [...reasons].map((reason) => ({ statement: shown, reason }));
   };
@@ -396,6 +658,11 @@ export function checkMigrationSql(
 
   if (read.unicodeName)
     rest('has a U& quoted name, which the check does not decode, so the rest cannot be checked');
+
+  if (read.backslashQuote)
+    rest(
+      'has a string with a backslash before a quote, which PostgreSQL reads otherwise when standard_conforming_strings is off, so the rest cannot be checked (write the quote doubled, or use an E string)',
+    );
 
   if (read.tooDeep) rest('nests code bodies more than 3 deep, so the rest cannot be checked');
 
