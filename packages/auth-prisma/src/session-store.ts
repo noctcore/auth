@@ -105,6 +105,12 @@ export class PrismaSessionStore implements SessionStore {
     const cap = options?.maxPerUser ?? null;
     const lifetimeMs = Math.max(1, Math.ceil(ttlMs));
 
+    // The session manager checks this at startup; a direct caller gets the same rule.
+    if (cap !== null && (!Number.isInteger(cap) || cap < 1))
+      throw new RangeError(
+        'PrismaSessionStore.create: maxPerUser must be a positive integer or null',
+      );
+
     return this.client.$transaction(
       async (tx) => {
         if (!(await lockCurrentEpoch(tx, session))) return { evicted: [] };

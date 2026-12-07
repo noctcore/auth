@@ -162,6 +162,7 @@ describe.skipIf(!databaseUrl)('postgres session and counter stores', () => {
       createdAt: now - 10,
       lastActiveAt: now - 31 * 60_000,
     });
+
     const live = session({ userId, epoch: 1, createdAt: now - 5, lastActiveAt: now - 5 });
 
     await sessions.create(idle, 60_000);
@@ -171,6 +172,15 @@ describe.skipIf(!databaseUrl)('postgres session and counter stores', () => {
 
     expect(await sessions.create(fresh, 60_000, { maxPerUser: 2 })).toEqual({ evicted: [] });
     expect(await sessions.listByUser(userId)).toHaveLength(4);
+  });
+
+  it('refuses a cap that is not a positive integer, writing nothing', async () => {
+    for (const maxPerUser of [0, -1, 1.5]) {
+      const s = session();
+
+      await expect(sessions.create(s, 60_000, { maxPerUser })).rejects.toThrow(RangeError);
+      expect(await sessions.get(s.id)).toBeNull();
+    }
   });
 
   it('stores the exact numbers and attributes, and none at all', async () => {
@@ -285,9 +295,11 @@ describe.skipIf(!databaseUrl)('postgres session and counter stores', () => {
       });
 
       expect(await prisma.authSession.findUnique({ where: { id: s.id } })).not.toBeNull();
+
       expect(
         (await deleteExpiredAuthRows(prisma, { tables: ['sessions'], graceMs: 0 })).counters,
       ).toBe(0);
+
       expect(await prisma.authSession.findUnique({ where: { id: s.id } })).toBeNull();
     });
 
@@ -295,6 +307,7 @@ describe.skipIf(!databaseUrl)('postgres session and counter stores', () => {
       await expect(deleteExpiredAuthRows(prisma, { batchSize: 0 })).rejects.toThrow(RangeError);
       await expect(deleteExpiredAuthRows(prisma, { batchSize: 1.5 })).rejects.toThrow(RangeError);
       await expect(deleteExpiredAuthRows(prisma, { graceMs: -1 })).rejects.toThrow(RangeError);
+
       await expect(deleteExpiredAuthRows(prisma, { graceMs: Number.NaN })).rejects.toThrow(
         RangeError,
       );
