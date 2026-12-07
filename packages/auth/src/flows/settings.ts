@@ -71,13 +71,17 @@ export interface FlowSettings {
 }
 
 /**
- * The user without its hash: what hooks and callers are given. The same
- * fields a spread copies, each read once on the credential itself, so a
- * getter that reads a hidden field, a private one or the hash still answers
- * as it does on the store's object, and its answer is pinned as data. A
- * getter that throws is carried over as one that throws the same error, so
- * the frozen view the hooks get refuses the user (`user_not_readable`)
- * instead of the flow throwing here.
+ * The user without the `passwordHash` field: what hooks and callers are
+ * given. The same fields a spread copies, each read once on the credential
+ * itself, so a getter that reads a hidden field or a private one still
+ * answers as it does on the store's object, and its answer is pinned as
+ * data. That includes an own getter the app wrote that derives a value from
+ * the hash: it answers with its real value. Only the `passwordHash` field is left out; what
+ * else the app's store object exposes about the hash is the app's to decide,
+ * since the core cannot tell such a field from any other. A getter that
+ * throws is carried over as one that throws the same error, so the frozen
+ * view the hooks get refuses the user (`user_not_readable`) instead of the
+ * flow throwing here.
  */
 export function publicUser<U extends AuthUser>(credential: WithPasswordHash<U>): U {
   const user = {};
