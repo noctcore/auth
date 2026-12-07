@@ -165,6 +165,7 @@ const userCodeBits = userCodeLength * Math.log2(userCodeAlphabet.length);
 // every moment.
 const deviceSitePerDay = deviceApprovalsSite.limit * (DAY / ms(deviceApprovalsSite.window));
 const deviceDayOdds = Math.round(userCodeAlphabet.length ** userCodeLength / (deviceSitePerDay * 1000) / 1000) * 1000;
+const deviceYearOdds = Math.round(userCodeAlphabet.length ** userCodeLength / (deviceSitePerDay * 365 * 1000) / 10) * 10;
 
 const ARGON2 = 'auth/src/password/argon2.ts';
 const argon2 = /export const DEFAULT_ARGON2ID = \{ memoryCost: ([\d_]+), timeCost: (\d+), parallelism: (\d+) \}/u.exec(
@@ -244,6 +245,7 @@ const PAGES: Record<string, readonly string[]> = {
     `(${deviceApprovalsSite.limit} per ${inUnit(deviceApprovalsSite.window, MINUTE)} minutes)`,
     `at most ${deviceSitePerDay.toLocaleString('en-US')} codes a day`,
     `with 1,000 logins live at every moment, about 1 in ${deviceDayOdds.toLocaleString('en-US')}`,
+    `about 1 in ${deviceYearOdds} if that is kept up all year`,
     `${ms(deviceInterval) / 1000} seconds by default, whole seconds from ${Number(deviceIntervalBounds?.[1]?.replaceAll('_', '')) / 1000} to ${Number(deviceIntervalBounds?.[2]?.replaceAll('_', '')) / 1000}`,
     `grows by ${deviceSlowStepMs / 1000} seconds`,
   ],

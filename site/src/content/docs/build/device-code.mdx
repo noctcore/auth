@@ -90,7 +90,7 @@ Five flows, in two groups. The CLI's two have no session; the browser's three ne
 | --- | --- |
 | `{ login }`, the same view | The login is approved. It carries no credential: the CLI receives that when it polls. |
 | `forbidden` (`scopes_fixed_at_start`) | The input names `scopes`. The scopes were fixed at start. |
-| `forbidden` (`confirmation_missing`) | `startedOnMyDevice` is anything but a literal `true`. Checked before the code is looked up. |
+| `forbidden` (`confirmation_missing`) | `startedOnMyDevice` is anything but a literal `true`. Checked after the session, the budgets and the code. |
 | `session_expired`, `rate_limited`, `invalid_token` | As for lookup. |
 | `fresh_auth_required` | The session is not fresh under `session.freshAuthAge`. |
 | `second_factor_required`, `invalid_second_factor` | The two-factor plugin wants a factor and the request has no step-up in this session and no valid `secondFactor`. |

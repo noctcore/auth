@@ -66,7 +66,7 @@ Both codes live as long as the login: 10 minutes by default, at most 15, so a co
 
 Lookup, approve and deny each count against `approvalsPerUser` (10 per 15 minutes) and `approvalsPerIp` (20 per 15 minutes), right code or wrong. The count comes before the code is looked up, so a counter store that fails throws instead of letting a guess through. Starting a login is throttled per address too, `startsPerIp` (10 per 15 minutes).
 
-**Lookups are also counted across the whole site**, `approvalsSiteWide` (3000 per 15 minutes), because the per-user and per-address windows grow with every account and address a guesser controls. Every window is one atomic increment before the code is compared, so a burst of concurrent guesses gets no more comparisons than the window holds. That is at most 288,000 codes a day, real approvals included: with 1,000 logins live at every moment, about 1 in 92,000 that a day of guessing with the whole window finds one. A full window refuses every lookup until it resets, so a guesser can pause approvals for that long, and its first refusal writes one `rate_limit.exceeded` row (`device-approve-site`) to alert on.
+**Lookups are also counted across the whole site**, `approvalsSiteWide` (3000 per 15 minutes), because the per-user and per-address windows grow with every account and address a guesser controls. Every window is one atomic increment before the code is compared, so a burst of concurrent guesses gets no more comparisons than the window holds. That is at most 288,000 codes a day, real approvals included: with 1,000 logins live at every moment, about 1 in 92,000 that a day of guessing with the whole window finds one, and about 1 in 250 if that is kept up all year. An app with many more logins live at once should tighten `approvalsSiteWide`: the odds grow with the number of live logins. A full window refuses every lookup until it resets, so a guesser can pause approvals for that long, and its first refusal writes one `rate_limit.exceeded` row (`device-approve-site`) to alert on.
 
 **A wrong code, an expired one and one already decided all answer `invalid_token`.** A guesser learns nothing about which codes exist, and the unreadable entry costs the same lookup as a real one ([A400](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A400-guessing-a-device-user-code.test.ts)).
 
@@ -84,7 +84,7 @@ None of it is proof: the device name and the user agent are what the starter sen
 
 ### The user says the login is theirs
 
-`approve` takes `startedOnMyDevice: true`, a literal `true`: anything else is refused (`confirmation_missing`), before the code is even looked up. Ask it as a control of its own, unchecked by default, worded as a statement the user can get wrong ("I started this on my own device, just now").
+`approve` takes `startedOnMyDevice: true`, a literal `true`: anything else is refused (`confirmation_missing`). It is checked after the session, the budgets and the code, so the refusal names a user the store vouched for and a missing confirmation still spends a guess. Ask it as a control of its own, unchecked by default, worded as a statement the user can get wrong ("I started this on my own device, just now").
 
 **The code is never put in a link.** The start answer carries `verification_uri` and no `verification_uri_complete`. The user types the code on your page, so a phishing message cannot carry a link that arrives with the code filled in and an Approve button one click away.
 
