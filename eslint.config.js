@@ -309,13 +309,6 @@ export default tseslint.config(
     rules: { '@typescript-eslint/no-explicit-any': 'off' },
   },
   {
-    // The Drizzle adapter takes any PostgreSQL database whatever schema type
-    // the app gave it: the schema generics are `any` on purpose, and the
-    // stores never use the relational API that reads them.
-    files: ['packages/auth-drizzle/src/database.ts'],
-    rules: { '@typescript-eslint/no-explicit-any': 'off' },
-  },
-  {
     // Integration suites talk to a real server, Redis and Postgres by design:
     // the example's e2e client calls the app it started on a local port and
     // asserts on every status, error bodies included.
