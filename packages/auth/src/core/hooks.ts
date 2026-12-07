@@ -65,6 +65,24 @@ export type RevocationReason =
   | (string & {});
 
 /**
+ * The revocations through which the owner takes an account back or locks it
+ * down: the ones `secureAccount` runs for.
+ */
+export type SecuringReason = 'password-reset' | 'email-reverted' | 'password-change' | 'revoke-all';
+
+const SECURING_REASONS: ReadonlySet<string> = new Set<SecuringReason>([
+  'password-reset',
+  'email-reverted',
+  'password-change',
+  'revoke-all',
+]);
+
+/** Whether a revocation is one `secureAccount` runs for. */
+export function isSecuringReason(reason: string): reason is SecuringReason {
+  return SECURING_REASONS.has(reason);
+}
+
+/**
  * Where a session stands on the two-factor plugin's enforcement, on this
  * request. Computed live on every validation, never stored.
  */
@@ -285,6 +303,17 @@ export interface AuthHooks<U extends AuthUser, A> {
    * Awaited on the response path (on sign-in when the cap evicts): keep it fast
    * and queue slow work.
    */
+  /**
+   * The owner is taking the account back or locking it down: a password reset,
+   * the revert of an email change, a password change or signing out
+   * everywhere (`reason`). Remove here any way in that is neither the password
+   * nor a session (the OAuth plugin removes provider links). Runs twice inside
+   * the revocation: before the sessions are revoked, and again after, so a way
+   * in added between the two goes too. Awaited on the response path. An error
+   * still lets the sessions be revoked, then fails the flow (the call throws),
+   * so a recovery never reports success while a way in may remain.
+   */
+  secureAccount: (context: { userId: string; reason: SecuringReason }) => MaybePromise<void>;
   onSessionsRevoked: (context: {
     userId: string;
     /** The internal store keys of the ended sessions. Server-side only: never send them to a client. */
@@ -325,6 +354,7 @@ const HOOK_NAMES: readonly HookName[] = [
   'beforeEmailChange',
   'afterRegister',
   'onPermanentLock',
+  'secureAccount',
   'onSessionsRevoked',
 ];
 

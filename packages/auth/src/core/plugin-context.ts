@@ -173,6 +173,15 @@ export interface PluginContext<U extends AuthUser, A> {
    * a confirm between the two reads is seen by one of them.
    */
   isAddressHeld(email: NormalizedEmail): Promise<boolean>;
+  /**
+   * A frozen view of `user` for hooks: its id and email read once and
+   * pinned, so no hook can point a later hook, a write or a session at
+   * another account. A plugin that hands a user to hooks takes one view here
+   * and uses it for everything after (every hook, every write, the mail and
+   * `issueSession`). Refuses (and logs with `context`) a user whose id is not
+   * a string, whose fields throw when read, or nested too deep.
+   */
+  readOnlyUser(user: U, context: string): AuthResult<U>;
   /** Refuses (`fresh_auth_required`) when the session's last credential proof is older than `session.freshAuthAge`. */
   requireFreshAuth(session: StoredSession<A>): AuthResult<void>;
   /**
@@ -234,6 +243,10 @@ export interface PluginContext<U extends AuthUser, A> {
    * Revokes every session of the user and tells the hooks. `scope` names the
    * scope a scoped change concerns (a membership change), passed on to
    * `onSessionsRevoked`; the revocation itself always covers every scope.
+   * For a securing reason (`password-reset`, `email-reverted`,
+   * `password-change`, `revoke-all`) the `secureAccount` hooks run before and
+   * after the revocation, and a failing one makes this throw once the
+   * sessions are revoked.
    */
   revokeAllSessions(
     userId: string,
