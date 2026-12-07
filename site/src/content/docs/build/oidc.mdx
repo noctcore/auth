@@ -29,7 +29,7 @@ The HTTP timeout is an abort signal on each request, so it holds only if the `fe
 
 ## The store
 
-The plugin needs a `ProviderAccountStore`: `PrismaProviderAccountStore` from `@noctcore/auth-prisma` (copy the `AuthProviderAccount` and `AuthProviderAccountOwner` models from its `prisma/auth.prisma` and migrate). `MemoryProviderAccountStore` from `@noctcore/auth/testing` is for tests. Delete a user's rows with the user, or add relations with `onDelete: Cascade`.
+The plugin needs a `ProviderAccountStore`: `PrismaProviderAccountStore` from `@noctcore/auth-prisma` (copy the `AuthProviderAccount` and `AuthProviderAccountOwner` models from its `prisma/auth.prisma` and migrate), or `DrizzleProviderAccountStore` from `@noctcore/auth-drizzle` ([Drizzle stores](/auth/build/drizzle/#provider-accounts-for-oauth)). `MemoryProviderAccountStore` from `@noctcore/auth/testing` is for tests. Delete a user's rows with the user, or add relations with `onDelete: Cascade`.
 
 Your own store must pass `providerAccountStoreConformance` (see [Writing a store adapter](/auth/build/store-adapter/)): `link` refuses a subject linked to anyone and a second account of one provider for one user, also under concurrency, and `unlink` with `requireAnother` decides and writes in one atomic step, so two concurrent unlinks cannot leave a passwordless user with no way in.
 
