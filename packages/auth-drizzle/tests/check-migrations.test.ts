@@ -36,7 +36,7 @@ const STRINGS =
   'names standard_conforming_strings: turned off, strings end elsewhere than the check reads them';
 
 const BACKSLASH =
-  'has a string with a backslash before a quote, which PostgreSQL reads otherwise when standard_conforming_strings is off, so the rest cannot be checked (write the quote doubled, or use an E string)';
+  "has a string with a backslash before a quote, which PostgreSQL reads otherwise when standard_conforming_strings is off, so the rest cannot be checked (write it as an E string with each backslash doubled, such as E'C:\\\\temp\\\\', or review the file and leave it out with --allow)";
 
 const SEARCH_PATH =
   'changes the search_path of a role, a database or the server, which can put other tables in front of the protected ones';
@@ -356,6 +356,7 @@ describe('the migration check', () => {
     ["SELECT 'a\\' ; SELECT '; DROP TABLE auth_token; --';", [BACKSLASH]],
     ["SELECT 'a\\''';", [BACKSLASH]],
     ["DO $$ BEGIN PERFORM 'x\\'; END $$;", [BACKSLASH]],
+    ["INSERT INTO paths VALUES ('C:\\temp\\');", [BACKSLASH]],
     // A column added to a library table: a built-in type, NULL, a constant default.
     [
       'ALTER TABLE auth_token ADD COLUMN tries integer NOT NULL DEFAULT 0;',
@@ -461,6 +462,8 @@ describe('the migration check', () => {
     "ALTER ROLE app SET work_mem = '64MB';",
     "SELECT setval('posts_id_seq', 42);",
     "SELECT E'a\\'' || 'it''s';",
+    // The form the refusal of a plain string ending in a backslash suggests.
+    "INSERT INTO paths VALUES (E'C:\\\\temp\\\\');",
     'CREATE UNIQUE INDEX CONCURRENTLY users_name_idx ON users (display_name);',
     'ALTER TABLE "users" ADD COLUMN "display_name" text NOT NULL;',
     'ALTER TABLE users ADD CONSTRAINT users_name_check CHECK (length(display_name) > 0);',

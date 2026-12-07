@@ -116,7 +116,8 @@ function stringEnd(text: string, start: number): { end: number; backslashQuote: 
 
     if (escapes && char === '\\') at++;
     else if (char === "'") {
-      if (text[at - 1] === '\\') backslashQuote = true;
+      // Only a plain string: in an E string the escapes were skipped above.
+      if (!escapes && text[at - 1] === '\\') backslashQuote = true;
 
       if (text[at + 1] !== "'") return { end: at + 1, backslashQuote };
 
