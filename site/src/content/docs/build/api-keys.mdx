@@ -1,0 +1,106 @@
+---
+title: API keys
+description: Keys for bots, scripts and CLIs that act for a user without a session, created by a fresh owner, checked from the Authorization header, capped at the owner's rights, and registered with secret scanners.
+---
+
+import { Aside, Code } from '@astrojs/starlight/components';
+import authTs from '../../../../snippets/build/api-keys/auth.ts?raw';
+import routesTs from '../../../../snippets/build/api-keys/routes.ts?raw';
+
+The API keys plugin, `@noctcore/auth/api-keys`, gives a user keys that a bot, a script or a CLI sends instead of a session cookie. Like the core, it has no HTTP endpoints: its flows live under `auth.apiKeys`, and your routes call them. What a scope allows is yours to decide, in `permits` and in the routes that call `requireScope`. Why each rule is there: [API keys](/auth/learn/api-keys/) in Learn. This guide builds on [A Node server with Redis and Prisma](/auth/build/node-server/), and the example takes roles from the [membership guards](/auth/build/membership/) and the second factor from [Two-factor](/auth/build/two-factor/).
+
+## What it guarantees
+
+- **The secret is shown once and stored as a hash.** A key is `acme_<key id>_<secret>`: your prefix, a public id of 12 random bytes in hex, and a secret of 256 random bits in hex. Only the secret's SHA-256 is stored; the plain key exists only in the answer to `create`. Audit rows and log lines name a key by its id.
+- **Only a fresh owner creates a key.** `create` needs a live session read from the session store (a key can never create a key), fresh authentication under `session.freshAuthAge`, and whatever the `beforeSensitiveAction` hooks ask: with the two-factor plugin installed, a step-up made in this session or a code passed as `secondFactor`. A session confined to enrolling a factor is refused.
+- **A key never outranks its owner.** Scopes come from your allowlist, `permits` is asked for each one at creation, and asked again on every `requireScope` with the owner as the user store has them now. A demoted owner's keys lose what the owner lost; a deleted owner's keys, and those of an owner your `isActive` turns down, stop at once.
+- **Every key expires.** `expiresIn` is required and capped by `maxTtl`. `'never'` is accepted only when you set `allowNonExpiring: 'keys-never-expire'`, and the plugin warns at startup while it is set.
+- **Keys come only from the `Authorization` header.** A key found in the query string or a cookie refuses the request, even beside a valid header. A session cookie never authenticates a key route.
+- **An unknown key id and a wrong secret look the same.** Same store calls, same constant-time compare (against a dummy digest for an unknown id), same throttle windows, same audit row, same answer. The audit row's `data.cause` (`unknown_key` or `wrong_secret`) tells them apart on the server only.
+- **Guessing is throttled and fails closed.** Failures count per client IP and per key id; a full window refuses even the right secret, and a counter store outage throws. Successes count nothing.
+- **Revoking is immediate.** Nothing is cached, and a last-use write never brings a revoked key back.
+
+## What it does not do
+
+It does not tie a key to an IP address or a device: check `meta.ip` after `verify` if your keys should work only from known networks. It does not rotate keys: create the new one, move the caller over, revoke the old one. It does not decide what a scope means: a route that forgets `requireScope` is open to every valid key. And it does not delete expired keys: they stay listed, and count toward `maxPerUser`, until the owner revokes them or you sweep them (below).
+
+## The store
+
+The plugin needs an `ApiKeyStore`: `PrismaApiKeyStore` from `@noctcore/auth-prisma` (copy the `AuthApiKey` model from its `prisma/auth.prisma` and migrate; the constructor takes `prisma.authApiKey`). `MemoryApiKeyStore` from `@noctcore/auth/testing` is for tests. Expired rows stay until they are revoked; sweep them with a `deleteMany` on `expiresAt` if you would rather not make owners clean up.
+
+Your own store must pass `apiKeyStoreConformance` (see [Writing a store adapter](/auth/build/store-adapter/)): `create` refuses a duplicate id, `revoke` deletes only the owner's key and answers whether it did, and `touchLastUsed` writes only an existing key whose last use is older than the threshold, so a write racing a revoke never recreates the key.
+
+## Wiring the plugin
+
+<Code code={authTs} lang="ts" title="src/auth.ts" />
+
+`permits` reads the member's role from the membership store on every call, so a role change takes effect on a key's next request with no work of yours. The two-factor plugin is what makes creation ask for the second factor: without it, `beforeSensitiveAction` has no hook and fresh authentication is the only extra check.
+
+| Option | Default | |
+| --- | --- | --- |
+| `store` | required | |
+| `prefix` | required | Your name for your keys, `acme` gives `acme_<key id>_<secret>`. 2 to 12 lowercase letters and digits, starting with a letter. Pick one no other product uses, and register it ([Secret scanners](#secret-scanners)). |
+| `scopes` | required | The allowlist, at least one scope, each 1 to 64 characters of lowercase letters, digits and `: . _ -`. A scope you remove later stops working on every key that holds it. |
+| `permits` | required | `({ user, scope }) => boolean`, the owner read from the user store on this request. Only `true` allows; a throw refuses and is logged as `API key check failed`. |
+| `isActive` | every user the store finds | `(user) => boolean`, asked on every verification after the secret matched. Return `false` for a user your app disabled. A throw refuses. |
+| `maxTtl` | `'365d'` | The longest `expiresIn` allowed. |
+| `allowNonExpiring` | off | `'keys-never-expire'` allows `expiresIn: 'never'`. Any other value is refused at startup. |
+| `revokeWithSessions` | `['email-reverted']` | Revocation reasons that also revoke every key of the user. Add `'revoke-all'` for sign out everywhere, `'password-reset'` for a reset. |
+| `lastUsedInterval` | `'5m'` | How stale `lastUsedAt` may get before a request writes it again. |
+| `perIp` | 20 per 5 minutes | Failed verifications per client IP. |
+| `perKey` | 10 per 15 minutes | Failed verifications per key id, known or not. |
+| `perUser` | 10 per hour | Keys one user may create. |
+| `maxPerUser` | `50` | Keys one user may hold at once, expired ones included until revoked. |
+| `grantTtl` | `'10m'` | How long a creation grant can be redeemed; at most 15 minutes. |
+
+One `apiKeys` plugin per `createAuth`: a second instance is refused at startup.
+
+## The routes
+
+<Code code={routesTs} lang="ts" title="src/routes/api-keys.ts" />
+
+| Flow | Answers | Refusals |
+| --- | --- | --- |
+| `create({ session, name, scopes, expiresIn, secondFactor?, meta })` | `{ key, token }`: `token` is the full key, shown once | `session_expired`, `fresh_auth_required`, `second_factor_required` and `invalid_second_factor` (two-factor plugin), `two_factor_enrollment_required`, `forbidden` (a name of 1 to 100 characters with no control characters, a scope off the allowlist or not permitted, an expiry missing or over `maxTtl`, `maxPerUser` reached, a disabled owner), `rate_limited` |
+| `list({ session, meta })` | the owner's keys, newest first: `id`, `prefix`, `name`, `scopes`, `createdAt`, `expiresAt`, `lastUsedAt` | `session_expired` |
+| `revoke({ session, id, meta })` | `{ revoked }`, false for an id that is not one of the owner's keys | `session_expired` |
+| `revokeAll({ session, meta })` | `{ revoked }`, a count | `session_expired` |
+| `verify({ headers, url, meta })` | the verified key: `user`, `keyId`, `name`, `scopes`, `expiresAt` | `invalid_token` (no key, a malformed, unknown, wrong, expired or revoked key, a deleted or disabled owner, a key in the query string or a cookie), `rate_limited` |
+| `requireScope(key, scope, meta?)` | | `forbidden` (the key lacks the scope, `permits` says no for the owner now, or the object did not come from `verify`) |
+| `revokeAllForUser({ userId, meta? })` | `{ revoked }` | none: your admin or support tool, after your own checks |
+| `revokeLeaked({ token, meta? })` | `{ revoked }` | none: your scanner alert endpoint ([Secret scanners](#secret-scanners)) |
+
+`headers` takes a Fetch `Headers` or Node's `req.headers`. Pass `url`, the full request URL with its query string, or a key sent in the query string cannot be caught. A missing `Authorization` header answers `invalid_token` without counting against any window, so a route that serves both sessions and keys can try the session first.
+
+<Aside type="caution" title="Every key route calls requireScope">
+`verify` proves who sent the key, not what they may do. Call `requireScope` with the scope the route needs on every route a key can reach, as `withKey` does above.
+</Aside>
+
+Every outcome writes an audit row: `api_key.created` (`data.key`, `scopes`, `expiresAt`), `api_key.revoked` (`data.key` for one key, `data.count`; `reason` is `leaked` for `revokeLeaked`, `sessions_<reason>` for `revokeWithSessions`), `api_key.verify_failed` (`data.cause`), `api_key.refused` (the reason names the check), `api_key.grant_issued`, and `rate_limit.exceeded` when a window fills. None carries the secret.
+
+## A device-code login
+
+A CLI that signs in through the browser (the device authorization flow) cannot be handed a key at the moment the user approves: it polls for it later, with no session. For that, the approving route calls `authorizeCreation` with the same input as `create`: it runs every check of `create`, including fresh authentication and the second factor, and answers with a one-time grant, `{ grant, expiresAt, key }`, valid for `grantTtl`. Keep the grant on the server with the device code; when the CLI polls and the code is approved, call `createFromGrant({ grant, meta })` and hand the CLI the `token` it answers.
+
+The grant works once. Redeeming it checks the owner, the scopes against the allowlist and `permits`, the expiry rules and `maxPerUser` again, so an owner demoted, disabled or out of room since the approval gets no key. An edited, unknown, spent or expired grant answers `invalid_token`. The approving browser never sees the secret.
+
+## Secret scanners
+
+The prefix exists so that a leaked key can be found by its shape. Every key matches:
+
+```text
+\bacme_[0-9a-f]{24}_[0-9a-f]{64}\b
+```
+
+with `acme` replaced by your prefix. Register it in as many places as you can:
+
+- **Your own repositories.** On GitHub, add it as a [custom pattern for secret scanning](https://docs.github.com/en/code-security/how-tos/secure-your-secrets/customize-leak-detection/defining-custom-patterns-for-secret-scanning) for the repository or the organisation, and turn on push protection for it, so a key is stopped before it is pushed. Local scanners such as gitleaks take the same expression as a custom rule.
+- **Every public repository.** GitHub's [secret scanning partner program](https://docs.github.com/en/code-security/secret-scanning/secret-scanning-partnership-program/secret-scanning-partner-program) scans public code for your pattern and posts each match to an endpoint you run. You send GitHub the pattern, a name for the secret type, a test account and the endpoint's URL.
+
+The endpoint is `secretScanningAlert` above. It checks GitHub's signature over the raw body with the public key named by the `Github-Public-Key-Identifier` header, then passes each reported token to `revokeLeaked`.
+
+`revokeLeaked` revokes the key only when the whole key, id and secret, matches a stored key, compared in constant time. A key id alone is public, so a check by id would let anyone publish your user's key id with a made-up secret and have the scanner revoke the real key for them. An expired key, or a key whose owner is gone, is revoked all the same. Tell the owner from the `api_key.revoked` audit row with `reason: 'leaked'`, so they can create a new key and find where the old one leaked.
+
+<Aside type="caution" title="Verify the signature before anything else">
+The endpoint is public. Answer `401` and revoke nothing unless the signature checks out over the exact bytes GitHub sent, before parsing the body.
+</Aside>

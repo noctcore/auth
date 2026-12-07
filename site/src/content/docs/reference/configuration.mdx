@@ -6,6 +6,7 @@ description: Every createAuth option with its default, the reason for that defau
 import { Aside, Code } from '@astrojs/starlight/components';
 import ConfigTable from '../../../components/reference/ConfigTable.astro';
 import {
+  apiKeysOptions,
   argon2idOptions,
   collaborators,
   csrfHandout,
@@ -62,6 +63,7 @@ Click a key for its link. Paths are relative to `packages/auth/src/` unless they
     <li><a href="#door-limits">Door limits</a></li>
     <li><a href="#collaborators">Collaborators</a></li>
     <li><a href="#adapter-options">Adapter options</a></li>
+    <li><a href="#plugin-options">Plugin options</a></li>
     <li><a href="#startup-checks">Startup checks</a></li>
     <li><a href="#store-and-hasher-options">Stores and hasher</a></li>
   </ul>
@@ -488,6 +490,16 @@ Both adapters run one CSRF implementation from `@noctcore/auth`, so an adapter o
 
 Source: `auth/src/http/csrf-adapter.ts`. Background: [CSRF](/auth/learn/csrf/).
 
+## Plugin options
+
+The plugins take their options when you create them, beside `createAuth`; their guides cover the rest.
+
+### `apiKeys(options)`
+
+Source: `plugins/api-keys/options.ts`. Guide: [API keys](/auth/build/api-keys/); background: [API keys](/auth/learn/api-keys/).
+
+<ConfigTable rows={apiKeysOptions} prefix="apikeys" label="Option" />
+
 ## Startup checks
 
 `createAuth` throws an `AuthConfigError` when:
@@ -531,6 +543,8 @@ Sources: `create-auth.ts`, `plugins/two-factor/index.ts`, `core/background.ts`, 
 A list option has to be a real list with no empty slot: a single string would be read character by character, and an empty slot (`[, '/x']`) is skipped by the checks that walk a list but read as `undefined` later. A boolean option has to be a real `true` or `false`, and a count a real number: a value read from the environment as the string `"false"`, or as `Number(undefined)` (`NaN`), is refused rather than read as on or as no limit. Convert it first, for example `process.env.REVEAL_EXISTING === 'true'`. Leaving a key out, or passing `undefined` or `null`, still gives its default, also for `password.policy.minLength` and `maxLength`.
 
 The plugins check their own options the same way when they are created: `invitations` refuses an `acceptWithoutSession` or `recheckInviter` that is not `true` or `false` and a `ttl` or rule `window` that does not parse; `membership` a `revokeSessionsOnChange` that is not `true` or `false`, a `canManage` that is not a function and an `adminRoles` with an empty slot; and `twoFactor` a `trustedDevices` that is neither `false` nor an object, a `required` or `enforcement` that is not a function, a `stepUpWindow`, `trustedDevices.ttl` or rule `window` that does not parse, an `enrollmentWindow` that does not parse, is not positive or is longer than 24 hours, and an `enforcementStanding` that is not `'live'`, `'at-issue'` or `{ mode: 'at-issue', version?, maxAge? }` (a non-empty `version`, a `maxAge` that parses, is positive and is at most 30 days), or that is set without `enforcement`; under `'at-issue'` it also refuses a `session.attributes` schema that accepts `{}` but refuses the `twoFactorStanding` stamp (a `null` `required`, `enforcement` or `importedRecoveryCodes` counts as left out).
+
+`apiKeys` refuses a missing `store` or `permits`, a `prefix` that is not lowercase letters and digits starting with a letter of the allowed length, an empty `scopes`, a scope repeated or outside the allowed characters, an `allowNonExpiring` other than `'keys-never-expire'`, an `isActive` that is not a function, a `maxTtl`, `lastUsedInterval` or rule `window` that does not parse or is not positive, a rule `limit` or `maxPerUser` that is not a whole number of at least 1, a `grantTtl` longer than the cap, and a second instance in one `createAuth`.
 
 The collaborators you build with a factory check theirs when called: `argon2id()` refuses an `unsafeAllowWeakParameters` that is not `true` or `false`, a `memoryCost`, `timeCost` or `parallelism` that is not a whole number of at least 1, and a `secret` that is not bytes; `turnstile()` a missing or empty `secret`, an `expectedHostnames` that is not a list of strings (one string was matched as a substring, so any part of the host name passed), a `checkAction` that is not `true` or `false`, a `timeoutMs` that is not a number above zero, and a `fetch` or `onResult` that is not a function; `pwnedPasswords()` the same for `timeoutMs`, `fetch` and `onResult`, and a `userAgent` or `baseUrl` that is not a string.
 

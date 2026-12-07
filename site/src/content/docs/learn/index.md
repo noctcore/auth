@@ -20,6 +20,7 @@ Each page covers one concept: what goes wrong, the attack, the rule the package 
 - [Second factors](/auth/learn/second-factors/)
 - [Invitations](/auth/learn/invitations/)
 - [Account linking](/auth/learn/account-linking/)
+- [API keys](/auth/learn/api-keys/)
 - [Entropy and tokens](/auth/learn/entropy-and-tokens/)
 - [Why tokens are hashed](/auth/learn/why-tokens-are-hashed/)
 - [Captcha](/auth/learn/captcha/)

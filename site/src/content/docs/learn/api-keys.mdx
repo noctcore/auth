@@ -1,0 +1,156 @@
+---
+title: API keys
+description: Why an API key carries a public prefix, why only its hash is stored, why it holds scopes no wider than its owner, and the other rules the API keys plugin follows.
+---
+
+import { Code } from '@astrojs/starlight/components';
+import InShort from '../../../components/docs/InShort.astro';
+import ApiKeyVerify from '../../../components/docs/diagrams/ApiKeyVerify.astro';
+import apiKeysTs from '../../../../snippets/learn/api-keys.ts?raw';
+
+<InShort>
+  <Fragment slot="threat">
+    An API key is a password a machine keeps, and it fails the way such passwords fail: leaked into
+    a repository or a log, read out of a database dump, still working long after its owner was
+    demoted, or minted by a thief to outlive the stolen session.
+  </Fragment>
+  <Fragment slot="rule">
+    Give every key a recognisable prefix, store only its hash, read it only from the
+    `Authorization` header, cap it at what its owner may do on each request, and let only a fresh
+    owner create one.
+  </Fragment>
+  <Fragment slot="where">
+    The API keys plugin, `@noctcore/auth/api-keys`, with the app's `permits` check.
+  </Fragment>
+</InShort>
+
+## What goes wrong
+
+A key lets a bot, a script or a CLI act for a user without a session. Whoever holds it acts as that user, so it is a credential, and keys fail in a few ways sessions do not:
+
+- **Leaked and never noticed.** Committed to a public repository, printed in a CI log, left in a dotfile on an old laptop. A key that looks like any other random string is never flagged by a secret scanner, and a key that never expires keeps working after everyone forgot it exists.
+- **Read out of the table.** A database dump, a backup or a read replica in the wrong hands: if the table holds the keys themselves, or anything that turns back into them, every key is usable.
+- **Wider than its owner.** A key that carries its scopes as a standing grant keeps them after the admin who made it is demoted or leaves, and a key that may hold any string as a scope holds ones the app never meant to give.
+- **Guessed, or probed for ids.** An endpoint that answers every guess at full speed invites a script, and one that answers an unknown key id differently from a wrong secret tells the script which ids exist.
+- **Sent where it gets copied.** In a query string it lands in access logs, proxy logs, browser history and `Referer` headers; in a cookie the browser attaches it to every request on its own.
+- **A way to keep access.** A thief with a stolen session mints a key, and the key outlives the session, the password change and the sign out that end it.
+
+<ApiKeyVerify />
+
+## The rule
+
+A key is a random secret with a public name, kept only as a hash, accepted only from the header, and never worth more than its owner is today.
+
+### Why a prefix
+
+A key reads `acme_<key id>_<secret>`. The prefix is your app's own name for its keys, required, and checked at startup: 2 to 12 lowercase letters and digits, starting with a letter.
+
+**It gives a leaked key a shape.** Secret scanners, such as GitHub's, match patterns, so a key pushed to a public repository can be reported to you and revoked within minutes instead of being found by someone else. That needs a pattern no other product uses, which a random string alone cannot give. Register yours: [Secret scanners](/auth/build/api-keys/#secret-scanners) in Build.
+
+**A report revokes only a real key.** `revokeLeaked`, the call behind a scanner's alert, checks the whole key, not just its id: ids are public, so anyone could publish a victim's id with a made-up secret and have the scanner report it ([A161](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A161-revoking-a-key-through-a-forged-leak-report.test.ts)).
+
+**It tells a reader what the key opens.** Someone who finds `acme_...` in a log knows which product to tell, and the plugin refuses anything not shaped like one of its own keys before it touches the store.
+
+**The key id is public.** It is 12 random bytes in hex: the store's lookup key, the subject of the per-key throttle, the name in the key list and in every audit row. Knowing it is no help without the secret.
+
+### Why hashed
+
+The secret is 256 random bits from the CSPRNG. It is shown once, in the answer to `create`, and stored only as its SHA-256, so a leaked table holds no usable key.
+
+**A fast hash is enough here.** Passwords need a slow hash such as Argon2id because people choose guessable ones; 256 random bits leave nothing to search, so a slow hash would only make every request cost more ([Why tokens are hashed](/auth/learn/why-tokens-are-hashed/)).
+
+**An unknown id costs what a wrong secret costs.** The digest is compared in constant time, and when no key has the id it is compared against a dummy digest instead. Both make the same store calls, hit the same throttle windows, write the same audit row and get the same answer, `invalid_token` ([A157](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A157-telling-an-unknown-key-id-from-a-wrong-secret.test.ts)). Only the audit row's `cause` tells them apart, on the server. The wall clock benchmark in `tests/timing` checks the timing too.
+
+### Why scopes
+
+A scope is one thing a key may do (`repo:read`, `deploy`), and your app defines the full list, the allowlist.
+
+**A key never holds more than its owner may do.** Creation refuses a scope the allowlist does not have, and asks `permits` for each scope with the owner, so nobody makes a key for something they could not do themselves ([A150](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A150-escalating-an-api-keys-scopes.test.ts)). No flow changes a key's scopes afterwards: the verified key is frozen, and `requireScope` accepts only the object `verify` returned. A scope you drop from the allowlist stops working on every key that holds it.
+
+**The cap is the owner as they stand now.** Every `requireScope` asks `permits` again, with the owner read from the user store on that request, so a demoted owner's key loses what the owner lost ([A151](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A151-a-key-outranking-its-demoted-owner.test.ts)). The plugin will not start without `permits`. A deleted owner, or one your `isActive` check turns down, stops every key of theirs at once ([A154](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A154-replaying-a-key-of-a-disabled-or-deleted-owner.test.ts)).
+
+### Every key expires
+
+Creation needs an expiry, at most 365 days by default (`maxTtl`). A key with no expiry is possible only after setting `allowNonExpiring` to `'keys-never-expire'`, and the plugin warns at startup while that is on ([A152](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A152-using-an-expired-api-key.test.ts)). An expired key is refused from that moment, and the refusal writes no last use.
+
+### Revoking takes effect on the next request
+
+Nothing is cached: every verification reads the key from the store. Revoking one key, all of a user's keys, or every key of a user from an admin tool (`revokeAllForUser`) refuses the very next request, and a last-use write racing the revoke never brings the key back; the store conformance suite checks that ([A153](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A153-using-a-revoked-api-key.test.ts)).
+
+**Keys outlive sessions, with one exception by default.** A key exists to keep working without a session, so signing out leaves keys alone. An email revert, the owner taking the account back from whoever moved it, revokes them too, since keys made meanwhile may be the intruder's. Add `'revoke-all'` to `revokeWithSessions` to make "sign out everywhere" revoke keys as well, and `'password-reset'` for a reset.
+
+### Only from the Authorization header
+
+A key is read from `Authorization: Bearer <key>` and nowhere else ([A156](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A156-an-api-key-outside-the-authorization-header.test.ts)):
+
+- **A key in the query string or a cookie refuses the request**, even beside a valid header, and is logged as a warning: it is already exposed, so revoke it.
+- **The header sent twice is refused**, rather than one copy picked.
+- **A session cookie never authenticates a key route**, and a key is never accepted where a session is expected.
+- **CSRF does not apply:** a browser never attaches an `Authorization` header on its own.
+
+### Failures are throttled, successes never
+
+Failed verifications are counted per client IP (20 per 5 minutes) and per key id, known or not (10 per 15 minutes). Each window is read before the secret is checked, so a full one refuses even the right secret, and a counter store that fails throws instead of letting the request through ([A158](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A158-guessing-api-key-secrets.test.ts)).
+
+**A busy script is never slowed.** A success spends nothing. The last-use time is written only after a full success, and at most once every 5 minutes per key, so a failure never touches it and a hot key does not write on every request.
+
+### Creating a key needs its owner, freshly
+
+A key outlives every session, so minting one is the step a thief would take. `create` needs ([A155](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A155-creating-an-api-key-without-a-fresh-owner.test.ts)):
+
+- **a live session**, read from the session store, so a key can never create a key;
+- **fresh authentication**, under the same `session.freshAuthAge` as a password change;
+- **the second factor**, through the `beforeSensitiveAction` hook: with the two-factor plugin, a step-up in this session or a code sent with the request;
+- **a session that is not confined to enrolling a factor.**
+
+Each user may create 10 per hour and hold 50 at once.
+
+**A device-code login approves now and creates later.** `authorizeCreation` runs every check of `create` and answers with a one-time grant instead of the key: 10 minutes by default, at most 15. The polling CLI spends it with `createFromGrant`, which works once and checks the owner, the scopes, the expiry and the cap again ([A160](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A160-replaying-or-bending-an-api-key-creation-grant.test.ts)). The approving browser never sees the secret.
+
+### The secret is never written down
+
+Only the answer to `create` carries the secret. Audit rows and log lines name the key by its id, the store keeps the hash, and no refusal echoes what was sent ([A159](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A159-an-api-key-secret-in-logs-audit-rows-or-errors.test.ts)).
+
+## In code
+
+The plugin's limits written out. How to wire it, routes and scanner registration included: [API keys](/auth/build/api-keys/) in Build.
+
+<Code code={apiKeysTs} lang="ts" title="api-keys.ts" />
+
+## What it does not do
+
+**Tell a leaked key from its owner.** A key is a bearer credential: whoever sends it is its owner to the plugin. Keep expiries short, register the prefix with secret scanners, and revoke a key you suspect leaked.
+
+**Bind a key to an address or a device.** If your keys should work only from known networks, check `meta.ip` in your route after `verify`.
+
+**Decide what a scope means.** Your routes call `requireScope` with the scope each action needs; a route that forgets to is open to every key.
+
+**Rotate keys.** Create the new key, move the caller over, then revoke the old one.
+
+## Attack tests
+
+<div class="nc-attacks">
+
+| Test | Attack | Stopped by |
+| ---- | ------ | ---------- |
+| [A150](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A150-escalating-an-api-keys-scopes.test.ts) | Escalating an API key's scopes, at creation or after it | `plugins/api-keys/options.ts`, `plugins/api-keys/create.ts`, `plugins/api-keys/verify.ts`, `plugins/api-keys/runtime.ts` |
+| [A151](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A151-a-key-outranking-its-demoted-owner.test.ts) | A key outranking its owner after the owner was demoted | `plugins/api-keys/options.ts`, `plugins/api-keys/verify.ts`, `plugins/api-keys/create.ts` |
+| [A152](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A152-using-an-expired-api-key.test.ts) | Using an API key past its expiry, or making one that never expires | `plugins/api-keys/create.ts`, `plugins/api-keys/verify.ts` |
+| [A153](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A153-using-a-revoked-api-key.test.ts) | Using an API key after it was revoked | `plugins/api-keys/manage.ts`, `plugins/api-keys/verify.ts`, `plugins/api-keys/index.ts`, `ports/api-keys.ts` |
+| [A154](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A154-replaying-a-key-of-a-disabled-or-deleted-owner.test.ts) | Replaying an API key after its owner was disabled or deleted | `plugins/api-keys/verify.ts`, `plugins/api-keys/options.ts`, `plugins/api-keys/create.ts` |
+| [A155](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A155-creating-an-api-key-without-a-fresh-owner.test.ts) | Creating an API key without a fresh owner | `plugins/api-keys/create.ts`, `plugins/two-factor/hooks.ts`, `core/hooks.ts` |
+| [A156](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A156-an-api-key-outside-the-authorization-header.test.ts) | An API key outside the `Authorization` header | `plugins/api-keys/verify.ts`, `plugins/api-keys/format.ts`, `session/session-manager.ts` |
+| [A157](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A157-telling-an-unknown-key-id-from-a-wrong-secret.test.ts) | Telling an unknown key id from a known id with a wrong secret | `plugins/api-keys/verify.ts`, `crypto/hash.ts` |
+| [A158](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A158-guessing-api-key-secrets.test.ts) | Guessing API key secrets | `plugins/api-keys/verify.ts`, `throttle/throttle.ts` |
+| [A159](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A159-an-api-key-secret-in-logs-audit-rows-or-errors.test.ts) | Reading an API key secret out of logs, audit rows or error answers | `plugins/api-keys/create.ts`, `plugins/api-keys/verify.ts`, `plugins/api-keys/runtime.ts`, `ports/api-keys.ts` |
+| [A160](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A160-replaying-or-bending-an-api-key-creation-grant.test.ts) | Replaying or bending an API key creation grant | `plugins/api-keys/create.ts`, `tokens/one-time-tokens.ts`, `plugins/api-keys/options.ts` |
+| [A161](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A161-revoking-a-key-through-a-forged-leak-report.test.ts) | Revoking someone's API key through a forged leak report | `plugins/api-keys/manage.ts`, `plugins/api-keys/runtime.ts` |
+
+</div>
+
+## Further reading
+
+- [About secret scanning](https://docs.github.com/en/code-security/secret-scanning/introduction/about-secret-scanning) and the [secret scanning partner program](https://docs.github.com/en/code-security/secret-scanning/secret-scanning-partnership-program/secret-scanning-partner-program), GitHub Docs.
+- [RFC 6750](https://www.rfc-editor.org/rfc/rfc6750), Bearer Token Usage, on why a bearer token does not belong in a URL.
+- [REST Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html), OWASP, on API keys.
+- [Why tokens are hashed](/auth/learn/why-tokens-are-hashed/) and [Entropy and tokens](/auth/learn/entropy-and-tokens/).

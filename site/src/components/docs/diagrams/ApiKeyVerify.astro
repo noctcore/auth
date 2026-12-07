@@ -1,0 +1,200 @@
+---
+/**
+ * API keys: what a request with a key crosses, in the order verify.ts and
+ * requireScope check it. The key must come in the Authorization header (one
+ * in the query string refuses the request); the per-IP and per-key failure
+ * windows must have room; the secret's SHA-256 must match; the key must be
+ * unexpired and its owner found and active; then permits must allow the
+ * scope for the owner as they stand now. The script gets through; a key in
+ * the URL, a guess, a key whose window is full, a disabled owner and a
+ * demoted owner are refused; a key past its expiry has simply ended.
+ * Values from snippets/learn/api-keys.ts.
+ */
+import { apiKeyLimits } from '../../../../snippets/learn/api-keys';
+import DiagramFrame from '../DiagramFrame.astro';
+import Stop from './Stop.astro';
+import { shortDuration, toMs } from './duration';
+
+const perKey = apiKeyLimits.perKey.limit;
+const perKeyWindow = shortDuration(toMs(apiKeyLimits.perKey.window));
+const maxTtl = shortDuration(toMs(apiKeyLimits.maxTtl));
+
+interface Gate {
+  readonly name: string;
+  readonly note: string;
+  /** The note is a config key or a function, not prose. */
+  readonly code: boolean;
+}
+
+const gates: readonly Gate[] = [
+  { name: 'Header', note: 'only', code: false },
+  { name: 'Budget', note: 'perKey', code: true },
+  { name: 'Secret', note: 'SHA-256', code: false },
+  { name: 'Live', note: 'isActive', code: true },
+  { name: 'Scope', note: 'permits', code: true },
+];
+
+type Outcome = 'passes' | 'refused' | 'ended';
+
+interface Lane {
+  readonly title: string;
+  readonly note: string;
+  /** The gate it stops at; past the last gate for the script. */
+  readonly at: number;
+  readonly outcome: Outcome;
+}
+
+const lanes: readonly Lane[] = [
+  { title: 'The script', note: 'verified, capped by its owner', at: gates.length, outcome: 'passes' },
+  { title: 'A key in the URL', note: 'refused, even beside a header', at: 0, outcome: 'refused' },
+  { title: 'A guessed secret', note: 'refused, counted per IP and key', at: 2, outcome: 'refused' },
+  { title: `After ${perKey} misses`, note: 'refused, even the right secret', at: 1, outcome: 'refused' },
+  { title: 'A disabled owner', note: 'refused at once', at: 3, outcome: 'refused' },
+  { title: 'A demoted owner', note: 'refused: permits says no now', at: 4, outcome: 'refused' },
+  { title: 'After expiresIn', note: `expired; ${maxTtl} at most`, at: 3, outcome: 'ended' },
+];
+
+interface Layout {
+  readonly kind: 'wide' | 'narrow';
+  readonly w: number;
+  readonly h: number;
+  readonly x0: number;
+  readonly x1: number;
+  readonly gateX: readonly number[];
+  readonly headY: number;
+  /** Each lane: its text lines and its route. */
+  readonly lanes: readonly { readonly title: number; readonly route: number }[];
+  /** Posts run the full height (titles in a column beside) or are ticks per lane. */
+  readonly fullPosts: boolean;
+}
+
+const layouts: readonly Layout[] = [
+  {
+    kind: 'wide',
+    w: 680,
+    h: 540,
+    x0: 268,
+    x1: 660,
+    gateX: [316, 392, 468, 544, 620],
+    headY: 76,
+    lanes: [118, 182, 246, 310, 374, 438, 502].map((y) => ({ title: y - 4, route: y })),
+    fullPosts: true,
+  },
+  {
+    kind: 'narrow',
+    w: 360,
+    h: 690,
+    x0: 28,
+    x1: 344,
+    gateX: [76, 136, 196, 256, 316],
+    headY: 72,
+    lanes: [112, 196, 280, 364, 448, 532, 616].map((y) => ({ title: y, route: y + 38 })),
+    fullPosts: false,
+  },
+];
+
+const title = 'What a request with an API key has to get past';
+const description =
+  'A request with a key crosses five checks in order. The key must come in the Authorization header: ' +
+  'a key in the query string refuses the request, even beside a valid header. The failure windows ' +
+  `must have room: after ${perKey} misses on one key id in ${perKeyWindow}, the key is refused even ` +
+  "with the right secret. The secret's SHA-256 must match the stored one: a guessed secret is refused " +
+  'and counted against the client IP and the key id. The key must be live: a key past its expiry has ' +
+  `ended (no key lives longer than ${maxTtl}), and a key whose owner the app disabled is refused at ` +
+  'once. Then permits must allow the scope for the owner as they stand now, so a key whose owner was ' +
+  'demoted is refused. The script gets past all five, and the key can do no more than its owner.';
+---
+
+<DiagramFrame id="api-key-verify" title={title} description={description}>
+  {
+    layouts.map((L) => {
+      const last = L.lanes.at(-1) ?? { title: 0, route: 0 };
+      const postTop = L.headY + 14;
+      const postBottom = last.route + 16;
+      const reach = (lane: Lane) => (lane.at >= gates.length ? L.x1 : (L.gateX[lane.at] ?? 0));
+
+      return (
+        <svg
+          class={`nc-d nc-d--${L.kind}`}
+          viewBox={`0 0 ${L.w} ${L.h}`}
+          width={L.w}
+          height={L.h}
+          aria-hidden="true"
+          focusable="false"
+        >
+          <text class="nc-d-kicker" x="24" y="30">
+            VERIFYING AN API KEY
+          </text>
+
+          {gates.map((gate, i) => {
+            const x = L.gateX[i] ?? 0;
+
+            return (
+              <g>
+                <text class="nc-d-label" x={x} y={L.headY - 18} text-anchor="middle">
+                  {gate.name}
+                </text>
+                <text class={gate.code ? 'nc-d-code' : 'nc-d-note'} x={x} y={L.headY} text-anchor="middle">
+                  {gate.note}
+                </text>
+                {L.fullPosts ? (
+                  <path class="nc-d-post" d={`M${x} ${postTop}V${postBottom}`} />
+                ) : (
+                  L.lanes.map((y) => <path class="nc-d-post" d={`M${x} ${y.route - 12}V${y.route + 12}`} />)
+                )}
+              </g>
+            );
+          })}
+
+          {lanes.map((lane, i) => {
+            const y = L.lanes[i] ?? last;
+            const end = reach(lane);
+            const textX = 24;
+
+            return (
+              <g>
+                <text class="nc-d-label" x={textX} y={y.title}>
+                  {lane.title}
+                </text>
+                <text
+                  class={lane.outcome === 'refused' ? 'nc-d-stop-text' : 'nc-d-note'}
+                  x={textX}
+                  y={y.title + 18}
+                >
+                  {lane.note}
+                </text>
+                {lane.outcome === 'refused' ? (
+                  <>
+                    <circle class="nc-d-attack-node" cx={L.x0} cy={y.route} r="5" />
+                    {end - 8 > L.x0 + 8 && <path class="nc-d-attack" d={`M${L.x0 + 8} ${y.route}H${end - 8}`} />}
+                    <Stop x={end} y={y.route} across="horizontal" />
+                  </>
+                ) : lane.outcome === 'ended' ? (
+                  <>
+                    <circle class="nc-d-node" cx={L.x0} cy={y.route} r="5" />
+                    <path class="nc-d-route" d={`M${L.x0} ${y.route}H${end - 8}`} />
+                    <Stop x={end} y={y.route} across="horizontal" kind="end" />
+                  </>
+                ) : (
+                  <>
+                    <circle class="nc-d-node" cx={L.x0} cy={y.route} r="5" />
+                    <path class="nc-d-route" d={`M${L.x0} ${y.route}H${end - 7}`} />
+                    {L.gateX.map((x) => (
+                      <circle class="nc-d-node" cx={x} cy={y.route} r="4" />
+                    ))}
+                    <circle class="nc-d-node-open" cx={end} cy={y.route} r="7" />
+                  </>
+                )}
+              </g>
+            );
+          })}
+        </svg>
+      );
+    })
+  }
+
+  <Fragment slot="caption">
+    <strong>A key works only from the header, only for an owner who could still do the same</strong>,
+    and a wrong guess spends the budget of the key it named.
+  </Fragment>
+</DiagramFrame>

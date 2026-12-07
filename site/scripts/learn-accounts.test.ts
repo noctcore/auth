@@ -1,5 +1,5 @@
-// Keeps the numbers on four Learn pages (second factors, email change,
-// invitations, design choices) tied to the code, the same way
+// Keeps the numbers on five Learn pages (second factors, email change,
+// invitations, API keys, design choices) tied to the code, the same way
 // learn-numbers.test.ts does for the pages it lists: each fact is a phrase the
 // page must contain, built from the value the code uses, and once the facts
 // are taken out no other digit may be left on the page. The pages must link
@@ -10,6 +10,7 @@
 // written out as literals below and marked as such.
 import { DEFAULT_DOOR_LIMITS, TOKEN_BYTES } from '@noctcore/auth';
 import { describe, expect, it } from 'bun:test';
+import { apiKeyLimits } from '../snippets/learn/api-keys';
 import { emailChange, freshAuthAge } from '../snippets/learn/email-change';
 import { oauthDefaults } from '../snippets/learn/account-linking';
 import { invitationLimits } from '../snippets/learn/invitations';
@@ -128,6 +129,19 @@ function oauthRule(name: string): { limit: number; window: string } {
   return { limit: Number(match?.[1]), window: match?.[2] ?? '' };
 }
 
+const KEY_OPTIONS = 'auth/src/plugins/api-keys/options.ts';
+const keyMaxTtl = read(KEY_OPTIONS, /options\.maxTtl,\s*'(\w+)'/u);
+const keyLastUsed = read(KEY_OPTIONS, /options\.lastUsedInterval,\s*'(\w+)'/u);
+const keyGrantTtl = read(KEY_OPTIONS, /options\.grantTtl,\s*'(\w+)'/u);
+const keyGrantMaxMs = lifetime(KEY_OPTIONS, 'MAX_GRANT_TTL_MS');
+const keyPerIp = ruleDefault(KEY_OPTIONS, 'perIp');
+const keyPerKey = ruleDefault(KEY_OPTIONS, 'perKey');
+const keyPerUser = ruleDefault(KEY_OPTIONS, 'perUser');
+const keyMaxPerUser = num(KEY_OPTIONS, /options\.maxPerUser \?\? (\d+)/u);
+const keyRevokeWith = read(KEY_OPTIONS, /options\.revokeWithSessions \?\? \['([\w-]+)'\]/u);
+const keyPrefix = /const PREFIX = \/\^\[a-z\]\[a-z0-9\]\{(\d+),(\d+)\}\$\/u;/u.exec(source(KEY_OPTIONS));
+const keyIdBytes = num('auth/src/plugins/api-keys/format.ts', /export const KEY_ID_BYTES = (\d+);/u);
+
 const ARGON2 = 'auth/src/password/argon2.ts';
 const argon2 = /export const DEFAULT_ARGON2ID = \{ memoryCost: ([\d_]+), timeCost: (\d+), parallelism: (\d+) \}/u.exec(
   source(ARGON2),
@@ -183,6 +197,18 @@ const PAGES: Record<string, readonly string[]> = {
     `a state of ${TOKEN_BYTES * 8} random bits`,
     `which lives ${oauthStateTtlMs / MINUTE} minutes`,
   ],
+  'api-keys': [
+    `${Number(keyPrefix?.[1]) + 1} to ${Number(keyPrefix?.[2]) + 1} lowercase letters and digits`,
+    `It is ${keyIdBytes} random bytes in hex`,
+    `The secret is ${TOKEN_BYTES * 8} random bits from the CSPRNG`,
+    `${TOKEN_BYTES * 8} random bits leave nothing to search`,
+    `at most ${inUnit(keyMaxTtl, DAY)} days by default`,
+    `(${keyPerIp.limit} per ${inUnit(keyPerIp.window, MINUTE)} minutes)`,
+    `(${keyPerKey.limit} per ${inUnit(keyPerKey.window, MINUTE)} minutes)`,
+    `at most once every ${inUnit(keyLastUsed, MINUTE)} minutes per key`,
+    `create ${keyPerUser.limit} per hour and hold ${keyMaxPerUser} at once`,
+    `${inUnit(keyGrantTtl, MINUTE)} minutes by default, at most ${keyGrantMaxMs / MINUTE}`,
+  ],
   'design-choices': [
     // The auth guide's own values.
     '16 MiB, t=3, p=1',
@@ -224,6 +250,8 @@ describe('Learn account page numbers', () => {
     expect(ms(changeAddressDoor.window)).toBe(HOUR);
     // "at most once a minute".
     expect(ms(touchInterval)).toBe(MINUTE);
+    // "create 10 per hour".
+    expect(ms(keyPerUser.window)).toBe(HOUR);
     // "valid for 7 days or more": the default is also the shortest allowed.
     expect(ms(revertTtl)).toBe(minRevertMs);
   });
@@ -310,5 +338,21 @@ describe('Learn account code samples and diagrams', () => {
     expect(String(oauthDefaults.http.maxResponseBytes / 1024)).toBe(
       read(OAUTH_OPTIONS, /options\.http\?\.maxResponseBytes \?\? (\d+) \* 1024/u),
     );
+  });
+
+  it('writes out the API key defaults options.ts uses', () => {
+    expect(ms(apiKeyLimits.maxTtl)).toBe(ms(keyMaxTtl));
+    expect(ms(apiKeyLimits.lastUsedInterval)).toBe(ms(keyLastUsed));
+    expect(ms(apiKeyLimits.grantTtl)).toBe(ms(keyGrantTtl));
+    expect(apiKeyLimits.maxPerUser).toBe(keyMaxPerUser);
+    expect(apiKeyLimits.revokeWithSessions).toEqual([keyRevokeWith]);
+
+    for (const [mine, theirs] of [
+      [apiKeyLimits.perIp, keyPerIp],
+      [apiKeyLimits.perKey, keyPerKey],
+      [apiKeyLimits.perUser, keyPerUser],
+    ] as const) {
+      expect([mine.limit, ms(mine.window)]).toEqual([theirs.limit, ms(theirs.window)]);
+    }
   });
 });
