@@ -128,7 +128,7 @@ DrizzleUserStore [class]<U extends AuthUser = AuthUser>
     private update
     private withHash
     private writable
-    setPasswordHash(id: string, passwordHash: string, options?: { readonly expected?: string | null; }): Promise<boolean>
+    setPasswordHash(id: string, passwordHash: string, options?: { readonly expected?: string | null; readonly email?: NormalizedEmail; }): Promise<boolean>
 DrizzleUserStoreOptions [interface]<U extends AuthUser>
     readonly columns?: Partial<DrizzleUserColumns>
     readonly createData?: (input: { email: NormalizedEmail; }) => Record<string, unknown>
