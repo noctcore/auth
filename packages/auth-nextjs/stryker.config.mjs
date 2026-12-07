@@ -32,7 +32,9 @@ export default {
   htmlReporter: { fileName: 'reports/mutation/index.html' },
   jsonReporter: { fileName: 'reports/mutation/mutation.json' },
   // Measured 99.40 on 2026-12-07 (500 killed, the three survivors above).
-  thresholds: { high: 99, low: 90, break: 99 },
+  // The weekly workflow sets MUTATION_SHARD and checks the score against this same `break` in its
+  // last job, once every report is in.
+  thresholds: { high: 99, low: 90, break: process.env.MUTATION_SHARD ? null : 99 },
   concurrency: 4,
   timeoutMS: 10_000,
 };
