@@ -151,9 +151,14 @@ export async function approveDeviceLogin<A>(
     keyId: checked.value,
   });
 
-  // Another decision, or the expiry, got there first. A grant made above is
-  // left to expire unredeemed: only this login's device code can redeem it.
-  if (!decided) return invalid(r, live.userId, meta);
+  // Another decision, or the expiry, got there first. The grant made above
+  // is voided: the device code (and the key id in the audit row) would
+  // otherwise redeem it until it expires.
+  if (!decided) {
+    if (r.grants && checked.value) await r.grants.voidGrant(checked.value, login.grantHash);
+
+    return invalid(r, live.userId, meta);
+  }
 
   const view = loginView(r, login, meta);
 

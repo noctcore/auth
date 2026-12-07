@@ -25,7 +25,13 @@
  *
  * Guide: Learn, "API keys"; Build, "API keys".
  */
-import { authorizeCreation, createApiKey, createFromGrant, type CreateApiKeyInput } from './create';
+import {
+  authorizeCreation,
+  createApiKey,
+  createFromGrant,
+  voidGrant,
+  type CreateApiKeyInput,
+} from './create';
 import { keyPattern } from './format';
 import { GRANT_FLOWS, type GrantFlows } from './grants';
 import {
@@ -176,6 +182,7 @@ export function apiKeys<A = Record<string, never>>(options: ApiKeysOptions) {
       ? {
           context: r.core,
           authorizeCreation: (input, tokenHash) => authorizeCreation(r, input, tokenHash),
+          voidGrant: (keyId, tokenHash) => voidGrant(r, keyId, tokenHash),
           createFromGrant: (input) => createFromGrant(r, input),
         }
       : null;

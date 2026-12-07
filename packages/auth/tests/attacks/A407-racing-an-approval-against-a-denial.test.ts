@@ -10,10 +10,12 @@
 //   atomically and only the call that took it writes a decision, so of an
 //   approve and a deny racing exactly one decides; a decided login has no
 //   user code left to decide again), plugins/device-code/approve.ts (the
-//   loser answers `invalid_token`).
+//   loser answers `invalid_token`, and an approval that lost voids the key
+//   grant it was issued, which the device code could otherwise redeem).
 // Learn: Device codes (/auth/learn/device-codes/)
 import { describe, expect, it } from 'vitest';
-import { deviceApp, meta } from '../device-code/setup';
+import { grantToken } from '../../src/plugins/device-code/codes';
+import { CLIENT, cliMeta, deviceApp, meta } from '../device-code/setup';
 
 describe('A407: concurrent approve and deny', () => {
   for (const credential of ['api-key', 'session'] as const)
@@ -54,4 +56,39 @@ describe('A407: concurrent approve and deny', () => {
         ).toMatchObject({ code: 'invalid_token' });
       }
     });
+
+  it('voids the key grant of an approval that lost the decision', async () => {
+    const t = deviceApp();
+    const owner = await t.user();
+    const { deviceCode, userCode } = await t.start();
+
+    // Another decision takes the user code between the approval's checks
+    // (which issued the grant) and its decide.
+    const consume = t.store.consume.bind(t.store);
+    let denied: unknown = null;
+
+    t.store.consume = async (purpose, hash) => {
+      if (purpose === 'device-user-code') {
+        t.store.consume = consume;
+        denied = await t.auth.deviceCode.deny({ session: owner.session, userCode, meta: meta() });
+      }
+
+      return consume(purpose, hash);
+    };
+
+    expect(await t.approve(owner, userCode)).toMatchObject({ ok: false, code: 'invalid_token' });
+    expect(denied).toMatchObject({ ok: true });
+
+    // The key id is in the audit row; the token is the device code's.
+    const issued = t.audit.events.find((e) => e.type === 'api_key.grant_issued');
+    const keyId = String(issued?.data?.['key']);
+    const grant = `${keyId}.${grantToken(CLIENT, deviceCode)}`;
+
+    expect(await t.auth.apiKeys.createFromGrant({ grant, meta: cliMeta() })).toMatchObject({
+      ok: false,
+      code: 'invalid_token',
+    });
+
+    expect(await t.keyStore.listByUser(owner.userId)).toEqual([]);
+  });
 });

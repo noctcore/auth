@@ -24,6 +24,8 @@ export interface GrantFlows {
     input: CreateApiKeyInput<unknown>,
     tokenHash: string,
   ): Promise<AuthResult<CreationGrant>>;
+  /** Voids a grant issued to `tokenHash` for `keyId`, so it can never be redeemed. */
+  voidGrant(keyId: string, tokenHash: string): Promise<void>;
   createFromGrant(input: {
     readonly grant: string;
     readonly meta: RequestMeta;
