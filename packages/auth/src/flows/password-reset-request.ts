@@ -8,7 +8,7 @@
  * the audit rows and the mail it writes name the request that asked, wherever
  * the job runs.
  */
-import { publicUser, PURPOSE, type FlowSettings } from './settings';
+import { publicUser, PURPOSE, resetAddress, type FlowSettings } from './settings';
 import type { AuthCore } from '../core/auth-core';
 import type { PasswordResetJob } from '../core/config';
 import { sha256Hex } from '../crypto/hash';
@@ -147,6 +147,7 @@ async function mailResetCode<U extends AuthUser, A>(
     user.id,
     settings.reset.ttlMs,
     settings.reset.digits,
+    resetAddress(user),
   );
 
   await issued(core, user.id, 'code', meta);
@@ -175,6 +176,7 @@ async function mailResetLink<U extends AuthUser, A>(
     PURPOSE.passwordReset,
     user.id,
     settings.reset.ttlMs,
+    resetAddress(user),
   );
 
   await issued(core, user.id, 'link', meta);
