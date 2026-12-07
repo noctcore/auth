@@ -246,7 +246,9 @@ export interface PluginContext<U extends AuthUser, A> {
    * For a securing reason (`password-reset`, `email-reverted`,
    * `password-change`, `revoke-all`) the `secureAccount` hooks run before and
    * after the revocation, and a failing one makes this throw once the
-   * sessions are revoked.
+   * sessions are revoked. A flow of yours that revokes for one of these
+   * reasons puts the steps after it (voiding tokens, say) in `finally`, so
+   * they run even when it throws.
    */
   revokeAllSessions(
     userId: string,
