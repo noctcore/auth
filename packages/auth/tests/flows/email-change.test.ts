@@ -841,6 +841,80 @@ describe('revertEmailChange', () => {
     await expectHeld(t, session.userId, after.revert);
   });
 
+  it('throws when a revert that lost every race after the lockout cannot end the sessions', async () => {
+    const { t, session, after } = await lockedButNotCleared(async () => 'stale' as never);
+
+    const revokeAll = vi
+      .spyOn(t.auth.context, 'revokeAllSessions')
+      .mockRejectedValueOnce(new Error('session store down'));
+
+    await expect(t.auth.revertEmailChange({ token: after.revert, meta: meta() })).rejects.toThrow(
+      'session store down',
+    );
+
+    // The refusal is still audited for review, and the lockout and the
+    // stretched link stay, so the owner can click again.
+    expect(t.audit.events.at(-1)).toMatchObject({
+      type: 'email.change_revert_failed',
+      userId: session.userId,
+      reason: 'email_revert_stale',
+      data: { review: true },
+    });
+
+    const lockout = await t.auth.context.tokens.findLive('email-revert-lockout', session.userId);
+
+    expect(lockout).not.toBeNull();
+
+    expect(await t.auth.context.tokens.peekLink('email-revert', after.revert)).toMatchObject({
+      status: 'valid',
+      expiresAt: lockout?.expiresAt,
+    });
+
+    expect(await t.stores.sessions.listByUser(session.userId)).not.toEqual([]);
+
+    // The click again: the old address is still taken, and this run's
+    // revocation goes through.
+    revokeAll.mockRestore();
+    vi.mocked(t.stores.users.changeEmail).mockImplementationOnce(async () => 'taken');
+
+    expect(await t.auth.revertEmailChange({ token: after.revert, meta: meta() })).toMatchObject({
+      ok: false,
+      reason: 'email_revert_stale',
+    });
+
+    await expectHeld(t, session.userId, after.revert);
+  });
+
+  it('refuses with user_missing when the account is deleted after the lockout is written', async () => {
+    const { t, session, after } = await lockedButNotCleared(async () => 'stale' as never);
+    const users = t.stores.users;
+    const find = users.findById.bind(users);
+    let reads = 0;
+
+    // The first read finds the old address taken, the second writes the
+    // lockout and loses its race, the third finds the account gone.
+    vi.spyOn(users, 'findById').mockImplementation(async (id) => (++reads === 3 ? null : find(id)));
+
+    expect(await t.auth.revertEmailChange({ token: after.revert, meta: meta() })).toEqual({
+      ok: false,
+      code: 'invalid_token',
+      reason: 'user_missing',
+    });
+
+    expect(reads).toBe(3);
+
+    expect(
+      await t.auth.context.tokens.findLive('email-revert-lockout', session.userId),
+    ).not.toBeNull();
+
+    expect(t.audit.events.at(-1)).toMatchObject({
+      type: 'email.change_revert_failed',
+      userId: session.userId,
+      reason: 'user_missing',
+      data: { review: true },
+    });
+  });
+
   it('releases the hold on the restored address', async () => {
     const t = setup();
     const { session } = await t.signedInUser();

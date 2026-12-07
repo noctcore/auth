@@ -498,7 +498,7 @@ export async function revertEmailChange<U extends AuthUser, A>(
   const retried = retry?.userId === link.userId;
 
   const marker = { userId: link.userId, restore, token: input.token, expiresAt: link.expiresAt };
-  let outcome: AuthResult<Restored<U>>;
+  let outcome: Restoration<U>;
 
   try {
     outcome = await restoreAddress(core, support, link.userId, {
@@ -516,7 +516,17 @@ export async function revertEmailChange<U extends AuthUser, A>(
     throw error;
   }
 
-  if (!outcome.ok) return revertFailed(core, link.userId, outcome, meta);
+  if (!outcome.ok) {
+    const { unended, ...failure } = outcome;
+
+    await revertFailed(core, link.userId, failure, meta);
+
+    // A stale run that wrote its lockout but could not end the sessions: the
+    // owner sees a failure, not a plain refusal, and clicks the link again.
+    if (unended) throw unended.error;
+
+    return failure;
+  }
 
   const { user, lost, restored, lockedUntil } = outcome.value;
 
@@ -696,7 +706,11 @@ async function markRetryIfRestored<U extends AuthUser, A>(
   await markRetry(core, marker);
 }
 
+/** What `restoreAddress` answers: a stale run that could not end the sessions carries the error. */
+type Restoration<U> = AuthResult<Restored<U>> & { readonly unended?: { readonly error: unknown } };
+
 /** What `restoreAddress` did: the account, the address it lost, and whether it got the old one back. */
+
 interface Restored<U> {
   readonly user: U;
   readonly lost: NormalizedEmail;
@@ -727,7 +741,11 @@ interface Restored<U> {
  * A removal that throws or loses every race after the lockout leaves a locked
  * account with its password; `holdLockedOut` then ends the sessions and
  * stretches the owner's link to the lockout's expiry, so no intruder session
- * stays live and the link, clicked again, repeats the removal.
+ * stays live and the link, clicked again, repeats the removal. When ending
+ * the sessions fails on a run that lost every race, the answer carries that
+ * error (`unended`), and the caller throws it after the audit row, so the
+ * owner sees a failure and clicks again. A run whose write threw throws its
+ * own error anyway.
  */
 async function restoreAddress<U extends AuthUser, A>(
   core: AuthCore<U, A>,
@@ -739,7 +757,7 @@ async function restoreAddress<U extends AuthUser, A>(
     retried: boolean;
     token: string;
   },
-): Promise<AuthResult<Restored<U>>> {
+): Promise<Restoration<U>> {
   const { restore } = change;
   let taken = false;
   let lockedUntil: number | null = null;
@@ -794,9 +812,13 @@ async function restoreAddress<U extends AuthUser, A>(
     throw error;
   }
 
-  if (lockedUntil !== null) await holdLockedOut(core, userId, change.token, lockedUntil);
+  const stale = fail('invalid_token', 'email_revert_stale');
 
-  return fail('invalid_token', 'email_revert_stale');
+  if (lockedUntil === null) return stale;
+
+  const unended = await holdLockedOut(core, userId, change.token, lockedUntil);
+
+  return unended ? { ...stale, unended } : stale;
 }
 
 /**
@@ -805,18 +827,23 @@ async function restoreAddress<U extends AuthUser, A>(
  * stretched to the lockout's expiry here, as the finished path would have
  * done, so the failure leaves no live session of the intruder and the owner
  * can still finish (the link, clicked again, repeats the removal). Each step
- * is tried and logged on failure: the run's own outcome is what the caller
- * sees.
+ * is tried and logged on failure, the link stretched even when ending the
+ * sessions failed; that failure is returned, for a run with no error of its
+ * own to throw.
  */
 async function holdLockedOut<U extends AuthUser, A>(
   core: AuthCore<U, A>,
   userId: string,
   token: string,
   lockedUntil: number,
-): Promise<void> {
+): Promise<{ readonly error: unknown } | undefined> {
+  let unended: { readonly error: unknown } | undefined;
+
   try {
     await core.revokeAllSessions(userId, 'email-reverted');
   } catch (error) {
+    unended = { error };
+
     core.logger.error('Ending the sessions of a locked-out revert failed', {
       userId,
       error: describeError(error),
@@ -831,6 +858,8 @@ async function holdLockedOut<U extends AuthUser, A>(
       error: describeError(error),
     });
   }
+
+  return unended;
 }
 
 /** The account a refused redemption names, for the audit row; an unknown token names none. */
