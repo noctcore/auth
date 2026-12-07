@@ -1,4 +1,4 @@
-// A153: using an API key after it was revoked.
+// A145: using an API key after it was revoked.
 //
 // The owner revokes a leaked key. If verification caches keys, or revocation
 // only marks a row the check does not read, the attacker keeps working for
@@ -17,7 +17,7 @@ import { apiKeyApp, meta } from '../api-keys/setup';
 
 const refused = { ok: false, code: 'invalid_token', reason: 'invalid_api_key' };
 
-describe('A153: using an API key after it was revoked', () => {
+describe('A145: using an API key after it was revoked', () => {
   it('refuses a revoked key on the very next request', async () => {
     const t = apiKeyApp();
     const owner = await t.user();

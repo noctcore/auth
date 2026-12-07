@@ -1,4 +1,4 @@
-// A157: telling an unknown API key id from a known id with a wrong secret.
+// A149: telling an unknown API key id from a known id with a wrong secret.
 //
 // Key ids are public (they are in the prefix, in lists, in logs). If an unknown
 // id answers differently, or faster, than a known id with a wrong secret, an
@@ -18,7 +18,7 @@ import { describe, expect, it, vi } from 'vitest';
 import * as hash from '../../src/crypto/hash';
 import { apiKeyApp } from '../api-keys/setup';
 
-describe('A157: telling an unknown API key id from a known id with a wrong secret', () => {
+describe('A149: telling an unknown API key id from a known id with a wrong secret', () => {
   it('answers the same, after the same store, counter, hash and audit calls', async () => {
     const t = apiKeyApp();
     const { token, key } = await t.key(await t.user());

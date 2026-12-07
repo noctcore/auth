@@ -1,4 +1,4 @@
-// A154: replaying an API key after its owner was disabled or deleted.
+// A146: replaying an API key after its owner was disabled or deleted.
 //
 // The account is closed (a leaver, a banned user, a GDPR deletion) but the
 // key row is not touched: if verification only checks the key, the script
@@ -20,7 +20,7 @@ import { apiKeys } from '../../src/plugins/api-keys';
 import { MemoryApiKeyStore } from '../../src/testing';
 import { apiKeyApp, PREFIX, SCOPES } from '../api-keys/setup';
 
-describe('A154: replaying an API key after its owner was disabled or deleted', () => {
+describe('A146: replaying an API key after its owner was disabled or deleted', () => {
   it('refuses to start without an answer on disabled accounts', () => {
     const options = {
       store: new MemoryApiKeyStore(),
