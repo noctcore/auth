@@ -18,8 +18,9 @@
  *   epoch and rolls back on a mismatch.
  * - Sign-out fails closed: when the store cannot delete the session, the
  *   user's epoch is bumped instead, so the token stops validating (with every
- *   other session of the user). Only when that write fails too does the
- *   sign-out throw with the session still live.
+ *   other session of the user). Only a row that can never validate again
+ *   (expired, on an old epoch, corrupt) is left unfenced. Only when the epoch
+ *   write fails too does the sign-out throw with the session still live.
  *
  * Guide: Learn, "Sessions and expiry" and "Revocation races and the epoch fence".
  */
@@ -428,12 +429,16 @@ export class SessionManager<A> {
    * the others rather than leaving this one signed in. The fenced rows are
    * deleted where the store still can, and otherwise reaped when presented.
    *
-   * Only a live session is fenced: a row the store still holds but that
-   * would be refused anyway (expired, idle, on an old epoch, corrupt
-   * attributes) answers null with no bump, so a dead token whose row keeps
-   * failing to delete cannot be replayed to sign the owner out again and
-   * again. When the liveness check cannot read the epoch, the session is
-   * fenced all the same (fail closed).
+   * After the failed delete the row is read again and the fresh copy is
+   * judged: gone answers null, and a read that throws fences. A row that can
+   * never validate again (past its fixed `expiresAt`, on an old epoch, with
+   * corrupt attributes) answers null with no bump, so a dead token whose row
+   * keeps failing to delete cannot be replayed to sign the owner out again
+   * and again. Idleness does not count: `lastActiveAt` moves (a refresh racing
+   * the delete, an instance whose clock lags), so an idle row is fenced like
+   * a live one. That costs one bump at most: afterwards the row is on an old
+   * epoch, and a replay is a no-op. When the epoch cannot be read for the
+   * check, the session is fenced all the same (fail closed).
    *
    * Throws the delete's error only when the epoch bump fails as well; the
    * session then stays valid, and both failures are logged. A store that
@@ -453,35 +458,45 @@ export class SessionManager<A> {
     try {
       removed = await this.deleteAndReport(stored.userId, [stored.id]);
     } catch (error) {
-      if (await this.alreadyEnded(stored)) {
+      let fresh: StoredSession | null;
+
+      try {
+        fresh = await this.store.get(stored.id);
+      } catch {
+        return this.fenceAfterFailedDelete(stored, error);
+      }
+
+      if (!fresh) return null;
+
+      if (await this.canNeverRevive(fresh)) {
         this.logger.warn('Sign-out could not delete a session that had already ended', {
-          userId: stored.userId,
+          userId: fresh.userId,
           error: storeErrorLabel(error),
         });
 
         return null;
       }
 
-      return this.fenceAfterFailedDelete(stored, error);
+      return this.fenceAfterFailedDelete(fresh, error);
     }
 
     return removed.length > 0 ? { session: stored, fenced: false, ended: removed } : null;
   }
 
   /**
-   * True when validation would refuse the stored session anyway. False when
-   * it is live, and when the epoch cannot be read: then the caller fences.
+   * True when the stored session can never validate again, on any instance:
+   * past its fixed `expiresAt`, with corrupt attributes, or on an old epoch.
+   * Never for idleness, which a touch can undo. False when the epoch cannot
+   * be read: then the caller fences.
    */
-  private async alreadyEnded(stored: StoredSession): Promise<boolean> {
-    let refusal: SessionRefusal | null;
+  private async canNeverRevive(stored: StoredSession): Promise<boolean> {
+    if (stored.expiresAt <= this.clock.now() || this.parse(stored) === null) return true;
 
     try {
-      refusal = await this.refusalFor(stored, this.clock.now());
+      return stored.epoch !== (await this.store.getEpoch(stored.userId));
     } catch {
       return false;
     }
-
-    return refusal !== null || this.parse(stored) === null;
   }
 
   /** The fallback of `endToken`: the user's epoch moves, ending every session of theirs. */
@@ -519,6 +534,11 @@ export class SessionManager<A> {
    * removed are reported (one a racing revocation or eviction removed first
    * was reported there). When it fails, the epoch already ended them all, so
    * every listed one is reported and validation reaps the rows later.
+   *
+   * Accepted when the fence ran because the epoch could not be read: if the
+   * signed-out row was already on an old epoch, the rows that share it were
+   * reported by the revocation that moved the epoch, and are reported again
+   * here under `logout`. A duplicate report is the cost of failing closed.
    */
   private async reclaimFenced(stored: StoredSession): Promise<string[]> {
     let others: string[];
