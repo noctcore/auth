@@ -37,6 +37,7 @@ DeviceCodeInput [interface]<A>
 DeviceCodeOptions [interface]
     readonly approvalsPerIp?: AttemptRule
     readonly approvalsPerUser?: AttemptRule
+    readonly approvalsSiteWide?: AttemptRule
     readonly clients: Readonly<Record<string, DeviceClient>>
     readonly credential: DeviceCredential
     readonly interval?: Duration
@@ -46,7 +47,6 @@ DeviceCodeOptions [interface]
     readonly store: TokenStore
     readonly ttl?: Duration
     readonly verificationUri: string
-    readonly wrongCodesSiteWide?: AttemptRule
 DeviceCredential [type] = { /** * A session of the approving user, issued to the CLI when it polls (via * `device-code`). A session carries all of its owner's rights, so the * plugin refuses scopes with it. */ readonly kind: 'session'; } | { /** * An API key, created when the CLI polls from a grant the approval * obtained (`authorizeCreation`), with the scopes asked for at start. */ readonly kind: 'api-key'; /** The `apiKeys(...)` plugin, registered in the same `createAuth`. */ readonly apiKeys: object; /** How long the key lives, at most the plugin's `maxTtl`. */ readonly expiresIn: Duration; }
 DeviceDecision [interface]
     readonly login: DeviceLoginView
@@ -243,6 +243,7 @@ OneTimeTokens [class]
     redeemCode(purpose: string, userId: string | null, code: unknown, maxAttempts: number): Promise<TokenRedemption>
     redeemLink(purpose: string, token: unknown): Promise<TokenRedemption>
     revokeAll(userId: string, purposes: readonly string[]): Promise<void>
+    voidLinkByHash(purpose: string, hash: string): Promise<void>
 PasswordHasher [interface]
     hash(password: string): Promise<string>
     needsRehash(hash: string): boolean
