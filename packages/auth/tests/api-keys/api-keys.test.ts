@@ -486,3 +486,35 @@ describe('api keys: revoked with sessions', () => {
     await expect(hook({ userId: 'u', reason: 'revoke-all' })).resolves.toBeUndefined();
   });
 });
+
+describe('api keys: grants and session standing', () => {
+  it('creates a key that never expires from a grant, under the opt-in', async () => {
+    const t = apiKeyApp({ plugin: { allowNonExpiring: NON_EXPIRING_OPT_IN } });
+    const owner = await t.user();
+
+    const grant = await t.auth.apiKeys.authorizeCreation({
+      session: owner.session,
+      name: 'forever CLI',
+      scopes: ['repo:read'],
+      expiresIn: 'never',
+      meta: meta(),
+    });
+
+    if (!grant.ok) throw new Error(`authorize failed: ${grant.reason}`);
+
+    const created = await t.auth.apiKeys.createFromGrant({
+      grant: grant.value.grant,
+      meta: meta(),
+    });
+
+    expect(created).toMatchObject({ ok: true, value: { key: { expiresAt: null } } });
+  });
+
+  it('creates a key when a standing hook says nothing about enrollment', async () => {
+    const t = apiKeyApp({
+      overrides: { hooks: { sessionStanding: [() => undefined, () => ({})] } },
+    });
+
+    expect(await t.key(await t.user())).toMatchObject({ key: { name: 'CI deploy' } });
+  });
+});
