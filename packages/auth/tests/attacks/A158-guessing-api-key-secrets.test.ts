@@ -7,8 +7,9 @@
 // door.
 //
 // Stopped by: plugins/api-keys/verify.ts (failures are counted per client IP and
-//   per key id, known or not, under `perIp` and `perKey`; a full window refuses
-//   even the right secret; a counter store that fails throws, so nothing is let
+//   per key id, known or not, under `perIp` and `perKey`; a full IP window
+//   refuses even the right secret, a full key window answers every miss on that
+//   id with `rate_limited`; a counter store that fails throws, so nothing is let
 //   through unchecked; successes spend nothing), throttle/throttle.ts (`peek`,
 //   `hit`).
 // Learn: API keys (/auth/learn/api-keys/)
@@ -19,25 +20,22 @@ import { apiKeyApp } from '../api-keys/setup';
 const guess = (id: string, n: number) => `acme_${id}_${n.toString(16).padStart(64, '0')}`;
 
 describe('A158: guessing API key secrets', () => {
-  it('locks one key id after perKey failures, from any address, even for the right secret', async () => {
+  it('answers misses on one key id with rate_limited once perKey is full, from any address', async () => {
     const t = apiKeyApp({ plugin: { perKey: { limit: 3, window: '15m' } } });
-    const { token, key } = await t.key(await t.user());
+    const { key } = await t.key(await t.user());
 
     for (let i = 0; i < 3; i++)
       expect(await t.verify(guess(key.id, i), `198.51.100.${i}`)).toMatchObject({
         reason: 'invalid_api_key',
       });
 
-    expect(await t.verify(token, '203.0.113.99')).toMatchObject({
+    expect(await t.verify(guess(key.id, 9), '203.0.113.99')).toMatchObject({
       ok: false,
       code: 'rate_limited',
       reason: 'rate_limited:api-key-key',
     });
 
     expect(t.audit.events.filter((e) => e.reason === 'api-key-key')).toHaveLength(1);
-
-    t.clock.advance(15 * 60_000);
-    expect(await t.verify(token)).toMatchObject({ ok: true });
   });
 
   it('answers an unknown id the same way once its window is full', async () => {

@@ -9,7 +9,7 @@
 //   `maxTtl`, a year by default; `'never'` only under `allowNonExpiring:
 //   'keys-never-expire'`, which logs a warning at startup), plugins/api-keys/verify.ts
 //   (a key at or past `expiresAt` is refused before the owner is read or the last
-//   use written).
+//   use written, and `requireScope` refuses a verified key kept past its expiry).
 // Learn: API keys (/auth/learn/api-keys/)
 import { describe, expect, it, vi } from 'vitest';
 
@@ -53,5 +53,26 @@ describe('A152: using an API key past its expiry, or making one that never expir
           meta: meta(),
         }),
       ).toMatchObject({ ok: false, code: 'forbidden', reason: 'invalid_expiry' });
+  });
+
+  it('refuses a verified key kept past its expiry at requireScope', async () => {
+    const t = apiKeyApp();
+    const { token } = await t.key(await t.user(), { expiresIn: '1h' });
+    const verified = await t.verify(token);
+
+    if (!verified.ok) throw new Error('verify failed');
+
+    expect(await t.auth.apiKeys.requireScope(verified.value, 'repo:read')).toEqual({
+      ok: true,
+      value: undefined,
+    });
+
+    t.clock.advance(60 * 60_000);
+
+    expect(await t.auth.apiKeys.requireScope(verified.value, 'repo:read')).toEqual({
+      ok: false,
+      code: 'invalid_token',
+      reason: 'api_key_expired',
+    });
   });
 });

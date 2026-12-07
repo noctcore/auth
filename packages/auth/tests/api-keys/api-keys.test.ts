@@ -518,3 +518,104 @@ describe('api keys: grants and session standing', () => {
     expect(await t.key(await t.user())).toMatchObject({ key: { name: 'CI deploy' } });
   });
 });
+
+describe('api keys: startup warnings and settling a new key', () => {
+  const unknownReasons = 'apiKeys: revokeWithSessions names reasons the core never sends';
+
+  const noSecondFactor =
+    'apiKeys: beforePasswordChange hooks are set but no beforeSensitiveAction hook, so creating a key asks for no second factor';
+
+  it('warns about revokeWithSessions reasons the core never sends', () => {
+    const t = apiKeyApp({
+      plugin: { revokeWithSessions: ['revoke_all' as never, 'revoke-all'] },
+    });
+
+    expect(t.lines).toContainEqual(
+      expect.objectContaining({ message: unknownReasons, details: { reasons: 'revoke_all' } }),
+    );
+
+    expect(apiKeyApp().lines.map((l) => l.message)).not.toContain(unknownReasons);
+  });
+
+  it('warns when beforePasswordChange hooks are set but no beforeSensitiveAction hook', () => {
+    const own = apiKeyApp({ overrides: { hooks: { beforePasswordChange: [() => undefined] } } });
+
+    const both = apiKeyApp({
+      overrides: {
+        hooks: {
+          beforePasswordChange: [() => undefined],
+          beforeSensitiveAction: [() => undefined],
+        },
+      },
+    });
+
+    expect(own.lines.map((l) => l.message)).toContain(noSecondFactor);
+    expect(both.lines.map((l) => l.message)).not.toContain(noSecondFactor);
+    expect(apiKeyApp().lines.map((l) => l.message)).not.toContain(noSecondFactor);
+  });
+
+  it('answers a request with no key as missing, even from an address with a full window', async () => {
+    const t = apiKeyApp({ plugin: { perIp: { limit: 1, window: '5m' } } });
+    const ip = '198.51.100.40';
+
+    await t.verify('junk', ip);
+    expect(await t.verify('junk', ip)).toMatchObject({ ok: false, code: 'rate_limited' });
+
+    expect(await t.auth.apiKeys.verify({ headers: {}, meta: meta(ip) })).toEqual({
+      ok: false,
+      code: 'invalid_token',
+      reason: 'api_key_missing',
+    });
+  });
+
+  it('removes a new key when its session ends while the key is stored', async () => {
+    const t = apiKeyApp();
+    const owner = await t.user();
+    const create = t.store.create.bind(t.store);
+
+    t.store.create = async (key) => {
+      const stored = await create(key);
+
+      await t.auth.context.revokeAllSessions(owner.userId, 'revoke-all');
+
+      return stored;
+    };
+
+    expect(
+      await t.auth.apiKeys.create({
+        session: owner.session,
+        name: 'CI',
+        scopes: [],
+        expiresIn: '1d',
+        meta: meta(),
+      }),
+    ).toEqual({ ok: false, code: 'session_expired', reason: 'session_not_active' });
+
+    expect(await t.store.listByUser(owner.userId)).toEqual([]);
+    expect(t.audit.events.some((e) => e.type === 'api_key.created')).toBe(false);
+  });
+
+  it('removes a new key that a parallel create pushed past maxPerUser', async () => {
+    const t = apiKeyApp({ plugin: { maxPerUser: 1 } });
+    const owner = await t.user();
+    const create = t.store.create.bind(t.store);
+
+    t.store.create = async (key) => {
+      await create({ ...key, id: `${key.id}x`, name: 'parallel' });
+
+      return create(key);
+    };
+
+    expect(
+      await t.auth.apiKeys.create({
+        session: owner.session,
+        name: 'CI',
+        scopes: [],
+        expiresIn: '1d',
+        meta: meta(),
+      }),
+    ).toEqual({ ok: false, code: 'forbidden', reason: 'too_many_keys' });
+
+    expect((await t.store.listByUser(owner.userId)).map((k) => k.name)).toEqual(['parallel']);
+  });
+});

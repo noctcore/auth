@@ -10,11 +10,17 @@
 //
 // Stopped by: plugins/api-keys/verify.ts (the key is read from the
 //   `Authorization` header with the `Bearer` scheme and nowhere else; a key found
-//   in the URL's query string or in a cookie refuses the request even with a valid
-//   header; a header sent twice is refused; the session cookie is never read),
+//   in the URL's path or query string or in a cookie refuses the request even
+//   with a valid header, and counts on the address; a header sent twice, also as
+//   two spellings or through Node's `headersDistinct`, is refused; the session
+//   cookie is never read),
 //   plugins/api-keys/format.ts (a key is not a session token's shape, so
 //   `validateRequest` refuses it), session/session-manager.ts (`isTokenShape`).
 // Learn: API keys (/auth/learn/api-keys/)
+import { once } from 'node:events';
+import { createServer, type IncomingMessage } from 'node:http';
+import { connect, type AddressInfo } from 'node:net';
+
 import { describe, expect, it } from 'vitest';
 
 import { apiKeyApp, bearer, meta } from '../api-keys/setup';
@@ -114,4 +120,73 @@ describe('A156: an API key outside the Authorization header', () => {
       reason: 'invalid_api_key',
     });
   });
+
+  it('refuses a header sent twice as two spellings, and as Node parses it into headersDistinct', async () => {
+    const t = apiKeyApp();
+    const { token } = await t.key(await t.user());
+
+    expect(
+      await t.auth.apiKeys.verify({
+        headers: { Authorization: `Bearer ${token}`, authorization: `Bearer ${token}` },
+        meta: meta(),
+      }),
+    ).toMatchObject({ ok: false, reason: 'invalid_api_key' });
+
+    const parsed = await rawRequest(
+      `GET / HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer ${token}\r\nAuthorization: Bearer ${token}\r\nConnection: close\r\n\r\n`,
+    );
+
+    // Node keeps one Authorization in req.headers, so pass headersDistinct.
+    expect(parsed.headers['authorization']).toBe(`Bearer ${token}`);
+
+    expect(
+      await t.auth.apiKeys.verify({ headers: parsed.headersDistinct, meta: meta() }),
+    ).toMatchObject({ ok: false, reason: 'invalid_api_key' });
+  });
+
+  it('refuses a key in the URL path, and counts every stray key on the address', async () => {
+    const t = apiKeyApp({ plugin: { perIp: { limit: 2, window: '5m' } } });
+    const { token } = await t.key(await t.user());
+    const ip = '198.51.100.30';
+
+    const strayAt = (url: string) =>
+      t.auth.apiKeys.verify({ headers: bearer(token), url, meta: meta(ip) });
+
+    expect(await strayAt(`/keys/${token}/use`)).toEqual({
+      ok: false,
+      code: 'invalid_token',
+      reason: 'key_in_path',
+    });
+
+    await strayAt(`/repos?key=${token}`);
+
+    expect(await strayAt(`/repos?key=${token}`)).toMatchObject({
+      code: 'rate_limited',
+      reason: 'rate_limited:api-key-ip',
+    });
+  });
 });
+
+/** The request Node's own HTTP parser makes of `raw`. */
+async function rawRequest(raw: string): Promise<IncomingMessage> {
+  let seen: IncomingMessage | undefined;
+
+  const server = createServer((req, res) => {
+    seen = req;
+    res.end();
+  });
+
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+
+  const socket = connect((server.address() as AddressInfo).port, '127.0.0.1');
+
+  socket.end(raw);
+  socket.resume();
+  await once(socket, 'close');
+  server.close();
+
+  if (!seen) throw new Error('no request parsed');
+
+  return seen;
+}
