@@ -35,12 +35,21 @@ jobs:
       - run: bun run build
       - name: Print the fast-check seed
         run: echo "fast-check seed for the property tests is $FC_SEED"
-      - run: bun run test:mutation
+      # Both runs always happen, so the adapter's report exists even when the
+      # core drops under its break threshold; the last step fails the job if
+      # either run failed. The thresholds themselves are unchanged.
+      - name: Mutation run, @noctcore/auth
+        id: core
+        continue-on-error: true
+        run: bun run --filter '@noctcore/auth' test:mutation
+      - name: Mutation run, @noctcore/auth-nextjs
+        id: nextjs
+        continue-on-error: true
+        run: bun run --filter '@noctcore/auth-nextjs' test:mutation
       # The HTML and JSON reports of both packages, to read which mutants
       # survived without rerunning locally. Uploaded even when the score check
       # fails the run, which is when they matter most.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
         with:
           name: mutation-reports
           path: |
@@ -48,3 +57,8 @@ jobs:
             packages/auth-nextjs/reports/mutation/
           if-no-files-found: warn
           retention-days: 30
+      - name: Fail when either mutation run failed
+        if: steps.core.outcome == 'failure' || steps.nextjs.outcome == 'failure'
+        run: |
+          echo "core: ${{ steps.core.outcome }}, nextjs: ${{ steps.nextjs.outcome }}"
+          exit 1
