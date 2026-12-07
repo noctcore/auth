@@ -1,13 +1,17 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment -- asymmetric matchers are typed any */
 // Pins what the main API key tests leave loose: the exact audit rows, log
 // details, grant payloads, window boundaries and refusal codes.
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { apiKeys, NON_EXPIRING_OPT_IN, type ApiKeysOptions } from '../../src/plugins/api-keys';
 import { secretMatches } from '../../src/plugins/api-keys/runtime';
 import { Throttle } from '../../src/throttle/throttle';
 import { manualClock, MemoryApiKeyStore, memoryStores } from '../../src/testing';
 import { apiKeyApp, bearer, meta, PREFIX, SCOPES, type ApiKeyApp } from './setup';
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 type Owner = Awaited<ReturnType<ApiKeyApp['user']>>;
 
@@ -882,5 +886,50 @@ describe('api keys: first use stamps lastUsedAt', () => {
     const listed = await t.auth.apiKeys.list({ session: owner.session, meta: meta() });
 
     expect(listed.ok && listed.value[0]?.lastUsedAt).toEqual(new Date(1_000));
+  });
+});
+
+describe('api keys: skipped store lookups', () => {
+  it('makes no key store lookup when a stray key in the URL carries no secret', async () => {
+    const t = apiKeyApp();
+    const { key } = await t.key(await t.user());
+    const find = vi.spyOn(t.store, 'find');
+
+    const refused = await t.auth.apiKeys.verify({
+      headers: {},
+      url: `/items?k=${PREFIX}_${key.id}_`,
+      meta: meta(),
+    });
+
+    expect(refused).toMatchObject({ ok: false, code: 'invalid_token', reason: 'key_in_query' });
+    expect(find).not.toHaveBeenCalled();
+  });
+
+  it('makes no session store lookup when a redeemed grant carries no session id', async () => {
+    const t = apiKeyApp();
+    const owner = await t.user();
+    const id = 'b'.repeat(24);
+
+    const { token } = await t.auth.context.tokens.issueLink(
+      `api-key-grant:${id}`,
+      owner.userId,
+      600_000,
+      {
+        name: 'CI',
+        scopes: 'repo:read',
+        ttl: '86400000',
+      },
+    );
+
+    const get = vi.spyOn(t.stores.sessions, 'get');
+    const refused = await redeem(t, `${id}.${token}`);
+
+    expect(refused).toMatchObject({
+      ok: false,
+      code: 'invalid_token',
+      reason: 'grant_session_ended',
+    });
+
+    expect(get).not.toHaveBeenCalled();
   });
 });
