@@ -182,9 +182,12 @@ export type AuthMailEvent =
       readonly dedupeKey: string;
     }
   /**
-   * The OAuth plugin: an identity provider was linked to the account, from a
+   * The OAuth plugin: an identity provider was linked to an account that
+   * already had a sign-in method (a password or another provider), from a
    * session or automatically at a provider sign-in. `meta` is the request
-   * that linked it. Tell the owner to recover the account if it was not them.
+   * that linked it. Tell the owner what to do if it was not them: reset the
+   * password, or change it and sign out everywhere (either removes every
+   * link); without a password, remove the provider with `unlink`.
    */
   | {
       readonly type: 'provider-linked';
