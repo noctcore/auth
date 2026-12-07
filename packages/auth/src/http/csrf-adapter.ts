@@ -260,11 +260,68 @@ function csrfCookie(
 }
 
 /**
+ * What the token-free check does with a request that sends no `Origin`
+ * header at all. Only an absent header counts as missing: `Origin: null`
+ * (a sandboxed iframe, a file: page) and an empty value are refused whatever
+ * this says.
+ */
+export interface CsrfOriginPolicy {
+  /**
+   * Let a request with no `Origin` through on `Sec-Fetch-Site` alone.
+   * Default false, as over HTTP, where every unsafe request must name an
+   * allowed origin. A WebSocket upgrade may set it for native clients, as no
+   * browser opens a socket without an `Origin`.
+   */
+  readonly allowMissingOrigin?: boolean | undefined;
+}
+
+/**
+ * The token-free part of the CSRF verdict, for a request judged as unsafe:
+ * true when the `Origin` is on the allowlist (`verifyRequestOrigin`, scheme,
+ * host and port compared case-insensitively) and `Sec-Fetch-Site` says
+ * `same-origin`, `same-site` with `allowSameSite`, or `cross-site` from an
+ * origin on `crossSiteOrigins` (`verifyFetchSite`), whenever the browser
+ * sends it. A client that sends no fetch metadata (an old browser, a native
+ * client) is held to the Origin rule alone. `csrfRequestAllowed` runs it
+ * before the double-submit token, and a WebSocket upgrade runs it on its own
+ * (a browser socket cannot send the token header), so tightening the rule
+ * here tightens both. `policy` says what a missing `Origin` gets.
+ */
+export function csrfOriginAllowed(
+  csrf: Pick<CsrfSettings, 'allowedOrigins' | 'crossSiteOrigins' | 'allowSameSite'>,
+  request: {
+    readonly origin: string | undefined;
+    readonly secFetchSite: string | undefined;
+  },
+  policy: CsrfOriginPolicy = {},
+): boolean {
+  // The checks below read the method only to tell safe from unsafe.
+  const method = 'POST';
+  const { origin, secFetchSite } = request;
+
+  const fetchSiteOk = verifyFetchSite({
+    method,
+    secFetchSite,
+    allowSameSite: csrf.allowSameSite,
+    origin,
+    crossSiteOrigins: csrf.crossSiteOrigins,
+  });
+
+  const siteOk = fetchSiteOk || secFetchSite === undefined;
+
+  const originOk =
+    origin === undefined
+      ? policy.allowMissingOrigin === true
+      : verifyRequestOrigin({ method, origin, allowedOrigins: csrf.allowedOrigins });
+
+  return originOk && siteOk;
+}
+
+/**
  * The verdict on a request judged as unsafe, whatever method carried it:
- * true when all three checks pass. The `Origin` is on the allowlist
- * (`verifyRequestOrigin`); `Sec-Fetch-Site` says `same-origin`, or
- * `cross-site` from an origin on `crossSiteOrigins` (`verifyFetchSite`),
- * whenever the browser sends it; and the double-submit token matches its
+ * true when all three checks pass. The `Origin` is on the allowlist and
+ * `Sec-Fetch-Site` agrees whenever the browser sends it (`csrfOriginAllowed`,
+ * a missing `Origin` refused), and the double-submit token matches its
  * cookie and is bound to this session or pre-session (`verifyCsrfToken`).
  * The adapter decides which requests it judges.
  */
@@ -279,23 +336,7 @@ export function csrfRequestAllowed(
     readonly headerToken: string | undefined;
   },
 ): boolean {
-  // The checks below read the method only to tell safe from unsafe.
-  const method = 'POST';
-  const { origin, secFetchSite } = request;
-
-  const originOk = verifyRequestOrigin({ method, origin, allowedOrigins: csrf.allowedOrigins });
-
-  // Fetch metadata, when the browser sends it. A client that sends none (an
-  // old browser, a native client) still needs the allowed Origin and the token.
-  const fetchSiteOk = verifyFetchSite({
-    method,
-    secFetchSite,
-    allowSameSite: csrf.allowSameSite,
-    origin,
-    crossSiteOrigins: csrf.crossSiteOrigins,
-  });
-
-  const siteOk = fetchSiteOk || secFetchSite === undefined;
+  const sourceOk = csrfOriginAllowed(csrf, request);
 
   const tokenOk = tokenValid({
     secrets: csrf.secrets,
@@ -304,7 +345,7 @@ export function csrfRequestAllowed(
     bound: bindingOf(request.session, request.cookies.preSession),
   });
 
-  return originOk && siteOk && tokenOk;
+  return sourceOk && tokenOk;
 }
 
 /**

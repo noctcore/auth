@@ -91,6 +91,7 @@ createCsrfToken
 createDeviceToken
 createSessionCookie
 cryptoRandom
+csrfOriginAllowed
 csrfRequestAllowed
 definePlugin
 dummyHashFor
@@ -272,6 +273,9 @@ CsrfCookies [interface]
 CsrfHandout [interface]
     readonly cookies: readonly CookieSpec[]
     readonly token: string
+csrfOriginAllowed [function]: (csrf: Pick<CsrfSettings, "allowedOrigins" | "crossSiteOrigins" | "allowSameSite">, request: { readonly origin: string | undefined; readonly secFetchSite: string | undefined; }, policy?: CsrfOriginPolicy) => boolean
+CsrfOriginPolicy [interface]
+    readonly allowMissingOrigin?: boolean | undefined
 csrfRequestAllowed [function]: (csrf: CsrfSettings, request: { readonly session: CsrfSessionRef | null; readonly cookies: CsrfCookies; readonly origin: string | undefined; readonly secFetchSite: string | undefined; readonly headerToken: string | undefined; }) => boolean
 CsrfSessionRef [interface]
     readonly id: string

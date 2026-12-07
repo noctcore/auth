@@ -5,6 +5,7 @@ import { createCsrfToken, isSafeMethod, verifyCsrfToken } from '../../src/http/c
 import {
   appendSetCookie,
   bindCsrfToSession,
+  csrfOriginAllowed,
   csrfRequestAllowed,
   handOutCsrfToken,
   readCsrfCookies,
@@ -20,12 +21,16 @@ import {
   CSRF_CASES,
   CURRENT_SECRET,
   expectedOutcome,
+  ORIGIN_CASES,
+  originExpected,
+  originHeaders,
   outcome,
   PARITY_CONFIGS,
   PARITY_ORIGIN,
   PARITY_SECRETS,
   PREVIOUS_SECRET,
   type Observed,
+  type OriginCase,
 } from '../adapters/csrf-cases';
 
 const encoder = new TextEncoder();
@@ -250,6 +255,77 @@ describe('csrfRequestAllowed', () => {
     expect(verdict('app://desktop', 'cross-site')).toBe(true);
     expect(verdict(PARITY_ORIGIN, 'cross-site')).toBe(false);
     expect(verdict(PARITY_ORIGIN, 'same-site')).toBe(true);
+  });
+});
+
+// The token-free check both the HTTP verdict and the tRPC WebSocket upgrade
+// run, row by row from the shared origin table; auth-trpc runs the same rows
+// through its upgrade.
+describe('csrfOriginAllowed', () => {
+  const settingsFor = (row: OriginCase) =>
+    resolveCsrfSettings(PARITY_CONFIGS[row.config ?? 'default'], false);
+
+  const rows = ORIGIN_CASES.map((row) => [row.name, row] as const);
+
+  it.each(rows)('%s (missing Origin refused)', (_name, row) => {
+    const csrf = settingsFor(row);
+    const headers = originHeaders(row);
+
+    expect(csrfOriginAllowed(csrf, headers)).toBe(originExpected(row, false));
+    expect(csrfOriginAllowed(csrf, headers, {})).toBe(originExpected(row, false));
+
+    expect(csrfOriginAllowed(csrf, headers, { allowMissingOrigin: false })).toBe(
+      originExpected(row, false),
+    );
+  });
+
+  it.each(rows)('%s (allowMissingOrigin)', (_name, row) => {
+    const csrf = settingsFor(row);
+
+    expect(csrfOriginAllowed(csrf, originHeaders(row), { allowMissingOrigin: true })).toBe(
+      originExpected(row, true),
+    );
+  });
+
+  it.each(rows)('%s (csrfRequestAllowed with a valid token agrees)', (_name, row) => {
+    const csrf = settingsFor(row);
+    const token = createCsrfToken(encoder.encode(CURRENT_SECRET), 'session:s1');
+
+    const verdict = csrfRequestAllowed(csrf, {
+      session: { id: 's1' },
+      cookies: { preSession: null, token },
+      ...originHeaders(row),
+      headerToken: token,
+    });
+
+    expect(verdict).toBe(originExpected(row, false));
+  });
+
+  it('never lets a request through on the Origin alone when the token fails', () => {
+    const row = ORIGIN_CASES[0] as OriginCase;
+    const csrf = settingsFor(row);
+    const token = createCsrfToken(encoder.encode(CURRENT_SECRET), 'session:s1');
+
+    expect(csrfOriginAllowed(csrf, originHeaders(row))).toBe(true);
+
+    expect(
+      csrfRequestAllowed(csrf, {
+        session: { id: 's1' },
+        cookies: { preSession: null, token },
+        ...originHeaders(row),
+        headerToken: undefined,
+      }),
+    ).toBe(false);
+  });
+
+  it('reads only the origin settings, so a bare allowlist works', () => {
+    const csrf = { allowedOrigins: [PARITY_ORIGIN], crossSiteOrigins: [], allowSameSite: false };
+
+    expect(csrfOriginAllowed(csrf, { origin: PARITY_ORIGIN, secFetchSite: 'same-origin' })).toBe(
+      true,
+    );
+
+    expect(csrfOriginAllowed(csrf, { origin: undefined, secFetchSite: 'same-origin' })).toBe(false);
   });
 });
 
