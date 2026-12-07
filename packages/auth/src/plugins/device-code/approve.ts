@@ -3,8 +3,9 @@
  * sees what is asking (`lookup`), and approves or denies it.
  *
  * Every step needs a live session read from the store, and every one counts
- * against `approvalsPerUser` and `approvalsPerIp` BEFORE the code is looked
- * up, right or wrong, so the short code cannot be guessed in bulk. A wrong
+ * against `approvalsPerUser`, `approvalsPerIp` and `approvalsSiteWide`
+ * BEFORE the code is looked up, right or wrong, so the short code cannot be
+ * guessed in bulk. A wrong
  * code, an expired one and one already decided answer the same
  * (`invalid_token`).
  *
