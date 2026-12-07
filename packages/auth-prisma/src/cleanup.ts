@@ -1,0 +1,83 @@
+/**
+ * Deletes the expired rows of the Postgres session and counter stores. An
+ * expired row is already invisible (every read checks `validUntil > now()`),
+ * so this only reclaims space; the app schedules it (a cron job, a queue's
+ * repeat job), every few minutes to once a day depending on the traffic.
+ *
+ * A row is deleted only when `validUntil <= now() - graceMs`, the exact
+ * complement of the readers' `validUntil > now()` moved back by the grace:
+ * on one clock, nothing this deletes is readable as live, and the grace (a
+ * minute by default) is a margin for a database clock that gets stepped back.
+ * Deletes go in batches on the `validUntil` index, so no statement holds
+ * many row locks or runs long.
+ */
+import type { PrismaRawClient } from './delegates';
+
+export interface DeleteExpiredOptions {
+  /** Rows per DELETE statement. Default 1000. */
+  readonly batchSize?: number;
+  /** How long past `validUntil` a row must be before it is deleted, in ms. Default 60 000. */
+  readonly graceMs?: number;
+  /** Which tables to sweep. Default both (leave out a table you do not use). */
+  readonly tables?: readonly ('sessions' | 'counters')[];
+}
+
+export interface DeletedRows {
+  readonly sessions: number;
+  readonly counters: number;
+}
+
+/** Deletes expired session and counter rows in batches; returns how many of each went. */
+export async function deleteExpiredAuthRows(
+  client: PrismaRawClient,
+  options: DeleteExpiredOptions = {},
+): Promise<DeletedRows> {
+  const batchSize = options.batchSize ?? 1000;
+  const graceMs = options.graceMs ?? 60_000;
+  const tables = new Set(options.tables ?? ['sessions', 'counters']);
+
+  if (!Number.isInteger(batchSize) || batchSize < 1)
+    throw new RangeError('deleteExpiredAuthRows: batchSize must be a positive integer');
+
+  if (!Number.isFinite(graceMs) || graceMs < 0)
+    throw new RangeError('deleteExpiredAuthRows: graceMs must be 0 or more');
+
+  const sessions = tables.has('sessions')
+    ? await inBatches(
+        batchSize,
+        () => client.$executeRaw`
+          DELETE FROM "AuthSession" WHERE "id" IN (
+            SELECT "id" FROM "AuthSession"
+            WHERE "validUntil" <= now() - ${graceMs}::float8 * interval '1 millisecond'
+            LIMIT ${batchSize}
+          )`,
+      )
+    : 0;
+
+  const counters = tables.has('counters')
+    ? await inBatches(
+        batchSize,
+        () => client.$executeRaw`
+          DELETE FROM "AuthCounter" WHERE "key" IN (
+            SELECT "key" FROM "AuthCounter"
+            WHERE "validUntil" <= now() - ${graceMs}::float8 * interval '1 millisecond'
+            LIMIT ${batchSize}
+          )`,
+      )
+    : 0;
+
+  return { sessions, counters };
+}
+
+/** Runs one batch after another until a batch deletes fewer than `batchSize` rows. */
+async function inBatches(batchSize: number, batch: () => PromiseLike<number>): Promise<number> {
+  let total = 0;
+
+  for (;;) {
+    const deleted = await batch();
+
+    total += deleted;
+
+    if (deleted < batchSize) return total;
+  }
+}

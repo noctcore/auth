@@ -182,6 +182,33 @@ export default tseslint.config(
     files: ['packages/auth-prisma/**/*.ts', 'examples/**/*.ts'],
   },
   {
+    // The Postgres session and counter stores, their cleanup and their tests
+    // write the library's own tables (AuthSession, AuthSessionEpoch,
+    // AuthCounter) with tagged-template raw SQL: guarded single statements and
+    // row locks that the model API cannot express. No tenant table is named,
+    // every value is a bound parameter, and the *Unsafe variants stay banned.
+    files: ['packages/auth-prisma/**/*.ts', 'examples/**/*.ts'],
+    rules: {
+      'noctcore-prisma/no-raw-sql-outside-allowlist': [
+        'error',
+        {
+          allowIn: [
+            '**/prisma/seed.ts',
+            '**/*.seed.ts',
+            '**/prisma/migrations/**',
+            '**/*.isolation.spec.ts',
+            'packages/auth-prisma/src/session-store.ts',
+            'packages/auth-prisma/src/counter-store.ts',
+            'packages/auth-prisma/src/cleanup.ts',
+            'packages/auth-prisma/tests/postgres-stores.int.test.ts',
+            'packages/auth-prisma/tests/attacks/**',
+            'examples/basic/tests/store-bench.ts',
+          ],
+        },
+      ],
+    },
+  },
+  {
     // Library code never writes to the console: logging goes through the
     // injected Logger so the app decides where it lands and what is redacted.
     files: ['packages/*/src/**/*.ts'],
@@ -198,6 +225,12 @@ export default tseslint.config(
     // knobs the nightly fuzz job turns. A test helper has no config module to
     // go through, and the rule already lets the `*.test.ts` files read it.
     files: ['packages/auth/tests/property/runs.ts'],
+    rules: { 'noctcore-contracts/no-direct-process-env': 'off' },
+  },
+  {
+    // The Postgres store tests' shared setup reads DATABASE_URL and
+    // AUTH_REQUIRE_SERVICES, as the `*.int.test.ts` files it serves do.
+    files: ['packages/auth-prisma/tests/postgres.ts'],
     rules: { 'noctcore-contracts/no-direct-process-env': 'off' },
   },
   {

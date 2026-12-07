@@ -113,3 +113,55 @@ model AuthInvitation {
   @@index([inviterId])
   @@index([expiresAt])
 }
+
+// The Postgres session and counter stores (`PrismaSessionStore`,
+// `PrismaCounterStore`), for an app that runs without Redis. Leave them out if
+// sessions and counters live in Redis. The stores write these tables with raw
+// SQL, so keep the model and field names as they are (no @@map or @map).
+//
+// A session row holds the SHA-256 of the session token as its id, never the
+// token. `validUntil` is the end of a row on the DATABASE clock: every read,
+// touch and the cleanup compare it with the database's now(), and nothing else
+// does. The other times are the library's own milliseconds, stored exactly
+// (a float8 holds any JavaScript number).
+//
+// Expired rows are never read as live, but stay on disk until the cleanup the
+// app schedules (`deleteExpiredAuthRows`) deletes them, on the indexed
+// `validUntil`. Epoch rows are kept for good, so an epoch never lapses: one
+// small row per user, deleted with the user (or add a relation with
+// onDelete: Cascade).
+
+model AuthSession {
+  id               String   @id
+  userId           String
+  epoch            Int
+  createdAt        Float
+  authenticatedAt  Float
+  lastActiveAt     Float
+  expiresAt        Float
+  idleTimeoutMs    Float
+  rememberMe       Boolean
+  persistentCookie Boolean
+  ip               String
+  userAgent        String
+  attributes       Json
+  validUntil       DateTime @db.Timestamptz(6)
+
+  @@index([userId, createdAt])
+  @@index([validUntil])
+}
+
+model AuthSessionEpoch {
+  userId String @id
+  // Bumped by every revoke-all; a session is written only on the current one.
+  epoch  Int    @default(0)
+}
+
+model AuthCounter {
+  key        String   @id
+  count      Int
+  // Every counter has an end; a row past it reads as missing.
+  validUntil DateTime @db.Timestamptz(6)
+
+  @@index([validUntil])
+}
