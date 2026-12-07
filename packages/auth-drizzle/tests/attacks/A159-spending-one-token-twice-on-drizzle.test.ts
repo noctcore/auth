@@ -1,4 +1,4 @@
-// A240: spending one one-time token twice on the Drizzle token store.
+// A159: spending one one-time token twice on the Drizzle token store.
 //
 // The attacker holds a password reset link (or races the owner who clicked
 // it) and fires it many times at once, over many connections. A store that
@@ -25,7 +25,7 @@ import {
   postgresJs,
 } from './support';
 
-describe.skipIf(!databaseUrl)('A240 spending one token twice on drizzle', () => {
+describe.skipIf(!databaseUrl)('A159 spending one token twice on drizzle', () => {
   const pg = nodePostgres();
   const js = postgresJs();
   const pools = [pg, nodePostgres(), js, postgresJs()];

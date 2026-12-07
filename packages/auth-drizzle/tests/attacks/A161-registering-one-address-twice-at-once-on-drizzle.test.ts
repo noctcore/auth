@@ -1,4 +1,4 @@
-// A242: registering one address twice at once on the Drizzle user store.
+// A161: registering one address twice at once on the Drizzle user store.
 //
 // The attacker signs up with the victim's address at the same moment as the
 // victim (or fires a burst of sign-ups), over many connections. A store that
@@ -28,7 +28,7 @@ import {
   users,
 } from './support';
 
-describe.skipIf(!databaseUrl)('A242 registering one address twice at once on drizzle', () => {
+describe.skipIf(!databaseUrl)('A161 registering one address twice at once on drizzle', () => {
   const pg = nodePostgres();
   const pools = [pg, nodePostgres(), postgresJs(), postgresJs()];
 
