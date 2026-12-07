@@ -8,7 +8,8 @@
  *   algorithm's key type (and curve), marked for signing if marked at all,
  *   and of the same algorithm if it names one. A token without `kid` needs
  *   exactly one such key. A token with `crit` is refused.
- * - The claims: `iss` exactly the configured issuer; `aud` the client id
+ * - The claims: `iss` exactly the configured issuer (or one of its listed
+ *   aliases, the other spelling a provider documents for itself); `aud` the client id
  *   (with several audiences, `azp` must be the client id too); `exp` in the
  *   future; `iat` and `nbf` at most a minute ahead of this clock; `nonce`
  *   equal, in constant time, to the one sent with the request; `sub` a
@@ -96,6 +97,11 @@ export interface VerifyIdTokenInput {
   /** The provider's keys; `refresh` asks for a fresh copy once, for a `kid` it does not know. */
   readonly keys: (refresh: boolean) => Promise<readonly Jwk[]>;
   readonly issuer: string;
+  /**
+   * Other exact spellings of the same issuer that a token's `iss` may carry,
+   * when the provider documents them (Google: `accounts.google.com`). Default none.
+   */
+  readonly issuerAliases?: readonly string[];
   readonly clientId: string;
   readonly nonce: string;
   readonly algorithms: readonly IdTokenAlgorithm[];
@@ -210,7 +216,8 @@ function checkClaims(claims: Record<string, unknown>, input: VerifyIdTokenInput)
   const now = input.now / 1000;
   const { iss, exp, iat, nbf, nonce, sub } = claims;
 
-  if (iss !== input.issuer) throw new OAuthError('id_token_issuer');
+  if (iss !== input.issuer && !(typeof iss === 'string' && input.issuerAliases?.includes(iss)))
+    throw new OAuthError('id_token_issuer');
   if (!audienceOk(claims, input.clientId)) throw new OAuthError('id_token_audience');
   if (typeof exp !== 'number' || !(exp > now)) throw new OAuthError('id_token_expired');
   if (typeof iat !== 'number' || iat > now + CLOCK_SKEW_SECONDS)
