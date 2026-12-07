@@ -129,6 +129,7 @@ export class SessionManager<A> {
     // The sessions written before this mint began, read before the clock so
     // that a session in it was also stamped before this one on a shared clock.
     const before = new Set(
+      // Stryker disable next-line ArrayDeclaration: without a cap `evictOverCap` returns before it reads `before`
       this.maxPerUser === null ? [] : (await this.store.listByUser(input.userId)).map((s) => s.id),
     );
 

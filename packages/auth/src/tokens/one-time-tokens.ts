@@ -195,6 +195,7 @@ export class OneTimeTokens {
     const expected = this.codeHash(purpose, subject, candidate);
 
     // The previous keys of a rotation, each paid for on every try.
+    // Stryker disable next-line MethodExpression: without the slice the current key is hashed twice; the match result is the same
     const previous = this.keys
       .slice(1)
       .map((key) => this.codeHash(purpose, subject, candidate, key));
