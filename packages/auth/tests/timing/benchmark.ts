@@ -1,4 +1,5 @@
-// Wall-clock timing benchmark for the doors an attacker can time (attack A004).
+// Wall-clock timing benchmark for the doors an attacker can time (attacks A004
+// and A157).
 //
 // The gated check is tests/attacks/A004-enumeration-by-timing.test.ts: it
 // counts store calls and password verifies, so it cannot flake. This script
@@ -16,8 +17,9 @@
 // `bun run bench:timing:stores` times the sign-up pair on Postgres and Redis.
 import { createAuth, type AuthConfig, type AuthPlugin, type Door } from '../../src';
 import { argon2id } from '../../src/password/argon2';
+import { apiKeys } from '../../src/plugins/api-keys';
 import type { AuthUser } from '../../src/ports/stores';
-import { manualClock, memoryStores, recordingMailer } from '../../src/testing';
+import { manualClock, MemoryApiKeyStore, memoryStores, recordingMailer } from '../../src/testing';
 import { compare, meta, SAMPLES, SEED, summarize } from './compare';
 
 const PASSWORD = 'correct horse battery';
@@ -89,6 +91,44 @@ async function main() {
   const codes = app({ passwordReset: { kind: 'code', enqueue: async () => undefined } });
 
   await codes.auth.register({ email: KNOWN, password: PASSWORD, meta: meta() });
+
+  // API keys: a known key id with a wrong secret against an id nobody holds.
+  const keyPlugin = apiKeys({
+    store: new MemoryApiKeyStore(),
+    prefix: 'bench',
+    scopes: ['read'],
+    permits: () => true,
+    perIp: UNLIMITED,
+    perKey: UNLIMITED,
+  });
+
+  const keys = app({ plugins: [keyPlugin] }) as ReturnType<typeof app> & {
+    auth: { apiKeys: ReturnType<NonNullable<typeof keyPlugin.flows>> };
+  };
+
+  await keys.auth.register({ email: KNOWN, password: PASSWORD, meta: meta() });
+
+  const signedIn = await keys.auth.login({ email: KNOWN, password: PASSWORD, meta: meta() });
+
+  if (!signedIn.ok || signedIn.value.kind !== 'session')
+    throw new Error('benchmark sign-in failed');
+
+  const created = await keys.auth.apiKeys.create({
+    session: signedIn.value.session.session,
+    name: 'bench',
+    scopes: ['read'],
+    expiresIn: '30d',
+    meta: meta(),
+  });
+
+  if (!created.ok) throw new Error('benchmark key failed');
+
+  const [, keyId = '', secret = ''] = created.value.token.split('_');
+  const wrongSecret = `bench_${keyId}_${'0'.repeat(64)}`;
+  const unknownId = `bench_${'f'.repeat(24)}_${secret}`;
+
+  const verifyKey = (token: string) =>
+    keys.auth.apiKeys.verify({ headers: { authorization: `Bearer ${token}` }, meta: meta() });
 
   const results = [
     await compare({
@@ -175,6 +215,13 @@ async function main() {
               meta: meta(),
             }),
         ],
+      ],
+    }),
+    await compare({
+      name: 'api key: known key id with a wrong secret vs an unknown key id',
+      arms: [
+        ['known id, wrong secret', () => verifyKey(wrongSecret)],
+        ['unknown id', () => verifyKey(unknownId)],
       ],
     }),
   ];
