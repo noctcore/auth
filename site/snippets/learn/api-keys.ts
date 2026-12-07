@@ -1,7 +1,8 @@
 import type { ApiKeysOptions } from '@noctcore/auth/api-keys';
 
 // The limits, written out. Pass them to apiKeys() beside store, prefix,
-// scopes and permits, or leave them out for the same values.
+// scopes, permits and isActive (which is required), or leave them out for
+// the same values.
 export const apiKeyLimits = {
   // The longest expiry a key may be given. A key without one needs
   // allowNonExpiring: 'keys-never-expire'.

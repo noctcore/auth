@@ -797,9 +797,9 @@ export const apiKeysOptions: readonly ConfigRow[] = [
   },
   {
     key: 'isActive',
-    type: '(user) => boolean',
-    default: 'every user the store finds',
-    does: 'Asked on every verification after the secret matched; `false` stops every key of a user your app disabled. A throw refuses.',
+    type: "(user) => boolean | 'no-disabled-accounts'",
+    default: 'required',
+    does: "Asked on every verification after the secret matched; `false` stops every key of a user your app disabled. Pass the same check your own hooks use to disable accounts, or `'no-disabled-accounts'` (`NO_DISABLED_ACCOUNTS`) when your app never disables one. A throw refuses.",
   },
   { key: 'maxTtl', type: 'Duration', default: "`'365d'`", does: 'The longest expiry a key may be given.' },
   {

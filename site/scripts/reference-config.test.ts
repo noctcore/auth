@@ -305,8 +305,7 @@ const EXPECTED: Record<string, Record<string, string>> = {
     'apikeys-prefix': 'required',
     'apikeys-scopes': 'required',
     'apikeys-permits': 'required',
-    'apikeys-isactive':
-      read(KEYS, /options\.isActive \?\? \(\(\) => (true)\)/u) === 'true' ? 'every user the store finds' : '',
+    'apikeys-isactive': /apiKeys: isActive is required/u.test(source(KEYS)) ? 'required' : '',
     'apikeys-maxttl': str(keyDefault('maxTtl')),
     'apikeys-allownonexpiring':
       read(KEYS, /allowNonExpiring: (allowNonExpiring === NON_EXPIRING_OPT_IN),/u) ? 'off' : '',

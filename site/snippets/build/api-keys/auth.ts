@@ -1,5 +1,5 @@
 import { createAuth, type Mailer } from '@noctcore/auth';
-import { apiKeys } from '@noctcore/auth/api-keys';
+import { apiKeys, NO_DISABLED_ACCOUNTS } from '@noctcore/auth/api-keys';
 import { argon2id } from '@noctcore/auth/argon2';
 import { twoFactor } from '@noctcore/auth/two-factor';
 import { PrismaApiKeyStore, prismaStores, PrismaTwoFactorStore } from '@noctcore/auth-prisma';
@@ -59,6 +59,9 @@ export function buildAuth(mailer: Mailer) {
 
           return member !== null && (RIGHTS[member.role] ?? []).includes(scope);
         },
+        // This app never disables an account. One that does (a ban, a hook that
+        // refuses sign-in) passes the same check here: (user) => !isBanned(user).
+        isActive: NO_DISABLED_ACCOUNTS,
         // Sign out everywhere ends keys too, not only an email revert.
         revokeWithSessions: ['email-reverted', 'revoke-all'],
       }),
