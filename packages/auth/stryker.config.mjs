@@ -75,7 +75,9 @@ export default {
   htmlReporter: { fileName: 'reports/mutation/index.html' },
   jsonReporter: { fileName: 'reports/mutation/mutation.json' },
   // Measured 98.52 on 2026-11-17, with the two-factor plugin and the email change flow in scope.
-  thresholds: { high: 98, low: 90, break: 98 },
+  // The weekly workflow runs the core as shards (MUTATION_SHARD is set) and checks the summed score
+  // against this same `break` afterwards, so a shard alone is never failed on its own partial score.
+  thresholds: { high: 98, low: 90, break: process.env.MUTATION_SHARD ? null : 98 },
   concurrency: 4,
   timeoutMS: 10_000,
   tempDirName: '.stryker-tmp',
