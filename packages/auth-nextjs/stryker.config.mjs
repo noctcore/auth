@@ -31,7 +31,7 @@ export default {
   reporters: ['clear-text', 'progress', 'html', 'json'],
   htmlReporter: { fileName: 'reports/mutation/index.html' },
   jsonReporter: { fileName: 'reports/mutation/mutation.json' },
-  // Measured 99.39 on 2026-12-07 (487 killed, the three survivors above).
+  // Measured 99.40 on 2026-12-07 (500 killed, the three survivors above).
   thresholds: { high: 99, low: 90, break: 99 },
   concurrency: 4,
   timeoutMS: 10_000,
