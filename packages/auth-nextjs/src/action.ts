@@ -53,9 +53,10 @@ export interface EntryOptions extends GuardOptions {
 export interface EntryContext<
   U extends AuthUser,
   S extends 'required' | 'optional',
+  A = unknown,
 > extends SessionWriter {
   /** The caller. Null only on an `optional` entry with nobody signed in. */
-  readonly signedIn: S extends 'optional' ? SignedIn<U> | null : SignedIn<U>;
+  readonly signedIn: S extends 'optional' ? SignedIn<U, A> | null : SignedIn<U, A>;
   /** Client IP through the trusted hops, user agent and origin: pass it to the flows. */
   readonly meta: RequestMeta;
   /** The trusted-device token from its cookie, for `auth.login({ deviceToken })`. */
@@ -73,17 +74,21 @@ export type SessionMode<O extends EntryOptions | undefined> = O extends {
  * the refusal. Shared by the action and the route wrappers. `safe` skips the
  * CSRF verdict, for a Route Handler's GET, HEAD and OPTIONS.
  */
-export async function checkEntry<U extends AuthUser>(
+export async function checkEntry<U extends AuthUser, A>(
   scope: RequestScope,
   options: ResolvedOptions,
   entry: EntryOptions,
   token: unknown,
   safe = false,
 ): Promise<
-  | { readonly ok: true; readonly state: RequestState<U>; readonly signedIn: SignedIn<U> | null }
-  | { readonly ok: false; readonly refusal: Refusal; readonly state?: RequestState<U> }
+  | {
+      readonly ok: true;
+      readonly state: RequestState<U, A>;
+      readonly signedIn: SignedIn<U, A> | null;
+    }
+  | { readonly ok: false; readonly refusal: Refusal; readonly state?: RequestState<U, A> }
 > {
-  let state: RequestState<U>;
+  let state: RequestState<U, A>;
 
   try {
     const sessionToken = options.auth.readSessionToken(scope.cookieHeader);
@@ -92,7 +97,7 @@ export async function checkEntry<U extends AuthUser>(
     if (!safe && !csrfAllowed(scope, options, { mode, sessionToken, token }))
       return { ok: false, refusal: refuse('forbidden') };
 
-    state = await resolveState<U>(scope, options);
+    state = await resolveState<U, A>(scope, options);
 
     const optional = entry.session === 'optional';
 
@@ -123,23 +128,23 @@ export function clearRefusedCookie(
     scope.setCookie(blankSessionCookie(options, sameSiteFor(scope, options)));
 }
 
-export function createAction<U extends AuthUser>(options: ResolvedOptions) {
+export function createAction<U extends AuthUser, A>(options: ResolvedOptions) {
   return function action<
-    A extends readonly unknown[],
+    Args extends readonly unknown[],
     R,
     const O extends EntryOptions | undefined = undefined,
   >(
-    body: (context: EntryContext<U, SessionMode<O>>, ...args: A) => R | Promise<R>,
+    body: (context: EntryContext<U, SessionMode<O>, A>, ...args: Args) => R | Promise<R>,
     entry?: O,
-  ): (...args: A) => Promise<R | Refusal> {
+  ): (...args: Args) => Promise<R | Refusal> {
     const checks: EntryOptions = entry ?? {};
 
     assertGuardOptions(checks, options);
 
-    return async (...args: A) => {
+    return async (...args: Args) => {
       const scope = await fromNextHeaders('action');
       const token = formToken(args, options.csrf.fieldName);
-      const checked = await checkEntry<U>(scope, options, checks, token);
+      const checked = await checkEntry<U, A>(scope, options, checks, token);
 
       clearRefusedCookie(scope, options, checked.state);
 
@@ -150,7 +155,7 @@ export function createAction<U extends AuthUser>(options: ResolvedOptions) {
         signedIn: checked.signedIn,
         meta: checked.state.meta,
         deviceToken: checked.state.deviceToken,
-      } as EntryContext<U, SessionMode<O>>;
+      } as EntryContext<U, SessionMode<O>, A>;
 
       return body(context, ...args);
     };

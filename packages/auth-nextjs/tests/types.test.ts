@@ -1,0 +1,120 @@
+// The session the helpers hand back goes straight into the same auth
+// instance's flows, with the session attributes inferred from `auth`: no
+// cast, typed attributes or not. Checked by `tsc` (the package typecheck);
+// the runtime part only proves the calls work end to end.
+import { createAuth, type AuthUser, type ValidatedSession } from '@noctcore/auth';
+import { manualClock, memoryStores, plainHasher, recordingMailer } from '@noctcore/auth/testing';
+import { describe, expect, expectTypeOf, it } from 'vitest';
+import { createNextAuth, type SignedIn } from '../src';
+import { onRequest } from './next-request';
+import { AUTH_SECRET, CSRF_SECRET, EMAIL, META, ORIGIN, PASSWORD } from './support';
+
+interface Tenanted {
+  readonly tenant: string;
+}
+
+function build<A>(auth: ReturnType<typeof createAuth<AuthUser, A>>) {
+  return createNextAuth({
+    auth,
+    trustedHops: 0,
+    csrf: { secrets: [CSRF_SECRET], allowedOrigins: [ORIGIN] },
+  });
+}
+
+function coreOptions() {
+  const clock = manualClock();
+
+  return {
+    stores: memoryStores(clock),
+    clock,
+    password: { hasher: plainHasher(), breachCheck: false },
+    session: { cookie: { secure: false } },
+    secret: AUTH_SECRET,
+    urls: { resetPassword: (token: string) => `${ORIGIN}/reset#${token}` },
+    mailer: recordingMailer(),
+  } as const;
+}
+
+/** Signs the user in through the core and makes the session cookie the current request's. */
+async function signIn<A>(auth: ReturnType<typeof createAuth<AuthUser, A>>): Promise<void> {
+  await auth.register({ email: EMAIL, password: PASSWORD, meta: META });
+
+  const login = await auth.login({ email: EMAIL, password: PASSWORD, meta: META });
+
+  if (!login.ok || login.value.kind !== 'session') throw new Error('sign-in failed');
+
+  onRequest({ cookie: `${auth.cookieName}=${login.value.session.token}` });
+}
+
+describe('session attribute types', () => {
+  it('feeds an untyped-attributes session back into sessions.list and sessions.revoke', async () => {
+    const auth = createAuth(coreOptions());
+
+    const next = createNextAuth({
+      auth,
+      trustedHops: 0,
+      csrf: { secrets: [CSRF_SECRET], allowedOrigins: [ORIGIN] },
+    });
+
+    expectTypeOf(next.getSession).returns.resolves.toEqualTypeOf<SignedIn<
+      AuthUser,
+      Record<string, never>
+    > | null>();
+
+    await signIn(auth);
+
+    const result = await next.requireSession();
+
+    if (!result.ok) throw new Error('not signed in');
+
+    const { session } = result.value;
+    const listed = await auth.sessions.list(session);
+
+    expect(listed).toHaveLength(1);
+
+    const revoked = await auth.sessions.revoke({
+      session,
+      handle: listed[0]?.handle ?? '',
+      meta: META,
+    });
+
+    expect(revoked).toMatchObject({ ok: true, value: { revoked: true } });
+  });
+
+  it('feeds a typed-attributes session back into sessions.list and sessions.revoke', async () => {
+    const auth = createAuth<AuthUser, Tenanted>({
+      ...coreOptions(),
+      hooks: { sessionAttributes: () => ({ tenant: 'acme' }) },
+    });
+
+    const next = build(auth);
+
+    await signIn(auth);
+
+    const result = await next.requireSession();
+
+    if (!result.ok) throw new Error('not signed in');
+
+    const { session } = result.value;
+
+    expectTypeOf(session).toEqualTypeOf<ValidatedSession<Tenanted>>();
+    expect(session.attributes.tenant).toBe('acme');
+
+    const listed = await auth.sessions.list(session);
+
+    const revoked = await auth.sessions.revoke({
+      session,
+      handle: listed[0]?.handle ?? '',
+      meta: META,
+    });
+
+    expect(revoked).toMatchObject({ ok: true, value: { revoked: true } });
+  });
+
+  it('refuses a session of other attributes at compile time', () => {
+    type TypedList = ReturnType<typeof createAuth<AuthUser, Tenanted>>['sessions']['list'];
+    type UntypedSession = SignedIn<AuthUser, Record<string, never>>['session'];
+
+    expectTypeOf<UntypedSession>().not.toExtend<Parameters<TypedList>[0]>();
+  });
+});

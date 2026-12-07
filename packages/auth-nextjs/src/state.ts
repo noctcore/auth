@@ -25,13 +25,13 @@ import type { ResolvedOptions } from './options';
 import { requestMeta, type RequestScope } from './scope';
 
 /** A signed-in caller: the session the core accepted and its user, loaded on this request. */
-export interface SignedIn<U extends AuthUser = AuthUser> {
+export interface SignedIn<U extends AuthUser = AuthUser, A = unknown> {
   /**
    * The validated session, for the core's flows. It never carries the cookie
    * token, and its `id` (the store key) is not enumerable, so it never
    * serializes into a page.
    */
-  readonly session: ValidatedSession<unknown>;
+  readonly session: ValidatedSession<A>;
   readonly user: U;
 }
 
@@ -68,11 +68,11 @@ export interface GuardOptions {
 }
 
 /** What the adapter resolved about one request. */
-export interface RequestState<U extends AuthUser = AuthUser> {
+export interface RequestState<U extends AuthUser = AuthUser, A = unknown> {
   /** The session token from the cookie, or null. Never handed to app code. */
   readonly token: string | null;
   /** The caller, or null when signed out, refused, or the user no longer exists. */
-  readonly signedIn: SignedIn<U> | null;
+  readonly signedIn: SignedIn<U, A> | null;
   /** True when the core refused the token for good, so a response that can clears its cookie. */
   readonly clearCookie: boolean;
   readonly meta: RequestMeta;
@@ -94,10 +94,10 @@ export function csrfBinding(token: string | null): CsrfSessionRef | null {
   return token === null ? null : { id: sha256Hex(token) };
 }
 
-export async function resolveState<U extends AuthUser>(
+export async function resolveState<U extends AuthUser, A>(
   scope: RequestScope,
   options: ResolvedOptions,
-): Promise<RequestState<U>> {
+): Promise<RequestState<U, A>> {
   const { auth } = options;
   const meta = requestMeta(scope, options.trustedHops);
   const token = auth.readSessionToken(scope.cookieHeader);
@@ -106,7 +106,8 @@ export async function resolveState<U extends AuthUser>(
   if (token === null) return { token, signedIn: null, clearCookie: false, meta, deviceToken };
 
   const result = await auth.validateRequest({ token, meta });
-  const session = result.ok ? result.value : null;
+  // The options hold the auth untyped; `createNextAuth` inferred `A` from it.
+  const session = result.ok ? (result.value as ValidatedSession<A>) : null;
   const user = session ? ((await auth.context.users.findById(session.userId)) as U | null) : null;
 
   return {
@@ -162,7 +163,7 @@ function windowMilliseconds(window: true | Duration): number {
  * hands the whole session to a Client Component still never sends it. The
  * core's flows read `session.id` as before.
  */
-function hideId(session: ValidatedSession<unknown>): ValidatedSession<unknown> {
+function hideId<A>(session: ValidatedSession<A>): ValidatedSession<A> {
   const view = { ...session };
 
   Object.defineProperty(view, 'id', { value: session.id, enumerable: false });
@@ -171,11 +172,11 @@ function hideId(session: ValidatedSession<unknown>): ValidatedSession<unknown> {
 }
 
 /** The guard's checks, in order: a session, enrollment-only, the role, then fresh auth. */
-export async function guard<U extends AuthUser>(
-  signedIn: SignedIn<U> | null,
+export async function guard<U extends AuthUser, A>(
+  signedIn: SignedIn<U, A> | null,
   options: ResolvedOptions,
   checks: GuardOptions,
-): Promise<GuardResult<SignedIn<U>>> {
+): Promise<GuardResult<SignedIn<U, A>>> {
   if (!signedIn) return refuse('session_expired');
 
   const { session, user } = signedIn;

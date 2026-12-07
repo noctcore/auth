@@ -23,15 +23,15 @@ import {
  * The part of a `createAuth` result the adapter uses. Any `createAuth(...)`
  * result fits, whatever its user type, session attributes or plugins.
  */
-export interface NextAuthCore<U extends AuthUser = AuthUser> {
+export interface NextAuthCore<U extends AuthUser = AuthUser, A = unknown> {
   readonly cookieName: string;
   readSessionToken(cookieHeader: string | null | undefined): string | null;
   readDeviceToken(cookieHeader: string | null | undefined): string | null;
   validateRequest(input: {
     token: string | null | undefined;
     meta?: RequestMeta;
-  }): Promise<AuthResult<ValidatedSession<unknown>>>;
-  requireFreshAuth(session: StoredSession<unknown>): AuthResult<void>;
+  }): Promise<AuthResult<ValidatedSession<A>>>;
+  requireFreshAuth(session: StoredSession<A>): AuthResult<void>;
   logout(input: { token: string | null | undefined; meta: RequestMeta }): Promise<{
     cookie: CookieSpec;
   }>;
@@ -72,9 +72,13 @@ export interface NextCsrfOptions {
   readonly fieldName?: string;
 }
 
-export interface NextAuthOptions<U extends AuthUser = AuthUser> {
-  /** The `createAuth(...)` result. */
-  readonly auth: NextAuthCore<U>;
+export interface NextAuthOptions<U extends AuthUser = AuthUser, A = unknown> {
+  /**
+   * The `createAuth(...)` result. Its user type and session attributes are
+   * inferred from it, so the sessions the helpers return go straight back
+   * into its flows (`auth.sessions.list(session)`) without a cast.
+   */
+  readonly auth: NextAuthCore<U, A>;
   /**
    * How many reverse proxies in front of Next.js append to
    * `X-Forwarded-For` (a CDN, a load balancer), 0 when the server is exposed
@@ -114,7 +118,9 @@ export const MAX_TRUSTED_HOPS = 16;
 
 const FIELD = /^[A-Za-z0-9_-]+$/u;
 
-export function resolveOptions<U extends AuthUser>(options: NextAuthOptions<U>): ResolvedOptions {
+export function resolveOptions<U extends AuthUser, A>(
+  options: NextAuthOptions<U, A>,
+): ResolvedOptions {
   const { auth, csrf, trustedHops } = options;
 
   if (!auth || typeof auth.validateRequest !== 'function') {
