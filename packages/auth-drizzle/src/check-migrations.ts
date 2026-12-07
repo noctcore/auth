@@ -636,6 +636,9 @@ export function checkMigrationSql(
     for (const part of statement.text.split(breaks)) {
       const segment = part.trim();
 
+      // Between two control words (`BEGIN`, `THEN`) there is often nothing.
+      if (segment === '') continue;
+
       for (const reason of refusedAnyway(segment, statement.literals, guard)) reasons.add(reason);
 
       const name = guard.named(segment);
