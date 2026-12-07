@@ -46,6 +46,7 @@ DeviceCodeOptions [interface]
     readonly store: TokenStore
     readonly ttl?: Duration
     readonly verificationUri: string
+    readonly wrongCodesSiteWide?: AttemptRule
 DeviceCredential [type] = { /** * A session of the approving user, issued to the CLI when it polls (via * `device-code`). A session carries all of its owner's rights, so the * plugin refuses scopes with it. */ readonly kind: 'session'; } | { /** * An API key, created when the CLI polls from a grant the approval * obtained (`authorizeCreation`), with the scopes asked for at start. */ readonly kind: 'api-key'; /** The `apiKeys(...)` plugin, registered in the same `createAuth`. */ readonly apiKeys: object; /** How long the key lives, at most the plugin's `maxTtl`. */ readonly expiresIn: Duration; }
 DeviceDecision [interface]
     readonly login: DeviceLoginView
@@ -229,6 +230,7 @@ OneTimeTokens [class]
     findLive(purpose: string, userId: string): Promise<{ readonly data: Readonly<Record<string, string>>; readonly expiresAt: number; } | null>
     issueCode(purpose: string, userId: string, ttlMs: number, digits: number, data?: Record<string, string>): Promise<{ code: string; expiresAt: number; }>
     issueLink(purpose: string, userId: string, ttlMs: number, data?: Record<string, string>): Promise<{ token: string; expiresAt: number; }>
+    issueLinkToHash(purpose: string, userId: string, ttlMs: number, hash: string, data?: Record<string, string>): Promise<{ expiresAt: number; }>
     peekLink(purpose: string, token: unknown): Promise<TokenRedemption>
     private classify
     private codeHash
