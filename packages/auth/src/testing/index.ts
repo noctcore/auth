@@ -5,6 +5,7 @@
 export { counterStoreConformance } from './conformance/counter-store';
 export { invitationStoreConformance } from './conformance/invitation-store';
 export { membershipStoreConformance } from './conformance/membership-store';
+export { providerAccountStoreConformance } from './conformance/provider-account-store';
 export {
   sessionStoreConformance,
   type SessionStoreConformanceOptions,
@@ -24,6 +25,7 @@ export { MemoryCounterStore } from './memory/counter-store';
 export { MemoryInvitationStore } from './memory/invitation-store';
 export { MemoryMembershipStore } from './memory/membership-store';
 export { memoryStores, type MemoryStores } from './memory/memory-stores';
+export { MemoryProviderAccountStore } from './memory/provider-account-store';
 export { MemorySessionStore } from './memory/session-store';
 export { MemoryTokenStore } from './memory/token-store';
 export { MemoryTwoFactorStore } from './memory/two-factor-store';

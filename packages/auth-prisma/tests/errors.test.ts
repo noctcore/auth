@@ -6,6 +6,7 @@ import type { NormalizedEmail } from '@noctcore/auth';
 import {
   PrismaInvitationStore,
   PrismaMembershipStore,
+  PrismaProviderAccountStore,
   PrismaTokenStore,
   PrismaTwoFactorStore,
   PrismaUserStore,
@@ -464,5 +465,77 @@ describe('PrismaInvitationStore errors', () => {
     );
 
     expect(calls).toBe(5);
+  });
+});
+
+describe('PrismaProviderAccountStore errors', () => {
+  const row = {
+    provider: 'p',
+    subject: 's',
+    userId: 'u1',
+    createdAt: new Date(Date.UTC(2026, 0, 1)),
+    accessToken: null,
+    refreshToken: null,
+    accessTokenExpiresAt: null,
+  };
+
+  const input = { userId: 'u1', provider: 'p', requireAnother: true };
+
+  function store(transaction: () => Promise<unknown>, version: number | null = 3) {
+    return new PrismaProviderAccountStore({
+      client: { $transaction: transaction },
+      account: delegate({
+        create: async () => {
+          throw outage;
+        },
+        findUnique: async () => row,
+        findMany: async () => [row],
+        count: async () => 1,
+        delete: async () => ({}),
+        updateMany: async () => ({ count: 1 }),
+      }),
+      owner: delegate({
+        findUnique: async () => (version === null ? null : { version }),
+        create: async () => ({}),
+        update: async () => ({}),
+      }),
+    });
+  }
+
+  it('rethrows an outage from a link, and from an unlink', async () => {
+    const failing = store(async () => {
+      throw outage;
+    });
+
+    await expect(failing.link({ ...row, createdAt: 0, accessTokenExpiresAt: null })).rejects.toBe(
+      outage,
+    );
+    await expect(failing.unlink(input)).rejects.toBe(outage);
+  });
+
+  it('decides again when a concurrent first unlink created the owner row', async () => {
+    let calls = 0;
+
+    const racing = store(async () => {
+      if (calls++ === 0) throw prismaError('P2002');
+
+      return [];
+    }, null);
+
+    expect(await racing.unlink(input)).toBe('unlinked');
+    expect(calls).toBe(2);
+  });
+
+  it('gives up with an error after losing the race fifty times', async () => {
+    let calls = 0;
+
+    const losing = store(async () => {
+      calls++;
+
+      throw prismaError('P2025');
+    });
+
+    await expect(losing.unlink(input)).rejects.toThrow('lost the race 50 times');
+    expect(calls).toBe(50);
   });
 });

@@ -39,8 +39,13 @@ export interface UserStore<U extends AuthUser = AuthUser> {
   findCredentialByEmail(email: NormalizedEmail): Promise<WithPasswordHash<U> | null>;
   findCredentialById(id: string): Promise<WithPasswordHash<U> | null>;
   findById(id: string): Promise<U | null>;
-  /** Null when the email is already taken. A unique violation is never thrown. */
-  create(input: { email: NormalizedEmail; passwordHash: string }): Promise<U | null>;
+  /**
+   * Null when the email is already taken. A unique violation is never thrown.
+   * `passwordHash` null creates an account without a password (a sign-up
+   * through an identity provider), which `findCredential*` return with
+   * `passwordHash: null`.
+   */
+  create(input: { email: NormalizedEmail; passwordHash: string | null }): Promise<U | null>;
   /**
    * Guarded: false (and nothing written) when the user is missing or
    * soft-deleted. With `expected` it is a compare-and-set: the write happens

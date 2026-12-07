@@ -182,7 +182,7 @@ export class PrismaUserStore<U extends AuthUser = AuthUser> implements UserStore
    * refusal happens in the client, before any statement, and the store
    * remembers it, so later sign-ups go straight to `create`.
    */
-  async create(input: { email: NormalizedEmail; passwordHash: string }): Promise<U | null> {
+  async create(input: { email: NormalizedEmail; passwordHash: string | null }): Promise<U | null> {
     const data = {
       ...this.options.createData?.(input),
       [this.f.email]: input.email,

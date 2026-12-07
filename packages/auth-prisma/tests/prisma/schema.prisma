@@ -165,3 +165,34 @@ model AuthCounter {
 
   @@index([validUntil])
 }
+
+// The OAuth plugin's tables (`@noctcore/auth/oauth`). Leave them out if you
+// do not use the plugin. An account at an identity provider is keyed on the
+// provider and its subject (the OIDC `sub`, or a provider's user id), never
+// on an email address; a user holds one account per provider. Token columns
+// stay null unless the app asks the plugin to keep provider tokens, and then
+// hold what your SecretCipher wrote, never a token in the clear.
+//
+// The owner row's version is bumped by every unlink in the same transaction,
+// so two unlinks decided on the same rows cannot both commit, and a user
+// without a password always keeps one account. Delete both with the user (or
+// add relations with onDelete: Cascade).
+
+model AuthProviderAccount {
+  provider             String
+  subject              String
+  userId               String
+  createdAt            DateTime
+  accessToken          String?
+  refreshToken         String?
+  accessTokenExpiresAt DateTime?
+
+  @@id([provider, subject])
+  @@unique([userId, provider])
+}
+
+model AuthProviderAccountOwner {
+  userId  String @id
+  // Bumped by every unlink of the user's accounts.
+  version Int    @default(0)
+}

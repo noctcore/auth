@@ -40,6 +40,18 @@ export function userStoreConformance(
       },
     },
     {
+      name: 'creates a user without a password, for a sign-up through an identity provider',
+      async run() {
+        const address = email();
+        const user = await store.create({ email: address, passwordHash: null });
+
+        assert.ok(user);
+        assert.equal(user.emailVerified, false);
+        assert.equal((await store.findCredentialById(user.id))?.passwordHash, null);
+        assert.equal((await store.findCredentialByEmail(address))?.passwordHash, null);
+      },
+    },
+    {
       // A case- or accent-insensitive lookup (a database collation such as
       // MySQL's utf8mb4_0900_ai_ci) would hand one account to several
       // spellings, each with its own lockout and rate-limit keys. The core

@@ -49,7 +49,10 @@ export class MemoryUserStore implements UserStore<AuthUser> {
     return this.live(record) ? this.view(record) : null;
   }
 
-  async create(input: { email: NormalizedEmail; passwordHash: string }): Promise<AuthUser | null> {
+  async create(input: {
+    email: NormalizedEmail;
+    passwordHash: string | null;
+  }): Promise<AuthUser | null> {
     // Unique on email across soft-deleted rows too, like a database constraint.
     for (const record of this.byId.values()) if (record.email === input.email) return null;
 
