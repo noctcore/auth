@@ -32,6 +32,11 @@ async function closedPort(): Promise<number> {
   return port;
 }
 
+// ioredis keeps commands it holds back while disconnected in a private deque.
+function parked(client: Redis): number {
+  return (client as unknown as { offlineQueue: { length: number } }).offlineQueue.length;
+}
+
 function portOf(server: Server): number {
   const address = server.address();
 
@@ -89,9 +94,9 @@ describe('the bounded client the README documents', () => {
     const store = new RedisSessionStore(client);
 
     // The refusal names the option that skips the queue, so the call did not wait for a
-    // connection; nothing is left waiting in the client either. No clock decides this.
+    // connection; nothing is parked in the offline queue either. No clock decides this.
     await expect(store.get('a'.repeat(64))).rejects.toThrow('enableOfflineQueue options is false');
-    expect(client.commandQueue.length).toBe(0);
+    expect(parked(client)).toBe(0);
   });
 
   it('rejects a counter increment on a cold client at once, not after a queue', async () => {
@@ -102,7 +107,7 @@ describe('the bounded client the README documents', () => {
       'enableOfflineQueue options is false',
     );
 
-    expect(client.commandQueue.length).toBe(0);
+    expect(parked(client)).toBe(0);
   });
 
   it('rejects a command that gets no reply once commandTimeout passes', async () => {
@@ -118,13 +123,14 @@ describe('the bounded client the README documents', () => {
 
     await new Promise((resolve) => client.once('ready', resolve));
 
-    // The timeout error itself shows commandTimeout fired (the default would hold the
-    // call for about 73 s, and the test's own timeout would end it); the one GET shows
-    // it was not retried into a longer wait.
+    // The timeout error shows commandTimeout fired (the default would hold the call for
+    // about 73 s); the 3 s limit on this test, set below, is the bound the README documents
+    // and sits above the 1 s commandTimeout by a wide margin; the one GET shows it was not
+    // retried into a longer wait.
     await expect(new RedisSessionStore(client).get('a'.repeat(64))).rejects.toThrow(
       'Command timed out',
     );
 
     expect(gets).toHaveLength(1);
-  });
+  }, 3_000);
 });
