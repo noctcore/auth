@@ -18,6 +18,7 @@ export const apiKeyLimits = {
   // How long a device-code approval (authorizeCreation) can be redeemed.
   grantTtl: '10m',
   // Reasons that revoke keys with the sessions; add 'revoke-all' for
-  // "sign out everywhere".
-  revokeWithSessions: ['email-reverted'],
+  // "sign out everywhere", or leave out 'password-reset' to keep keys
+  // through a forgotten-password reset.
+  revokeWithSessions: ['email-reverted', 'password-reset', 'oauth-link-raced'],
 } satisfies Partial<ApiKeysOptions>;

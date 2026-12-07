@@ -138,7 +138,9 @@ const keyPerIp = ruleDefault(KEY_OPTIONS, 'perIp');
 const keyPerKey = ruleDefault(KEY_OPTIONS, 'perKey');
 const keyPerUser = ruleDefault(KEY_OPTIONS, 'perUser');
 const keyMaxPerUser = num(KEY_OPTIONS, /options\.maxPerUser \?\? (\d+)/u);
-const keyRevokeWith = read(KEY_OPTIONS, /options\.revokeWithSessions \?\? \['([\w-]+)'\]/u);
+const keyRevokeWith = [...read(KEY_OPTIONS, /export const DEFAULT_REVOKE_WITH_SESSIONS[^=]*= \[([^\]]+)\]/u).matchAll(/'([\w-]+)'/gu)].map(
+  (m) => m[1],
+);
 const keyPrefix = /const PREFIX = \/\^\[a-z\]\[a-z0-9\]\{(\d+),(\d+)\}\$\/u;/u.exec(source(KEY_OPTIONS));
 const keyIdBytes = num('auth/src/plugins/api-keys/format.ts', /export const KEY_ID_BYTES = (\d+);/u);
 
@@ -345,7 +347,7 @@ describe('Learn account code samples and diagrams', () => {
     expect(ms(apiKeyLimits.lastUsedInterval)).toBe(ms(keyLastUsed));
     expect(ms(apiKeyLimits.grantTtl)).toBe(ms(keyGrantTtl));
     expect(apiKeyLimits.maxPerUser).toBe(keyMaxPerUser);
-    expect<readonly string[]>(apiKeyLimits.revokeWithSessions).toEqual([keyRevokeWith]);
+    expect<readonly string[]>(apiKeyLimits.revokeWithSessions).toEqual(keyRevokeWith);
 
     for (const [mine, theirs] of [
       [apiKeyLimits.perIp, keyPerIp],
