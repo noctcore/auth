@@ -14,8 +14,10 @@
  *   address links to an existing account only when the provider vouches for
  *   it, the account's own address is verified and the account has no second
  *   factor; see Learn, "Account linking". Every link to an existing
- *   account mails its owner (`provider-linked`), and an account recovery
- *   (`email-reverted`, `password-reset`) removes every link.
+ *   account mails its owner (`provider-linked`). Taking the account back (a
+ *   password reset, an email revert) removes every link, and so do a password
+ *   change and signing out everywhere for an account with a password; before
+ *   the sessions are revoked, and again after, failing the flow on an error.
  * - Sessions come from `issueSession` (`via: 'oauth'`), after the
  *   `loginChallenge` hooks, so the two-factor plugin still asks for a factor.
  * - Discovery, keys and the token endpoint go through one HTTP client: HTTPS
@@ -46,7 +48,6 @@ import { callback, type CallbackInput } from './callback';
 import {
   accounts,
   dropLinks,
-  DROPS_PROVIDER_LINKS,
   providerTokens,
   unlink,
   type ProviderTokensInput,
@@ -55,6 +56,7 @@ import {
 import { resolveSettings, type OAuthOptions } from './options';
 import type { Context, Runtime } from './runtime';
 import { stateCookieName } from './state';
+import type { SecuringReason } from '../../core/hooks';
 import { definePlugin } from '../../core/plugins';
 import type { StoredSession } from '../../ports/stores';
 import { AuthConfigError } from '../../shared/errors';
@@ -97,9 +99,10 @@ export function oauth<A = Record<string, never>>(options: OAuthOptions) {
   return definePlugin({
     id: 'oauth',
     hooks: {
-      // The account recovery paths take back every way in an intruder may have added.
-      onSessionsRevoked: async ({ userId, reason }: { userId: string; reason: string }) => {
-        if (runtime && DROPS_PROVIDER_LINKS.has(reason)) await dropLinks(runtime, userId, reason);
+      // Taking the account back removes every way in an intruder may have
+      // added, before and after the sessions go; a failure fails the flow.
+      secureAccount: async ({ userId, reason }: { userId: string; reason: SecuringReason }) => {
+        if (runtime) await dropLinks(runtime, userId, reason);
       },
     },
     flows: (context) => {

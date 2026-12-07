@@ -22,10 +22,15 @@
  * sign-in goes through `issueSession` (`via: 'oauth'`), after the
  * `loginChallenge` hooks, so a second factor is still asked for.
  *
- * Every link to an existing account mails its owner (`provider-linked`). An
- * account recovery (`email-reverted`, `password-reset`) removes every link
- * (`dropLinks`): one an intruder added while holding the account must not
- * outlive the recovery.
+ * Every callback takes one frozen view of the user (`viewOf`) and uses it for
+ * every hook, the link, the mail and the session.
+ *
+ * A link that adds a method to an account that had one mails its owner
+ * (`provider-linked`). Securing the account (`dropLinks`, the
+ * `secureAccount` hook) removes every link before and after its sessions are
+ * revoked: always on a recovery (`email-reverted`, `password-reset`), and on
+ * a password change or a sign-out everywhere for an account with a password.
+ * A callback racing it re-checks after its own epoch read or write.
  *
  * A stored account remembers the provider's issuer; a sign-in after it
  * changed is refused. Kept provider tokens are sealed with the provider, the
@@ -34,6 +39,7 @@
  */
 import type { ProviderIdentity, ProviderTokens } from './provider';
 import { refused, type Runtime } from './runtime';
+import type { SecuringReason } from '../../core/hooks';
 import type { IssuedSession } from '../../core/plugin-context';
 import { mailMeta } from '../../ports/mail';
 import type { StoredProviderAccount, StoredProviderTokens } from '../../ports/provider-accounts';
@@ -95,6 +101,22 @@ export interface ProviderRef {
 
 const utf8 = new TextEncoder();
 const fromUtf8 = new TextDecoder('utf-8', { fatal: true });
+
+/**
+ * The one frozen view of `user` a callback uses from here on: for every hook,
+ * the link, the mail and the session, so no hook can point any of them at
+ * another account. A user the core cannot view is refused.
+ */
+async function viewOf(
+  r: Runtime,
+  user: AuthUser,
+  context: string,
+  meta: RequestMeta,
+): Promise<AuthResult<AuthUser>> {
+  const view = r.core.readOnlyUser(user, `oauth:${context}`);
+
+  return view.ok ? view : refused(r, view.code, view.reason, meta);
+}
 
 /** Any `secondFactorActive` hook answering true, or throwing, counts as a second factor. */
 async function hasSecondFactor(r: Runtime, user: AuthUser): Promise<boolean> {
@@ -248,6 +270,26 @@ async function link(
   return true;
 }
 
+/**
+ * Takes back a link written while the account was being secured (its
+ * sessions revoked after the checks that let the link through), and refuses.
+ */
+async function undoLink(
+  r: Runtime,
+  provider: ProviderRef,
+  userId: string,
+  meta: RequestMeta,
+): Promise<AuthFailure> {
+  await r.store.unlink({ userId, provider: provider.id, requireAnother: false });
+
+  await r.core.emit(
+    { type: 'oauth.unlinked', userId, reason: 'link_raced', data: { provider: provider.id } },
+    meta,
+  );
+
+  return refused(r, 'session_expired', 'link_raced', meta, userId, 'oauth.link_refused');
+}
+
 /** A stored account whose provider's issuer changed since it was linked: refused, loudly. */
 async function issuerChanged(
   r: Runtime,
@@ -388,9 +430,26 @@ export async function loginWithIdentity<A>(
 
     if (changed) return changed;
 
-    const user = await core.users.findById(existing.userId);
+    const found = await core.users.findById(existing.userId);
 
-    if (!user) return refused(r, 'oauth_failed', 'user_missing', meta, existing.userId);
+    if (!found) return refused(r, 'oauth_failed', 'user_missing', meta, existing.userId);
+
+    const view = await viewOf(r, found, 'login', meta);
+
+    if (!view.ok) return view;
+
+    const user = view.value;
+
+    // The epoch first, then the link again: a recovery drops the links before
+    // it revokes, so an epoch read after its revocation sees the link gone,
+    // and one read before is fenced out of the mint.
+    const admitted = await admit(r, user, input, false);
+
+    if (!admitted.ok) return admitted;
+
+    const still = await store.find(provider.id, identity.subject);
+
+    if (still?.userId !== user.id) return refused(r, 'oauth_failed', 'link_removed', meta, user.id);
 
     if (settings.cipher)
       await store.setTokens(
@@ -403,7 +462,7 @@ export async function loginWithIdentity<A>(
         ),
       );
 
-    return signIn(r, user, { ...input, created: false });
+    return signIn(r, user, { ...input, created: false, admitted: admitted.value });
   }
 
   const email = core.normalizeEmail(identity.email);
@@ -424,10 +483,18 @@ export async function loginWithIdentity<A>(
     if (!settings.autoLink) return linkRefused('auto_link_off');
     if (!found.emailVerified) return linkRefused('local_email_unverified');
 
-    const { passwordHash: _passwordHash, ...user } = found;
+    const { passwordHash, ...held } = found;
+    const view = await viewOf(r, held, 'auto-link', meta);
+
+    if (!view.ok) return view;
+
+    const user = view.value;
 
     if (await hasSecondFactor(r, user)) return linkRefused('second_factor_active');
-    if ((await store.listByUser(user.id)).some((account) => account.provider === provider.id))
+
+    const linked = await store.listByUser(user.id);
+
+    if (linked.some((account) => account.provider === provider.id))
       return linkRefused('provider_already_linked');
 
     // A refused account gains no sign-in method: the lock and the hooks run before the link.
@@ -435,7 +502,12 @@ export async function loginWithIdentity<A>(
 
     if (!admitted.ok) return admitted;
 
-    if (!(await link(r, provider, identity, user, meta, { mail: true })))
+    // The owner hears of a method added to an account that had one; an
+    // account with none yet (left by this provider's own sign-up whose link
+    // failed) has no earlier owner to warn.
+    const hadMethod = Boolean(passwordHash) || linked.length > 0;
+
+    if (!(await link(r, provider, identity, user, meta, { mail: hadMethod })))
       return refused(
         r,
         'oauth_account_in_use',
@@ -444,6 +516,10 @@ export async function loginWithIdentity<A>(
         user.id,
         'oauth.link_refused',
       );
+
+    // A recovery that revoked after the checks above: the link goes again.
+    if ((await core.sessions.readEpoch(user.id)) !== admitted.value.epoch)
+      return undoLink(r, provider, user.id, meta);
 
     return signIn(r, user, { ...input, created: false, admitted: admitted.value });
   }
@@ -457,12 +533,22 @@ export async function loginWithIdentity<A>(
   if (!created)
     return refused(r, 'oauth_link_required', 'email_in_use', meta, undefined, 'oauth.link_refused');
 
+  // An account the core cannot view gets nothing more: not verified, no
+  // hooks, no link. The store has no delete, so it stays, inert.
+  const first = await viewOf(r, created, 'sign-up', meta);
+
+  if (!first.ok) return first;
+
   // The registration is finished before the link: if the link then fails (a
   // race on the subject, a store error), what is left is an ordinary verified
   // account whose `afterRegister` hooks ran, which the mailbox owner recovers
   // through a password reset; never a half-made one.
-  const verified = await markVerified(r, created.id, email);
-  const user: AuthUser = { ...created, emailVerified: verified };
+  const verified = await markVerified(r, first.value.id, email);
+  const view = await viewOf(r, { ...first.value, emailVerified: verified }, 'sign-up', meta);
+
+  if (!view.ok) return view;
+
+  const user = view.value;
 
   for (const hook of core.hooks.afterRegister) await hook({ user, meta });
 
@@ -529,9 +615,16 @@ export async function linkIdentity<A>(
 
   if (!live.ok) return live;
 
-  const user = await core.users.findById(input.userId);
+  const found = await core.users.findById(input.userId);
 
-  if (!user) return refused(r, 'session_expired', 'user_missing', meta, input.userId);
+  if (!found) return refused(r, 'session_expired', 'user_missing', meta, input.userId);
+
+  const view = await viewOf(r, found, 'link', meta);
+
+  if (!view.ok) return view;
+
+  const user = view.value;
+
   if (!user.emailVerified)
     return refused(r, 'forbidden', 'email_unverified', meta, user.id, 'oauth.link_refused');
 
@@ -556,6 +649,11 @@ export async function linkIdentity<A>(
 
   if (!(await link(r, provider, identity, user, meta, { mail: true })))
     return refused(r, 'oauth_account_in_use', 'link_conflict', meta, user.id, 'oauth.link_refused');
+
+  // The session was checked before the write: if the account was secured in
+  // between (its sessions revoked), the link goes again. A securing that
+  // revokes after this check drops the link itself.
+  if (!(await core.confirmLiveSession(live.value))) return undoLink(r, provider, user.id, meta);
 
   return ok({ kind: 'linked', provider: provider.id, returnTo: input.returnTo });
 }
@@ -663,21 +761,24 @@ export async function providerTokens<A>(
 }
 
 /**
- * Revocation reasons that remove every provider link: the account recovery
- * paths, where the mailbox owner takes the account back. A link an intruder
- * added while holding the account (from a session, or by moving the account
- * to an address their provider account vouches for) must not outlive them.
- * Other reasons (a sign-out, a password change or revoke-all from a session
- * the user holds) leave the links: the user still controls the account, and a
- * passwordless user would be left with no way in.
+ * The `secureAccount` step: removes every provider link of the user, with an
+ * `oauth.unlinked` row for each. A recovery (`password-reset`,
+ * `email-reverted`) always does: the mailbox owner takes the account back,
+ * and a link an intruder added while holding it (from a session, or by
+ * moving the account to an address their provider vouches for) must not
+ * outlive that. A password change or signing out everywhere does it only for
+ * an account with a password, so a passwordless account keeps its way in;
+ * its owner removes a link they did not make with `unlink`. Throws on a
+ * store failure, which fails the flow.
  */
-export const DROPS_PROVIDER_LINKS: ReadonlySet<string> = new Set([
-  'email-reverted',
-  'password-reset',
-]);
+export async function dropLinks(r: Runtime, userId: string, reason: SecuringReason): Promise<void> {
+  if (reason === 'password-change' || reason === 'revoke-all') {
+    const credential = await r.core.users.findCredentialById(userId);
 
-/** Removes every provider link of the user, with an `oauth.unlinked` row for each. */
-export async function dropLinks(r: Runtime, userId: string, reason: string): Promise<void> {
+    // Any falsy hash is no password, the way the core reads it.
+    if (!credential?.passwordHash) return;
+  }
+
   for (const provider of await r.store.unlinkAll(userId))
     await r.core.emit({ type: 'oauth.unlinked', userId, reason, data: { provider } }, undefined);
 }

@@ -5,6 +5,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import { refuse } from '../../src';
 import type { OAuthProvider } from '../../src/plugins/oauth';
+import { AuthCore } from '../../src/core/auth-core';
+import { fail } from '../../src/shared/errors';
+import { frozenUser } from '../../src/shared/frozen';
 import { Throttle } from '../../src/throttle/throttle';
 import { testCipher } from '../two-factor/setup';
 import { ISSUER } from './fixture-idp';
@@ -31,6 +34,24 @@ describe('a sign-up whose link fails', () => {
 
     expect(user?.emailVerified).toBe(true);
     expect(afterRegister).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends no provider-linked mail when the retry links the account that sign-up left', async () => {
+    const app = await oauthApp();
+
+    app.idp.user('s', { email: 'new@example.com', emailVerified: true });
+    vi.spyOn(app.store, 'link').mockResolvedValueOnce(false);
+
+    expect(await app.signIn('s')).toMatchObject({ ok: false, reason: 'link_conflict' });
+    expect(await app.signIn('s')).toMatchObject({ ok: true, value: { kind: 'session' } });
+    expect(app.mailer.last('provider-linked')).toBeUndefined();
+
+    // An account that had a way in (a password) does hear of the link.
+    await app.passwordUser('ada@example.com');
+    app.idp.user('t', { email: 'ada@example.com', emailVerified: true });
+
+    expect(await app.signIn('t')).toMatchObject({ ok: true });
+    expect(app.mailer.last('provider-linked')).toMatchObject({ to: 'ada@example.com' });
   });
 
   it('answers oauth_failed with the state cookie cleared when the store throws on the link', async () => {
@@ -202,6 +223,115 @@ describe('refusals before an auto-link', () => {
     }
 
     expect(await app.store.listByUser(ada.userId)).toEqual([]);
+  });
+
+  it('signs a permanently locked account in through no link it already has', async () => {
+    const app = await oauthApp();
+
+    app.idp.user('s', { email: 'new@example.com', emailVerified: true });
+    expect(await app.signIn('s')).toMatchObject({ ok: true });
+
+    const locked = vi.spyOn(Throttle.prototype, 'isPermanentlyLocked').mockResolvedValue(true);
+
+    try {
+      expect(await app.signIn('s')).toMatchObject({ ok: false, code: 'account_locked' });
+    } finally {
+      locked.mockRestore();
+    }
+  });
+
+  it('issues no session for a new account the lock refuses', async () => {
+    const app = await oauthApp();
+
+    app.idp.user('s', { email: 'new@example.com', emailVerified: true });
+
+    const locked = vi.spyOn(Throttle.prototype, 'isPermanentlyLocked').mockResolvedValue(true);
+
+    try {
+      expect(await app.signIn('s')).toMatchObject({ ok: false, code: 'account_locked' });
+    } finally {
+      locked.mockRestore();
+    }
+  });
+
+  it('takes back an auto-link when the account signed out everywhere meanwhile', async () => {
+    const app = await oauthApp();
+    const ada = await app.passwordUser('ada@example.com');
+    const link = app.store.link.bind(app.store);
+
+    vi.spyOn(app.store, 'link').mockImplementationOnce(async (account) => {
+      const written = await link(account);
+
+      await app.auth.sessions.revokeAll({ session: ada.session, meta: meta() });
+
+      return written;
+    });
+
+    app.idp.user('s', { email: 'ada@example.com', emailVerified: true });
+
+    expect(await app.signIn('s')).toMatchObject({ ok: false, reason: 'link_raced' });
+    expect(await app.store.listByUser(ada.userId)).toEqual([]);
+  });
+});
+
+describe('a user the core cannot view', () => {
+  const unreadable = () =>
+    vi
+      .spyOn(AuthCore.prototype, 'readOnlyUser')
+      .mockReturnValueOnce(fail('forbidden', 'user_not_readable'));
+
+  const quiet = { config: { logger: { warn: vi.fn(), error: vi.fn() } } };
+
+  it('is refused at a sign-in through its link', async () => {
+    const app = await oauthApp(quiet);
+
+    app.idp.user('s', { email: 'new@example.com', emailVerified: true });
+    expect(await app.signIn('s')).toMatchObject({ ok: true });
+
+    unreadable();
+    expect(await app.signIn('s')).toMatchObject({ ok: false, reason: 'user_not_readable' });
+  });
+
+  it('gains no link by auto-link', async () => {
+    const app = await oauthApp(quiet);
+    const ada = await app.passwordUser('ada@example.com');
+
+    app.idp.user('s', { email: 'ada@example.com', emailVerified: true });
+
+    unreadable();
+    expect(await app.signIn('s')).toMatchObject({ ok: false, reason: 'user_not_readable' });
+    expect(await app.store.listByUser(ada.userId)).toEqual([]);
+  });
+
+  it('gains no link from a session', async () => {
+    const app = await oauthApp(quiet);
+    const ada = await app.passwordUser('ada@example.com');
+
+    app.idp.user('s', { email: 'ada@example.com', emailVerified: true });
+
+    unreadable();
+
+    expect(await app.link(ada.session, 's')).toMatchObject({
+      ok: false,
+      reason: 'user_not_readable',
+    });
+
+    expect(await app.store.listByUser(ada.userId)).toEqual([]);
+  });
+
+  it('gets no hooks or link once verified, at sign-up', async () => {
+    const afterRegister = vi.fn();
+    const app = await oauthApp({ config: { ...quiet.config, hooks: { afterRegister } } });
+
+    app.idp.user('s', { email: 'new@example.com', emailVerified: true });
+
+    vi.spyOn(AuthCore.prototype, 'readOnlyUser')
+      .mockImplementationOnce((user) => frozenUser(user))
+      .mockReturnValueOnce(fail('forbidden', 'user_not_readable'));
+
+    expect(await app.signIn('s')).toMatchObject({ ok: false, reason: 'user_not_readable' });
+    expect(afterRegister).not.toHaveBeenCalled();
+    expect(await app.store.find('acme', 's')).toBeNull();
   });
 });
 
