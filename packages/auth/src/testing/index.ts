@@ -2,6 +2,7 @@
  * @noctcore/auth/testing: the conformance suite every store adapter must pass,
  * in-memory stores that pass it, and fakes for unit tests.
  */
+export { apiKeyStoreConformance } from './conformance/api-key-store';
 export { counterStoreConformance } from './conformance/counter-store';
 export { invitationStoreConformance } from './conformance/invitation-store';
 export { membershipStoreConformance } from './conformance/membership-store';
@@ -21,6 +22,7 @@ export {
   type ConformanceContext,
   type TestApi,
 } from './harness';
+export { MemoryApiKeyStore } from './memory/api-key-store';
 export { MemoryCounterStore } from './memory/counter-store';
 export { MemoryInvitationStore } from './memory/invitation-store';
 export { MemoryMembershipStore } from './memory/membership-store';
