@@ -175,19 +175,46 @@ describe('words', () => {
     );
   });
 
-  // 100k characters: the regex splitter took about 0.6 s on 32k capitals and
-  // grows with the square of the length (about 6 s here). The linear split
-  // takes a few milliseconds; the bound is loose so a slow CI box stays green.
+  // The regex splitter took about 0.6 s on 32k capitals and grows with the
+  // square of the length. No wall-clock limit here, because a loaded machine
+  // decides those: the same call is timed on a key of n and of 4n characters in
+  // the same run, and the time must scale roughly with the length. Linear gives
+  // a ratio near 4, quadratic near 16; the limit sits in between with room for
+  // noise. Each time is the best of several runs, which drops scheduler spikes;
+  // a run over SLOW_MS is already far off linear, so the repeats stop there.
+  const SMALL = 20_000;
+  const GROWTH = 4;
+  const MAX_RATIO = 8;
+  const MIN_BASELINE_MS = 0.5;
+  const SLOW_MS = 100;
+
+  const bestTime = (key: string): number => {
+    let best = Infinity;
+
+    for (let run = 0; run < 7; run++) {
+      const started = performance.now();
+
+      isSecretKey(key);
+      const took = performance.now() - started;
+
+      best = Math.min(best, took);
+      if (took > SLOW_MS) break;
+    }
+
+    return best;
+  };
+
   it.each([
-    ['all capitals', 'A'.repeat(100_000)],
-    ['run-together lower case', 'a'.repeat(100_000)],
-    ['alternating case', 'aB'.repeat(50_000)],
-    ['capital runs before lower case', 'ABCd'.repeat(25_000)],
-  ])('splits a 100k character key of %s in linear time', (_name, key) => {
-    const started = performance.now();
+    ['all capitals', (n: number) => 'A'.repeat(n)],
+    ['run-together lower case', (n: number) => 'a'.repeat(n)],
+    ['alternating case', (n: number) => 'aB'.repeat(n / 2)],
+    ['capital runs before lower case', (n: number) => 'ABCd'.repeat(n / 4)],
+  ])('splits a key of %s in linear time', (_name, make) => {
+    bestTime(make(SMALL)); // warm up the compiler
 
-    isSecretKey(key);
+    const small = Math.max(bestTime(make(SMALL)), MIN_BASELINE_MS);
+    const large = bestTime(make(SMALL * GROWTH));
 
-    expect(performance.now() - started).toBeLessThan(500);
+    expect(large / small).toBeLessThan(MAX_RATIO);
   });
 });
