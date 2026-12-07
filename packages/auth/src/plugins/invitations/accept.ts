@@ -148,20 +148,23 @@ export async function registerByInvitation<A>(
   // An account appeared for the address between the lookup and here: the invitation is spent.
   if (!created) return refused(r, 'email_in_use', 'email_in_use', null, meta);
 
+  // A frozen view, id and email pinned, taken before anything else reads the
+  // store's object: no hook can point the membership or the session at
+  // another account, and a field that throws is a refusal, not a throw.
+  const stored = handedOver(r, created);
+
+  if (!stored.ok) return refused(r, 'forbidden', stored.reason, null, meta);
+
   // The invitation proved the address, but the store may refuse the mark (an
   // app's write guard, such as the Prisma store's `writeWhere`) or fail at it:
   // then the account goes on unverified, as the store holds it, never as
   // verified. A failure is logged, not thrown: the invitation is spent and the
   // account exists, so the membership and the session must still follow.
-  const verified = await markVerified(r, created.id, email);
+  const verified = await markVerified(r, stored.value.id, email);
 
-  // A frozen view, id and email pinned: no hook can point the membership or
-  // the session at another account.
-  const frozen = handedOver(r, { ...created, emailVerified: verified });
-
-  if (!frozen.ok) return refused(r, 'forbidden', frozen.reason, null, meta);
-
-  const user: AuthUser = frozen.value;
+  // Built from the view, which holds only data, its nested plain data frozen
+  // already: nothing here can throw, and the copy is frozen as well.
+  const user: AuthUser = Object.freeze({ ...stored.value, emailVerified: verified });
 
   for (const hook of r.core.hooks.afterRegister) await hook({ user, meta });
 
