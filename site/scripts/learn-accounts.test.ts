@@ -139,7 +139,7 @@ const keyPerKey = ruleDefault(KEY_OPTIONS, 'perKey');
 const keyPerUser = ruleDefault(KEY_OPTIONS, 'perUser');
 const keyMaxPerUser = num(KEY_OPTIONS, /options\.maxPerUser \?\? (\d+)/u);
 const keyRevokeWith = [...read(KEY_OPTIONS, /export const DEFAULT_REVOKE_WITH_SESSIONS[^=]*= \[([^\]]+)\]/u).matchAll(/'([\w-]+)'/gu)].map(
-  (m) => m[1],
+  (m) => m[1] ?? '',
 );
 const keyPrefix = /const PREFIX = \/\^\[a-z\]\[a-z0-9\]\{(\d+),(\d+)\}\$\/u;/u.exec(source(KEY_OPTIONS));
 const keyIdBytes = num('auth/src/plugins/api-keys/format.ts', /export const KEY_ID_BYTES = (\d+);/u);
