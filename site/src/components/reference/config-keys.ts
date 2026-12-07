@@ -812,7 +812,7 @@ export const apiKeysOptions: readonly ConfigRow[] = [
     key: 'revokeWithSessions',
     type: 'RevocationReason[]',
     default: "`['email-reverted']`",
-    does: "Revocation reasons that also revoke every key of the user. Add `'revoke-all'` for sign out everywhere. A reason no built-in flow sends is logged as a warning at startup.",
+    does: "Revocation reasons that also revoke every key of the user. Add `'revoke-all'` for sign out everywhere. A reason no built-in flow sends is logged as a warning at startup. The reasons of taking the account back revoke the keys in `secureAccount` and fail the flow when the key store fails.",
   },
   { key: 'lastUsedInterval', type: 'Duration', default: "`'5m'`", does: 'How stale `lastUsedAt` may get before a request writes it again.' },
   { key: 'perIp', type: 'AttemptRule', default: "20 per `'5m'`", does: 'Failed verifications per client IP. A full window refuses even the right secret from that address.' },
