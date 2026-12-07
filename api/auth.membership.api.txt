@@ -270,6 +270,10 @@ SessionCookieConfig [interface]
     readonly name?: string
     readonly sameSite?: SameSite | ((origin: string | undefined) => SameSite)
     readonly secure?: boolean
+SessionCreateOptions [interface]
+    readonly maxPerUser: number | null
+SessionCreateResult [interface]
+    readonly evicted: readonly string[]
 SessionManager [class]<A>
     (new) <A>(store: SessionStore, options: SessionOptions<A>, clock: Clock, random: RandomSource, logger: Logger): SessionManager<A>
     findActive(id: string): Promise<StoredSession<A> | null>
@@ -307,7 +311,7 @@ SessionStanding [interface]
     readonly twoFactor?: TwoFactorStanding
 SessionStore [interface]
     bumpEpoch(userId: string): Promise<number>
-    create(session: StoredSession, ttlMs: number): Promise<void>
+    create(session: StoredSession, ttlMs: number, options?: SessionCreateOptions): Promise<void | SessionCreateResult>
     delete(userId: string, ids: readonly string[]): Promise<void | readonly string[]>
     get(id: string): Promise<StoredSession | null>
     getEpoch(userId: string): Promise<number>
