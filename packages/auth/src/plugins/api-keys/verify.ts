@@ -2,17 +2,22 @@
  * Checking a key on a request, and the scope check after it.
  *
  * - Transport: the key is read from the `Authorization` header (`Bearer`
- *   scheme) and nowhere else. A key found in the URL's query string or in a
- *   cookie refuses the request, valid header or not: it is already in
- *   access logs, browser history or a cookie jar. Session cookies are never
+ *   scheme) and nowhere else. A key found anywhere in the URL (its path or
+ *   its query string) or in a cookie refuses the request, valid header or
+ *   not: it is already in access logs, browser history or a cookie jar. The
+ *   header sent twice is refused: pass Node's `req.headersDistinct`, since
+ *   `req.headers` keeps only the first `Authorization`. Session cookies are never
  *   read, so a session never authenticates a key route, and a key never
  *   reaches `validateRequest` (its shape is not a session token's). CSRF
  *   does not apply: a browser never attaches an `Authorization` header on
  *   its own.
  * - Throttle: failures only, per client IP and per key id (known or not),
- *   each window peeked before the check and hit after a failure. A full
- *   window refuses even the right secret (fail closed), and a counter store
- *   that fails throws, so nothing is let through unchecked. Concurrent
+ *   each window read before the check and hit after a failure. A full IP
+ *   window refuses even the right secret. The key window is read before the
+ *   compare too, but only answers a mismatch: the key id is public, so a
+ *   full key window must not lock the owner's right secret out. A counter
+ *   store that fails throws, so nothing is let through unchecked. A request
+ *   with no key at all is not an attempt and counts nothing. Concurrent
  *   requests that all peek before any hit can overshoot a window by the
  *   number in flight: the secret is 256 bits, so the window bounds noise
  *   and store load, not the odds of a guess.
@@ -41,10 +46,15 @@ export type HeaderSource =
   | Readonly<Record<string, string | readonly string[] | undefined>>;
 
 export interface VerifyApiKeyInput {
+  /**
+   * The request headers. On Node pass `req.headersDistinct`: `req.headers`
+   * keeps only the first `Authorization`, so a header sent twice would go
+   * unnoticed.
+   */
   readonly headers: HeaderSource;
   /**
-   * The request URL (absolute or a path with its query). Pass it: a key in
-   * its query string refuses the request.
+   * The request URL (absolute, or a path with its query). Pass it: a key in
+   * its path or its query string refuses the request.
    */
   readonly url?: string;
   readonly meta: RequestMeta;
@@ -92,8 +102,15 @@ function header(headers: HeaderSource, name: string): string | null | undefined 
   }
 
   const record = headers as Readonly<Record<string, unknown>>;
-  const key = Object.keys(record).find((k) => k.toLowerCase() === name);
-  const value = key === undefined ? undefined : record[key];
+
+  const keys = Object.keys(record).filter(
+    (k) => k.toLowerCase() === name && record[k] !== undefined,
+  );
+
+  // Two spellings of one header (`Authorization` and `authorization`) are the header sent twice.
+  if (keys.length > 1) return null;
+
+  const value = keys[0] === undefined ? undefined : record[keys[0]];
 
   if (value === undefined) return undefined;
   if (Array.isArray(value))
@@ -103,11 +120,12 @@ function header(headers: HeaderSource, name: string): string | null | undefined 
 }
 
 /** Where a key was found outside the `Authorization` header, if anywhere. */
-function strayKey(r: Runtime, input: VerifyApiKeyInput): 'query' | 'cookie' | null {
+function strayKey(r: Runtime, input: VerifyApiKeyInput): 'query' | 'path' | 'cookie' | null {
   const loose = new RegExp(`${r.settings.prefix}_[0-9a-f]{24}_`, 'u');
-  const query = input.url?.split('?').slice(1).join('?') ?? '';
+  const [path = '', ...query] = (input.url ?? '').split('?');
 
-  if (loose.test(safeDecode(query))) return 'query';
+  if (loose.test(safeDecode(query.join('?')))) return 'query';
+  if (loose.test(safeDecode(path))) return 'path';
 
   const cookie = header(input.headers, 'cookie');
 
@@ -160,40 +178,43 @@ export async function verifyApiKey(
   const { meta } = input;
   const { perIp, perKey } = r.settings;
   const stray = strayKey(r, input);
+  const presented = readKey(r, input.headers);
+
+  // No key anywhere is not an attempt: nothing is counted, so a route that
+  // also takes sessions can try one, even for an address whose window is full.
+  if (!stray && presented === 'missing') return fail('invalid_token', 'api_key_missing');
+
+  const ipFull = await full(r, 'ip', meta.ip, perIp);
+
+  if (ipFull) return ipFull;
 
   if (stray) {
     r.core.logger.warn('API key sent outside the Authorization header; request refused', {
       where: stray,
     });
 
+    await countFailure(r, 'ip', meta.ip, perIp, meta);
+
     return refused(r, 'invalid_token', `key_in_${stray}`, null, meta);
   }
 
-  const ipFull = await full(r, 'ip', meta.ip, perIp);
-
-  if (ipFull) return ipFull;
-
-  const presented = readKey(r, input.headers);
-
-  if (presented === 'missing') return fail('invalid_token', 'api_key_missing');
-
-  if (presented === 'malformed') {
+  if (presented === 'missing' || presented === 'malformed') {
     await countFailure(r, 'ip', meta.ip, perIp, meta);
 
     return refused(r, 'invalid_token', 'invalid_api_key', null, meta, 'api_key.verify_failed');
   }
 
   const { id, secret } = presented;
+  // Read before the compare, so a counter store that fails throws; it only
+  // answers a mismatch, so knowing a key id cannot switch the key off.
   const keyFull = await full(r, 'key', id, perKey);
-
-  if (keyFull) return keyFull;
-
   const stored = await r.store.find(id);
   const matches = secretMatches(secret, stored);
 
   if (!stored || !matches) {
     await countFailure(r, 'ip', meta.ip, perIp, meta);
-    await countFailure(r, 'key', id, perKey, meta);
+
+    if (!keyFull) await countFailure(r, 'key', id, perKey, meta);
 
     await r.core.emit(
       {
@@ -204,7 +225,7 @@ export async function verifyApiKey(
       meta,
     );
 
-    return fail('invalid_token', 'invalid_api_key');
+    return keyFull ?? fail('invalid_token', 'invalid_api_key');
   }
 
   const now = r.core.clock.now();
@@ -239,9 +260,11 @@ export async function verifyApiKey(
 
 /**
  * The scope check the app calls with the scope a route needs: the key must
- * have come from `verify`, hold the scope, the allowlist must still hold it,
- * and the app's `permits` must allow the owner as they stand now. A key never
- * does more than its owner may.
+ * have come from `verify`, be unexpired, hold the scope, the allowlist must
+ * still hold it, and the app's `permits` must allow the owner as they stand
+ * now. A key never does more than its owner may. A verified key is good for
+ * the request it came with: verify again on the next one (a revoke is seen
+ * only by `verify`, which reads the store).
  */
 export async function requireScope(
   r: Runtime,
@@ -252,6 +275,9 @@ export async function requireScope(
   if (!r.verified.has(verified)) return refused(r, 'forbidden', 'api_key_not_verified', null, meta);
 
   const { user } = verified;
+
+  if (verified.expiresAt !== null && verified.expiresAt <= r.core.clock.now())
+    return refused(r, 'invalid_token', 'api_key_expired', user.id, meta);
 
   if (!r.settings.scopes.has(scope) || !verified.scopes.includes(scope))
     return refused(r, 'forbidden', 'scope_not_granted', user.id, meta);

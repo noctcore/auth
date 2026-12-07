@@ -22,7 +22,7 @@ ApiKeysOptions [interface]
     readonly perUser?: AttemptRule
     readonly permits: (permission: ApiKeyPermission) => boolean | Promise<boolean>
     readonly prefix: string
-    readonly revokeWithSessions?: readonly string[]
+    readonly revokeWithSessions?: readonly RevocationReason[]
     readonly scopes: readonly string[]
     readonly store: ApiKeyStore
 ApiKeyStore [interface]

@@ -1,3 +1,4 @@
+import type { RevocationReason } from '../../core/hooks';
 import type { ApiKeyStore } from '../../ports/api-keys';
 import type { AuthUser } from '../../ports/stores';
 import {
@@ -73,9 +74,11 @@ export interface ApiKeysOptions {
    * account back from whoever moved it, so keys made meanwhile die with
    * their sessions. Add `'revoke-all'` to make "sign out everywhere" revoke
    * keys too, and `'password-reset'` for a reset. Any other reason (a
-   * sign-out, a step-up, a session evicted) leaves keys alone.
+   * sign-out, a step-up, a session evicted) leaves keys alone. A reason
+   * the core does not know is accepted (your app may add its own) and
+   * logged as a warning at startup, so a typo does not go unnoticed.
    */
-  readonly revokeWithSessions?: readonly string[];
+  readonly revokeWithSessions?: readonly RevocationReason[];
   /** How stale `lastUsedAt` may get before a request writes it again. Default 5 minutes. */
   readonly lastUsedInterval?: Duration;
   /** Failed verifications per client IP. Default 20 per 5 minutes. */
@@ -101,6 +104,8 @@ export interface ApiKeysSettings {
   readonly maxTtlMs: number;
   readonly allowNonExpiring: boolean;
   readonly revokeWithSessions: ReadonlySet<string>;
+  /** The `revokeWithSessions` reasons the core does not know, warned about at startup. */
+  readonly unknownReasons: readonly string[];
   readonly lastUsedIntervalMs: number;
   readonly perIp: AttemptRule;
   readonly perKey: AttemptRule;
@@ -108,6 +113,23 @@ export interface ApiKeysSettings {
   readonly maxPerUser: number;
   readonly grantTtlMs: number;
 }
+
+/** The revocation reasons the core and the built-in plugins send. */
+const KNOWN_REASONS: ReadonlySet<string> = new Set([
+  'logout',
+  'revoke-one',
+  'revoke-others',
+  'revoke-all',
+  'password-reset',
+  'password-change',
+  'reauthenticate',
+  'email-verified',
+  'email-changed',
+  'email-reverted',
+  'evicted',
+  'locked-permanently',
+  'two-factor-required',
+]);
 
 /** The longest a creation grant may live: the cap on a device code. */
 export const MAX_GRANT_TTL_MS = 15 * 60_000;
@@ -158,6 +180,8 @@ export function resolveSettings(options: ApiKeysOptions): ApiKeysSettings {
   if (grantTtlMs <= 0 || grantTtlMs > MAX_GRANT_TTL_MS)
     throw new AuthConfigError('apiKeys: grantTtl must be positive and at most 15 minutes');
 
+  const reasons: readonly string[] = options.revokeWithSessions ?? ['email-reverted'];
+
   return {
     prefix: options.prefix,
     scopes,
@@ -165,7 +189,8 @@ export function resolveSettings(options: ApiKeysOptions): ApiKeysSettings {
     isActive: options.isActive ?? (() => true),
     maxTtlMs,
     allowNonExpiring: allowNonExpiring === NON_EXPIRING_OPT_IN,
-    revokeWithSessions: new Set(options.revokeWithSessions ?? ['email-reverted']),
+    revokeWithSessions: new Set(reasons),
+    unknownReasons: reasons.filter((reason) => !KNOWN_REASONS.has(reason)),
     lastUsedIntervalMs,
     perIp: resolveRule('perIp', options.perIp ?? { limit: 20, window: '5m' }),
     perKey: resolveRule('perKey', options.perKey ?? { limit: 10, window: '15m' }),

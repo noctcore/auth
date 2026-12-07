@@ -88,6 +88,22 @@ export function apiKeys<A = Record<string, never>>(options: ApiKeysOptions) {
           {},
         );
 
+      if (settings.unknownReasons.length > 0)
+        r.core.logger.warn('apiKeys: revokeWithSessions names reasons the core never sends', {
+          reasons: settings.unknownReasons.join(', '),
+        });
+
+      // An app that asks its own second factor through beforePasswordChange
+      // and not beforeSensitiveAction would let keys be made without it.
+      if (
+        r.core.hooks.beforePasswordChange.length > 0 &&
+        r.core.hooks.beforeSensitiveAction.length === 0
+      )
+        r.core.logger.warn(
+          'apiKeys: beforePasswordChange hooks are set but no beforeSensitiveAction hook, so creating a key asks for no second factor',
+          {},
+        );
+
       return {
         /**
          * Creates a key for the session's owner and returns it once. Needs a
