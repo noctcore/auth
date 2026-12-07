@@ -4,6 +4,7 @@
  * here ever sees a credential.
  */
 import type { AttemptRule, DeviceCodeSettings } from './options';
+import type { Duration } from '../../shared/duration';
 import type { DeviceLogins, PendingLogin } from '../../ports/device-logins';
 import type { PluginContext } from '../../core/plugin-context';
 import type { AuthUser, StoredSession } from '../../ports/stores';
@@ -19,8 +20,13 @@ export interface Runtime {
   readonly core: Context;
   readonly settings: DeviceCodeSettings;
   readonly logins: DeviceLogins;
-  /** The API keys plugin's grant flows, for the api-key credential; null for sessions. */
-  readonly grants: GrantFlows | null;
+  /** The api-key credential: the API keys plugin's grant flows and the key's life. Null for sessions. */
+  readonly keys: KeyCredential | null;
+}
+
+export interface KeyCredential {
+  readonly grants: GrantFlows;
+  readonly expiresIn: Duration;
 }
 
 /** A login as the approval screen shows it. Nothing in it is a secret. */
@@ -102,14 +108,12 @@ export async function refused(
   reason: string,
   userId: string | null,
   meta: RequestMeta | undefined,
-  data?: Readonly<Record<string, string>>,
 ): Promise<AuthFailure> {
   await r.core.emit(
     {
       type: 'device_code.refused',
       ...(userId === null ? {} : { userId }),
       reason,
-      ...(data ? { data } : {}),
     },
     meta,
   );
