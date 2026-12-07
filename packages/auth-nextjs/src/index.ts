@@ -20,4 +20,4 @@ export {
 export type { PresenceProxy, PresenceProxyOptions } from './proxy';
 export { NO_STORE } from './scope';
 export type { GuardOptions, GuardResult, Refusal, RefusalCode, SignedIn } from './state';
-export type { SessionToWrite, SessionWriter } from './writers';
+export type { SessionExtras, SessionToWrite, SessionWriter } from './writers';
