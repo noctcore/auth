@@ -480,8 +480,15 @@ export async function revertEmailChange<U extends AuthUser, A>(
 
   // Right after the write that removed the password (and the lockout): a
   // session signed in before it is ended here, and none can start after it.
-  await core.revokeAllSessions(user.id, 'email-reverted');
-  await core.tokens.revokeAll(user.id, VOIDED_BY_REVERT);
+  // The revocation throws when a `secureAccount` hook fails (after the
+  // sessions are gone): the tokens are voided all the same, so a reset link
+  // the intruder asked for never outlives the revert, and the unspent revert
+  // link runs it all again.
+  try {
+    await core.revokeAllSessions(user.id, 'email-reverted');
+  } finally {
+    await core.tokens.revokeAll(user.id, VOIDED_BY_REVERT);
+  }
 
   if (lockedUntil !== null) {
     // The owner's link lives as long as the lockout, to finish once the address is free.
