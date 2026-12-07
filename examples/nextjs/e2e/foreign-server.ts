@@ -1,7 +1,7 @@
 // A page on another origin that posts a Server Action to the app the way a
 // plain HTML form does (Next.js's no-JavaScript action path: a multipart
 // POST carrying `$ACTION_ID_<id>`). The suite opens it in a signed-in
-// browser: the attack in A181.
+// browser: the attack in A124.
 import { createServer } from 'node:http';
 
 const foreign = new URL(process.env['FOREIGN_ORIGIN'] ?? 'http://localhost:3101');

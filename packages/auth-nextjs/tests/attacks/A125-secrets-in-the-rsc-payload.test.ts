@@ -1,4 +1,4 @@
-// A182: reading a session token, a secret or a store key out of the RSC payload.
+// A125: reading a session token, a secret or a store key out of the RSC payload.
 //
 // Whatever a Server Component passes to a Client Component, and whatever a
 // Server Action returns, is serialized into the RSC payload the browser
@@ -75,7 +75,7 @@ function reachable(value: unknown, seen = new Set<unknown>()): string[] {
   });
 }
 
-describe('A182: secrets in the RSC payload', () => {
+describe('A125: secrets in the RSC payload', () => {
   it('puts none in what getSession and requireSession return, passed along whole', async () => {
     const { next, browser, secrets } = await secretsOf();
 

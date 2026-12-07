@@ -1,4 +1,4 @@
-// A183: one user's authenticated answer served to another through a cache.
+// A126: one user's authenticated answer served to another through a cache.
 //
 // Next.js prerenders and caches whatever it can: a page that never touches
 // the request is built once and served to everyone, a Route Handler response
@@ -21,7 +21,7 @@ import { NO_STORE } from '../../src';
 import { connections } from '../next-request';
 import { Browser, issue, ORIGIN, setup } from '../support';
 
-describe('A183: cache poisoning across users', () => {
+describe('A126: cache poisoning across users', () => {
   it('renders each user their own session, opting every read out of prerendering', async () => {
     const { auth, next } = setup();
     const ada = new Browser();

@@ -1,4 +1,4 @@
-// The adapter's attack tests (A180 to A183 in packages/auth/tests/attacks)
+// The adapter's attack tests (A123 to A126 in packages/auth/tests/attacks)
 // replayed against the production build in a real browser.
 import { expect, newBrowser, test } from './fixtures';
 import { APP_ORIGIN, FOREIGN_ORIGIN } from './settings';
@@ -9,7 +9,7 @@ const SECRETS = [
   'e2e-csrf-secret-that-is-at-least-32-bytes-long',
 ];
 
-test.describe('A180: skipping the proxy', () => {
+test.describe('A123: skipping the proxy', () => {
   test('a forged session cookie gets past the proxy and is refused by the page and the route', async ({
     context,
     page,
@@ -35,7 +35,7 @@ test.describe('A180: skipping the proxy', () => {
   });
 });
 
-test.describe('A181: a cross-origin Server Action', () => {
+test.describe('A124: a cross-origin Server Action', () => {
   test('a form on another origin cannot sign the user out, even with the CSRF token', async ({
     context,
     page,
@@ -100,7 +100,7 @@ test.describe('A181: a cross-origin Server Action', () => {
   });
 });
 
-test.describe('A182: secrets in the RSC payload', () => {
+test.describe('A125: secrets in the RSC payload', () => {
   test('neither the HTML nor the RSC payload carries the session token, its id, the device token, the hash or a secret', async ({
     context,
     page,
@@ -137,7 +137,7 @@ test.describe('A182: secrets in the RSC payload', () => {
   });
 });
 
-test.describe('A183: cache poisoning across users', () => {
+test.describe('A126: cache poisoning across users', () => {
   test('two users never see each other, and nothing personal is cacheable', async ({ browser }) => {
     const alice = await newBrowser(browser);
     const bob = await newBrowser(browser);
