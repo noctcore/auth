@@ -112,21 +112,28 @@ export interface AuthHooks<U extends AuthUser, A> {
    * password was right. The session itself comes later (`via:
    * 'second-factor'`, or `'password'` when no challenge is due), and this runs
    * again.
+   *
+   * A check, not a place to set attributes (that is `sessionAttributes`): the
+   * context is frozen, `attributes` and `reissueOf` are frozen copies, so a
+   * write to any of them throws, and the session is minted from the
+   * attributes as `sessionAttributes` and the schema left them. One hook
+   * cannot change what another checked, nor swap `issue`.
    */
   beforeSessionCreate: (context: {
-    user: U;
-    via: IssueVia;
-    attributes: A;
-    meta: RequestMeta;
+    readonly user: U;
+    readonly via: IssueVia;
+    readonly attributes: Readonly<A>;
+    readonly meta: RequestMeta;
     /**
      * The live session this issue replaces, as the core read it from the
      * store for this user: set for the core's re-issues, and for an app's own
      * via whose `inherit` is a live session of this user (an issue whose
      * `inherit` is not is refused before the hooks, as `session_expired`).
+     * A frozen copy, not the object the flow passed.
      */
-    reissueOf?: StoredSession<A>;
+    readonly reissueOf?: StoredSession<Readonly<A>>;
     /** Set when this runs after a correct password, before any second-factor challenge, not before a session. */
-    beforeChallenge?: true;
+    readonly beforeChallenge?: true;
     /**
      * An empty object made for this one issue and handed to its
      * `sessionAttributes` hooks too, so a hook can key what it computed for
@@ -134,7 +141,7 @@ export interface AuthHooks<U extends AuthUser, A> {
      * other issues of the same user in flight. Each run of the hooks gets a
      * new one: the run before a challenge and the issue after it are two.
      */
-    issue: object;
+    readonly issue: object;
   }) => MaybePromise<HookResult>;
   /** Runs on every validated request; a refusal revokes the session. Keep it cheap. */
   onSessionValidate: (context: {

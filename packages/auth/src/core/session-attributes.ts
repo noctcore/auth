@@ -1,7 +1,8 @@
 /**
  * The attributes a new session is stamped with: the ones it inherits (on a
  * step-up), merged with what every `sessionAttributes` hook adds, in order,
- * then checked against the app's schema.
+ * then checked against the app's schema, and copied so no hook holds a
+ * reference into what is minted.
  */
 import type { HookLists } from './hooks';
 import type { IssueOptions } from './plugin-context';
@@ -33,7 +34,11 @@ export async function resolveSessionAttributes<U extends AuthUser, A>(
   }
 
   try {
-    return ok(sources.schema ? sources.schema.parse(merged) : (merged as A));
+    const parsed = sources.schema ? sources.schema.parse(merged) : (merged as A);
+
+    // A copy no hook holds a reference to: a `sessionAttributes` hook that
+    // kept what it returned cannot change the session after the checks.
+    return ok(structuredClone(parsed));
   } catch (error) {
     // A hook produced attributes the schema refuses: a bug in the app, never
     // something to mint a half-stamped session for.

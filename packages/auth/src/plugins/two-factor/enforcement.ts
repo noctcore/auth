@@ -203,10 +203,10 @@ function stampedUnrestricted(runtime: Runtime, session: StoredSession<unknown>):
  * of another issue, refused, in flight or earlier, even one minted in the
  * same millisecond, or one made up) is refused when it arrives through
  * `sessionAttributes`. An issue whose `sessionAttributes` this plugin did not
- * run for has no entry, and only an absent stamp passes it. The
- * `beforeSessionCreate` context is shared by every hook, so a hook that
- * replaces `issue`, or writes the attributes after the plugin's check, can
- * still get a stamp through; that gap is tracked as an open issue.
+ * run for has no entry, and only an absent stamp passes it. No other hook can
+ * get a stamp past the check later: the core freezes the `beforeSessionCreate`
+ * context and its attributes, so `issue` cannot be swapped and the attributes
+ * cannot be written, and it mints from a copy no hook was handed.
  */
 const issueStamps = new WeakMap<object, string | undefined>();
 
@@ -251,10 +251,9 @@ async function issuedUnrestricted(runtime: Runtime, user: AuthUser): Promise<boo
  * `twoFactorStanding` is the plugin's own, or absent (a schema that drops
  * it only costs reads). A stamp the plugin did not compute for this issue is
  * refused when it arrives through `sessionAttributes` (a hook that spreads
- * `inherited`, say). The `beforeSessionCreate` context is shared by every
- * hook, so a hook that replaces `issue`, or writes the attributes after the
- * plugin's check, can still get a stamp through; that gap is tracked as an
- * open issue.
+ * `inherited`, say), the only way a hook can put one on a session: the core
+ * hands `beforeSessionCreate` a frozen context with frozen attributes, and
+ * mints from a copy no hook was handed.
  */
 export function stampIsOurs(issue: object, attributes: unknown): boolean {
   const value =

@@ -57,15 +57,19 @@ export function testCipher() {
 
 type PluginOverrides = Partial<Omit<TwoFactorOptions, 'store' | 'cipher'>>;
 
-/** An app with the two-factor plugin. */
+/** An app with the two-factor plugin; `ahead` are plugins registered before it. */
 export function twoFactorApp(
   plugin: PluginOverrides = {},
   overrides: Parameters<typeof setup>[0] = {},
+  ahead: NonNullable<Parameters<typeof setup>[0]>['plugins'] = [],
 ) {
   const store = new MemoryTwoFactorStore();
   const { cipher, calls } = testCipher();
   const tf = twoFactor({ store, cipher, issuer: 'Acme', ...plugin });
-  const env = setup({ ...overrides, plugins: [tf, ...(overrides.plugins ?? [])] });
+  const env = setup({
+    ...overrides,
+    plugins: [...(ahead ?? []), tf, ...(overrides.plugins ?? [])],
+  });
 
   const auth = env.auth as typeof env.auth & {
     twoFactor: ReturnType<NonNullable<typeof tf.flows>>;
