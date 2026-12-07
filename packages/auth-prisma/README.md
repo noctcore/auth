@@ -2,7 +2,7 @@
 
 # @noctcore/auth-prisma
 
-Prisma 7 user, one-time token, two-factor and membership stores for [`@noctcore/auth`](https://github.com/noctcore/auth).
+Prisma 7 user, one-time token, two-factor and membership stores for [`@noctcore/auth`](https://github.com/noctcore/auth), and PostgreSQL session and counter stores for apps without Redis.
 
 1. Copy the `AuthToken` model from `node_modules/@noctcore/auth-prisma/prisma/auth.prisma` into your schema and migrate.
 2. Hand the stores your client's delegates:
@@ -23,6 +23,28 @@ const { users, tokens } = prismaStores({
 - `select`, `toUser` and `createData` let the store return your own user type and fill your required columns on sign-up.
 - `writeWhere` (a Prisma `where`, such as `{ closedAt: null }`) is added through `AND` to the password, verified-mark and email-change writes, so an account your app closed on a column of its own refuses a new password even when it was closed after your hooks ran. Reads, login and an email revert are left alone. When it is built, the store refuses a guard whose shape shows it would match every row: an empty object or an `undefined` anywhere in it (except `some: {}` and `none: {}` under a relation), an empty `AND` or `NOT` list, a list with an empty slot, and any condition that matches every row once `OR: []` and `in: []` (no row) are carried through `AND`, `OR`, `NOT`, `not`, `some`, `none`, `is` and `isNot` (such as `{ NOT: { OR: [] } }` or `{ m: { none: { OR: [] } } }`), including `some` and `none` of one condition on one relation. It does not know your model, so a misplaced relation filter or an unknown column fails on the first guarded write instead; see the configuration reference. Each write gets a fresh copy of the guard.
 - A taken address on sign-up returns `null`. On PostgreSQL and CockroachDB the insert goes through `createManyAndReturn` with `skipDuplicates`, so a taken address is a skipped insert rather than a failed statement (a failed statement slowed the next query on the pool, which showed in sign-up timing). Everywhere else the store uses `create` and a unique violation (P2002) returns `null`: on MySQL and SQL Server (no `createManyAndReturn`), on SQLite (no `skipDuplicates`), and when `createData` or `select` uses nested writes or relations, which a bulk insert does not take. In the last two cases Prisma refuses the bulk insert in the client, before any statement; the store falls back on that first refusal and remembers it, with one warning to the `logger` option when you pass one. Only the `skipDuplicates` path has the timing benefit. A unique violation on an email change returns `'taken'`; guarded writes (an email change included) are single `updateMany` statements; consuming a token is a delete that returns the row; the attempt cap is enforced in the update's `where`.
+
+## Session and counter stores (without Redis)
+
+For a project with PostgreSQL and no Redis, copy the `AuthSession`, `AuthSessionEpoch` and `AuthCounter` models (unchanged: no `@@map` or `@map`), migrate, and hand the stores your client:
+
+```ts
+import { deleteExpiredAuthRows, PrismaCounterStore, PrismaSessionStore } from '@noctcore/auth-prisma';
+
+const sessions = new PrismaSessionStore({ client: prisma });
+const counters = new PrismaCounterStore({ client: prisma });
+
+// From a scheduled job: expired rows are already invisible; this frees the space.
+await deleteExpiredAuthRows(prisma);
+```
+
+- PostgreSQL only. The stores write with tagged-template raw SQL (bound parameters only) and name the tables unqualified, so keep them in `public` or on the connection's `search_path`.
+- Only the SHA-256 of a session token is stored. A row's life is `validUntil` on the database clock, compared with `now()` on every read, touch and cleanup.
+- READ COMMITTED (set explicitly on the one transaction). `create` locks the user's epoch row, writes only a session on the current epoch (the epoch fence) and evicts the oldest live sessions beyond `session.maxPerUser` in the same transaction, returning them so the core reports each eviction once. `touch` is a guarded `UPDATE` on a live row of the current epoch, so nothing expired, deleted or revoked comes back. Epoch rows are kept, so an epoch never lapses.
+- A counter increment is one `INSERT ... ON CONFLICT DO UPDATE` that arms the window with the first hit; a row past its end reads as missing. A failed statement rejects, and the core fails closed.
+- `deleteExpiredAuthRows` deletes in batches, on the `validUntil` index, only rows past `validUntil` by more than a grace (a minute by default).
+
+When to choose this over Redis, the trade-offs and a benchmark: [Running without Redis](https://noctcore.github.io/auth/build/without-redis/).
 
 ## Two-factor store
 
