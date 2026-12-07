@@ -8,7 +8,7 @@ import { AuthConfigError } from '@noctcore/auth';
 import type * as Core from '@noctcore/auth';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthModule, csrfGate, type AuthModuleOptions } from '../src';
-import { csrfPassed, markCsrfPassed, type RawResponse } from '../src/request';
+import { csrfPassed, csrfRewrittenToSafe, markCsrfPassed, type RawResponse } from '../src/request';
 import { boot, Browser, CSRF_SECRET, makeAuth, ORIGIN, type Booted } from './support';
 
 // The core's verdict and handout, spied: each call is one check of a request.
@@ -208,6 +208,30 @@ describe('csrfGate on its own', () => {
 
     markCsrfPassed(bare);
     expect(csrfPassed(bare)).toBe(true);
+  });
+
+  it('tells a request judged unsafe and rewritten to a safe method from every other', () => {
+    const req: { method?: string; headers: Record<string, string> } = {
+      method: 'POST',
+      headers: {},
+    };
+
+    expect(csrfRewrittenToSafe(req)).toBe(false);
+
+    markCsrfPassed(req);
+    expect(csrfRewrittenToSafe(req)).toBe(false);
+
+    req.method = 'GET';
+    expect(csrfRewrittenToSafe(req)).toBe(true);
+
+    // No method at all reads as GET.
+    delete req.method;
+    expect(csrfRewrittenToSafe(req)).toBe(true);
+
+    const safe = { method: 'GET', headers: {} };
+
+    markCsrfPassed(safe);
+    expect(csrfRewrittenToSafe(safe)).toBe(false);
   });
 });
 
