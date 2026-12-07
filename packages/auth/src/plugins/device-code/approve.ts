@@ -65,13 +65,13 @@ export interface DeviceDecision {
   readonly login: DeviceLoginView;
 }
 
-/** A code that never matches: what an unreadable entry is looked up as, so it costs the same. */
 /** The session as the hooks take it. */
 type HookSession = Parameters<Runtime['core']['hooks']['sessionStanding'][number]>[0]['session'];
 
 /** The throttle scope of the site-wide wrong-code window: one for every user and address. */
 const SITE_WINDOW = 'device-wrong-codes:site';
 
+/** A code that never matches: what an unreadable entry is looked up as, so it costs the same. */
 const NO_CODE = '\u0000not-a-user-code';
 
 const invalid = (r: Runtime, userId: string, meta: RequestMeta) =>
