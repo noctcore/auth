@@ -14,6 +14,9 @@ export const deviceCodeLimits = {
   // counted before the code is compared, right or wrong.
   approvalsPerUser: { limit: 10, window: '15m' },
   approvalsPerIp: { limit: 20, window: '15m' },
+  // Wrong user codes across the whole site: a full window refuses every
+  // lookup until it resets.
+  wrongCodesSiteWide: { limit: 1000, window: '15m' },
 } satisfies Partial<DeviceCodeOptions>;
 
 // What an approval screen shows from `lookup`: who asks, from where, and

@@ -51,6 +51,7 @@ The two-factor plugin is what makes approving ask for the second factor: without
 | `startsPerIp` | 10 per 15 minutes | Logins started per client IP. |
 | `approvalsPerUser` | 10 per 15 minutes | Code lookups and decisions per signed-in user, right or wrong. |
 | `approvalsPerIp` | 20 per 15 minutes | Code lookups and decisions per client IP, right or wrong. |
+| `wrongCodesSiteWide` | 1000 per 15 minutes | Wrong user codes across the whole site. A full window refuses every lookup and decision until it resets, so a guesser with many accounts and addresses can pause approvals for the window, but cannot keep guessing. |
 
 ## The routes
 
@@ -78,7 +79,7 @@ Five flows, in two groups. The CLI's two have no session; the browser's three ne
 | --- | --- |
 | a `DeviceLoginView`: `client { id, name }`, `deviceName`, `scopes`, `startedFrom { ip, userAgent, location }`, `sameAddress`, `createdAt`, `expiresAt` | The code is live. Nothing in it is a secret and none of it is proof: the device name and the user agent are what the starter sent. |
 | `session_expired` | The session is not live in the store, or is another user's. |
-| `rate_limited` | `approvalsPerUser` or `approvalsPerIp` is spent. The count comes before the code is compared. |
+| `rate_limited` | `approvalsPerUser` or `approvalsPerIp` is spent (the count comes before the code is compared), or `wrongCodesSiteWide` is full. |
 | `invalid_token` | The code is wrong, expired, or already decided: one answer for all three. |
 
 ### Approve
@@ -176,7 +177,7 @@ Every outcome writes an audit row:
 | `device_code.redeemed` | A poll takes the credential. | `userId`; `login`, `client`, `credential` (`session` or `api-key`) |
 | `device_code.refused` | A flow refuses. The reason names the check. | `userId` when known; for a poll that ended a login, `login` and `client` |
 
-The refusal reasons are `unknown_client`, `invalid_device_name`, `invalid_scopes`, `unknown_scope`, `session_not_active`, `user_code_invalid`, `scopes_fixed_at_start`, `confirmation_missing`, `polling_too_fast`, `approving_session_ended`, `owner_missing` and `grant_missing`, beside the refusals of the fresh authentication, second-factor and key checks. A spent throttle writes one `rate_limit.exceeded` row per window, with the reason `device-start-ip`, `device-approve-user` or `device-approve-ip`. No row, and no log line, carries a device code, a user code or a credential.
+The refusal reasons are `unknown_client`, `invalid_device_name`, `invalid_scopes`, `unknown_scope`, `session_not_active`, `user_code_invalid`, `scopes_fixed_at_start`, `confirmation_missing`, `polling_too_fast`, `approving_session_ended`, `owner_missing` and `grant_missing`, beside the refusals of the fresh authentication, second-factor and key checks. A spent throttle writes one `rate_limit.exceeded` row per window, with the reason `device-start-ip`, `device-approve-user` or `device-approve-ip`, and the wrong code that fills `wrongCodesSiteWide` writes one with the reason `device-wrong-codes`: alert on it. No row, and no log line, carries a device code, a user code or a credential.
 
 ## Check it works
 

@@ -69,6 +69,9 @@ export interface DeviceDecision {
 /** The session as the hooks take it. */
 type HookSession = Parameters<Runtime['core']['hooks']['sessionStanding'][number]>[0]['session'];
 
+/** The throttle scope of the site-wide wrong-code window: one for every user and address. */
+const SITE_WINDOW = 'device-wrong-codes:site';
+
 const NO_CODE = '\u0000not-a-user-code';
 
 const invalid = (r: Runtime, userId: string, meta: RequestMeta) =>
@@ -95,10 +98,26 @@ async function find<A>(r: Runtime, input: DeviceCodeInput<A>): Promise<AuthResul
 
   if (limited) return limited;
 
+  // Site-wide, wrong codes only: a full window refuses everyone until it resets.
+  const site = await r.core.throttle.peek(SITE_WINDOW, r.settings.wrongCodesSiteWide);
+
+  if (!site.allowed)
+    return fail('rate_limited', 'rate_limited:device-wrong-codes', {
+      retryAfterSeconds: site.retryAfterSeconds,
+    });
+
   const code = normalizeUserCode(input.userCode);
   const found = await r.logins.byUserCode(r.core.keyedHashes(USER_CODE_PURPOSE, code ?? NO_CODE));
 
-  if (!code || !found) return invalid(r, live.userId, meta);
+  if (!code || !found) {
+    const wrong = await r.core.throttle.hit(SITE_WINDOW, r.settings.wrongCodesSiteWide);
+
+    // The wrong code that fills the window writes the one alert row.
+    if (wrong.count === r.settings.wrongCodesSiteWide.limit)
+      await r.core.emit({ type: 'rate_limit.exceeded', reason: 'device-wrong-codes' }, meta);
+
+    return invalid(r, live.userId, meta);
+  }
 
   return ok({ live, ...found });
 }
