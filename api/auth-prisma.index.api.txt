@@ -95,7 +95,7 @@ PrismaProviderAccountStore [class]
     private readonly delegates
     private versionOf
     setTokens(provider: string, subject: string, tokens: StoredProviderTokens): Promise<void>
-    unlink(input: { readonly userId: string; readonly provider: string; readonly requireAnother: boolean; }): Promise<UnlinkResult>
+    unlink(input: { readonly userId: string; readonly provider: string; readonly requireAnother: boolean; readonly subject?: string; }): Promise<UnlinkResult>
     unlinkAll(userId: string): Promise<string[]>
 PrismaRawClient [interface]
     $executeRaw(query: TemplateStringsArray, ...values: any[]): PromiseLike<number>

@@ -76,7 +76,7 @@ MemoryProviderAccountStore [class]
     private ofUser
     private readonly accounts
     setTokens(provider: string, subject: string, tokens: StoredProviderTokens): Promise<void>
-    unlink(input: { userId: string; provider: string; requireAnother: boolean; }): Promise<UnlinkResult>
+    unlink(input: { userId: string; provider: string; requireAnother: boolean; subject?: string; }): Promise<UnlinkResult>
     unlinkAll(userId: string): Promise<string[]>
 MemorySessionStore [class]
     (new) (clock?: Clock): MemorySessionStore
@@ -232,7 +232,7 @@ ProviderAccountStore [interface]
     link(account: StoredProviderAccount): Promise<boolean>
     listByUser(userId: string): Promise<StoredProviderAccount[]>
     setTokens(provider: string, subject: string, tokens: StoredProviderTokens): Promise<void>
-    unlink(input: { readonly userId: string; readonly provider: string; readonly requireAnother: boolean; }): Promise<UnlinkResult>
+    unlink(input: { readonly userId: string; readonly provider: string; readonly requireAnother: boolean; /** Remove the account only when it is this subject's. */ readonly subject?: string; }): Promise<UnlinkResult>
     unlinkAll(userId: string): Promise<string[]>
 RequestMeta [interface]
     readonly ip: string
