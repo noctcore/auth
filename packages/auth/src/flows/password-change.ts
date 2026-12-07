@@ -20,7 +20,7 @@ import type { IssuedSession } from '../core/plugin-context';
 import { mailMeta } from '../ports/mail';
 import type { AuthUser, StoredSession, WithPasswordHash } from '../ports/stores';
 import { sha256Hex } from '../crypto/hash';
-import { fail, ok, type AuthResult } from '../shared/errors';
+import { fail, ok, type AuthFailure, type AuthResult } from '../shared/errors';
 import type { RequestMeta } from '../shared/meta';
 import { accountKey } from '../throttle/counter-keys';
 
@@ -103,12 +103,12 @@ export async function changePassword<U extends AuthUser, A>(
   // after the hooks at another account or session.
   const userView = core.readOnlyUser(proved.value, 'password-change');
 
-  if (!userView.ok) return fail('forbidden', userView.reason);
+  if (!userView.ok) return changeRefused(core, session.userId, userView, meta);
 
   const user = userView.value;
   const sessionView = core.readOnlySession(session, 'password-change');
 
-  if (!sessionView.ok) return sessionView;
+  if (!sessionView.ok) return changeRefused(core, session.userId, sessionView, meta);
 
   // The new password is checked before the hooks, so one the policy refuses
   // does not spend what a hook asked for (a second factor's code, say).
@@ -176,6 +176,18 @@ export async function changePassword<U extends AuthUser, A>(
   if (closed.failed) throw closed.error;
 
   return core.issueSession(user, { via: 'password-change', meta, inherit: session });
+}
+
+/** The audit row of a password change refused before its hooks, and the refusal. */
+async function changeRefused<U extends AuthUser, A>(
+  core: AuthCore<U, A>,
+  userId: string,
+  failure: AuthFailure,
+  meta: RequestMeta,
+): Promise<AuthFailure> {
+  await core.emit({ type: 'password.change_failed', userId, reason: failure.reason }, meta);
+
+  return failure;
 }
 
 /**
