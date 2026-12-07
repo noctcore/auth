@@ -43,9 +43,10 @@
  *
  * Some statements are refused whether or not they name one:
  *
- * - a foreign key to `auth_session`, `auth_token` or `auth_counter` without
- *   `ON DELETE CASCADE` or `ON DELETE SET NULL` (the library deletes those
- *   rows: a sign-out, a used token and the cleanup would fail), and one to
+ * - a foreign key to `auth_session`, `auth_token`, `auth_counter` or
+ *   `auth_provider_account` without `ON DELETE CASCADE` or `ON DELETE SET
+ *   NULL` (the library deletes those rows: a sign-out, a used token, the
+ *   cleanup and an unlink would fail), and one to
  *   `auth_token (purpose, hash)` without `ON UPDATE CASCADE` or `SET NULL`
  *   (a new token for the same purpose replaces the hash);
  * - `DROP SCHEMA`, `DROP EXTENSION`, `DROP TYPE` and the like with
@@ -73,9 +74,16 @@
  * refuses can be left out with the command's `--allow`.
  */
 import { getTableConfig, type PgTable } from 'drizzle-orm/pg-core';
-import { LIBRARY_MIGRATION } from './library-migration';
+import { LIBRARY_MIGRATIONS } from './library-migration';
 import { QUOTED_SEPARATOR, readSql } from './sql-text';
-import { authCounters, authSessionEpochs, authSessions, authTokens } from './tables';
+import {
+  authCounters,
+  authProviderAccountOwners,
+  authProviderAccounts,
+  authSessionEpochs,
+  authSessions,
+  authTokens,
+} from './tables';
 
 /** A table the check protects: its name, its columns, and the names that reach it. */
 export interface ProtectedTable {
@@ -147,10 +155,17 @@ export const LIBRARY_TABLES: readonly ProtectedTable[] = [
   authSessions,
   authSessionEpochs,
   authCounters,
+  authProviderAccounts,
+  authProviderAccountOwners,
 ].map(describe);
 
 /** The library tables whose rows the stores delete: a foreign key to one must let them go. */
-const DELETED_FROM = new Set(['auth_session', 'auth_token', 'auth_counter']);
+const DELETED_FROM = new Set([
+  'auth_session',
+  'auth_token',
+  'auth_counter',
+  'auth_provider_account',
+]);
 
 /** One statement for matching: spaces collapsed, none around a dot. */
 function normalise(statement: string): string {
@@ -360,13 +375,15 @@ function definitionOf(body: string): string {
     .join('\n');
 }
 
-/** The library's tables as its own migration creates them. */
+/** The library's tables as its own migrations create them. */
 const LIBRARY_DEFINITIONS = new Map(
-  migrationStatements(LIBRARY_MIGRATION).statements.flatMap((statement) => {
-    const created = PLAIN_CREATE_TABLE.exec(statement.text);
+  Object.values(LIBRARY_MIGRATIONS).flatMap((text) =>
+    migrationStatements(text).statements.flatMap((statement) => {
+      const created = PLAIN_CREATE_TABLE.exec(statement.text);
 
-    return created ? [[lastWord(created[1]), definitionOf(created[2] ?? '')] as const] : [];
-  }),
+      return created ? [[lastWord(created[1]), definitionOf(created[2] ?? '')] as const] : [];
+    }),
+  ),
 );
 
 /** Where the parenthesis opened at `start` closes, or -1. */
@@ -489,7 +506,7 @@ class Protected {
 
         return plain && definitionOf(plain[2] ?? '') === LIBRARY_DEFINITIONS.get(table)
           ? null
-          : `creates ${table} otherwise than the package's migration (migrations/0000_auth_tables.sql) defines it`;
+          : `creates ${table} otherwise than the package's migrations (migrations/*.sql) define it`;
       }
 
       const allowed = this.isTable(table)
@@ -564,7 +581,7 @@ function referenceProblems(segment: string): string[] {
 
     if (!/(?<![\w$])on delete (?:cascade|set null)(?![\w$])/u.test(clause))
       reasons.push(
-        `refers to ${table} without ON DELETE CASCADE or ON DELETE SET NULL: the library deletes its rows (a sign-out, a used token, the cleanup), and the foreign key would make those deletes fail`,
+        `refers to ${table} without ON DELETE CASCADE or ON DELETE SET NULL: the library deletes its rows (a sign-out, a used token, the cleanup, an unlink), and the foreign key would make those deletes fail`,
       );
 
     const columns = /^ ?\(([^)]*)\)/u.exec(clause)?.[1] ?? '';

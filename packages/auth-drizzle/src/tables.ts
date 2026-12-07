@@ -1,7 +1,7 @@
 /**
  * The Drizzle tables of @noctcore/auth-drizzle (PostgreSQL). Export them from
  * your schema file so drizzle-kit migrates them with the rest of your tables,
- * or apply `migrations/0000_auth_tables.sql` from the package.
+ * or apply the package's `migrations/*.sql` files in order.
  *
  * - Your user table stays yours: spread `authUserColumns()` into it, or hand
  *   the user store a column map onto the table you already have.
@@ -115,10 +115,48 @@ export const authCounters = pgTable(
   (t) => [index('auth_counter_valid_until_idx').on(t.validUntil)],
 );
 
+/**
+ * Accounts at identity providers linked to a local user, for the OAuth plugin
+ * (`@noctcore/auth/oauth`). The primary key gives a provider subject one
+ * user, the unique (user, provider) key gives a user one account per
+ * provider. The tokens, when the app keeps them, are stored as the app's
+ * cipher wrote them. No foreign key to your user table: call
+ * `unlinkAll(userId)` when you delete a user.
+ */
+export const authProviderAccounts = pgTable(
+  'auth_provider_account',
+  {
+    provider: text('provider').notNull(),
+    subject: text('subject').notNull(),
+    userId: text('user_id').notNull(),
+    issuer: text('issuer'),
+    createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).notNull(),
+    accessToken: text('access_token'),
+    refreshToken: text('refresh_token'),
+    accessTokenExpiresAt: timestamp('access_token_expires_at', {
+      withTimezone: true,
+      precision: 3,
+    }),
+  },
+  (t) => [
+    primaryKey({ name: 'auth_provider_account_pkey', columns: [t.provider, t.subject] }),
+    unique('auth_provider_account_user_id_provider_key').on(t.userId, t.provider),
+  ],
+);
+
+/** One row per user whose accounts were unlinked: unlinks of one user take its lock in turn. */
+export const authProviderAccountOwners = pgTable('auth_provider_account_owner', {
+  userId: text('user_id').primaryKey(),
+  // Bumped by every unlink that removed an account.
+  version: integer('version').notNull().default(0),
+});
+
 /** Every table the package owns, for a schema file: `export * from` works too. */
 export const authTables = {
   authTokens,
   authSessions,
   authSessionEpochs,
   authCounters,
+  authProviderAccounts,
+  authProviderAccountOwners,
 } as const;
