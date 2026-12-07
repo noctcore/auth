@@ -5,6 +5,7 @@ import {
   frozenCopy,
   frozenUser,
   frozenView,
+  MAX_VIEW_DEPTH,
   tryFrozenView,
   ViewTooDeepError,
 } from '../../src/shared/frozen';
@@ -219,6 +220,58 @@ describe('frozenUser', () => {
     expect(frozenUser({ id: 42, email: 'ada@example.com' } as never)).toMatchObject({
       ok: false,
       reason: 'user_id_not_text',
+    });
+  });
+});
+
+describe('plain data reached on more than one path', () => {
+  /** `levels` nested plain objects, and the deepest of them. */
+  function chain(levels: number): { root: Record<string, unknown>; tail: Record<string, unknown> } {
+    const root: Record<string, unknown> = {};
+    let tail = root;
+
+    for (let depth = 1; depth < levels; depth++) {
+      const next: Record<string, unknown> = {};
+
+      tail['next'] = next;
+      tail = next;
+    }
+
+    return { root, tail };
+  }
+
+  /** A user holding `shared` shallow, and again under 20 more levels. */
+  function sharedUser() {
+    const shared = chain(MAX_VIEW_DEPTH - 10).root;
+    const wrapped = chain(20);
+
+    wrapped.tail['shared'] = shared;
+
+    return { id: 'user-1', email: 'ada@example.com', a: shared, b: wrapped.root };
+  }
+
+  it('counts for a user only on the path it is first reached on', () => {
+    expect(frozenUser(sharedUser())).toMatchObject({ ok: true });
+  });
+
+  it('counts for a session at its deepest path, as a JSON store writes it', () => {
+    expect(tryFrozenView({ attributes: sharedUser() }, {}, 'json')).toMatchObject({
+      ok: false,
+      reason: 'too_deep',
+    });
+  });
+
+  it('never refuses or counts the back reference of a cycle', () => {
+    const { root, tail } = chain(MAX_VIEW_DEPTH - 2);
+
+    tail['back'] = root;
+
+    const user = { id: 'user-1', email: 'ada@example.com', profile: root };
+
+    expect(frozenUser(user)).toMatchObject({ ok: true });
+
+    expect(tryFrozenView({ attributes: { profile: root } }, {}, 'json')).toMatchObject({
+      ok: true,
     });
   });
 });
