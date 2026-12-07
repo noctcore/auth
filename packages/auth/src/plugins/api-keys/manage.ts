@@ -1,0 +1,134 @@
+/**
+ * The owner's side after creation: list their keys, revoke one or all. Each
+ * needs a live session of the owner, read from the store, so a key can never
+ * list or revoke keys. Revoking deletes the key: the next request with it is
+ * refused like an unknown key. `revokeAllForUser` is the app's own door (an
+ * admin, a support tool, a user being disabled), with no session, and
+ * `revokeLeaked` the door for a secret scanner's report of a leaked key.
+ */
+import { parseKey } from './format';
+import {
+  liveSession,
+  refused,
+  secretMatches,
+  view,
+  type ApiKeyView,
+  type Runtime,
+} from './runtime';
+import type { StoredSession } from '../../ports/stores';
+import { ok, type AuthResult } from '../../shared/errors';
+import type { RequestMeta } from '../../shared/meta';
+
+export interface RevokeApiKeyInput<A> {
+  readonly session: StoredSession<A>;
+  /** The key's id (from `create` or `list`). */
+  readonly id: string;
+  readonly meta: RequestMeta;
+}
+
+/** The owner's keys, newest first, expired ones included until revoked. */
+export async function listApiKeys<A>(
+  r: Runtime,
+  input: { readonly session: StoredSession<A>; readonly meta: RequestMeta },
+): Promise<AuthResult<ApiKeyView[]>> {
+  const live = await liveSession(r, input.session);
+
+  if (!live) return refused(r, 'session_expired', 'session_not_active', null, input.meta);
+
+  const keys = await r.store.listByUser(live.userId);
+
+  return ok(keys.sort((a, b) => b.createdAt - a.createdAt).map((key) => view(r, key)));
+}
+
+/** Revokes one of the owner's keys. A key id that names no key of theirs answers `{ revoked: false }`. */
+export async function revokeApiKey<A>(
+  r: Runtime,
+  input: RevokeApiKeyInput<A>,
+): Promise<AuthResult<{ revoked: boolean }>> {
+  const live = await liveSession(r, input.session);
+
+  if (!live) return refused(r, 'session_expired', 'session_not_active', null, input.meta);
+
+  const id: unknown = input.id;
+  const revoked = typeof id === 'string' && (await r.store.revoke(live.userId, id));
+
+  if (revoked)
+    await r.core.emit(
+      { type: 'api_key.revoked', userId: live.userId, data: { key: id, count: 1 } },
+      input.meta,
+    );
+
+  return ok({ revoked });
+}
+
+/** Revokes every key of the session's owner. */
+export async function revokeAllApiKeys<A>(
+  r: Runtime,
+  input: { readonly session: StoredSession<A>; readonly meta: RequestMeta },
+): Promise<AuthResult<{ revoked: number }>> {
+  const live = await liveSession(r, input.session);
+
+  if (!live) return refused(r, 'session_expired', 'session_not_active', null, input.meta);
+
+  return ok(await revokeAllForUser(r, { userId: live.userId, meta: input.meta }));
+}
+
+/**
+ * Revokes every key of a user, for the app's own doors and for the
+ * `revokeWithSessions` reasons. Run it only after your own checks.
+ */
+export async function revokeAllForUser(
+  r: Runtime,
+  input: { readonly userId: string; readonly reason?: string; readonly meta?: RequestMeta },
+): Promise<{ revoked: number }> {
+  const removed = await r.store.revokeAll(input.userId);
+
+  if (removed.length > 0)
+    await r.core.emit(
+      {
+        type: 'api_key.revoked',
+        userId: input.userId,
+        ...(input.reason === undefined ? {} : { reason: input.reason }),
+        data: { count: removed.length },
+      },
+      input.meta,
+    );
+
+  return { revoked: removed.length };
+}
+
+/**
+ * Revokes the key a secret scanner found in public, for the alert endpoint
+ * you register with the scanner (after checking the report's signature).
+ * The whole key is checked, not just its id: ids are public, so anyone can
+ * publish an id with a made-up secret, and that report revokes nothing.
+ * An expired key, or one whose owner is gone, is revoked all the same.
+ */
+export async function revokeLeaked(
+  r: Runtime,
+  input: { readonly token: string; readonly meta?: RequestMeta },
+): Promise<{ revoked: boolean }> {
+  const token: unknown = input.token;
+  const parsed = typeof token === 'string' ? parseKey(r.pattern, token.trim()) : null;
+
+  if (!parsed) return { revoked: false };
+
+  const stored = await r.store.find(parsed.id);
+
+  if (!stored || !secretMatches(parsed.secret, stored)) return { revoked: false };
+
+  const revoked = await r.store.revoke(stored.userId, stored.id);
+
+  if (revoked)
+    await r.core.emit(
+      {
+        type: 'api_key.revoked',
+        userId: stored.userId,
+        reason: 'leaked',
+        data: { key: stored.id, count: 1 },
+      },
+      input.meta,
+    );
+
+  return { revoked };
+}

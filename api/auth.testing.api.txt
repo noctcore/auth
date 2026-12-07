@@ -1,6 +1,7 @@
 # @noctcore/auth /testing
 
 ## runtime exports
+MemoryApiKeyStore
 MemoryCounterStore
 MemoryInvitationStore
 MemoryMembershipStore
@@ -9,6 +10,7 @@ MemorySessionStore
 MemoryTokenStore
 MemoryTwoFactorStore
 MemoryUserStore
+apiKeyStoreConformance
 counterStoreConformance
 invitationStoreConformance
 manualClock
@@ -27,6 +29,7 @@ uniqueId
 userStoreConformance
 
 ## declarations
+apiKeyStoreConformance [function]: (store: ApiKeyStore) => ConformanceCase[]
 ConformanceCase [interface]
     readonly name: string
     run(): Promise<void>
@@ -40,6 +43,15 @@ ManualClock [interface]
     now(): number
     set(ms: number): void
 membershipStoreConformance [function]: (store: MembershipStore) => ConformanceCase[]
+MemoryApiKeyStore [class]
+    (new) (): MemoryApiKeyStore
+    create(key: StoredApiKey): Promise<boolean>
+    find(id: string): Promise<StoredApiKey | null>
+    listByUser(userId: string): Promise<StoredApiKey[]>
+    private readonly keys
+    revoke(userId: string, id: string): Promise<boolean>
+    revokeAll(userId: string): Promise<string[]>
+    touchLastUsed(id: string, at: number, staleBefore: number): Promise<boolean>
 MemoryCounterStore [class]
     (new) (clock?: Clock): MemoryCounterStore
     decrement(key: string): Promise<void>
@@ -178,6 +190,13 @@ UserStoreConformanceOptions [interface]
     readonly softDelete?: (id: string) => Promise<void>
 
 ## types reached through the exports (not exported by name)
+ApiKeyStore [interface]
+    create(key: StoredApiKey): Promise<boolean>
+    find(id: string): Promise<StoredApiKey | null>
+    listByUser(userId: string): Promise<StoredApiKey[]>
+    revoke(userId: string, id: string): Promise<boolean>
+    revokeAll(userId: string): Promise<string[]>
+    touchLastUsed(id: string, at: number, staleBefore: number): Promise<boolean>
 AuditSink [interface]
     emit(event: AuthEvent, meta: RequestMeta | undefined): Promise<void>
 AuthEvent [interface]
@@ -253,6 +272,15 @@ SessionStore [interface]
     readonly epochTtlMs?: number
     readonly maxSessionTtlMs?: number
     touch(session: StoredSession): Promise<boolean>
+StoredApiKey [interface]
+    readonly createdAt: number
+    readonly expiresAt: number | null
+    readonly hash: string
+    readonly id: string
+    readonly lastUsedAt: number | null
+    readonly name: string
+    readonly scopes: readonly string[]
+    readonly userId: string
 StoredInvitation [interface]
     readonly createdAt: number
     readonly email: string

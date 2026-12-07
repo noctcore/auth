@@ -19,6 +19,7 @@ export default defineConfig({
     membership: 'src/plugins/membership/index.ts',
     invitations: 'src/plugins/invitations/index.ts',
     oauth: 'src/plugins/oauth/index.ts',
+    'api-keys': 'src/plugins/api-keys/index.ts',
   },
   format: ['esm', 'cjs'],
   dts: true,

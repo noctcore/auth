@@ -1,0 +1,488 @@
+import { describe, expect, it, vi } from 'vitest';
+
+import { createAuth } from '../../src';
+import { apiKeys, NON_EXPIRING_OPT_IN, type ApiKeysOptions } from '../../src/plugins/api-keys';
+import { MemoryApiKeyStore } from '../../src/testing';
+import { apiKeyApp, bearer, meta, PREFIX, SCOPES } from './setup';
+
+const base = (overrides: Partial<ApiKeysOptions> = {}): ApiKeysOptions => ({
+  store: new MemoryApiKeyStore(),
+  prefix: PREFIX,
+  scopes: SCOPES,
+  permits: () => true,
+  ...overrides,
+});
+
+describe('api keys: startup checks', () => {
+  it.each([
+    [{ store: undefined as never }, 'apiKeys: store is required'],
+    [{ prefix: 'A' }, 'apiKeys: prefix must be 2 to 12 lowercase letters and digits'],
+    [{ prefix: '1abc' }, 'apiKeys: prefix must be'],
+    [{ prefix: 'abcdefghijklm' }, 'apiKeys: prefix must be'],
+    [{ prefix: 7 as never }, 'apiKeys: prefix must be'],
+    [{ permits: undefined as never }, 'apiKeys: permits is required'],
+    [{ isActive: 'yes' as never }, 'apiKeys: isActive must be a function'],
+    [{ scopes: [] }, 'apiKeys: scopes must list at least one scope'],
+    [{ scopes: 'repo:read' as never }, 'apiKeys: scopes must be a list'],
+    [{ scopes: undefined as never }, 'apiKeys: scopes must list at least one scope'],
+    [{ scopes: ['Repo'] }, 'apiKeys: scope "Repo" must be 1 to 64'],
+    [{ scopes: [''] }, 'apiKeys: scope "" must be'],
+    [{ scopes: ['a', 'a'] }, 'apiKeys: scope "a" is listed twice'],
+    [{ maxTtl: 0 }, 'apiKeys: maxTtl must be positive'],
+    [{ maxTtl: '1 year' as never }, 'apiKeys: maxTtl must be a duration'],
+    [{ allowNonExpiring: true as never }, "apiKeys: allowNonExpiring must be 'keys-never-expire'"],
+    [{ revokeWithSessions: 'revoke-all' as never }, 'apiKeys: revokeWithSessions must be a list'],
+    [{ lastUsedInterval: 0 }, 'apiKeys: lastUsedInterval must be positive'],
+    [{ maxPerUser: 0 }, 'apiKeys: maxPerUser must be a whole number of at least 1'],
+    [{ grantTtl: 0 }, 'apiKeys: grantTtl must be positive and at most 15 minutes'],
+    [{ grantTtl: '16m' }, 'apiKeys: grantTtl must be positive and at most 15 minutes'],
+    [{ perIp: { limit: 0, window: '1m' } }, 'apiKeys: perIp.limit must be a positive integer'],
+    [{ perKey: { limit: 1.5, window: '1m' } }, 'apiKeys: perKey.limit must be a positive integer'],
+    [{ perUser: { limit: 1, window: 0 } }, 'apiKeys: perUser.window must be positive'],
+  ] as const)('refuses %o', (overrides, message) => {
+    expect(() => apiKeys(base(overrides as Partial<ApiKeysOptions>))).toThrow(message);
+  });
+
+  it('refuses a second createAuth with one plugin instance', () => {
+    const plugin = apiKeys(base());
+    const t = apiKeyApp();
+
+    const config = {
+      stores: t.stores,
+      password: { hasher: { hash: async () => 'h', verify: async () => false } },
+      secret: 'test-secret-that-is-at-least-32-bytes-long',
+      urls: { resetPassword: (x: string) => `https://a.example/#${x}` },
+      mailer: { send: async () => undefined },
+      plugins: [plugin],
+    };
+
+    createAuth(config as never);
+
+    expect(() => createAuth(config as never)).toThrow(
+      'apiKeys: one plugin instance per createAuth',
+    );
+  });
+
+  it('warns at startup while non-expiring keys are allowed', () => {
+    const t = apiKeyApp({ plugin: { allowNonExpiring: NON_EXPIRING_OPT_IN } });
+
+    expect(t.lines.map((l) => l.message)).toContain(
+      'apiKeys: allowNonExpiring is on, so a key created without an expiry stays valid until revoked',
+    );
+  });
+});
+
+describe('api keys: create', () => {
+  it('returns the key once, in the documented format, and stores only its hash', async () => {
+    const t = apiKeyApp();
+    const owner = await t.user();
+    const created = await t.key(owner, { scopes: ['repo:read', 'repo:read', 'repo:write'] });
+
+    expect(created.token).toMatch(/^acme_[0-9a-f]{24}_[0-9a-f]{64}$/u);
+
+    expect(created.key).toMatchObject({
+      prefix: `acme_${created.key.id}`,
+      name: 'CI deploy',
+      scopes: ['repo:read', 'repo:write'],
+      lastUsedAt: null,
+    });
+
+    expect(created.key.expiresAt?.getTime()).toBe(t.clock.now() + 30 * 86_400_000);
+
+    const stored = await t.store.find(created.key.id);
+    const secret = created.token.split('_')[2] ?? '';
+
+    expect(JSON.stringify(stored)).not.toContain(secret);
+    expect(t.audit.types()).toContain('api_key.created');
+  });
+
+  it('accepts a key that never expires only with the loud opt-in', async () => {
+    const off = apiKeyApp();
+
+    expect(
+      await off.auth.apiKeys.create({
+        session: (await off.user()).session,
+        name: 'forever',
+        scopes: [],
+        expiresIn: 'never',
+        meta: meta(),
+      }),
+    ).toMatchObject({ ok: false, code: 'forbidden', reason: 'invalid_expiry' });
+
+    const on = apiKeyApp({ plugin: { allowNonExpiring: NON_EXPIRING_OPT_IN } });
+    const created = await on.key(await on.user(), { expiresIn: 'never' });
+
+    expect(created.key.expiresAt).toBeNull();
+
+    expect(on.audit.events.find((e) => e.type === 'api_key.created')?.data).toMatchObject({
+      expiresAt: 'never',
+    });
+  });
+
+  it.each([
+    [{ expiresIn: '366d' }, 'invalid_expiry'],
+    [{ expiresIn: 0 }, 'invalid_expiry'],
+    [{ expiresIn: 'soon' }, 'invalid_expiry'],
+    [{ name: '' }, 'invalid_name'],
+    [{ name: '   ' }, 'invalid_name'],
+    [{ name: 'x'.repeat(101) }, 'invalid_name'],
+    [{ name: 'line\nbreak' }, 'invalid_name'],
+    [{ name: 42 }, 'invalid_name'],
+    [{ scopes: 'repo:read' }, 'invalid_scopes'],
+    [{ scopes: [1] }, 'invalid_scopes'],
+  ])('refuses %o', async (input, reason) => {
+    const t = apiKeyApp();
+    const owner = await t.user();
+
+    expect(
+      await t.auth.apiKeys.create({
+        session: owner.session,
+        name: 'CI',
+        scopes: ['repo:read'],
+        expiresIn: '1d',
+        meta: meta(),
+        ...(input as object),
+      }),
+    ).toMatchObject({ ok: false, code: 'forbidden', reason });
+  });
+
+  it('caps the keys one user holds, and the keys one user creates per window', async () => {
+    const t = apiKeyApp({ plugin: { maxPerUser: 2, perUser: { limit: 3, window: '1h' } } });
+    const owner = await t.user();
+
+    await t.key(owner);
+    await t.key(owner);
+
+    expect(
+      await t.auth.apiKeys.create({
+        session: owner.session,
+        name: 'third',
+        scopes: [],
+        expiresIn: '1d',
+        meta: meta(),
+      }),
+    ).toMatchObject({ ok: false, code: 'forbidden', reason: 'too_many_keys' });
+
+    const limited = await t.auth.apiKeys.create({
+      session: owner.session,
+      name: 'fourth',
+      scopes: [],
+      expiresIn: '1d',
+      meta: meta(),
+    });
+
+    expect(limited).toMatchObject({ ok: false, code: 'rate_limited' });
+    expect(t.audit.events.filter((e) => e.reason === 'api-key-user')).toHaveLength(1);
+
+    await t.auth.apiKeys.create({
+      session: owner.session,
+      name: 'fifth',
+      scopes: [],
+      expiresIn: '1d',
+      meta: meta(),
+    });
+
+    expect(t.audit.events.filter((e) => e.reason === 'api-key-user')).toHaveLength(1);
+  });
+
+  it('refuses when the store already holds the drawn id', async () => {
+    const t = apiKeyApp();
+    const owner = await t.user();
+
+    vi.spyOn(t.store, 'create').mockResolvedValueOnce(false);
+
+    expect(
+      await t.auth.apiKeys.create({
+        session: owner.session,
+        name: 'CI',
+        scopes: [],
+        expiresIn: '1d',
+        meta: meta(),
+      }),
+    ).toMatchObject({ ok: false, code: 'invalid_token', reason: 'key_id_taken' });
+  });
+
+  it('refuses an owner the user store no longer finds, or the app calls inactive', async () => {
+    const t = apiKeyApp({ plugin: { isActive: ({ id }) => id !== inactive } });
+    let inactive = '';
+    const owner = await t.user();
+
+    inactive = owner.userId;
+
+    expect(
+      await t.auth.apiKeys.create({
+        session: owner.session,
+        name: 'CI',
+        scopes: [],
+        expiresIn: '1d',
+        meta: meta(),
+      }),
+    ).toMatchObject({ code: 'forbidden', reason: 'owner_inactive' });
+
+    vi.spyOn(t.stores.users, 'findById').mockResolvedValueOnce(null);
+
+    expect(
+      await t.auth.apiKeys.create({
+        session: owner.session,
+        name: 'CI',
+        scopes: [],
+        expiresIn: '1d',
+        meta: meta(),
+      }),
+    ).toMatchObject({ code: 'forbidden', reason: 'owner_missing' });
+  });
+
+  it('refuses when the permission check throws, and logs without the request', async () => {
+    const t = apiKeyApp({
+      plugin: {
+        permits: () => {
+          throw new Error('directory down');
+        },
+      },
+    });
+
+    const owner = await t.user();
+
+    expect(
+      await t.auth.apiKeys.create({
+        session: owner.session,
+        name: 'CI',
+        scopes: ['repo:read'],
+        expiresIn: '1d',
+        meta: meta(),
+      }),
+    ).toMatchObject({ code: 'forbidden', reason: 'scope_not_permitted' });
+
+    expect(t.lines).toContainEqual(
+      expect.objectContaining({ level: 'error', message: 'API key check failed' }),
+    );
+  });
+});
+
+describe('api keys: verify', () => {
+  it('returns the owner, the key id and the granted scopes', async () => {
+    const t = apiKeyApp();
+    const owner = await t.user();
+    const created = await t.key(owner, { scopes: ['repo:read', 'repo:write'] });
+    const verified = await t.verify(created.token);
+
+    expect(verified).toMatchObject({
+      ok: true,
+      value: {
+        user: { id: owner.userId },
+        keyId: created.key.id,
+        name: 'CI deploy',
+        scopes: ['repo:read', 'repo:write'],
+      },
+    });
+
+    expect(Object.isFrozen(verified.ok && verified.value)).toBe(true);
+  });
+
+  it('reads the header from a Fetch Headers, a Node record, a one-item list, in any case', async () => {
+    const t = apiKeyApp();
+    const { token } = await t.key(await t.user());
+
+    const sources = [
+      new Headers({ Authorization: `Bearer ${token}` }),
+      { authorization: `bearer ${token}` },
+      { Authorization: [`BEARER   ${token}  `] },
+    ];
+
+    for (const headers of sources)
+      expect(await t.auth.apiKeys.verify({ headers, meta: meta() })).toMatchObject({ ok: true });
+  });
+
+  it.each([
+    [{}, 'api_key_missing'],
+    [new Headers(), 'api_key_missing'],
+    [{ authorization: undefined }, 'api_key_missing'],
+    [{ authorization: 'Basic abc' }, 'invalid_api_key'],
+    [{ authorization: 'Bearer' }, 'invalid_api_key'],
+    [{ authorization: ['Bearer a', 'Bearer b'] }, 'invalid_api_key'],
+    [{ authorization: 7 }, 'invalid_api_key'],
+    [{ authorization: `Bearer other_${'0'.repeat(24)}_${'0'.repeat(64)}` }, 'invalid_api_key'],
+  ])('refuses %o', async (headers, reason) => {
+    const t = apiKeyApp();
+
+    expect(await t.auth.apiKeys.verify({ headers: headers as never, meta: meta() })).toEqual({
+      ok: false,
+      code: 'invalid_token',
+      reason,
+    });
+  });
+
+  it('writes the last use at most once per interval, only after a match', async () => {
+    const t = apiKeyApp({ plugin: { lastUsedInterval: '5m' } });
+    const created = await t.key(await t.user());
+    const touch = vi.spyOn(t.store, 'touchLastUsed');
+
+    await t.verify(created.token);
+    await t.verify(created.token);
+    t.clock.advance(4 * 60_000);
+    await t.verify(created.token);
+    expect(touch).toHaveBeenCalledTimes(1);
+
+    t.clock.advance(60_000);
+    await t.verify(created.token);
+    expect(touch).toHaveBeenCalledTimes(2);
+    expect((await t.store.find(created.key.id))?.lastUsedAt).toBe(t.clock.now());
+  });
+
+  it('accepts the URL without a key in it, and a cookie without one', async () => {
+    const t = apiKeyApp();
+    const { token } = await t.key(await t.user());
+
+    expect(
+      await t.auth.apiKeys.verify({
+        headers: { ...bearer(token), cookie: '__Host-session=abc' },
+        url: '/repos?page=%E0%A4%A',
+        meta: meta(),
+      }),
+    ).toMatchObject({ ok: true });
+  });
+});
+
+describe('api keys: requireScope', () => {
+  it('passes a granted scope the owner may use, and refuses the rest', async () => {
+    const t = apiKeyApp();
+    const owner = await t.user('member');
+    const { token } = await t.key(owner, { scopes: ['repo:read'] });
+    const verified = await t.verify(token);
+
+    if (!verified.ok) throw new Error('verify failed');
+
+    expect(await t.auth.apiKeys.requireScope(verified.value, 'repo:read')).toEqual({
+      ok: true,
+      value: undefined,
+    });
+
+    expect(await t.auth.apiKeys.requireScope(verified.value, 'repo:write', meta())).toMatchObject({
+      ok: false,
+      code: 'forbidden',
+      reason: 'scope_not_granted',
+    });
+
+    expect(await t.auth.apiKeys.requireScope(verified.value, 'nonsense')).toMatchObject({
+      reason: 'scope_not_granted',
+    });
+  });
+});
+
+describe('api keys: list and revoke', () => {
+  it('lists the owner keys newest first, without hashes or secrets', async () => {
+    const t = apiKeyApp();
+    const owner = await t.user();
+    const first = await t.key(owner, { name: 'first' });
+
+    t.clock.advance(1000);
+
+    const second = await t.key(owner, { name: 'second' });
+    const listed = await t.auth.apiKeys.list({ session: owner.session, meta: meta() });
+
+    expect(listed.ok && listed.value.map((k) => k.name)).toEqual(['second', 'first']);
+    expect(JSON.stringify(listed)).not.toContain(first.token.split('_')[2]);
+    expect(JSON.stringify(listed)).not.toContain(second.token.split('_')[2]);
+    expect(JSON.stringify(listed)).not.toContain('hash');
+  });
+
+  it("revokes one key of the owner's, answers false for another user's or junk", async () => {
+    const t = apiKeyApp();
+    const owner = await t.user();
+    const other = await t.user();
+    const created = await t.key(owner);
+
+    expect(
+      await t.auth.apiKeys.revoke({ session: other.session, id: created.key.id, meta: meta() }),
+    ).toEqual({ ok: true, value: { revoked: false } });
+
+    expect(
+      await t.auth.apiKeys.revoke({ session: owner.session, id: 42 as never, meta: meta() }),
+    ).toEqual({ ok: true, value: { revoked: false } });
+
+    expect(
+      await t.auth.apiKeys.revoke({ session: owner.session, id: created.key.id, meta: meta() }),
+    ).toEqual({ ok: true, value: { revoked: true } });
+
+    expect(t.audit.events.find((e) => e.type === 'api_key.revoked')?.data).toEqual({
+      key: created.key.id,
+      count: 1,
+    });
+  });
+
+  it('revokes every key of the owner, or of a user for the app', async () => {
+    const t = apiKeyApp();
+    const owner = await t.user();
+
+    await t.key(owner);
+    await t.key(owner);
+
+    expect(await t.auth.apiKeys.revokeAll({ session: owner.session, meta: meta() })).toEqual({
+      ok: true,
+      value: { revoked: 2 },
+    });
+
+    await t.key(owner);
+
+    expect(await t.auth.apiKeys.revokeAllForUser({ userId: owner.userId })).toEqual({
+      revoked: 1,
+    });
+
+    expect(await t.auth.apiKeys.revokeAllForUser({ userId: owner.userId })).toEqual({
+      revoked: 0,
+    });
+  });
+
+  it('refuses list, revoke and revoke-all without a live session', async () => {
+    const t = apiKeyApp();
+    const owner = await t.user();
+
+    await t.auth.logout({ token: owner.token, meta: meta() });
+
+    const expired = { ok: false, code: 'session_expired', reason: 'session_not_active' };
+
+    expect(await t.auth.apiKeys.list({ session: owner.session, meta: meta() })).toEqual(expired);
+
+    expect(await t.auth.apiKeys.revoke({ session: owner.session, id: 'x', meta: meta() })).toEqual(
+      expired,
+    );
+
+    expect(await t.auth.apiKeys.revokeAll({ session: owner.session, meta: meta() })).toEqual(
+      expired,
+    );
+  });
+});
+
+describe('api keys: revoked with sessions', () => {
+  it('revokes keys on the listed reasons only (default: an email revert)', async () => {
+    const t = apiKeyApp();
+    const owner = await t.user();
+    const { token } = await t.key(owner);
+
+    await t.auth.context.revokeAllSessions(owner.userId, 'revoke-all');
+    expect(await t.verify(token)).toMatchObject({ ok: true });
+
+    await t.auth.context.revokeAllSessions(owner.userId, 'email-reverted');
+    expect(await t.verify(token)).toMatchObject({ ok: false, reason: 'invalid_api_key' });
+
+    expect(t.audit.events.find((e) => e.type === 'api_key.revoked')?.reason).toBe(
+      'sessions_email-reverted',
+    );
+  });
+
+  it("revokes keys on sign out everywhere when the app lists 'revoke-all'", async () => {
+    const t = apiKeyApp({ plugin: { revokeWithSessions: ['revoke-all'] } });
+    const owner = await t.user();
+    const { token } = await t.key(owner);
+
+    await t.auth.sessions.revokeAll({ session: owner.session, meta: meta() });
+    expect(await t.verify(token)).toMatchObject({ ok: false, reason: 'invalid_api_key' });
+  });
+
+  it('ignores a revocation before the plugin is bound to an app', async () => {
+    const plugin = apiKeys(base({ revokeWithSessions: ['revoke-all'] }));
+    const hook = plugin.hooks?.onSessionsRevoked as (c: object) => Promise<void>;
+
+    await expect(hook({ userId: 'u', reason: 'revoke-all' })).resolves.toBeUndefined();
+  });
+});

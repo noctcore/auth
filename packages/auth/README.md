@@ -32,6 +32,8 @@ Membership guards are a plugin too: `membership` from `@noctcore/auth/membership
 
 Invitations are a plugin as well: `invitations` from `@noctcore/auth/invitations` mails a single-use link bound to an address, lets its verified owner accept into their account or create one, never issues a session that skips a second factor, and refuses to start without the app's `authorize` check, with its flows under `auth.invitations`.
 
+API keys are a plugin too: `apiKeys` from `@noctcore/auth/api-keys` creates machine credentials (`<prefix>_<key id>_<secret>`, the secret shown once and stored only as a SHA-256) with scopes from your allowlist and a required expiry, reads them only from the `Authorization` header, caps every use at the owner's current permissions, and needs a fresh session and the second factor to create one, with its flows under `auth.apiKeys`.
+
 Flows return results instead of throwing HTTP errors, and your app keeps its own routes. The root README has a complete wiring example and the list of modules.
 
 - [Root README](https://github.com/noctcore/auth#readme)

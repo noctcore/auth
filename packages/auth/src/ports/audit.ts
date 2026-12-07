@@ -85,7 +85,14 @@ export type AuthEventType =
   | 'oauth.failed'
   | 'oauth.link_refused'
   | 'oauth.linked'
-  | 'oauth.unlinked';
+  | 'oauth.unlinked'
+  /** The API keys plugin's events. Never the secret: `data.key` is the public key id. */
+  | 'api_key.created'
+  | 'api_key.grant_issued'
+  | 'api_key.revoked'
+  | 'api_key.refused'
+  /** A key that did not match: `data.cause` is `unknown_key` or `wrong_secret`, the answer is the same. */
+  | 'api_key.verify_failed';
 
 export interface AuthEvent {
   readonly type: AuthEventType;
