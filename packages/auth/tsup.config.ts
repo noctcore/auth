@@ -5,9 +5,10 @@ import { defineConfig } from 'tsup';
 // (often tested under Jest, which cannot require an ES module) and ESM tools
 // alike.
 //
-// The @oslojs primitives are ES modules only, so they are bundled into both
-// outputs rather than required at runtime: the published package then has no
-// runtime dependencies at all. @node-rs/argon2 stays external; it is an
+// The @oslojs primitives and arctic (the OAuth plugin's URL building and token
+// response parsing) are ES modules only, so they are bundled into both outputs
+// rather than required at runtime: the published package then has no runtime
+// dependencies at all. @node-rs/argon2 stays external; it is an
 // optional peer that only the /argon2 entry imports.
 export default defineConfig({
   entry: {
@@ -17,12 +18,13 @@ export default defineConfig({
     'two-factor': 'src/plugins/two-factor/index.ts',
     membership: 'src/plugins/membership/index.ts',
     invitations: 'src/plugins/invitations/index.ts',
+    oauth: 'src/plugins/oauth/index.ts',
   },
   format: ['esm', 'cjs'],
   dts: true,
   clean: true,
   sourcemap: true,
   target: 'es2022',
-  noExternal: [/^@oslojs\//],
+  noExternal: [/^@oslojs\//, /^arctic$/],
   external: ['@node-rs/argon2'],
 });
