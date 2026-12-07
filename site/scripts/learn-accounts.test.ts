@@ -11,6 +11,7 @@
 import { DEFAULT_DOOR_LIMITS, TOKEN_BYTES } from '@noctcore/auth';
 import { describe, expect, it } from 'bun:test';
 import { emailChange, freshAuthAge } from '../snippets/learn/email-change';
+import { oauthDefaults } from '../snippets/learn/account-linking';
 import { invitationLimits } from '../snippets/learn/invitations';
 import { secondFactor } from '../snippets/learn/second-factor';
 import {
@@ -112,6 +113,21 @@ const legacyRelease = read(
   /Created before (\d+\.\d+), under the server secret/u,
 );
 
+const OAUTH_OPTIONS = 'auth/src/plugins/oauth/options.ts';
+const oauthStateTtlMs = lifetime('auth/src/plugins/oauth/state.ts', 'STATE_TTL_MS');
+
+/** An AttemptRule default the OAuth plugin resolves: `rule('perIp', options.perIp, { limit: 10, window: '1m' })`. */
+function oauthRule(name: string): { limit: number; window: string } {
+  const match = new RegExp(
+    `rule\\('${name}', options\\.${name}, \\{ limit: (\\d+), window: '(\\w+)' \\}\\)`,
+    'u',
+  ).exec(source(OAUTH_OPTIONS));
+
+  expect(match).not.toBeNull();
+
+  return { limit: Number(match?.[1]), window: match?.[2] ?? '' };
+}
+
 const ARGON2 = 'auth/src/password/argon2.ts';
 const argon2 = /export const DEFAULT_ARGON2ID = \{ memoryCost: ([\d_]+), timeCost: (\d+), parallelism: (\d+) \}/u.exec(
   source(ARGON2),
@@ -162,6 +178,10 @@ const PAGES: Record<string, readonly string[]> = {
     `created before ${legacyRelease}`,
     `(${inviteMaxTtlMs / DAY} days at most)`,
     `It expires after ${inUnit(inviteTtl, DAY)} days by default, never more than ${inviteMaxTtlMs / DAY}`,
+  ],
+  'account-linking': [
+    `a state of ${TOKEN_BYTES * 8} random bits`,
+    `which lives ${oauthStateTtlMs / MINUTE} minutes`,
   ],
   'design-choices': [
     // The auth guide's own values.
@@ -266,5 +286,29 @@ describe('Learn account code samples and diagrams', () => {
     }
 
     expect(ms(only(diagram('InvitationAccept'), /const MAX_TTL = '(\w+)';/u))).toBe(inviteMaxTtlMs);
+  });
+
+  it('writes out the OAuth defaults options.ts uses', () => {
+    expect(String(oauthDefaults.autoLink)).toBe(
+      read(OAUTH_OPTIONS, /autoLink: options\.autoLink \?\? (\w+),/u),
+    );
+    expect(oauthDefaults.tokens).toBe(false);
+    expect(source(OAUTH_OPTIONS)).toContain('if (tokens === undefined');
+
+    for (const [mine, name] of [
+      [oauthDefaults.perIp, 'perIp'],
+      [oauthDefaults.perAccount, 'perAccount'],
+    ] as const) {
+      const theirs = oauthRule(name);
+
+      expect([mine.limit, ms(mine.window)]).toEqual([theirs.limit, ms(theirs.window)]);
+    }
+
+    expect(ms(oauthDefaults.http.timeout)).toBe(
+      ms(read(OAUTH_OPTIONS, /options\.http\?\.timeout, '(\w+)'\)/u)),
+    );
+    expect(String(oauthDefaults.http.maxResponseBytes / 1024)).toBe(
+      read(OAUTH_OPTIONS, /options\.http\?\.maxResponseBytes \?\? (\d+) \* 1024/u),
+    );
   });
 });

@@ -175,3 +175,23 @@ model AuthCounter {
 
   @@index([validUntil])
 }
+
+// Copied from @noctcore/auth-prisma/prisma/auth.prisma, for the generic OIDC guide.
+model AuthProviderAccount {
+  provider             String
+  subject              String
+  userId               String
+  createdAt            DateTime
+  accessToken          String?
+  refreshToken         String?
+  accessTokenExpiresAt DateTime?
+
+  @@id([provider, subject])
+  @@unique([userId, provider])
+}
+
+model AuthProviderAccountOwner {
+  userId  String @id
+  // Bumped by every unlink of the user's accounts.
+  version Int    @default(0)
+}

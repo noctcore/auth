@@ -1,0 +1,96 @@
+---
+title: Generic OIDC
+description: Sign-in and account linking through any OpenID Connect provider, with a verified ID token, a flow bound to one browser, and linking rules that never hand an account to whoever controls an address.
+---
+
+import { Code } from '@astrojs/starlight/components';
+import authTs from '../../../../snippets/build/oidc/auth.ts?raw';
+import routesTs from '../../../../snippets/build/oidc/routes.ts?raw';
+
+The OAuth plugin, `@noctcore/auth/oauth`, signs users in through identity providers and links providers to existing accounts. `oidc()` connects any OpenID Connect provider from its issuer URL; named providers implement the same `OAuthProvider` interface ([Writing a provider](#writing-a-provider)). Like the core, the plugin has no HTTP endpoints: its flows live under `auth.oauth`, and your routes call them. Why each rule is there: [Account linking](/auth/learn/account-linking/) in Learn. This guide builds on [A Node server with Redis and Prisma](/auth/build/node-server/); `examples/basic` in the repository runs the whole flow against a local provider.
+
+## What it guarantees
+
+- **The flow is bound to the browser that started it.** `authorize` makes a 256-bit state, a PKCE verifier and a nonce and returns them in one `__Host-` cookie (`HttpOnly`, `SameSite=Lax`, ten minutes). The state is a single-use token in the token store: the callback spends the cookie's state first, then compares it with the query's in constant time. A callback in another browser, a replayed one, or a stolen code without the verifier gets `oauth_failed`.
+- **PKCE S256 on every flow, and one fixed `redirect_uri`.** The redirect URI is configuration, never built from the request's `Host`. The plugin checks the URL a provider builds before sending the browser there: https, the state, the redirect URI, `response_type=code` and the S256 challenge.
+- **ID tokens are verified, not decoded.** The signature against the provider's key set, then `iss`, `aud` (and `azp`, when there are several audiences or the token carries one), `exp`, `iat` and the nonce. `alg: none` and HMAC algorithms are never accepted; the default is `RS256` only. An `iss` parameter on the callback (RFC 9207) must match, and is required when discovery says the provider sends it.
+- **Discovery and keys are fetched carefully.** https only, the issuer in the document must equal yours exactly, every request has a timeout and a body size cap, and the document and key set are cached for a bounded time. An unknown `kid` refetches the key set at most once a minute.
+- **Accounts are keyed on the provider's subject, never on an address.** An address only matters for the first link, under the rules below.
+- **No second factor is skipped.** A provider sign-in runs your `beforeSessionCreate` refusals and the `loginChallenge` hooks like a password sign-in, so an account with a factor gets a challenge, and the session is issued through the core's one seam with `via: 'oauth'`.
+- **Provider tokens are not kept unless you ask**, and then only encrypted with your `SecretCipher`, bound to the user id.
+
+## What it does not do
+
+It does not ship named providers here: Google, GitHub and Discord build on the interface below. It does not do the implicit or hybrid flows, front-channel logout or provider-initiated sign-in. It does not refresh provider tokens for you: `providerTokens` returns what was stored. A temporary lockout does not stop a provider sign-in (no password is checked); a permanent lock does. And `returnTo` is an allowlist of app paths, not a way to send the browser to another origin.
+
+## The store
+
+The plugin needs a `ProviderAccountStore`: `PrismaProviderAccountStore` from `@noctcore/auth-prisma` (copy the `AuthProviderAccount` and `AuthProviderAccountOwner` models from its `prisma/auth.prisma` and migrate). `MemoryProviderAccountStore` from `@noctcore/auth/testing` is for tests. Delete a user's rows with the user, or add relations with `onDelete: Cascade`.
+
+Your own store must pass `providerAccountStoreConformance` (see [Writing a store adapter](/auth/build/store-adapter/)): `link` refuses a subject linked to anyone and a second account of one provider for one user, also under concurrency, and `unlink` with `requireAnother` decides and writes in one atomic step, so two concurrent unlinks cannot leave a passwordless user with no way in.
+
+A user signing up through a provider has no password: your `UserStore.create` must accept `passwordHash: null` (the Prisma store does, with a nullable column).
+
+## Wiring the plugin
+
+<Code code={authTs} lang="ts" title="src/auth.ts" />
+
+| Option | Default | |
+| --- | --- | --- |
+| `store` | required | |
+| `providers` | required | `oidc({ ... })`, or your own `OAuthProvider`. Ids must be unique. |
+| `returnTo` | `{ fallback: '/' }` | `allowed` lists app paths: exact paths, or prefixes ending in `/` (so `/` lets every path through). Anything else becomes `fallback`, which is never a prefix. |
+| `autoLink` | `true` | Link a provider sign-in to an existing account with the same address, under the [linking rules](/auth/learn/account-linking/#the-rule). `false`: existing accounts link only from inside their own session. |
+| `tokens` | `false` | `{ cipher }` keeps the provider's access and refresh tokens, encrypted. |
+| `http.fetch` | global `fetch` | |
+| `http.timeout` | `'5s'` | Per request, at most a minute. |
+| `http.maxResponseBytes` | 64 KiB | The largest response body read. |
+| `perIp` | 10 per minute | Authorization requests and callbacks per client IP, each on its own. |
+| `perAccount` | 5 per minute | Callbacks per provider account, from every IP. |
+
+`oidc()` takes:
+
+| Option | Default | |
+| --- | --- | --- |
+| `id` | required | Lowercase letters, digits and hyphens: the name in your routes. |
+| `issuer` | required | An https URL, exactly as the discovery document states it. |
+| `clientId` | required | |
+| `clientSecret` | none | Sent as HTTP Basic credentials. Leave it out for a public client (PKCE alone). |
+| `redirectUri` | required | The one URI registered with the provider. Plain http only on a loopback host, for development. |
+| `scopes` | `['openid', 'email']` | Must include `openid`. |
+| `algorithms` | `['RS256']` | Add `ES256`, `PS256` or `EdDSA` only when your provider signs with them. |
+| `cacheTtl` | `'1h'` | How long the discovery document and key set are kept, at most a day. |
+
+## The routes
+
+<Code code={routesTs} lang="ts" title="src/routes/oauth.ts" />
+
+| Flow | Answers | Refusals |
+| --- | --- | --- |
+| `authorize({ provider, returnTo?, rememberMe?, meta })` | `{ url, cookie }`: set the cookie, redirect to `url` | `oauth_failed` (unknown provider, provider unreachable), `rate_limited` |
+| `authorizeLink({ session, provider, returnTo?, meta })` | the same | `fresh_auth_required`, `forbidden` (the account's address is unverified), `oauth_account_in_use` (a provider of this kind is linked already), `oauth_failed`, `rate_limited` |
+| `callback({ provider, params, cookieHeader, session?, meta })` | `{ kind: 'session', session, created }`, `{ kind: 'challenge', challenge, methods }` or `{ kind: 'linked' }`, each with `returnTo`; and always `clearStateCookie` | `oauth_failed`, `oauth_link_required`, `oauth_account_in_use`, `account_locked`, `fresh_auth_required`, `rate_limited`, and any refusal of the session |
+| `unlink({ session, provider, meta })` | | `fresh_auth_required`, `forbidden` (not linked), `last_sign_in_method` |
+| `accounts(session)` | the linked providers, without tokens | `session_expired` |
+| `providerTokens({ session, provider })` | the decrypted tokens, or `null` when none are kept | `session_expired` |
+
+Every way a callback can fail on the provider's side (a bad state, a provider error, a refused ID token) answers the same `oauth_failed`; the reason is in the audit trail, never in the answer. `oauth_link_required` means an account already holds the address and may not be linked automatically: tell the user to sign in their usual way and link the provider from their settings. It gives away that the address has an account, which the provider's own verification makes acceptable: only someone who controls that verified address at the provider sees it.
+
+Serve the callback route on the exact `redirectUri`, pass it the raw query, and set `clearStateCookie` on every answer. Send the challenge to your second-factor page the way your login route does ([Two-factor](/auth/build/two-factor/)).
+
+## Linking from a session
+
+A signed-in user links a provider through `authorizeLink`, which needs fresh authentication and a verified address. The callback must arrive in the same session that started it, still fresh; the link then belongs to that account, or answers `oauth_account_in_use` when the provider account is linked to someone else. `unlink` also needs fresh authentication, and refuses to remove the last way in of an account with no password (`last_sign_in_method`). The [Account linking](/auth/learn/account-linking/) page has the whole rules table.
+
+Every outcome writes an audit row: `oauth.linked`, `oauth.unlinked`, `oauth.link_refused`, `oauth.failed` (with the reason), `login.success` with the provider, and `register.created` for an account made by a provider sign-in.
+
+## Writing a provider
+
+A provider is an object with an `id`, a `redirectUri`, `authorizationUrl` and `exchange`. The plugin calls `exchange` with the code, the PKCE verifier, the nonce and the callback's `iss`, and a context holding its bounded HTTP client and clock; use that client for every request, so the timeout and size cap apply. `exchangeCode` performs the token request, `verifyIdToken` checks an ID token, and `codeChallenge` builds the S256 challenge.
+
+`exchange` returns who signed in: `{ subject, email, emailVerified, tokens }`. The plugin trusts it only as far as these rules go:
+
+- **`subject` is the provider's stable user id**, at most 255 characters. For OIDC it is the ID token's `sub`; a provider without an ID token (GitHub) returns its numeric user id as a string.
+- **`emailVerified` is `true` only when the provider vouches for the address.** A provider with its own flag (Discord's `verified`) maps that flag; one whose API lists addresses with a verified marker (GitHub) returns only the verified primary address; one with no reliable flag returns `false`. Anything but the boolean `true` counts as unverified, and an unverified address neither links nor creates an account.
+- **Refuse with `OAuthError` and a fixed reason**, lowercase letters, digits and underscores. Never put provider text in it; anything else thrown is recorded as `exchange_failed`.
+- **Set `pkce: false` only for a provider that does not support PKCE.**

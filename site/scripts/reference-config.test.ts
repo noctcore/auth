@@ -109,6 +109,21 @@ const minAfterLocks = num(THROTTLE, /afterLocks < (\d+)\)/u);
 
 const turnstileTimeout = num('auth/src/http/turnstile.ts', /options\.timeoutMs \?\? (\d+);/u);
 
+const OAUTH = 'auth/src/plugins/oauth/options.ts';
+/** `rule('perIp', options.perIp, { limit: 10, window: '1m' })`, drawn as a rule cell. */
+const oauthRule = (name: string) => {
+  const match = new RegExp(
+    `rule\\('${name}', options\\.${name}, \\{ limit: (\\d+), window: '(\\w+)' \\}\\)`,
+    'u',
+  ).exec(source(OAUTH));
+
+  return rule(Number(match?.[1]), match?.[2] ?? '');
+};
+const OIDC = 'auth/src/plugins/oauth/oidc.ts';
+/** A list default in oidc.ts, `options.scopes ?? ['openid', 'email']`, drawn as a code chip. */
+const oidcList = (name: string) =>
+  lit(`[${read(OIDC, new RegExp(`options\\.${name} \\?\\? \\[([^\\]]+)\\]`, 'u'))}]`);
+
 const ARGON = 'auth/src/password/argon2.ts';
 const argon = (name: string) =>
   num(ARGON, new RegExp(`DEFAULT_ARGON2ID = \\{[^}]*${name}: ([\\d_]+)`, 'u'));
@@ -299,6 +314,31 @@ const EXPECTED: Record<string, Record<string, string>> = {
     'csrf-handout-ctx-auth-csrftoken': 'none',
     'csrf-handout-authresponsemeta-responsemeta': 'none',
   },
+  oauthOptions: {
+    'oauth-store': 'required',
+    'oauth-providers': 'required',
+    'oauth-returnto-allowed': 'none',
+    'oauth-returnto-fallback': str(read(OAUTH, /options\.returnTo\?\.fallback \?\? '([^']+)'/u)),
+    'oauth-autolink': lit(read(OAUTH, /autoLink: options\.autoLink \?\? (\w+),/u)),
+    'oauth-tokens': lit(false),
+    'oauth-http-fetch': 'global `fetch`',
+    'oauth-http-timeout': str(read(OAUTH, /options\.http\?\.timeout, '(\w+)'\)/u)),
+    'oauth-http-maxresponsebytes': lit(
+      num(OAUTH, /options\.http\?\.maxResponseBytes \?\? (\d+) \* 1024/u) * 1024,
+    ),
+    'oauth-perip': oauthRule('perIp'),
+    'oauth-peraccount': oauthRule('perAccount'),
+  },
+  oidcOptions: {
+    'oidc-id': 'required',
+    'oidc-issuer': 'required',
+    'oidc-clientid': 'required',
+    'oidc-clientsecret': 'none',
+    'oidc-redirecturi': 'required',
+    'oidc-scopes': oidcList('scopes'),
+    'oidc-algorithms': oidcList('algorithms'),
+    'oidc-cachettl': str(read(OIDC, /options\.cacheTtl, '(\w+)'\)/u)),
+  },
   redisStoresOptions: {
     'redisstores-prefix': str(redisPrefix),
     'redisstores-maxsessionttl': str(redisMaxSessionTtl),
@@ -343,6 +383,8 @@ const PREFIX: Record<string, string> = {
   trpcAdapterOptions: 'trpc-createauthcontext',
   csrfHandout: 'csrf-handout',
   turnstileOptions: 'turnstile',
+  oauthOptions: 'oauth',
+  oidcOptions: 'oidc',
   argon2idOptions: 'argon2id',
   redisStoresOptions: 'redisstores',
   legacySessionsOptions: 'adoptlegacysessions',
