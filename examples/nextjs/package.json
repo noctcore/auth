@@ -10,6 +10,7 @@
     "start": "next start --port 3100",
     "generate": "prisma generate",
     "typecheck": "prisma generate && next typegen && tsc --noEmit",
+    "test": "vitest run",
     "test:integration": "prisma generate && prisma db push && bun e2e/install-browser.ts && playwright test",
     "test:e2e": "playwright test"
   },
@@ -34,6 +35,7 @@
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "prisma": "7.10.1",
-    "typescript": "5.9.3"
+    "typescript": "5.9.3",
+    "vitest": "5.1.0"
   }
 }
