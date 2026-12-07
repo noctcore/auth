@@ -1,0 +1,417 @@
+// The Postgres session and counter stores, beyond the conformance suite: the
+// isolation level, the store-side cap and epoch fence, the one clock, what
+// each driver stores, and the cleanup.
+import { eq, inArray, sql } from 'drizzle-orm';
+import { afterAll, describe, expect, it } from 'vitest';
+import { uniqueId } from '@noctcore/auth/testing';
+import { adoptLegacySessions, type SessionStore, type StoredSession } from '@noctcore/auth';
+import {
+  authCounters,
+  authSessions,
+  deleteExpiredAuthRows,
+  DrizzleCounterStore,
+  DrizzleSessionStore,
+  type AuthDrizzleDatabase,
+} from '../src';
+import { databaseUrl, DRIVERS, nodePostgres, rowsOf } from './support/database';
+
+function session(overrides: Partial<StoredSession> = {}): StoredSession {
+  const now = Date.now();
+
+  return {
+    id: uniqueId('sid'),
+    userId: uniqueId('user'),
+    createdAt: now,
+    authenticatedAt: now,
+    lastActiveAt: now,
+    expiresAt: now + 60_000,
+    idleTimeoutMs: 30 * 60_000,
+    epoch: 0,
+    rememberMe: false,
+    persistentCookie: false,
+    ip: '203.0.113.7',
+    userAgent: 'postgres',
+    attributes: { role: 'member' },
+    ...overrides,
+  };
+}
+
+/** Sets a row's end relative to the database clock. */
+async function endIn(db: AuthDrizzleDatabase, id: string, offset: string): Promise<void> {
+  await db
+    .update(authSessions)
+    .set({ validUntil: sql`now() + ${offset}::interval` })
+    .where(eq(authSessions.id, id));
+}
+
+describe.skipIf(!databaseUrl)('postgres session and counter stores', () => {
+  for (const driver of DRIVERS) {
+    describe(`what ${driver.name} stores`, () => {
+      const open = driver.open();
+
+      afterAll(async () => {
+        await open.close();
+      });
+
+      const sessions = new DrizzleSessionStore({ db: open.db });
+
+      it('stores the exact numbers, attributes as a JSON object, and none at all', async () => {
+        const odd = session({
+          createdAt: 1_700_000_000_000.5,
+          idleTimeoutMs: 40 * 24 * 3600_000,
+          attributes: { nested: { list: [1, 'two', null] }, flag: true },
+        });
+
+        await sessions.create(odd, 60_000);
+        expect(await sessions.get(odd.id)).toEqual(odd);
+
+        const [stored] = await open.db
+          .select({ kind: sql<string>`jsonb_typeof(${authSessions.attributes})` })
+          .from(authSessions)
+          .where(eq(authSessions.id, odd.id));
+
+        // An object, not a JSON string holding one: the driver did not encode it twice.
+        expect(stored?.kind).toBe('object');
+
+        const bare = session({ attributes: undefined });
+
+        await sessions.create(bare, 60_000);
+        expect((await sessions.get(bare.id))?.attributes).toBeNull();
+      });
+
+      it('turns the remaining window into resetAt on the injected clock', async () => {
+        const frozen = new DrizzleCounterStore({ db: open.db, clock: { now: () => 1_000 } });
+        const key = uniqueId('counter');
+        const first = await frozen.increment(key, 10_000);
+
+        expect(first.count).toBe(1);
+        expect(first.resetAt).toBeGreaterThan(1_000 + 9_000);
+        expect(first.resetAt).toBeLessThanOrEqual(1_000 + 10_000);
+        expect((await frozen.get(key))?.resetAt).toBeLessThanOrEqual(first.resetAt);
+      });
+    });
+  }
+
+  const main = nodePostgres();
+  const strict = nodePostgres({ settings: { default_transaction_isolation: 'serializable' } });
+
+  afterAll(async () => {
+    await Promise.all([main.close(), strict.close()]);
+  });
+
+  const sessions = new DrizzleSessionStore({ db: main.db });
+  const counters = new DrizzleCounterStore({ db: main.db });
+
+  it('runs the create transaction at READ COMMITTED, whatever the database default', async () => {
+    const seen: string[] = [];
+    const real = strict.db;
+
+    const spy = Object.create(real, {
+      transaction: {
+        value: ((fn, config) =>
+          real.transaction(async (tx) => {
+            const [row] = await rowsOf<{ level: string }>(
+              tx.execute(sql`SELECT current_setting('transaction_isolation') AS "level"`),
+            );
+
+            seen.push(String(row?.level));
+
+            return fn(tx);
+          }, config)) satisfies AuthDrizzleDatabase['transaction'],
+      },
+    }) as AuthDrizzleDatabase;
+
+    const [outside] = await rowsOf<{ level: string }>(
+      real.execute(sql`SELECT current_setting('transaction_isolation') AS "level"`),
+    );
+
+    expect(outside?.level).toBe('serializable');
+
+    const s = session();
+
+    await new DrizzleSessionStore({ db: spy }).create(s, 60_000, { maxPerUser: 10 });
+    expect(seen).toEqual(['read committed']);
+    expect(await sessions.get(s.id)).toEqual(s);
+  });
+
+  it('declares no epoch TTL and no session limit: an epoch row is kept for good', () => {
+    expect((sessions as SessionStore).epochTtlMs).toBeUndefined();
+    expect((sessions as SessionStore).maxSessionTtlMs).toBeUndefined();
+  });
+
+  it('writes nothing for a session on an old epoch, or one ahead of the epoch, and says it fenced', async () => {
+    const userId = uniqueId('user');
+
+    await sessions.bumpEpoch(userId);
+
+    for (const epoch of [0, 2]) {
+      const stale = session({ userId, epoch });
+
+      expect(await sessions.create(stale, 60_000, { maxPerUser: 10 })).toEqual({
+        evicted: [],
+        fenced: true,
+      });
+
+      expect(await sessions.get(stale.id)).toBeNull();
+    }
+
+    const current = session({ userId, epoch: 1 });
+
+    await sessions.create(current, 60_000);
+    expect(await sessions.get(current.id)).toEqual(current);
+  });
+
+  it('caps inside create: evicts the oldest live sessions, oldest first, never the new one', async () => {
+    const userId = uniqueId('user');
+    const base = Date.now();
+    const made: StoredSession[] = [];
+
+    for (let i = 0; i < 4; i++) {
+      const s = session({ userId, createdAt: base + i, lastActiveAt: base + i });
+
+      made.push(s);
+      expect(await sessions.create(s, 60_000, { maxPerUser: 4 })).toEqual({ evicted: [] });
+    }
+
+    const newest = session({ userId, createdAt: base + 10, lastActiveAt: base + 10 });
+
+    expect(await sessions.create(newest, 60_000, { maxPerUser: 2 })).toEqual({
+      evicted: [made[0]?.id, made[1]?.id, made[2]?.id],
+    });
+
+    expect((await sessions.listByUser(userId)).map((s) => s.id)).toEqual([made[3]?.id, newest.id]);
+
+    const uncapped = session({ userId, createdAt: base + 20, lastActiveAt: base + 20 });
+
+    expect(await sessions.create(uncapped, 60_000, { maxPerUser: null })).toEqual({ evicted: [] });
+    expect(await sessions.listByUser(userId)).toHaveLength(3);
+  });
+
+  it('reports evictions of sessions created in the same ms oldest first, then by id', async () => {
+    const userId = uniqueId('user');
+    const at = Date.now() - 100;
+    const ids = ['sid_c', 'sid_a', 'sid_b'].map((p) => `${p}_${uniqueId('x')}`);
+
+    for (const id of ids)
+      await sessions.create(session({ id, userId, createdAt: at, lastActiveAt: at }), 60_000);
+
+    const newest = session({ userId });
+
+    expect(await sessions.create(newest, 60_000, { maxPerUser: 1 })).toEqual({
+      evicted: [...ids].sort(),
+    });
+  });
+
+  it('orders sessions created in the same ms by id, byte for byte', async () => {
+    const userId = uniqueId('user');
+    const at = Date.now();
+    const ids = ['sid_b', 'sid_B', 'sid_a'].map((p) => `${p}_${uniqueId('x')}`);
+
+    for (const id of ids) await sessions.create(session({ id, userId, createdAt: at }), 60_000);
+
+    expect((await sessions.listByUser(userId)).map((s) => s.id)).toEqual([...ids].sort());
+  });
+
+  it('counts only live sessions against the cap: idle ones and sessions on an old epoch keep no slot', async () => {
+    const userId = uniqueId('user');
+    const now = Date.now();
+    const revoked = session({ userId, createdAt: now - 20, lastActiveAt: now - 20 });
+
+    await sessions.create(revoked, 60_000);
+    await sessions.bumpEpoch(userId);
+
+    const idle = session({
+      userId,
+      epoch: 1,
+      createdAt: now - 10,
+      lastActiveAt: now - 31 * 60_000,
+    });
+    const live = session({ userId, epoch: 1, createdAt: now - 5, lastActiveAt: now - 5 });
+
+    await sessions.create(idle, 60_000);
+    await sessions.create(live, 60_000);
+
+    const fresh = session({ userId, epoch: 1, createdAt: now, lastActiveAt: now });
+
+    expect(await sessions.create(fresh, 60_000, { maxPerUser: 2 })).toEqual({ evicted: [] });
+    expect(await sessions.listByUser(userId)).toHaveLength(4);
+  });
+
+  it('gives no slot to a session past its expiresAt on the app clock, though its row is still live', async () => {
+    const userId = uniqueId('user');
+    const now = Date.now();
+
+    const ended = session({
+      userId,
+      createdAt: now - 20,
+      lastActiveAt: now - 20,
+      expiresAt: now - 1,
+    });
+
+    const live = session({ userId, createdAt: now - 10, lastActiveAt: now - 10 });
+
+    await sessions.create(ended, 60_000);
+    await sessions.create(live, 60_000);
+
+    const fresh = session({ userId, createdAt: now, lastActiveAt: now });
+
+    expect(await sessions.create(fresh, 60_000, { maxPerUser: 2 })).toEqual({ evicted: [] });
+    expect((await sessions.listByUser(userId)).map((s) => s.id)).toContain(live.id);
+  });
+
+  it('behind adoptLegacySessions, adopts nothing for a user who revoked every session since', async () => {
+    const userId = uniqueId('user');
+    const id = uniqueId('sid');
+    const now = Date.now();
+
+    const legacy = adoptLegacySessions(sessions, {
+      maxTtl: '30d',
+      take: (wanted) =>
+        Promise.resolve(
+          wanted === id
+            ? {
+                userId,
+                createdAt: now - 1000,
+                authenticatedAt: now - 1000,
+                lastActiveAt: now - 1000,
+                expiresAt: now + 60_000,
+                idleTimeoutMs: 30 * 60_000,
+                rememberMe: false,
+              }
+            : null,
+        ),
+    });
+
+    await sessions.bumpEpoch(userId);
+
+    expect(await legacy.get(id)).toBeNull();
+    expect(await sessions.get(id)).toBeNull();
+  });
+
+  it('refuses a cap that is not a positive integer, writing nothing', async () => {
+    for (const maxPerUser of [0, -1, 1.5]) {
+      const s = session();
+
+      await expect(sessions.create(s, 60_000, { maxPerUser })).rejects.toThrow(RangeError);
+      expect(await sessions.get(s.id)).toBeNull();
+    }
+  });
+
+  it('touch refuses a session of another user or epoch, and never changes those', async () => {
+    const s = session();
+
+    await sessions.create(s, 60_000);
+    expect(await sessions.touch({ ...s, userId: uniqueId('user') })).toBe(false);
+    expect(await sessions.touch({ ...s, epoch: 1 })).toBe(false);
+    expect(await sessions.get(s.id)).toEqual(s);
+  });
+
+  it('delete removes only the sessions of the user it names, and reports no expired one', async () => {
+    const s = session();
+
+    await sessions.create(s, 60_000);
+    expect(await sessions.delete(uniqueId('user'), [s.id])).toEqual([]);
+    expect(await sessions.get(s.id)).toEqual(s);
+    expect(await sessions.delete(s.userId, [])).toEqual([]);
+
+    const ended = session();
+
+    await sessions.create(ended, 60_000);
+    await endIn(main.db, ended.id, '-1 second');
+    expect(await sessions.delete(ended.userId, [ended.id, ended.id])).toEqual([]);
+  });
+
+  it('lives on the database clock: the app times far off change nothing', async () => {
+    const s = session({ expiresAt: 0, createdAt: 0, lastActiveAt: 0, authenticatedAt: 0 });
+
+    await sessions.create(s, 60_000);
+    expect(await sessions.get(s.id)).toEqual(s);
+
+    const [row] = await main.db
+      .select({
+        left: sql<number>`(extract(epoch FROM ${authSessions.validUntil} - now()) * 1000)::float8`,
+      })
+      .from(authSessions)
+      .where(eq(authSessions.id, s.id));
+
+    expect(row?.left).toBeGreaterThan(50_000);
+    expect(row?.left).toBeLessThanOrEqual(60_000);
+  });
+
+  describe('deleteExpiredAuthRows', () => {
+    it('deletes expired sessions and counters past the grace, in batches, and nothing live', async () => {
+      const userId = uniqueId('user');
+      const expired = [session({ userId }), session({ userId }), session({ userId })];
+      const live = session({ userId });
+
+      for (const s of expired) await sessions.create(s, 60_000);
+
+      await sessions.create(live, 60_000);
+
+      const ids = expired.map((s) => s.id);
+
+      await main.db
+        .update(authSessions)
+        .set({ validUntil: sql`now() - interval '2 minutes'` })
+        .where(inArray(authSessions.id, ids));
+
+      const key = uniqueId('counter');
+
+      await counters.increment(key, 60_000);
+
+      await main.db
+        .update(authCounters)
+        .set({ validUntil: sql`now() - interval '2 minutes'` })
+        .where(eq(authCounters.key, key));
+
+      const deleted = await deleteExpiredAuthRows(main.db, { batchSize: 1 });
+
+      expect(deleted.sessions).toBeGreaterThanOrEqual(3);
+      expect(deleted.counters).toBeGreaterThanOrEqual(1);
+      expect((await sessions.listByUser(userId)).map((s) => s.id)).toEqual([live.id]);
+
+      const left = await main.db
+        .select({ id: authSessions.id })
+        .from(authSessions)
+        .where(inArray(authSessions.id, ids));
+
+      expect(left).toEqual([]);
+    });
+
+    it('keeps a row inside the grace, and sweeps only the tables it is given', async () => {
+      const s = session();
+
+      await sessions.create(s, 60_000);
+      await endIn(main.db, s.id, '-10 seconds');
+
+      const exists = async () =>
+        (await main.db.select().from(authSessions).where(eq(authSessions.id, s.id))).length === 1;
+
+      await deleteExpiredAuthRows(main.db);
+      expect(await exists()).toBe(true);
+
+      expect(await deleteExpiredAuthRows(main.db, { tables: ['counters'], graceMs: 0 })).toEqual({
+        sessions: 0,
+        counters: expect.any(Number) as number,
+      });
+
+      expect(await exists()).toBe(true);
+
+      expect(
+        (await deleteExpiredAuthRows(main.db, { tables: ['sessions'], graceMs: 0 })).counters,
+      ).toBe(0);
+
+      expect(await exists()).toBe(false);
+    });
+
+    it('refuses a batch size or grace it cannot use', async () => {
+      await expect(deleteExpiredAuthRows(main.db, { batchSize: 0 })).rejects.toThrow(RangeError);
+      await expect(deleteExpiredAuthRows(main.db, { batchSize: 1.5 })).rejects.toThrow(RangeError);
+      await expect(deleteExpiredAuthRows(main.db, { graceMs: -1 })).rejects.toThrow(RangeError);
+
+      await expect(deleteExpiredAuthRows(main.db, { graceMs: Number.NaN })).rejects.toThrow(
+        RangeError,
+      );
+    });
+  });
+});

@@ -1,0 +1,355 @@
+/**
+ * The `UserStore` on your Drizzle user table. Every credential write is one
+ * guarded UPDATE whose WHERE carries the guard (live row, the expected hash
+ * or address, your `writeWhere`), checked by the rows it returned. Sign-up is
+ * an INSERT ... ON CONFLICT DO NOTHING, so a taken address is an insert that
+ * returned no row, never a failed statement.
+ */
+import {
+  and,
+  eq,
+  getTableColumns,
+  is,
+  isNull,
+  SQL,
+  type AnyColumn,
+  type SQLWrapper,
+} from 'drizzle-orm';
+import type { PgColumn, PgTable } from 'drizzle-orm/pg-core';
+import type {
+  AuthUser,
+  EmailChangeResult,
+  NormalizedEmail,
+  UserStore,
+  WithPasswordHash,
+} from '@noctcore/auth';
+import type { AuthDrizzleDatabase } from './database';
+import { guarded, sqlState, UNIQUE_VIOLATION, withoutStatement } from './errors';
+
+const STORE = 'user store';
+
+/** The columns of your user table the store reads and writes. */
+export interface DrizzleUserColumns {
+  readonly id: PgColumn;
+  readonly email: PgColumn;
+  readonly emailVerified: PgColumn;
+  readonly passwordHash: PgColumn;
+  /** A nullable timestamp marking soft deletion; `null` to disable soft deletion. */
+  readonly deletedAt: PgColumn | null;
+}
+
+export interface DrizzleUserStoreOptions<U extends AuthUser> {
+  /** Your Drizzle database (node-postgres or postgres.js). */
+  readonly db: AuthDrizzleDatabase;
+  /** Your user table. */
+  readonly table: PgTable;
+  /**
+   * The column map, for a table whose columns are not the `authUserColumns()`
+   * keys: `{ passwordHash: users.password, deletedAt: null }`. Each column
+   * left out is the table's column of that key (`table.id`, `table.email`,
+   * `table.emailVerified`, `table.passwordHash`, `table.deletedAt`). Every
+   * column must belong to `table`, and the password hash column must be none
+   * of the others and none of `select`'s: the store refuses the map otherwise.
+   */
+  readonly columns?: Partial<DrizzleUserColumns>;
+  /**
+   * Extra columns of `table` to read for your user type, by the key `toUser`
+   * reads them under. Never the password hash column.
+   */
+  readonly select?: Readonly<Record<string, PgColumn>>;
+  /** Maps a row (`id`, `email`, `emailVerified` plus `select`) to your user type. */
+  readonly toUser?: (row: Record<string, unknown>) => U;
+  /**
+   * Extra values for required columns of a new user (a tenant, a display
+   * name), keyed by your table's property keys as in `db.insert(table).values()`.
+   */
+  readonly createData?: (input: { email: NormalizedEmail }) => Record<string, unknown>;
+  /**
+   * A Drizzle condition a row must also match to take a credential write: a
+   * new password hash, a verified mark and an email change. For an app that
+   * closes accounts on a column of its own, such as `isNull(users.closedAt)`:
+   * it is part of the same UPDATE, so an account closed after your hooks ran
+   * still refuses the write. Reads, login and an email revert (which only
+   * takes access away) are left alone. Combined with the store's own
+   * conditions through AND, so it can narrow a write but never widen it.
+   */
+  readonly writeWhere?: SQLWrapper;
+}
+
+type Row = Record<string, unknown>;
+
+/** The `UserStore` on your Drizzle user table. */
+export class DrizzleUserStore<U extends AuthUser = AuthUser> implements UserStore<U> {
+  private readonly db: AuthDrizzleDatabase;
+  private readonly table: PgTable;
+  private readonly c: DrizzleUserColumns;
+  /** The property key of each mapped column, for `values()` and `set()`. */
+  private readonly key: (column: PgColumn) => string;
+  private readonly selectUser: Record<string, PgColumn>;
+  private readonly selectWithHash: Record<string, PgColumn>;
+  private readonly writeWhere: SQLWrapper | undefined;
+
+  constructor(private readonly options: DrizzleUserStoreOptions<U>) {
+    this.db = options.db;
+    this.table = options.table;
+
+    const own = getTableColumns(options.table) as Record<string, PgColumn>;
+    const keys = new Map(Object.entries(own).map(([key, column]) => [column, key]));
+    const map = options.columns ?? {};
+
+    const pick = (name: keyof DrizzleUserColumns): PgColumn => {
+      const column = map[name] ?? own[name];
+
+      if (!column)
+        throw new TypeError(
+          `DrizzleUserStore: the table has no "${name}" column; map it in columns.${name}`,
+        );
+
+      return column;
+    };
+
+    this.c = {
+      id: pick('id'),
+      email: pick('email'),
+      emailVerified: pick('emailVerified'),
+      passwordHash: pick('passwordHash'),
+      deletedAt: map.deletedAt === null ? null : pick('deletedAt'),
+    };
+
+    const select = options.select ?? {};
+
+    for (const [name, column] of [
+      ...Object.entries(this.c),
+      ...Object.entries(select).map(([k, v]) => [`select.${k}`, v] as const),
+    ]) {
+      if (column !== null && !keys.has(column as PgColumn))
+        throw new TypeError(`DrizzleUserStore: ${name} is not a column of the user table`);
+    }
+
+    // Every mapped column was found in `keys` above.
+    this.key = (column) => keys.get(column) as string;
+    this.writeWhere = checkWriteWhere(options.writeWhere);
+
+    refuseSelectedHash(this.c, select);
+
+    this.selectUser = {
+      ...select,
+      id: this.c.id,
+      email: this.c.email,
+      emailVerified: this.c.emailVerified,
+    };
+
+    this.selectWithHash = { ...this.selectUser, passwordHash: this.c.passwordHash };
+  }
+
+  /** The condition plus "not soft-deleted". */
+  private live(...conditions: (SQL | undefined)[]): SQL | undefined {
+    return and(...conditions, this.c.deletedAt ? isNull(this.c.deletedAt) : undefined);
+  }
+
+  /** `live`, narrowed by the app's `writeWhere`, for a credential write. */
+  private writable(...conditions: (SQL | undefined)[]): SQL | undefined {
+    return and(this.live(...conditions), this.writeWhere?.getSQL());
+  }
+
+  private toUser(row: Row): U {
+    if (this.options.toUser) return this.options.toUser(row);
+
+    return {
+      id: String(row['id']),
+      email: String(row['email']),
+      emailVerified: Boolean(row['emailVerified']),
+    } as U;
+  }
+
+  private withHash(row: Row | undefined): WithPasswordHash<U> | null {
+    if (!row) return null;
+
+    // The hash never reaches `toUser`: it is added to what that returns.
+    const { passwordHash: hash, ...rest } = row;
+
+    return { ...this.toUser(rest), passwordHash: typeof hash === 'string' ? hash : null };
+  }
+
+  private async findOne(selection: Record<string, PgColumn>, where: SQL | undefined) {
+    const rows = await guarded(STORE, 'lookup', () =>
+      this.db.select(selection).from(this.table).where(where).limit(1),
+    );
+
+    return rows[0] as Row | undefined;
+  }
+
+  async findCredentialByEmail(email: NormalizedEmail): Promise<WithPasswordHash<U> | null> {
+    return this.withHash(
+      await this.findOne(this.selectWithHash, this.live(eq(this.c.email, email))),
+    );
+  }
+
+  async findCredentialById(id: string): Promise<WithPasswordHash<U> | null> {
+    return this.withHash(await this.findOne(this.selectWithHash, this.live(eq(this.c.id, id))));
+  }
+
+  async findById(id: string): Promise<U | null> {
+    const row = await this.findOne(this.selectUser, this.live(eq(this.c.id, id)));
+
+    return row ? this.toUser(row) : null;
+  }
+
+  /**
+   * Inserts the user, or answers null when the address (or another unique
+   * column) is taken. ON CONFLICT DO NOTHING makes a taken address an insert
+   * that returns no row: a failed statement would cost the pool's next query
+   * time, and at sign-up that time would tell a taken address from a new one.
+   */
+  async create(input: { email: NormalizedEmail; passwordHash: string }): Promise<U | null> {
+    const values = {
+      ...this.options.createData?.(input),
+      [this.key(this.c.email)]: input.email,
+      [this.key(this.c.passwordHash)]: input.passwordHash,
+    };
+
+    const rows = await guarded(STORE, 'insert', () =>
+      this.db
+        .insert(this.table)
+        .values(values as never)
+        .onConflictDoNothing()
+        .returning(this.selectUser),
+    );
+
+    const row = rows[0] as Row | undefined;
+
+    return row ? this.toUser(row) : null;
+  }
+
+  async setPasswordHash(
+    id: string,
+    passwordHash: string,
+    options: { readonly expected?: string | null } = {},
+  ): Promise<boolean> {
+    const { expected } = options;
+
+    // With `expected`, the hash check is part of the same UPDATE: a compare-and-set.
+    const guard =
+      expected === undefined
+        ? undefined
+        : expected === null
+          ? isNull(this.c.passwordHash)
+          : eq(this.c.passwordHash, expected);
+
+    return this.update(
+      'password hash write',
+      { [this.key(this.c.passwordHash)]: passwordHash },
+      this.writable(eq(this.c.id, id), guard),
+    );
+  }
+
+  async markEmailVerified(id: string, email: NormalizedEmail): Promise<boolean> {
+    return this.update(
+      'verified mark',
+      { [this.key(this.c.emailVerified)]: true },
+      this.writable(eq(this.c.id, id), eq(this.c.email, email)),
+    );
+  }
+
+  async changeEmail(
+    id: string,
+    change: {
+      readonly from: NormalizedEmail;
+      readonly to: NormalizedEmail;
+      readonly clearPassword?: boolean;
+    },
+  ): Promise<EmailChangeResult> {
+    // The old address is in the WHERE of the same UPDATE (a compare-and-set),
+    // and the unique index on the email column refuses a taken address. A
+    // revert (`clearPassword`) only takes access away, so `writeWhere` does
+    // not hold it back.
+    const match = [eq(this.c.id, id), eq(this.c.email, change.from)];
+
+    try {
+      const changed = await this.update(
+        'email change',
+        {
+          [this.key(this.c.email)]: change.to,
+          [this.key(this.c.emailVerified)]: true,
+          ...(change.clearPassword ? { [this.key(this.c.passwordHash)]: null } : {}),
+        },
+        change.clearPassword ? this.live(...match) : this.writable(...match),
+        false,
+      );
+
+      return changed ? 'changed' : 'stale';
+    } catch (error) {
+      if (sqlState(error) === UNIQUE_VIOLATION) return 'taken';
+
+      throw withoutStatement(error, STORE, 'email change');
+    }
+  }
+
+  /** One guarded UPDATE; true when it changed a row. */
+  private async update(
+    write: string,
+    values: Record<string, unknown>,
+    where: SQL | undefined,
+    sanitize = true,
+  ): Promise<boolean> {
+    const run = () =>
+      this.db
+        .update(this.table)
+        .set(values as never)
+        .where(where)
+        .returning({ id: this.c.id });
+
+    const rows = sanitize ? await guarded(STORE, write, run) : await run();
+
+    return rows.length > 0;
+  }
+}
+
+/** The SQL name of a column, for comparing two columns of one table. */
+const nameOf = (column: AnyColumn) => column.name;
+
+/**
+ * Refuses a column map that would put the password hash where the store reads
+ * a user (an id, an address, the verified flag, the soft-delete mark or one of
+ * the app's `select` columns): that column would hand the hash to every
+ * caller that reads a user, `toUser` included.
+ */
+function refuseSelectedHash(
+  columns: DrizzleUserColumns,
+  select: Readonly<Record<string, PgColumn>>,
+): void {
+  const hashColumn = nameOf(columns.passwordHash);
+
+  const others = [
+    ['id', columns.id],
+    ['email', columns.email],
+    ['emailVerified', columns.emailVerified],
+    ['deletedAt', columns.deletedAt],
+    ...Object.entries(select).map(([key, column]) => [`select.${key}`, column] as const),
+  ] as const;
+
+  for (const [name, column] of others) {
+    if (column !== null && nameOf(column) === hashColumn)
+      throw new TypeError(
+        `DrizzleUserStore: ${name} is the password hash column; the hash is read only by the credential lookups`,
+      );
+  }
+
+  if ('passwordHash' in select)
+    throw new TypeError('DrizzleUserStore: select may not use the key "passwordHash"');
+}
+
+/** Checks `writeWhere` is a Drizzle condition. */
+function checkWriteWhere(where: SQLWrapper | undefined): SQLWrapper | undefined {
+  if (where === undefined) return undefined;
+
+  const getSQL: unknown =
+    typeof where === 'object' && where !== null ? (where as Partial<SQLWrapper>).getSQL : undefined;
+
+  if (typeof getSQL !== 'function' || !is(where.getSQL(), SQL))
+    throw new TypeError(
+      'DrizzleUserStore: writeWhere must be a Drizzle condition, such as isNull(users.closedAt)',
+    );
+
+  return where;
+}
