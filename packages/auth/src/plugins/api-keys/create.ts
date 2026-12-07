@@ -492,7 +492,6 @@ async function settled(
     : null;
 }
 
-/** Stores the key and returns it with its secret. */
 /**
  * Deletes a key the re-check after its write refused. The store is asked
  * twice; after a second failure an error log and an `api_key.refused` row
@@ -532,6 +531,7 @@ async function revokeRefused(
   }
 }
 
+/** Stores the key and returns it with its secret. */
 async function mint(r: Runtime, plan: Plan, meta: RequestMeta): Promise<AuthResult<CreatedApiKey>> {
   const secret = newSecret(r.core.random);
   const now = r.core.clock.now();

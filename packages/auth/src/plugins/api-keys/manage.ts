@@ -128,10 +128,11 @@ export async function revokeWhileSecuring(
 }
 
 /**
- * Revokes every key of a user whose sessions were revoked for a reason in
- * `revokeWithSessions` that is not one of the owner taking the account back.
- * The core logs and swallows a failing hook, so a key
- * store outage here would leave the keys alive in silence: the store is
+ * Revokes every key of a user whose sessions were reported revoked for a
+ * reason in `revokeWithSessions` (the `onSessionsRevoked` hook), whatever the
+ * reason; after `revokeWhileSecuring` took the keys it finds none. The core
+ * logs and swallows a failing hook, so a key store outage here would leave
+ * the keys alive in silence: the store is
  * asked twice, and a second failure writes an audit row and an error naming
  * the user, for the app to run `revokeAllForUser` again. Only the store call
  * is retried, so a failing audit write never hides a revoke that happened.
