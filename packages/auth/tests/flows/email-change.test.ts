@@ -1099,6 +1099,35 @@ describe('revertEmailChange', () => {
     expect((await t.stores.users.findById(session.userId))?.email).toBe('ada@example.com');
   });
 
+  it('keeps the marker when a retry write commits and then throws, without writing it again', async () => {
+    const { t, session, revert } = await failedRevert();
+    const users = t.stores.users;
+    const write = users.changeEmail.bind(users);
+
+    vi.spyOn(users, 'changeEmail').mockImplementationOnce(async (...args) => {
+      await write(...args);
+
+      throw new Error('connection lost after commit');
+    });
+
+    // Re-filing would remove the marker and put it back; a put that fails would drop it.
+    const put = vi.spyOn(t.stores.tokens, 'put').mockRejectedValue(new Error('put failed'));
+
+    await expect(t.auth.revertEmailChange({ token: revert, meta: meta() })).rejects.toThrow(
+      'connection lost after commit',
+    );
+
+    put.mockRestore();
+    expect(await t.auth.context.tokens.findKeyed('email-revert-retry', revert)).not.toBeNull();
+
+    expect(await t.auth.revertEmailChange({ token: revert, meta: meta() })).toEqual({
+      ok: true,
+      value: undefined,
+    });
+
+    expect((await t.stores.users.findCredentialById(session.userId))?.passwordHash).toBeNull();
+  });
+
   it('files no marker when the address write throws before it commits', async () => {
     const t = setup();
     const { session } = await t.signedInUser();
