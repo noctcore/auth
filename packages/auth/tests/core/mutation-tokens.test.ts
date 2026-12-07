@@ -74,3 +74,55 @@ describe('extendLink', () => {
     expect((await store.findByUser('email-revert', 'u1'))?.expiresAt).toBe(expiresAt + 1000);
   });
 });
+
+describe('extendLink at the moment a link expires', () => {
+  it('leaves a link whose expiry is exactly now where it is', async () => {
+    const clock = manualClock();
+    const store = new MemoryTokenStore();
+    const tokens = new OneTimeTokens(store, clock, cryptoRandom, secret);
+    const { token, expiresAt } = await tokens.issueLink('email-revert', 'u1', 60_000);
+    const extend = vi.spyOn(store, 'extendExpiry');
+
+    clock.advance(60_000);
+    await tokens.extendLink('email-revert', token, expiresAt + 1000);
+
+    expect(extend).not.toHaveBeenCalled();
+  });
+});
+
+describe('issueLinkToHash', () => {
+  it('answers the expiry it stored', async () => {
+    const clock = manualClock();
+    const store = new MemoryTokenStore();
+    const tokens = new OneTimeTokens(store, clock, cryptoRandom, secret);
+    const issued = await tokens.issueLinkToHash('invite', 'u1', 5_000, 'a'.repeat(64));
+
+    expect(issued).toEqual({ expiresAt: clock.now() + 5_000 });
+  });
+});
+
+describe('extendLink, links it does not touch', () => {
+  it('does not write a link to the expiry it already has', async () => {
+    const clock = manualClock();
+    const store = new MemoryTokenStore();
+    const tokens = new OneTimeTokens(store, clock, cryptoRandom, secret);
+    const { token, expiresAt } = await tokens.issueLink('email-revert', 'u1', 60_000);
+    const extend = vi.spyOn(store, 'extendExpiry');
+
+    await tokens.extendLink('email-revert', token, expiresAt);
+
+    expect(extend).not.toHaveBeenCalled();
+  });
+
+  it('does not look up a value that is not a token', async () => {
+    const clock = manualClock();
+    const store = new MemoryTokenStore();
+    const tokens = new OneTimeTokens(store, clock, cryptoRandom, secret);
+    const find = vi.spyOn(store, 'find');
+
+    await tokens.extendLink('email-revert', 'not-a-token', clock.now() + 1000);
+    await tokens.extendLink('email-revert', 12_345, clock.now() + 1000);
+
+    expect(find).not.toHaveBeenCalled();
+  });
+});

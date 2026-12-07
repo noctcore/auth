@@ -370,6 +370,24 @@ describe('the audit rows and limits of a callback', () => {
     ).toMatchObject({ ok: true });
   });
 
+  it('stores the intent, the remember-me flag and empty ids on the state of a sign-in', async () => {
+    const app = await oauthApp();
+
+    for (const [rememberMe, flag] of [
+      [false, 'no'],
+      [true, 'yes'],
+    ] as const) {
+      const request = await app.start({ rememberMe });
+      const state = new URL(request.url).searchParams.get('state') ?? '';
+      const redeemed = await app.auth.context.tokens.redeemLink('oauth-state', state);
+
+      expect(redeemed).toMatchObject({
+        status: 'valid',
+        data: { provider: 'acme', intent: 'login', rememberMe: flag, userId: '', sessionId: '' },
+      });
+    }
+  });
+
   it('hashes the provider and subject under the oauth-account purpose', async () => {
     const app = await oauthApp();
     const hashed = vi.spyOn(AuthCore.prototype, 'keyedHash');

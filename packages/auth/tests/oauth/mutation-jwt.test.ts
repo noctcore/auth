@@ -328,6 +328,7 @@ describe('the claims', () => {
     expect(await refused({ nonce: 'm'.repeat(64) })).toBe('id_token_nonce');
     expect(await refused({ nonce: 5 })).toBe('id_token_nonce');
     expect(await refused({ nonce: undefined })).toBe('id_token_nonce');
+    expect(await refused({ nonce: [NONCE] })).toBe('id_token_nonce');
   });
 
   it('wants a subject of one to 255 characters', async () => {

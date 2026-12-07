@@ -5,6 +5,7 @@ import { MemoryProviderAccountStore } from '../../src/testing';
 import { oauth, OAuthError, type OAuthProvider } from '../../src/plugins/oauth';
 import { createHttp, isHttpsUrl } from '../../src/plugins/oauth/http';
 import { resolveSettings } from '../../src/plugins/oauth/options';
+import { STATE_PURPOSE } from '../../src/plugins/oauth/runtime';
 
 const REDIRECT = 'https://app.example/auth/callback/p';
 
@@ -262,5 +263,16 @@ describe('oauth http client: headers, status and body', () => {
         'https://i.example/x',
       ),
     ).rejects.toMatchObject({ reason: 'response_too_large' });
+  });
+});
+
+describe('oauth defaults that no other path reads back', () => {
+  it('allows no return path beyond the fallback unless the app lists some', () => {
+    expect(settings().allowed).toEqual([]);
+    expect(settings({ returnTo: { allowed: ['/app/'] } }).allowed).toEqual(['/app/']);
+  });
+
+  it('keeps the token purpose of a flow state', () => {
+    expect(STATE_PURPOSE).toBe('oauth-state');
   });
 });
