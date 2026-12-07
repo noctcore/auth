@@ -481,10 +481,17 @@ export function createApp(options: AppOptions) {
       const outcome = result.value;
 
       // A second factor is due. This example wires no second factor, so this
-      // never happens here; an app that does keeps the challenge server-side
-      // (never in a URL) and sends the browser to its two-factor page.
+      // never happens here. An app with the two-factor plugin sends the
+      // browser to its second-factor page with the challenge in the fragment
+      // (never a query, so no server log or Referer sees it) and `returnTo`
+      // carried along, then finishes with `twoFactor.verifyChallenge`; the
+      // Generic OIDC guide shows the whole route.
       if (outcome.kind === 'challenge')
-        return found(res, '/sign-in?error=second_factor_required', [clear]);
+        return found(
+          res,
+          `/sign-in?error=second_factor_required&returnTo=${encodeURIComponent(outcome.returnTo)}`,
+          [clear],
+        );
 
       if (outcome.kind === 'linked') return found(res, outcome.returnTo, [clear]);
 
