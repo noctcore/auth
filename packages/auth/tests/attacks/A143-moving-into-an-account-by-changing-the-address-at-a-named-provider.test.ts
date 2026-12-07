@@ -1,4 +1,4 @@
-// A301: moving into another account by changing the address at a named
+// A143: moving into another account by changing the address at a named
 // provider (Google, GitHub, Discord).
 //
 // The attacker signs up here through their own provider account, then
@@ -16,7 +16,7 @@ import { describe, expect, it } from 'vitest';
 
 import { NAMED, providersApp } from '../oauth/providers-setup';
 
-describe('A301: moving into an account by changing the address at a named provider', () => {
+describe('A143: moving into an account by changing the address at a named provider', () => {
   it.each(NAMED)(
     "%s: the attacker keeps landing in their own account after the address becomes the victim's",
     async (provider) => {

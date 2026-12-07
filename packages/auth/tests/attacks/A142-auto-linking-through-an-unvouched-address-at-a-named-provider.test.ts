@@ -1,4 +1,4 @@
-// A300: taking over an account through a named provider (Google, GitHub,
+// A142: taking over an account through a named provider (Google, GitHub,
 // Discord) that does not vouch for the address it hands over.
 //
 // Each provider has its own way to say an address is the person's: Google's
@@ -23,7 +23,7 @@ import { providersApp } from '../oauth/providers-setup';
 
 const VICTIM = 'ada@example.com';
 
-describe('A300: auto-linking through an unvouched address at a named provider', () => {
+describe('A142: auto-linking through an unvouched address at a named provider', () => {
   it("github: the victim's address as the profile address, an unverified primary, or a verified non-primary", async () => {
     const app = await providersApp();
     const victim = await app.passwordUser(VICTIM);
