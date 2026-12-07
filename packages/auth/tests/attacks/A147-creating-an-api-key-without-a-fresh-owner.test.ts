@@ -1,4 +1,4 @@
-// A155: creating an API key without the owner: with a key, a stale or stolen
+// A147: creating an API key without the owner: with a key, a stale or stolen
 // session, or without the second factor.
 //
 // A key outlives every session, so minting one is how a thief turns a moment
@@ -20,7 +20,7 @@ import { apiKeyApp, apiKeyTwoFactorApp, meta, PASSWORD } from '../api-keys/setup
 
 const request = { name: 'CI', scopes: ['repo:read'], expiresIn: '1d' as const };
 
-describe('A155: creating an API key without a fresh owner', () => {
+describe('A147: creating an API key without a fresh owner', () => {
   it('refuses a key, or a session object made from one, in place of a session', async () => {
     const t = apiKeyApp();
     const owner = await t.user();

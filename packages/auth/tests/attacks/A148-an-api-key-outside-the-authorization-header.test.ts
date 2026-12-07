@@ -1,4 +1,4 @@
-// A156: an API key outside the Authorization header, or a session where a key
+// A148: an API key outside the Authorization header, or a session where a key
 // belongs.
 //
 // A key in a query string lands in access logs, proxy logs, browser history and
@@ -28,7 +28,7 @@ import { describe, expect, it } from 'vitest';
 
 import { apiKeyApp, bearer, meta } from '../api-keys/setup';
 
-describe('A156: an API key outside the Authorization header', () => {
+describe('A148: an API key outside the Authorization header', () => {
   it('refuses a key in the query string, plain or percent-encoded, even beside a valid header', async () => {
     const t = apiKeyApp();
     const { token } = await t.key(await t.user());
