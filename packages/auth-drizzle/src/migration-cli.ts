@@ -9,7 +9,10 @@
  * `authUserColumns()` names, in that order), and `--user-keys` names the
  * keys of that table that must stay beyond the defaults (see
  * `CheckMigrationOptions.userTable`), such as a unique index on the email
- * under a name of your own.
+ * under a name of your own. `--user-columns` and `--user-keys` without
+ * `--user-table` are an error (exit 2): they would check nothing. A schema
+ * prefix on the table name (`app.users`) is taken off, as it is from the
+ * statements.
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -35,20 +38,29 @@ function sqlFiles(path: string): string[] {
 export function parseArguments(args: readonly string[]): {
   paths: string[];
   options: CheckMigrationOptions;
+  error?: string;
 } {
   const paths: string[] = [];
   let userTable: string | undefined;
   let userColumns = DEFAULT_USER_COLUMNS;
   let userKeys: string[] = [];
+  let userFlag: string | undefined;
 
   for (let i = 0; i < args.length; i++) {
     const arg = args[i] ?? '';
 
     if (arg === '--user-table') userTable = args[++i];
-    else if (arg === '--user-columns') userColumns = (args[++i] ?? '').split(',').filter(Boolean);
-    else if (arg === '--user-keys') userKeys = (args[++i] ?? '').split(',').filter(Boolean);
-    else paths.push(arg);
+    else if (arg === '--user-columns') {
+      userFlag = arg;
+      userColumns = (args[++i] ?? '').split(',').filter(Boolean);
+    } else if (arg === '--user-keys') {
+      userFlag = arg;
+      userKeys = (args[++i] ?? '').split(',').filter(Boolean);
+    } else paths.push(arg);
   }
+
+  if (userFlag && !userTable)
+    return { paths, options: {}, error: `${userFlag} needs --user-table <name>` };
 
   return {
     paths,
@@ -66,7 +78,13 @@ export function parseArguments(args: readonly string[]): {
 
 /** Runs the check; returns the exit code. */
 export function run(args: readonly string[], log: (line: string) => void): number {
-  const { paths, options } = parseArguments(args);
+  const { paths, options, error: misuse } = parseArguments(args);
+
+  if (misuse) {
+    log(`auth-drizzle-check-migrations: ${misuse}`);
+
+    return 2;
+  }
 
   if (paths.length === 0) {
     log(
