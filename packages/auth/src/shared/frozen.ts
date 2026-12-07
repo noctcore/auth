@@ -83,7 +83,7 @@ function copyFields(
  * frozen; any other value, a class instance or an object of another realm
  * included, is returned as it is, shared.
  */
-function frozenPlain(value: unknown, seen: WeakMap<object, object>, depth: number): unknown {
+function frozenPlain(value: unknown, seen: Copies, depth: number): unknown {
   if (typeof value !== 'object' || value === null) return value;
 
   const prototype = Object.getPrototypeOf(value) as object | null;
@@ -93,22 +93,44 @@ function frozenPlain(value: unknown, seen: WeakMap<object, object>, depth: numbe
 
   const known = seen.get(value);
 
-  if (known) return known;
+  // An object reached again is copied once and shared, but the JSON stores
+  // write it out on every path: its deepest level counts from here too.
+  if (known) {
+    if (depth + known.height > MAX_VIEW_DEPTH) throw new ViewTooDeepError();
+
+    return known.copy;
+  }
+
   if (depth > MAX_VIEW_DEPTH) throw new ViewTooDeepError();
 
   const copy: object = isArray ? [] : (Object.create(prototype) as object);
+  // Height 0 while the copy is in progress: a cycle, which no JSON store writes.
+  const entry = { copy, height: 0 };
+  let height = 0;
 
-  seen.set(value, copy);
+  seen.set(value, entry);
 
   copyFields(
     value,
     copy,
     () => false,
-    (field) => frozenPlain(field, seen, depth + 1),
+    (field) => {
+      const copied = frozenPlain(field, seen, depth + 1);
+      const below = typeof field === 'object' && field !== null ? seen.get(field) : undefined;
+
+      if (below) height = Math.max(height, below.height + 1);
+
+      return copied;
+    },
   );
+
+  entry.height = height;
 
   return Object.freeze(copy);
 }
+
+/** Plain objects copied so far, each with how many levels of plain data it holds below it. */
+type Copies = WeakMap<object, { readonly copy: object; height: number }>;
 
 /**
  * A frozen copy of `value` with the same prototype, for an object the core
@@ -130,7 +152,7 @@ export function frozenView<T extends object>(
   pins: Readonly<Record<string, unknown>> = {},
 ): T {
   const view = Object.create(Object.getPrototypeOf(value) as object | null) as T;
-  const seen = new WeakMap<object, object>([[value, view]]);
+  const seen: Copies = new WeakMap([[value, { copy: view, height: 0 }]]);
 
   copyFields(
     value,
