@@ -1,11 +1,13 @@
 // The full store conformance suite against a real PostgreSQL, on both
 // drivers: the user store on an authUserColumns() table and on a legacy table
-// through a column map, the token store, and the session and counter stores
-// (with a second pool for the races, and on a SERIALIZABLE default).
+// through a column map, the token store, the session and counter stores (with
+// a second pool for the races, and on a SERIALIZABLE default), and the
+// provider account store (on a SERIALIZABLE default too).
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, describe, it } from 'vitest';
 import {
   counterStoreConformance,
+  providerAccountStoreConformance,
   runConformance,
   sessionStoreConformance,
   tokenStoreConformance,
@@ -13,6 +15,7 @@ import {
 } from '@noctcore/auth/testing';
 import {
   DrizzleCounterStore,
+  DrizzleProviderAccountStore,
   DrizzleSessionStore,
   DrizzleTokenStore,
   DrizzleUserStore,
@@ -99,6 +102,18 @@ describe.skipIf(!databaseUrl)('drizzle stores on postgres', () => {
       runConformance(
         'counter store',
         counterStoreConformance(new DrizzleCounterStore({ db: main.db })),
+        api,
+      );
+
+      runConformance(
+        'provider account store',
+        providerAccountStoreConformance(new DrizzleProviderAccountStore({ db: main.db })),
+        api,
+      );
+
+      runConformance(
+        'provider account store on a SERIALIZABLE default',
+        providerAccountStoreConformance(new DrizzleProviderAccountStore({ db: strict.db })),
         api,
       );
     });
