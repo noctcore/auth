@@ -97,7 +97,7 @@ async function readPolicy(
 function graceEnd(value: TwoFactorPolicy['graceEndsAt']): number | null {
   const ms = value instanceof Date ? value.getTime() : value;
 
-  return Number.isFinite(ms) && typeof ms === 'number' ? ms : null;
+  return typeof ms === 'number' && Number.isFinite(ms) ? ms : null;
 }
 
 /** Where a required user without a factor stands now, from a read policy. */

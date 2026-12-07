@@ -38,7 +38,7 @@ async function identify(accessToken: string, context: ProviderContext): Promise<
   const user = await context.http.getJson(`${API}/user`, headers);
   const id = user['id'];
 
-  if (!Number.isSafeInteger(id) || typeof id !== 'number' || id <= 0)
+  if (typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0)
     throw new OAuthError('github_user_id');
 
   const emails = await context.http.getJsonList(`${API}/user/emails`, headers);
