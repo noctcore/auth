@@ -43,6 +43,8 @@ export type IssueVia =
   | 'reauthenticate'
   /** The OAuth plugin's sign-in through an identity provider. */
   | 'oauth'
+  /** The device-code plugin's session for a CLI, a re-issue of the approving session. */
+  | 'device-code'
   | (string & {});
 
 export type RevocationReason =

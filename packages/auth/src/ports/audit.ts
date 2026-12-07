@@ -92,7 +92,16 @@ export type AuthEventType =
   | 'api_key.revoked'
   | 'api_key.refused'
   /** A key that did not match: `data.cause` is `unknown_key` or `wrong_secret`, the answer is the same. */
-  | 'api_key.verify_failed';
+  | 'api_key.verify_failed'
+  /**
+   * The device-code plugin's events. Never a code or a credential:
+   * `data.login` is the login's public id, `data.client` its client id.
+   */
+  | 'device_code.started'
+  | 'device_code.approved'
+  | 'device_code.denied'
+  | 'device_code.redeemed'
+  | 'device_code.refused';
 
 export interface AuthEvent {
   readonly type: AuthEventType;

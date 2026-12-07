@@ -20,6 +20,7 @@ export default defineConfig({
     invitations: 'src/plugins/invitations/index.ts',
     oauth: 'src/plugins/oauth/index.ts',
     'api-keys': 'src/plugins/api-keys/index.ts',
+    'device-code': 'src/plugins/device-code/index.ts',
   },
   format: ['esm', 'cjs'],
   dts: true,

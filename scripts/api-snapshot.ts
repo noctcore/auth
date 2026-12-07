@@ -44,6 +44,7 @@ const ENTRIES: readonly Entry[] = [
   { pkg: 'auth', name: 'invitations', base: 'packages/auth/dist/invitations' },
   { pkg: 'auth', name: 'oauth', base: 'packages/auth/dist/oauth' },
   { pkg: 'auth', name: 'api-keys', base: 'packages/auth/dist/api-keys' },
+  { pkg: 'auth', name: 'device-code', base: 'packages/auth/dist/device-code' },
   { pkg: 'auth-redis', name: 'index', base: 'packages/auth-redis/dist/index' },
   { pkg: 'auth-prisma', name: 'index', base: 'packages/auth-prisma/dist/index' },
   { pkg: 'auth-drizzle', name: 'index', base: 'packages/auth-drizzle/dist/index' },

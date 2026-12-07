@@ -27,6 +27,7 @@
  */
 import { authorizeCreation, createApiKey, createFromGrant, type CreateApiKeyInput } from './create';
 import { keyPattern } from './format';
+import { GRANT_FLOWS, type GrantFlows } from './grants';
 import {
   listApiKeys,
   revokeAllApiKeys,
@@ -63,7 +64,7 @@ export function apiKeys<A = Record<string, never>>(options: ApiKeysOptions) {
   const settings = resolveSettings(options);
   let runtime: Runtime | null = null;
 
-  return definePlugin({
+  const plugin = definePlugin({
     id: 'apiKeys',
     hooks: {
       // An allowlist of reasons: a reason the core or an app adds later
@@ -166,4 +167,21 @@ export function apiKeys<A = Record<string, never>>(options: ApiKeysOptions) {
       };
     },
   });
+
+  // For the device-code plugin, which mints its key through a grant.
+  const grantFlows = (): GrantFlows | null => {
+    const r = runtime;
+
+    return r
+      ? {
+          context: r.core,
+          authorizeCreation: (input) => authorizeCreation(r, input),
+          createFromGrant: (input) => createFromGrant(r, input),
+        }
+      : null;
+  };
+
+  Object.defineProperty(plugin, GRANT_FLOWS, { value: grantFlows });
+
+  return plugin;
 }
