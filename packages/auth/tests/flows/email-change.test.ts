@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { changed, requestCode, tokenOf } from './email-change-support';
 import { meta, NEW_PASSWORD, PASSWORD, setup } from './setup';
@@ -944,6 +944,34 @@ describe('revertEmailChange', () => {
     return { t, session, revert: after.revert, calls };
   }
 
+  /** A revert whose address write commits and then throws, once. */
+  async function failedRevertInTheWrite() {
+    const calls: string[] = [];
+
+    const t = setup({
+      hooks: { secureAccount: ({ reason }: { reason: string }) => void calls.push(reason) },
+    });
+
+    const { session } = await t.signedInUser();
+    const after = await changed(t, session, NEW);
+    const users = t.stores.users;
+    const write = users.changeEmail.bind(users);
+
+    vi.spyOn(users, 'changeEmail').mockImplementationOnce(async (...args) => {
+      await write(...args);
+
+      throw new Error('connection lost after commit');
+    });
+
+    await expect(t.auth.revertEmailChange({ token: after.revert, meta: meta() })).rejects.toThrow(
+      'connection lost after commit',
+    );
+
+    expect(calls).toEqual([]);
+
+    return { t, session, revert: after.revert, calls };
+  }
+
   it('runs every securing step again when the link is retried after a run that failed', async () => {
     const { t, session, revert, calls } = await failedRevert();
 
@@ -968,11 +996,11 @@ describe('revertEmailChange', () => {
     });
   });
 
-  it('only finishes a retried revert when the owner set a new password since the failed run', async () => {
+  it('secures again but keeps a password set since the failed run, and says so', async () => {
     const { t, session, revert, calls } = await failedRevert();
 
-    // The owner recovered with a reset in between, which ran the securing steps itself.
-    await t.stores.users.setPasswordHash(session.userId, 'plain:recovered');
+    // Someone set a password in between: the owner, or an intruder's reset link.
+    await t.stores.users.setPasswordHash(session.userId, 'plain:since');
     t.mailer.sent.length = 0;
 
     expect(await t.auth.revertEmailChange({ token: revert, meta: meta() })).toEqual({
@@ -980,14 +1008,18 @@ describe('revertEmailChange', () => {
       value: undefined,
     });
 
-    expect(calls).toEqual([]);
+    expect(calls).toEqual(['email-reverted', 'email-reverted']);
 
     expect((await t.stores.users.findCredentialById(session.userId))?.passwordHash).toBe(
-      'plain:recovered',
+      'plain:since',
     );
 
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(t.mailer.last('email-change-reverted')).toBeUndefined();
+
+    expect(t.mailer.last('email-change-reverted')).toMatchObject({
+      to: 'ada@example.com',
+      passwordKept: true,
+    });
 
     expect(t.audit.events.at(-1)).toMatchObject({
       type: 'email.change_reverted',
@@ -1000,6 +1032,97 @@ describe('revertEmailChange', () => {
       ok: false,
       reason: 'email_revert_unknown',
     });
+  });
+
+  it('keeps the marker when the retry after a password change fails too', async () => {
+    const { t, session, revert } = await failedRevert();
+
+    await t.stores.users.setPasswordHash(session.userId, 'plain:since');
+
+    const failing = vi
+      .spyOn(t.auth.context, 'revokeAllSessions')
+      .mockRejectedValueOnce(new Error('still down'));
+
+    await expect(t.auth.revertEmailChange({ token: revert, meta: meta() })).rejects.toThrow(
+      'still down',
+    );
+
+    failing.mockRestore();
+
+    // The marker still holds the old stamp: the password is kept on this retry too.
+    expect(await t.auth.revertEmailChange({ token: revert, meta: meta() })).toEqual({
+      ok: true,
+      value: undefined,
+    });
+
+    expect((await t.stores.users.findCredentialById(session.userId))?.passwordHash).toBe(
+      'plain:since',
+    );
+  });
+
+  it('lets the retry marker die with the revert link, not a fixed time after the failed run', async () => {
+    const calls: string[] = [];
+
+    const t = setup({
+      logger: { warn: () => undefined, error: () => undefined },
+      hooks: {
+        secureAccount: () => {
+          calls.push('run');
+          throw new Error('store down');
+        },
+      },
+    });
+
+    const { session } = await t.signedInUser();
+    const after = await changed(t, session, NEW);
+    const link = await t.auth.context.tokens.findLive('email-revert', session.userId);
+
+    // Half the link's life passes before the failed run.
+    t.clock.set((t.clock.now() + (link?.expiresAt ?? 0)) / 2);
+
+    await expect(t.auth.revertEmailChange({ token: after.revert, meta: meta() })).rejects.toThrow(
+      'store down',
+    );
+
+    expect(
+      await t.auth.context.tokens.findKeyed('email-revert-retry', after.revert),
+    ).not.toBeNull();
+
+    t.clock.set((link?.expiresAt ?? 0) + 1);
+
+    expect(await t.auth.context.tokens.findKeyed('email-revert-retry', after.revert)).toBeNull();
+  });
+
+  it('files the marker when the address write commits and then throws', async () => {
+    const { t, session, revert, calls } = await failedRevertInTheWrite();
+
+    expect(await t.auth.revertEmailChange({ token: revert, meta: meta() })).toEqual({
+      ok: true,
+      value: undefined,
+    });
+
+    expect(calls).toEqual(['email-reverted', 'email-reverted']);
+    expect((await t.stores.users.findById(session.userId))?.email).toBe('ada@example.com');
+  });
+
+  it('files no marker when the address write throws before it commits', async () => {
+    const t = setup();
+    const { session } = await t.signedInUser();
+    const after = await changed(t, session, NEW);
+
+    const changeEmail = vi
+      .spyOn(t.stores.users, 'changeEmail')
+      .mockRejectedValueOnce(new Error('store down'));
+
+    await expect(t.auth.revertEmailChange({ token: after.revert, meta: meta() })).rejects.toThrow(
+      'store down',
+    );
+
+    changeEmail.mockRestore();
+    expect(await t.auth.context.tokens.findKeyed('email-revert-retry', after.revert)).toBeNull();
+
+    // The account never moved: the link works as on a first click.
+    expect((await t.auth.revertEmailChange({ token: after.revert, meta: meta() })).ok).toBe(true);
   });
 
   it('refuses the link on an account moved back by hand, without a failed run behind it', async () => {

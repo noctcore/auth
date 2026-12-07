@@ -444,14 +444,17 @@ async function issueRevert<U extends AuthUser, A>(
  * long as the lockout, so the owner can finish once the address is free.
  * Second factors stay, as on a revert that finishes. Not atomic: if a store call fails partway, what ran stays done, and the unspent
  * link runs it all again. A run that fails after moving the address back
- * files a retry marker under the link, with a stamp of the password, so the
- * retry finds the account at the restored address and runs every step again
- * (removing the password, revoking sessions, running `secureAccount`,
- * voiding tokens). If the password changed since (the owner reset it, which
- * ran the securing steps itself), the retry only finishes the revert: it
- * spends the link and ends the hold and any lockout, leaving the owner's new
- * password, keys and links alone. The link is spent only when a run gets
- * through.
+ * (in its address write or after it) files a retry marker under the link,
+ * with a stamp of the password and the link's own expiry, so the retry finds
+ * the account at the restored address and runs every step again (removing
+ * the password, revoking sessions, running `secureAccount`, voiding tokens).
+ * If the password changed since, the retry still runs every securing step
+ * but keeps that password: a changed password proves nothing was secured (a
+ * reset may keep keys, or fail in the same outage), and it may be the owner's
+ * or, when a reset link outlived the failed run, the intruder's. The revert
+ * cannot tell which, so it keeps the password, ends every session and mails
+ * the restored address with `passwordKept`, for the owner to reset it if the
+ * password is not theirs. The link is spent only when a run gets through.
  */
 export async function revertEmailChange<U extends AuthUser, A>(
   core: AuthCore<U, A>,
@@ -482,28 +485,52 @@ export async function revertEmailChange<U extends AuthUser, A>(
   const retry = await core.tokens.findKeyed(PURPOSE.emailRevertRetry, input.token);
   const retried = retry?.userId === link.userId;
 
-  if (retried) {
-    const settled = await securedSince(core, link.userId, restore, retry.data['stamp']);
+  if (retried && from !== null) {
+    const changed = await passwordChangedSince(core, link.userId, restore, retry.data['stamp']);
 
-    if (settled) {
-      const lost = from as NormalizedEmail;
-
-      return finishRevert(core, settings, { user: settled, lost, restore, input, secured: false });
+    // The marker stays as it was if this run fails too, so its stamp still
+    // tells the next retry that the password changed.
+    if (changed) {
+      return secureAndFinish(core, settings, {
+        user: changed,
+        lost: from,
+        restore,
+        restored: true,
+        input,
+        passwordKept: true,
+      });
     }
   }
 
-  const outcome = await restoreAddress(core, support, link.userId, { restore, from, retried });
+  const marker = { userId: link.userId, restore, token: input.token, expiresAt: link.expiresAt };
+  let outcome: AuthResult<{ user: U; lost: NormalizedEmail; restored: boolean }>;
+
+  try {
+    outcome = await restoreAddress(core, support, link.userId, { restore, from, retried });
+  } catch (error) {
+    // A write that committed and then threw has moved the address back.
+    await markRetryIfRestored(core, marker);
+
+    throw error;
+  }
 
   if (!outcome.ok) return revertFailed(core, link.userId, outcome, meta);
 
   const { user, lost, restored } = outcome.value;
 
   try {
-    return await secureAndFinish(core, settings, { user, lost, restore, restored, input });
+    return await secureAndFinish(core, settings, {
+      user,
+      lost,
+      restore,
+      restored,
+      input,
+      passwordKept: false,
+    });
   } catch (error) {
     // The address is back but a later step failed: the unspent link may run
     // it all again on the account where it now sits.
-    if (restored) await markRetry(core, settings, user.id, input.token);
+    if (restored) await markRetry(core, marker);
 
     throw error;
   }
@@ -519,6 +546,8 @@ async function secureAndFinish<U extends AuthUser, A>(
     restore: NormalizedEmail;
     restored: boolean;
     input: { token: string; meta: RequestMeta };
+    /** A retry that found a password set since the failed run: it stays. */
+    passwordKept: boolean;
   },
 ): Promise<AuthResult<void>> {
   const { user, restored, input } = run;
@@ -554,14 +583,14 @@ async function secureAndFinish<U extends AuthUser, A>(
     return fail('email_in_use', 'email_revert_address_taken');
   }
 
-  return finishRevert(core, settings, { ...run, secured: true });
+  return finishRevert(core, settings, run);
 }
 
 /**
  * Spends the link and ends what the change left: the hold on the old address,
  * any lockout, and (when the intruder's address differs) a block on changing
- * back to it. `secured` is false when a retry found the password changed since
- * the failed run: nothing was cleared this time, so no mail claims it was.
+ * back to it. `passwordKept` is true when a retry found a password set since
+ * the failed run and kept it: the audit row and the mail say so.
  */
 async function finishRevert<U extends AuthUser, A>(
   core: AuthCore<U, A>,
@@ -571,10 +600,10 @@ async function finishRevert<U extends AuthUser, A>(
     lost: NormalizedEmail;
     restore: NormalizedEmail;
     input: { token: string; meta: RequestMeta };
-    secured: boolean;
+    passwordKept: boolean;
   },
 ): Promise<AuthResult<void>> {
-  const { user, lost, restore, input, secured } = run;
+  const { user, lost, restore, input, passwordKept } = run;
   const { meta } = input;
 
   // Spent only now. Of concurrent clicks (each did the same work, which is
@@ -601,20 +630,19 @@ async function finishRevert<U extends AuthUser, A>(
     {
       type: 'email.change_reverted',
       userId: user.id,
-      data: { review: true, passwordCleared: secured },
+      data: { review: true, passwordCleared: !passwordKept },
     },
     meta,
   );
 
-  if (secured) {
-    core.mail({
-      type: 'email-change-reverted',
-      to: restore,
-      userId: user.id,
-      at: new Date(core.clock.now()),
-      ...mailMeta(meta),
-    });
-  }
+  core.mail({
+    type: 'email-change-reverted',
+    to: restore,
+    userId: user.id,
+    at: new Date(core.clock.now()),
+    ...(passwordKept ? { passwordKept: true as const } : {}),
+    ...mailMeta(meta),
+  });
 
   return ok();
 }
@@ -630,27 +658,32 @@ async function passwordStamp<U extends AuthUser, A>(
   return hash ? sha256Hex(hash) : 'none';
 }
 
+interface RetryMarker {
+  readonly userId: string;
+  readonly restore: NormalizedEmail;
+  readonly token: string;
+  /** The link's expiry (stretched with a lockout): the marker dies with it. */
+  readonly expiresAt: number;
+}
+
 /**
- * Files the retry marker under the revert link, with the password's stamp.
- * A failure here is logged: the retry then meets the old refusal, and the
- * owner recovers with a password reset.
+ * Files the retry marker under the revert link, with the password's stamp,
+ * expiring with the link. A failure here is logged: the retry then meets the
+ * old refusal (`email_revert_address_moved`). The owner can still reset the
+ * password at the restored address, unless a lockout left by an earlier run
+ * is live, which only support can clear (Build: Email change).
  */
 async function markRetry<U extends AuthUser, A>(
   core: AuthCore<U, A>,
-  settings: FlowSettings,
-  userId: string,
-  token: string,
+  marker: RetryMarker,
 ): Promise<void> {
+  const { userId } = marker;
+
   try {
     const stamp = await passwordStamp(core, userId);
+    const ttlMs = marker.expiresAt - core.clock.now();
 
-    await core.tokens.putKeyed(
-      PURPOSE.emailRevertRetry,
-      userId,
-      token,
-      settings.emailChange.revertTtlMs,
-      { stamp },
-    );
+    await core.tokens.putKeyed(PURPOSE.emailRevertRetry, userId, marker.token, ttlMs, { stamp });
   } catch (error) {
     core.logger.error('The email revert retry marker was not written', {
       userId,
@@ -659,12 +692,29 @@ async function markRetry<U extends AuthUser, A>(
   }
 }
 
+/** Files the marker when a throwing address write left the account at the restored address. */
+async function markRetryIfRestored<U extends AuthUser, A>(
+  core: AuthCore<U, A>,
+  marker: RetryMarker,
+): Promise<void> {
+  try {
+    const user = await core.users.findById(marker.userId);
+
+    if (user?.email !== marker.restore) return;
+  } catch {
+    return;
+  }
+
+  await markRetry(core, marker);
+}
+
 /**
  * The account, when a retry finds it at the restored address with a password
- * set since the failed run: the owner reset it, and the reset ran the
- * securing steps. Null when the retry should run every step again.
+ * set since the failed run (by the owner or by an intruder's surviving reset
+ * link; nothing tells them apart). Null when the retry should run every step
+ * again, the password write included.
  */
-async function securedSince<U extends AuthUser, A>(
+async function passwordChangedSince<U extends AuthUser, A>(
   core: AuthCore<U, A>,
   userId: string,
   restore: NormalizedEmail,
@@ -705,7 +755,7 @@ async function restoreAddress<U extends AuthUser, A>(
     // marker: this run does the securing steps again, removing the password
     // once more, and spends the link only if they all pass. Without the
     // marker (support moved the account back by hand) the link is refused.
-    const restoredEarlier = change.retried && current === restore;
+    const restoredEarlier = change.retried && change.from !== null && current === restore;
 
     // The link undoes the move to the address it names. Once the account is
     // somewhere else (support moved it), there is nothing left to undo: a
