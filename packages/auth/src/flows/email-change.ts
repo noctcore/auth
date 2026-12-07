@@ -706,11 +706,7 @@ async function markRetryIfRestored<U extends AuthUser, A>(
   await markRetry(core, marker);
 }
 
-/** What `restoreAddress` answers: a stale run that could not end the sessions carries the error. */
-type Restoration<U> = AuthResult<Restored<U>> & { readonly unended?: { readonly error: unknown } };
-
 /** What `restoreAddress` did: the account, the address it lost, and whether it got the old one back. */
-
 interface Restored<U> {
   readonly user: U;
   readonly lost: NormalizedEmail;
@@ -718,6 +714,9 @@ interface Restored<U> {
   /** The lockout's expiry when the old address was taken, else null. */
   readonly lockedUntil: number | null;
 }
+
+/** What `restoreAddress` answers: a stale run that could not end the sessions carries the error. */
+type Restoration<U> = AuthResult<Restored<U>> & { readonly unended?: { readonly error: unknown } };
 
 /**
  * Moves the account back to `restore`, whatever address it has now, and
@@ -766,7 +765,16 @@ async function restoreAddress<U extends AuthUser, A>(
     for (let attempt = 0; attempt < 3; attempt++) {
       const user = await core.users.findById(userId);
 
-      if (!user) return fail('invalid_token', 'user_missing');
+      if (!user) {
+        // An account that vanishes after the lockout may only look gone (a
+        // lagging replica, a store bug): its sessions end and the link is
+        // stretched all the same, which is harmless on an account really
+        // deleted. A failure there is only logged: on a deleted account a
+        // `secureAccount` hook may well fail, and the refusal stays the answer.
+        if (lockedUntil !== null) await holdLockedOut(core, userId, change.token, lockedUntil);
+
+        return fail('invalid_token', 'user_missing');
+      }
 
       const current = user.email as NormalizedEmail;
       // An earlier run with this unspent link moved the account back, then
@@ -823,7 +831,7 @@ async function restoreAddress<U extends AuthUser, A>(
 
 /**
  * A refused revert that wrote its lockout but not the password removal (the
- * write threw, or lost every race): the sessions end and the owner's link is
+ * write threw, lost every race, or found the account gone): the sessions end and the owner's link is
  * stretched to the lockout's expiry here, as the finished path would have
  * done, so the failure leaves no live session of the intruder and the owner
  * can still finish (the link, clicked again, repeats the removal). Each step

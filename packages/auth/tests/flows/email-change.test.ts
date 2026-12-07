@@ -885,7 +885,7 @@ describe('revertEmailChange', () => {
     await expectHeld(t, session.userId, after.revert);
   });
 
-  it('refuses with user_missing when the account is deleted after the lockout is written', async () => {
+  it('refuses with user_missing, ending the sessions and stretching the link, when the account looks gone after the lockout', async () => {
     const { t, session, after } = await lockedButNotCleared(async () => 'stale' as never);
     const users = t.stores.users;
     const find = users.findById.bind(users);
@@ -901,18 +901,16 @@ describe('revertEmailChange', () => {
       reason: 'user_missing',
     });
 
-    expect(reads).toBe(3);
-
-    expect(
-      await t.auth.context.tokens.findLive('email-revert-lockout', session.userId),
-    ).not.toBeNull();
-
     expect(t.audit.events.at(-1)).toMatchObject({
       type: 'email.change_revert_failed',
       userId: session.userId,
       reason: 'user_missing',
       data: { review: true },
     });
+
+    // The account still exists (a lagging read): its sessions are ended and
+    // the owner's link lives as long as the lockout.
+    await expectHeld(t, session.userId, after.revert);
   });
 
   it('releases the hold on the restored address', async () => {
