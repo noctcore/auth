@@ -273,6 +273,21 @@ export interface AuthHooks<U extends AuthUser, A> {
     meta: RequestMeta;
   }) => MaybePromise<HookResult>;
   /**
+   * Before a sensitive action a plugin guards (creating an API key, approving
+   * a device), after its fresh-auth check on the live session: a
+   * second-factor plugin demands a step-up in this session or a code with the
+   * request here, as it does for a password change. `action` names the action
+   * (`api_key_create`), for the audit rows. Your own second factor implements
+   * it the same way; without one, fresh authentication alone passes.
+   */
+  beforeSensitiveAction: (context: {
+    user: U;
+    session: StoredSession<A>;
+    action: string;
+    secondFactor: string | undefined;
+    meta: RequestMeta;
+  }) => MaybePromise<HookResult>;
+  /**
    * After a new account is created, before its verification mail. Awaited on
    * the response path and run only for a new address, so its duration shows in
    * sign-up timing against a taken address: keep it fast, and hand slow work
@@ -355,6 +370,7 @@ const HOOK_NAMES: readonly HookName[] = [
   'beforePasswordReset',
   'beforePasswordChange',
   'beforeEmailChange',
+  'beforeSensitiveAction',
   'afterRegister',
   'onPermanentLock',
   'secureAccount',

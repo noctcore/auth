@@ -29,6 +29,8 @@
  * - `beforeEmailChange`: the same for an email change request, on top of the
  *   core's fresh-auth check, so a stolen session (even with the password)
  *   cannot move the account to a new address without the factor.
+ * - `beforeSensitiveAction`: the same for the actions other plugins guard
+ *   (creating an API key), on top of their fresh-auth check.
  * - `sessionStanding` (only with `enforcement`): the grace or enrollment-only
  *   standing of a required user without a factor, on every request
  *   (enforcement.ts). With `enforcement`, `beforeSessionCreate` refuses only
@@ -108,6 +110,8 @@ export function twoFactorHooks(
       demandStepUp(runtime(), user, session, secondFactor, meta, 'password_change'),
     beforeEmailChange: ({ user, session, secondFactor, meta }) =>
       demandStepUp(runtime(), user, session, secondFactor, meta, 'email_change'),
+    beforeSensitiveAction: ({ user, session, secondFactor, meta, action }) =>
+      demandStepUp(runtime(), user, session, secondFactor, meta, action),
     onSessionsRevoked: async ({ userId, reason }) => {
       if (!KEEPS_TRUSTED_DEVICES.has(reason)) await runtime().store.deleteTrustedDevices(userId);
     },
@@ -215,7 +219,7 @@ async function demandStepUp(
   session: StoredSession<unknown>,
   secondFactor: string | undefined,
   meta: RequestMeta,
-  action: 'password_change' | 'email_change',
+  action: string,
 ): Promise<HookResult> {
   if (await hasStepUp(runtime, session)) return undefined;
 
