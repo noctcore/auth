@@ -401,12 +401,16 @@ export class AuthCore<U extends AuthUser, A> implements PluginContext<U, A> {
     // `sessionAttributes` to this issue alone.
     const issue = {};
 
-    const resolved = await resolveSessionAttributes(
+    const attributes = await resolveSessionAttributes(
       { hooks: this.hooks, schema: this.#deps.attributeSchema, logger: this.logger },
       user,
       options,
       issue,
     );
+
+    // A session no view can be made of would be refused on every validation:
+    // it is refused here instead, so it is never minted.
+    const resolved = attributes.ok ? this.#viewable(attributes) : attributes;
 
     // After a correct password, the app's broken schema must not answer
     // differently from a wrong password: the operator has the log line.
@@ -416,7 +420,11 @@ export class AuthCore<U extends AuthUser, A> implements PluginContext<U, A> {
       return fail('invalid_credentials', resolved.reason);
     }
 
-    if (!resolved.ok) return resolved;
+    if (!resolved.ok) {
+      if (resolved !== attributes) await this.#loginFailure(user, resolved.reason, options);
+
+      return resolved;
+    }
 
     const reissueOf = this.#reissueView(user, stage.reissueOf);
 
@@ -449,6 +457,20 @@ export class AuthCore<U extends AuthUser, A> implements PluginContext<U, A> {
     await this.#loginFailure(user, refusal.reason, options);
 
     return fail(refusal.code, refusal.reason);
+  }
+
+  /**
+   * The attributes, when a session holding them can be handed to the hooks
+   * that read it later (`onSessionValidate`, `sessionStanding`): the same
+   * check validation runs, so a session too deep for a view is never minted.
+   */
+  #viewable(attributes: AuthResult<A> & { ok: true }): AuthResult<A> {
+    const view = this.readOnlySession(
+      { attributes: attributes.value } as StoredSession<A>,
+      'issue',
+    );
+
+    return view.ok ? attributes : view;
   }
 
   /**
