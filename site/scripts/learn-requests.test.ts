@@ -113,7 +113,7 @@ describe('Learn request code samples', () => {
   it('the revocation sample goes through the public revoke-all', () => {
     expect(snippet('revocation')).toContain('auth.sessions.revokeAll(');
     expect(source('auth/src/session/session-manager.ts')).toContain(
-      "return { ok: false, reason: 'epoch_fence' };",
+      "return { ok: false, reason: 'epoch_fence', evicted };",
     );
   });
 });
