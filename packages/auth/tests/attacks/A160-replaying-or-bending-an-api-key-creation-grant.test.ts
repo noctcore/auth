@@ -4,13 +4,17 @@
 // polls later, with no session. If the polling side could mint a key without
 // the checks `create` runs, it would be the bypass: redeem the approval twice
 // for two keys, edit it for more scopes or another owner, redeem it long after,
-// or redeem it after the owner was demoted or disabled.
+// or redeem it after the owner was demoted or disabled, or after the session
+// that approved it was revoked (the owner took the account back from a thief
+// who approved their own device code).
 //
 // Stopped by: plugins/api-keys/create.ts (`authorizeCreation` runs every check
 //   `create` runs and stores the checked request as a one-time link token, 256
 //   random bits kept only as a SHA-256 under a purpose that pins the key id;
-//   `createFromGrant` spends it atomically, then checks the owner, the scopes, the
-//   expiry rules and the cap again; a key id already taken is never minted again),
+//   `createFromGrant` spends it atomically, needs the approving session still
+//   live, then checks the owner, the scopes, the expiry rules and the cap again,
+//   and reads the session and the cap once more after the key is stored; a key
+//   id already taken is never minted again),
 //   tokens/one-time-tokens.ts (`issueLink`, `redeemLink`),
 //   plugins/api-keys/options.ts (`grantTtl`, at most 15 minutes).
 // Learn: API keys (/auth/learn/api-keys/)
@@ -150,6 +154,20 @@ describe('A160: replaying or bending an API key creation grant', () => {
     const minted = await redeem(t, empty.grant);
 
     expect(minted).toMatchObject({ ok: true, value: { key: { scopes: [] } } });
+
+    const unbound = await approved(t);
+
+    vi.spyOn(t.stores.tokens, 'consume').mockImplementationOnce(async (purpose, hash) => {
+      const found = await consume(purpose, hash);
+
+      if (!found) return found;
+
+      const { session: _session, ...data } = found.data;
+
+      return { ...found, data };
+    });
+
+    expect(await redeem(t, unbound.grant)).toMatchObject({ reason: 'grant_session_ended' });
   });
 
   it('runs the checks of create before it issues a grant', async () => {
@@ -177,5 +195,40 @@ describe('A160: replaying or bending an API key creation grant', () => {
         meta: meta(),
       }),
     ).toMatchObject({ ok: false, code: 'fresh_auth_required' });
+  });
+
+  it('mints nothing once the approving session was revoked, whatever the reason', async () => {
+    for (const reason of ['revoke-all', 'email-reverted', 'logout'] as const) {
+      const t = apiKeyApp();
+      const { owner, grant } = await approved(t);
+
+      if (reason === 'logout') await t.auth.logout({ token: owner.token, meta: meta() });
+      else await t.auth.context.revokeAllSessions(owner.userId, reason);
+
+      expect(await redeem(t, grant)).toEqual({
+        ok: false,
+        code: 'invalid_token',
+        reason: 'grant_session_ended',
+      });
+
+      expect(await t.store.listByUser(owner.userId)).toEqual([]);
+    }
+  });
+
+  it('removes the key when the session is revoked while it is stored', async () => {
+    const t = apiKeyApp();
+    const { owner, grant } = await approved(t);
+    const create = t.store.create.bind(t.store);
+
+    t.store.create = async (key) => {
+      const stored = await create(key);
+
+      await t.auth.context.revokeAllSessions(owner.userId, 'revoke-all');
+
+      return stored;
+    };
+
+    expect(await redeem(t, grant)).toMatchObject({ ok: false, code: 'session_expired' });
+    expect(await t.store.listByUser(owner.userId)).toEqual([]);
   });
 });

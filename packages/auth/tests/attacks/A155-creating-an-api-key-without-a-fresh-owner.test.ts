@@ -121,4 +121,22 @@ describe('A155: creating an API key without a fresh owner', () => {
       reason: 'enrollment_only',
     });
   });
+
+  it('refuses a user who owes a factor, even inside the grace window', async () => {
+    const t = apiKeyTwoFactorApp({
+      twoFactor: { enforcement: () => ({ required: true, graceEndsAt: Date.UTC(2099, 0, 1) }) },
+    });
+
+    const owner = await t.user();
+
+    expect((await t.sessionOf(owner.token))?.twoFactor).toMatchObject({ state: 'grace' });
+
+    expect(
+      await t.auth.apiKeys.create({ ...request, session: owner.session, meta: meta() }),
+    ).toEqual({
+      ok: false,
+      code: 'two_factor_enrollment_required',
+      reason: 'enrollment_pending',
+    });
+  });
 });
