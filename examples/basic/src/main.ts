@@ -40,14 +40,26 @@ await new Promise<void>((resolve, reject) => {
 });
 
 const port = Number(process.env['PORT'] ?? 3000);
+const origin = process.env['APP_ORIGIN'] ?? `http://localhost:${port}`;
+
+/** A named provider, on when both `<NAME>_CLIENT_ID` and `<NAME>_CLIENT_SECRET` are set. */
+function credentials(id: 'google' | 'github' | 'discord') {
+  const clientId = process.env[`${id.toUpperCase()}_CLIENT_ID`];
+  const clientSecret = process.env[`${id.toUpperCase()}_CLIENT_SECRET`];
+
+  return clientId && clientSecret
+    ? { [id]: { clientId, clientSecret, redirectUri: `${origin}/api/oauth/${id}/callback` } }
+    : {};
+}
 
 const { server } = createApp({
   prisma,
   redis,
   secret,
   csrfSecret,
-  origin: process.env['APP_ORIGIN'] ?? `http://localhost:${port}`,
+  origin,
   secureCookies: process.env['NODE_ENV'] === 'production',
+  providers: { ...credentials('google'), ...credentials('github'), ...credentials('discord') },
   mailer: {
     async send(event) {
       process.stdout.write(`[mail] ${event.type} to ${event.to}\n`);

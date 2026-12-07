@@ -18,8 +18,18 @@ interface Pending {
   readonly redirectUri: string;
 }
 
+export interface FixtureIdpOptions {
+  /** Default `ISSUER`; Google's fixture is `https://accounts.google.com`. */
+  readonly issuer?: string;
+  readonly clientId?: string;
+  readonly clientSecret?: string;
+}
+
 /** `now` is ms since the epoch, the clock the ID tokens are stamped with. */
-export function fixtureIdp(now: () => number) {
+export function fixtureIdp(now: () => number, options: FixtureIdpOptions = {}) {
+  const issuer = options.issuer ?? ISSUER;
+  const clientId = options.clientId ?? CLIENT_ID;
+  const clientSecret = options.clientSecret ?? CLIENT_SECRET;
   const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
 
   const jwk = {
@@ -43,9 +53,9 @@ export function fixtureIdp(now: () => number) {
 
     const claims = b64url(
       JSON.stringify({
-        iss: ISSUER,
+        iss: issuer,
         sub: pending.subject,
-        aud: CLIENT_ID,
+        aud: clientId,
         iat: seconds,
         exp: seconds + 300,
         nonce: pending.nonce,
@@ -59,23 +69,23 @@ export function fixtureIdp(now: () => number) {
   const fetch: typeof globalThis.fetch = async (input, init) => {
     const request = new Request(input, init);
 
-    if (request.url === `${ISSUER}/.well-known/openid-configuration`)
+    if (request.url === `${issuer}/.well-known/openid-configuration`)
       return json({
-        issuer: ISSUER,
-        authorization_endpoint: `${ISSUER}/authorize`,
-        token_endpoint: `${ISSUER}/token`,
-        jwks_uri: `${ISSUER}/jwks`,
+        issuer,
+        authorization_endpoint: `${issuer}/authorize`,
+        token_endpoint: `${issuer}/token`,
+        jwks_uri: `${issuer}/jwks`,
         code_challenge_methods_supported: ['S256'],
       });
 
-    if (request.url === `${ISSUER}/jwks`) return json({ keys: [jwk] });
+    if (request.url === `${issuer}/jwks`) return json({ keys: [jwk] });
 
-    if (request.url === `${ISSUER}/token` && request.method === 'POST') {
+    if (request.url === `${issuer}/token` && request.method === 'POST') {
       const form = new URLSearchParams(await request.text());
       const code = form.get('code') ?? '';
       const pending = codes.get(code);
       const verifier = form.get('code_verifier') ?? '';
-      const basic = `Basic ${Buffer.from(`${CLIENT_ID}:${CLIENT_SECRET}`).toString('base64')}`;
+      const basic = `Basic ${Buffer.from(`${clientId}:${clientSecret}`).toString('base64')}`;
 
       codes.delete(code);
 
