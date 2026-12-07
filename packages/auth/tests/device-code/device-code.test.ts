@@ -600,9 +600,25 @@ describe('device code: approval checks', () => {
       ok: true,
     });
 
-    expect(await t.poll(stepped.deviceCode)).toMatchObject({
-      ok: true,
-      value: { kind: 'session' },
+    const polled = await t.poll(stepped.deviceCode);
+
+    expect(polled).toMatchObject({ ok: true, value: { kind: 'session' } });
+
+    if (!polled.ok || polled.value.kind !== 'session') throw new Error('no session');
+
+    // The CLI's session is still inside the approver's fresh window, but the
+    // step-up belonged to the approving session's id: it inherits none.
+    const cli = await t.sessionOf(polled.value.token);
+
+    if (!cli) throw new Error('no cli session');
+
+    expect(t.auth.requireFreshAuth(cli)).toMatchObject({ ok: true });
+
+    const another = await t.start({ deviceName: 'another-box' });
+
+    expect(await t.approve({ session: cli }, another.userCode)).toMatchObject({
+      ok: false,
+      code: 'second_factor_required',
     });
   });
 
