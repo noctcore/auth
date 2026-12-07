@@ -460,13 +460,13 @@ async function issueRevert<U extends AuthUser, A>(
  * link, code and ticket names the address it was mailed to and is refused
  * once the account has left it (password-reset.ts), whenever it was minted
  * (a reset job that looked the account up before the write may mint one
- * after every sweep). A reset that redeemed its link before the write writes
- * its hash as a compare-and-set on the hash it read first, so the revert's
- * write in between makes it fail. Only on an account that had no password
- * at all can that compare-and-set not see the revert (no password before or
- * after it); there, a revert landing between the reset's address check and
- * its write is not fenced. Every run also voids the tokens before its
- * address write, as well as after, as defence in depth.
+ * after every sweep). A reset that passed that check before the write
+ * writes its hash as a compare-and-set on the hash it read first and on the
+ * address its link was mailed to, in one store statement, so the revert's
+ * write in between makes it fail, on an account with no password too. Every
+ * run also voids the tokens before its address write, as well as after, as
+ * defence in depth. A refused revert keeps the intruder's address, so there
+ * the address guard cannot help: see clearEmailRevertLockout.
  */
 export async function revertEmailChange<U extends AuthUser, A>(
   core: AuthCore<U, A>,
