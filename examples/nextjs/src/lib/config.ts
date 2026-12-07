@@ -37,13 +37,17 @@ export function readConfig(vars: Readonly<Record<string, string | undefined>>): 
     );
   }
 
+  // An empty TRUST_PROXY= would read as 0 and pass the startup check above.
+  if (hops !== undefined && !/^\d+$/u.test(hops.trim()))
+    throw new Error('TRUST_PROXY must be a whole number of proxies (0 when none)');
+
   return {
     databaseUrl: vars['DATABASE_URL'] ?? 'postgresql://auth:auth@localhost:5440/auth',
     redisUrl: vars['REDIS_URL'] ?? 'redis://localhost:6390',
     origin: vars['APP_ORIGIN'] ?? 'http://localhost:3100',
     authSecret,
     csrfSecret,
-    trustedHops: Number(hops ?? '0'),
+    trustedHops: Number(hops?.trim() ?? '0'),
     // Plain HTTP on localhost in the test; `__Host-` cookies need HTTPS.
     secureCookies: vars['SECURE_COOKIES'] !== 'false',
     redisPrefix: vars['REDIS_PREFIX'] ?? 'example-nextjs:',
