@@ -3,11 +3,13 @@
 // protected table, key or index and is not one of the additive forms is
 // refused, every bypass found in review included. Also the command that runs
 // it over a folder.
+import { createHash } from 'node:crypto';
 import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { checkMigrationSql, LIBRARY_TABLES } from '../src';
+import { LIBRARY_MIGRATION } from '../src/library-migration';
 import { parseArguments, run } from '../src/migration-cli';
 
 const MIGRATIONS = new URL('../migrations/', import.meta.url);
@@ -29,6 +31,30 @@ const touches = (name: string) =>
 const DO_STRING = 'runs a DO block whose body is a string, which the check cannot read';
 const FUNCTION_STRING = 'defines a function whose body is a string, which the check cannot read';
 const CASCADE = 'drops with CASCADE, which can take a protected table, column or default with it';
+
+const STRINGS =
+  'names standard_conforming_strings: turned off, strings end elsewhere than the check reads them';
+
+const BACKSLASH =
+  'has a string with a backslash before a quote, which PostgreSQL reads otherwise when standard_conforming_strings is off, so the rest cannot be checked (write the quote doubled, or use an E string)';
+
+const SEARCH_PATH =
+  'changes the search_path of a role, a database or the server, which can put other tables in front of the protected ones';
+
+const redefines = (table: string) =>
+  `creates ${table} otherwise than the package's migration (migrations/0000_auth_tables.sql) defines it`;
+
+const libraryView = (table: string) =>
+  `builds a view on ${table}, a library table: its rows could be changed through the view`;
+
+const writableView = (table: string) =>
+  `builds a view on ${table} that could be written through; make it a materialized view, join it to another table, or review it and use --allow`;
+
+const noCascade = (table: string) =>
+  `refers to ${table} without ON DELETE CASCADE or ON DELETE SET NULL: the library deletes its rows (a sign-out, a used token, the cleanup), and the foreign key would make those deletes fail`;
+
+const NO_UPDATE_CASCADE =
+  'refers to auth_token (purpose, hash) without ON UPDATE CASCADE or ON UPDATE SET NULL: a new token for the same user and purpose replaces the hash, and the foreign key would make that fail';
 
 // A migration drizzle-kit writes for an app table next to the user table:
 // enum and foreign key DO blocks, a policy, a view, a trigger function.
@@ -256,7 +282,7 @@ describe('the migration check', () => {
       [touches('users')],
     ],
     ['CREATE TABLE shadow () INHERITS (users);', [touches('users')]],
-    ['CREATE TABLE IF NOT EXISTS auth_token (x int) INHERITS (posts);', [touches('auth_token')]],
+    ['CREATE TABLE IF NOT EXISTS auth_token (x int) INHERITS (posts);', [redefines('auth_token')]],
     ['CREATE TABLE copy AS SELECT * FROM auth_token;', [touches('auth_token')]],
     ['CREATE OR REPLACE VIEW auth_counter AS SELECT 1;', [touches('auth_counter')]],
     ['CREATE POLICY p ON auth_token USING (false);', [touches('auth_token')]],
@@ -273,6 +299,135 @@ describe('the migration check', () => {
       'CREATE FUNCTION f() RETURNS void LANGUAGE sql BEGIN ATOMIC DELETE FROM auth_token; END;',
       [touches('auth_token')],
     ],
+    // Reported in round 4. Views: a library table's rows could be deleted
+    // through one, and a view of the user table that reads only that table
+    // could be written through.
+    ['CREATE VIEW v AS SELECT * FROM auth_token; DELETE FROM v;', [libraryView('auth_token')]],
+    [
+      'CREATE MATERIALIZED VIEW m AS SELECT count(*) FROM auth_session;',
+      [libraryView('auth_session')],
+    ],
+    [
+      'CREATE VIEW v AS SELECT u.id FROM users u JOIN auth_session s ON s.user_id = u.id;',
+      [libraryView('auth_session')],
+    ],
+    ['CREATE VIEW v AS SELECT * FROM users;', [writableView('users')]],
+    [
+      'CREATE OR REPLACE VIEW v (a, b) WITH (security_barrier) AS (SELECT id, email FROM users WHERE deleted_at IS NULL);',
+      [writableView('users')],
+    ],
+    [
+      'CREATE VIEW v AS SELECT * FROM users WHERE id IN (SELECT p.author_id FROM posts p JOIN tags t ON t.post_id = p.id);',
+      [writableView('users')],
+    ],
+    ['CREATE VIEW v AS (SELECT * FROM users', [writableView('users')]],
+    ['CREATE VIEW v AS SELECT "join" FROM users;', [writableView('users')]],
+    [
+      'CREATE RULE r AS ON DELETE TO posts DO ALSO DELETE FROM auth_session;',
+      [touches('auth_session')],
+    ],
+    [
+      'CREATE TRIGGER t AFTER DELETE ON auth_counter FOR EACH ROW EXECUTE FUNCTION f();',
+      [touches('auth_counter')],
+    ],
+    // No constraint at all on a library table, foreign keys included.
+    [
+      'ALTER TABLE auth_token ADD CONSTRAINT auth_token_user_fk FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE;',
+      [touches('auth_token')],
+    ],
+    [
+      'ALTER TABLE auth_session ADD FOREIGN KEY (user_id) REFERENCES posts (id) ON DELETE CASCADE;',
+      [touches('auth_session')],
+    ],
+    // standard_conforming_strings, however it is set.
+    ['SET standard_conforming_strings = off;', [STRINGS]],
+    ['SET LOCAL standard_conforming_strings TO off;', [STRINGS]],
+    ["SELECT set_config('standard_conforming_strings', 'off', false);", [STRINGS]],
+    ["SELECT set_config($$STANDARD_CONFORMING_STRINGS$$, 'off', true);", [STRINGS]],
+    ['ALTER DATABASE app SET standard_conforming_strings = off;', [STRINGS]],
+    ['ALTER ROLE app SET standard_conforming_strings TO off;', [STRINGS]],
+    ['ALTER SYSTEM SET "standard_conforming_strings" = off;', [STRINGS]],
+    [
+      "DO $$ BEGIN PERFORM set_config('standard_conforming_strings', 'off', false); END $$;",
+      [STRINGS],
+    ],
+    // A plain string with a backslash before a quote ends elsewhere when
+    // standard_conforming_strings is off.
+    ["SELECT 'a\\' ; SELECT '; DROP TABLE auth_token; --';", [BACKSLASH]],
+    ["SELECT 'a\\''';", [BACKSLASH]],
+    ["DO $$ BEGIN PERFORM 'x\\'; END $$;", [BACKSLASH]],
+    // A column added to a library table: a built-in type, NULL, a constant default.
+    [
+      'ALTER TABLE auth_token ADD COLUMN tries integer NOT NULL DEFAULT 0;',
+      [touches('auth_token')],
+    ],
+    ['ALTER TABLE auth_token ADD COLUMN n text DEFAULT NULL NOT NULL;', [touches('auth_token')]],
+    [
+      'ALTER TABLE auth_token ADD COLUMN g int GENERATED ALWAYS AS (attempts * 2) STORED;',
+      [touches('auth_token')],
+    ],
+    ['ALTER TABLE auth_token ADD COLUMN s serial;', [touches('auth_token')]],
+    ['ALTER TABLE auth_token ADD COLUMN d email_address;', [touches('auth_token')]],
+    ['ALTER TABLE auth_token ADD COLUMN t timestamptz DEFAULT now();', [touches('auth_token')]],
+    ['ALTER TABLE auth_token ADD COLUMN u text DEFAULT current_user;', [touches('auth_token')]],
+    ['ALTER TABLE auth_token ADD COLUMN x integer "default" 0;', [touches('auth_token')]],
+    ['ALTER TABLE auth_token ADD COLUMN x text "not" null;', [touches('auth_token')]],
+    ['ALTER TABLE auth_token ADD COLUMN x text REFERENCES users (id);', [touches('auth_token')]],
+    ['ALTER TABLE auth_token ADD COLUMN x text UNIQUE;', [touches('auth_token')]],
+    ["ALTER TABLE auth_token ADD COLUMN x text CHECK (x <> '');", [touches('auth_token')]],
+    ['ALTER TABLE auth_token ADD COLUMN x text COLLATE "C";', [touches('auth_token')]],
+    // An index of a library table: plain columns only.
+    ['CREATE UNIQUE INDEX one_token ON auth_token (user_id);', [touches('auth_token')]],
+    ['CREATE INDEX i ON auth_token (lower(hash));', [touches('auth_token')]],
+    ["CREATE INDEX i ON auth_session (user_id) WHERE ip = '';", [touches('auth_session')]],
+    [
+      'CREATE INDEX i ON auth_counter USING btree (key) INCLUDE (count);',
+      [touches('auth_counter')],
+    ],
+    // A foreign key to a table the library deletes from must let the rows go.
+    [
+      'CREATE TABLE audit (session_id text REFERENCES auth_session (id), at timestamptz);',
+      [noCascade('auth_session')],
+    ],
+    [
+      'CREATE TABLE audit (session_id text REFERENCES auth_session (id) ON DELETE RESTRICT);',
+      [noCascade('auth_session')],
+    ],
+    [
+      'ALTER TABLE audit ADD CONSTRAINT a_fk FOREIGN KEY (k) REFERENCES public.auth_counter (key) ON UPDATE CASCADE;',
+      [noCascade('auth_counter')],
+    ],
+    [
+      'DO $$ BEGIN ALTER TABLE audit ADD FOREIGN KEY (u, p) REFERENCES "auth_token"; END $$;',
+      [noCascade('auth_token')],
+    ],
+    [
+      'CREATE TABLE r (p text, h text, FOREIGN KEY (p, h) REFERENCES auth_token (purpose, hash) ON DELETE CASCADE);',
+      [NO_UPDATE_CASCADE],
+    ],
+    // CREATE TABLE of a library table, otherwise than the package defines it.
+    ['CREATE TABLE auth_token (purpose text, user_id text, hash text);', [redefines('auth_token')]],
+    [
+      'CREATE UNLOGGED TABLE auth_counter ("key" text PRIMARY KEY NOT NULL, "count" integer NOT NULL, "valid_until" timestamp (6) with time zone NOT NULL);',
+      [redefines('auth_counter')],
+    ],
+    [
+      'CREATE TABLE auth_session_epoch ("user_id" text PRIMARY KEY NOT NULL, "epoch" integer DEFAULT 1 NOT NULL);',
+      [redefines('auth_session_epoch')],
+    ],
+    // The search_path of a role, a database or the server.
+    ['ALTER ROLE app SET search_path TO archive, public;', [SEARCH_PATH]],
+    ['ALTER DATABASE app SET search_path = archive;', [SEARCH_PATH]],
+    ['ALTER ROLE app IN DATABASE app SET "search_path" TO archive;', [SEARCH_PATH]],
+    ['ALTER SYSTEM SET search_path = archive;', [SEARCH_PATH]],
+    ['ALTER ROLE app RESET ALL;', [SEARCH_PATH]],
+    ['ALTER USER app RESET search_path;', [SEARCH_PATH]],
+    // setval on a protected sequence named in a string.
+    ["SELECT setval('users_id_seq', 1, false);", ['touches users_id_seq through setval']],
+    [
+      "SELECT pg_catalog.setval(pg_get_serial_sequence('users', 'id'), 1);",
+      ['touches users through setval'],
+    ],
   ])('refuses %s', (text, expected) => {
     expect(reasons(text)).toEqual(expected);
   });
@@ -280,9 +435,32 @@ describe('the migration check', () => {
   it.each([
     'CREATE TABLE "posts" ("id" text PRIMARY KEY);',
     'ALTER TABLE "auth_token" ADD COLUMN "note" text;',
-    'ALTER TABLE auth_token ADD COLUMN IF NOT EXISTS tries integer NOT NULL DEFAULT 0;',
-    'ALTER TABLE auth_token ADD CONSTRAINT auth_token_user_fk FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE;',
+    'ALTER TABLE auth_token ADD COLUMN IF NOT EXISTS tries integer DEFAULT 0;',
+    'ALTER TABLE auth_token ADD n numeric(10, 2) NULL DEFAULT -1.5;',
+    'ALTER TABLE auth_session ADD COLUMN seen timestamp (3) with time zone DEFAULT NULL;',
+    "ALTER TABLE auth_session ADD COLUMN meta jsonb DEFAULT '{}'::jsonb;",
+    'ALTER TABLE auth_counter ADD COLUMN tags text[] DEFAULT \'{}\', ADD COLUMN "Label" varchar(40);',
+    'ALTER TABLE auth_token ADD COLUMN "null" boolean DEFAULT false;',
     'CREATE INDEX "auth_session_ip_idx" ON "auth_session" ("ip");',
+    'CREATE INDEX CONCURRENTLY IF NOT EXISTS i ON ONLY auth_session USING btree (ip, user_agent);',
+    'CREATE INDEX ON auth_token (expires_at);',
+    'CREATE UNIQUE INDEX users_name_idx ON users (lower(display_name)) WHERE deleted_at IS NULL;',
+    // The package's own definition, as drizzle-kit writes it into an app's migration.
+    'CREATE TABLE "auth_session_epoch" (\n\t"epoch" integer DEFAULT 0 NOT NULL,\n\t"user_id" text PRIMARY KEY NOT NULL\n);',
+    'CREATE TABLE auth_counter (key text PRIMARY KEY NOT NULL, count integer NOT NULL, valid_until timestamp(6) with time zone NOT NULL);',
+    // Foreign keys that let the library delete its rows.
+    'CREATE TABLE audit (session_id text REFERENCES auth_session (id) ON DELETE SET NULL, at timestamptz);',
+    'ALTER TABLE audit ADD CONSTRAINT fk FOREIGN KEY (u, p) REFERENCES auth_token ON DELETE CASCADE;',
+    'CREATE TABLE r (p text, h text, FOREIGN KEY (p, h) REFERENCES auth_token (purpose, hash) ON DELETE CASCADE ON UPDATE CASCADE);',
+    'CREATE TABLE e (u text REFERENCES auth_session_epoch (user_id));',
+    // Views that cannot be written through.
+    'CREATE VIEW names AS SELECT u.email, p.title FROM users u JOIN posts p ON p.author_id = u.id;',
+    'CREATE VIEW v AS (SELECT u.id FROM users u LEFT JOIN posts p ON p.author_id = u.id);',
+    // Settings that are not the search_path or standard_conforming_strings.
+    'ALTER FUNCTION f() SET search_path = pg_catalog;',
+    "ALTER ROLE app SET work_mem = '64MB';",
+    "SELECT setval('posts_id_seq', 42);",
+    "SELECT E'a\\'' || 'it''s';",
     'CREATE UNIQUE INDEX CONCURRENTLY users_name_idx ON users (display_name);',
     'ALTER TABLE "users" ADD COLUMN "display_name" text NOT NULL;',
     'ALTER TABLE users ADD CONSTRAINT users_name_check CHECK (length(display_name) > 0);',
@@ -337,8 +515,15 @@ describe('the migration check', () => {
         user,
       ),
     ).toEqual([
-      { statement: 'alter table auth_token drop column user_id', reason: touches('auth_token') },
+      {
+        statement: 'alter table "auth_token" drop column "user_id"',
+        reason: touches('auth_token'),
+      },
     ]);
+  });
+
+  it("keeps its copy of the package's migration equal to the file an app applies", () => {
+    expect(LIBRARY_MIGRATION).toBe(up.replaceAll('\r\n', '\n'));
   });
 
   it.each([
@@ -458,11 +643,50 @@ describe('auth-drizzle-check-migrations', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  mkdirSync(join(dir, 'nested'));
-  writeFileSync(join(dir, '0000_auth.sql'), up);
-  writeFileSync(join(dir, '0000_auth.down.sql'), down);
-  writeFileSync(join(dir, 'nested', '0001_users.sql'), 'ALTER TABLE "users" ADD COLUMN "a" text;');
-  writeFileSync(join(dir, 'notes.md'), 'DROP TABLE auth_token;');
+  const sha256 = (file: string) => createHash('sha256').update(readFileSync(file)).digest('hex');
+
+  /** Runs the command; returns the exit code and what it printed. */
+  const runCli = (...args: string[]) => {
+    const lines: string[] = [];
+
+    return { code: run(args, (line) => lines.push(line)), lines };
+  };
+
+  // A folder without a journal: every .sql file in any case, subfolders too,
+  // except under down/.
+  const plain = join(dir, 'plain');
+
+  mkdirSync(join(plain, 'nested'), { recursive: true });
+  mkdirSync(join(plain, 'down'));
+  writeFileSync(join(plain, '0000_auth.sql'), up);
+  writeFileSync(join(plain, 'down', '0000_auth.down.sql'), down);
+
+  writeFileSync(
+    join(plain, 'nested', '0001_users.SQL'),
+    'ALTER TABLE "users" ADD COLUMN "a" text;',
+  );
+
+  writeFileSync(join(plain, 'notes.md'), 'DROP TABLE auth_token;');
+
+  // A drizzle-kit folder: exactly the files its journal lists.
+  const kit = join(dir, 'kit');
+
+  const journal = (folder: string, entries: unknown) => {
+    mkdirSync(join(folder, 'meta'), { recursive: true });
+    writeFileSync(join(folder, 'meta', '_journal.json'), JSON.stringify({ version: '7', entries }));
+  };
+
+  mkdirSync(kit);
+
+  journal(kit, [
+    { idx: 0, tag: '0000_auth' },
+    { idx: 1, tag: '0001_users' },
+  ]);
+
+  writeFileSync(join(kit, '0000_auth.sql'), up);
+  writeFileSync(join(kit, '0001_users.sql'), 'ALTER TABLE "users" ADD COLUMN "a" text;');
+  // Not in the journal: drizzle-kit's migrator never applies it.
+  writeFileSync(join(kit, '0000_auth.down.sql'), down);
 
   it('parses the user table and its columns', () => {
     expect(parseArguments(['a', '--user-table', 'people', 'b'])).toEqual({
@@ -486,102 +710,204 @@ describe('auth-drizzle-check-migrations', () => {
     });
 
     expect(parseArguments(['a']).options).toEqual({});
+  });
 
-    // A flag at the end with no value: no table.
-    expect(parseArguments(['a', '--user-table'])).toEqual({ paths: ['a'], options: {} });
+  it.each([
+    [['a', '--user-table'], '--user-table needs a value'],
+    [['--user-table', '--allow', 'x'], '--user-table needs a value'],
+    [['--user-table', 'people', '--user-keys'], '--user-keys needs a value'],
+    [['--user-table', 'people', '--user-columns', ''], '--user-columns needs a value'],
+    [['a', '--allow'], '--allow needs a value'],
+  ])('refuses a flag without its value: %j', (args, message) => {
+    expect(parseArguments(args).error).toBe(message);
 
-    expect(parseArguments(['--user-table', 'people', '--user-keys']).options).toEqual({
-      userTable: { name: 'people', columns: user.userTable.columns },
-    });
+    const { code, lines } = runCli(...args);
+
+    expect(code).toBe(2);
+    expect(lines).toEqual([`auth-drizzle-check-migrations: ${message}`]);
   });
 
   it('refuses user columns or keys without a user table, which would check nothing', () => {
     for (const flag of ['--user-keys', '--user-columns']) {
-      const lines: string[] = [];
+      const { code, lines } = runCli(plain, flag, 'people_mail_idx');
 
-      expect(run([dir, flag, 'people_mail_idx'], (line) => lines.push(line))).toBe(2);
+      expect(code).toBe(2);
       expect(lines).toEqual([`auth-drizzle-check-migrations: ${flag} needs --user-table <name>`]);
     }
-
-    expect(parseArguments(['a', '--user-columns']).error).toBe(
-      '--user-columns needs --user-table <name>',
-    );
   });
 
   it('takes a schema prefix off the user table, as off the statements', () => {
-    const other = mkdtempSync(join(tmpdir(), 'auth-drizzle-schema-'));
-    const bad = join(other, '0002_mail.sql');
+    const bad = join(dir, '0002_mail.sql');
 
     writeFileSync(bad, 'ALTER TABLE "app"."users" DROP COLUMN "email";');
 
     for (const table of ['app.users', 'public.users', 'Users']) {
-      const lines: string[] = [];
+      const { code, lines } = runCli(bad, '--user-table', table);
 
-      expect(run([bad, '--user-table', table], (line) => lines.push(line))).toBe(1);
+      expect(code).toBe(1);
 
       expect(lines[0]).toBe(
-        `${bad}: touches users and is not one of the additive forms the check allows\n  alter table app.users drop column email`,
+        `${bad}: touches users and is not one of the additive forms the check allows\n  alter table "app"."users" drop column "email"`,
       );
     }
 
-    rmSync(other, { recursive: true, force: true });
-  });
-
-  it('checks a file given by name, a rollback included', () => {
-    const lines: string[] = [];
-
-    expect(run([join(dir, '0000_auth.down.sql')], (line) => lines.push(line))).toBe(1);
-    expect(lines.at(-1)).toContain('refused 4 statement(s)');
-  });
-
-  it('passes a folder of additive migrations, skipping rollbacks and other files', () => {
-    const lines: string[] = [];
-
-    expect(run([dir, '--user-table', 'users'], (line) => lines.push(line))).toBe(0);
-
-    expect(lines).toEqual([
-      'auth-drizzle: 2 migration file(s) keep every table and column the stores need',
-    ]);
-  });
-
-  it('exits 1 on an unsafe migration, naming the file and the statement', () => {
-    const bad = join(dir, 'nested', '0002_drop.sql');
-
-    writeFileSync(bad, 'ALTER TABLE "users" DROP COLUMN "password_hash";');
-
-    const lines: string[] = [];
-
-    expect(run([dir, '--user-table', 'users'], (line) => lines.push(line))).toBe(1);
-
-    expect(lines[0]).toBe(
-      `${bad}: touches users and is not one of the additive forms the check allows\n  alter table users drop column password_hash`,
-    );
-
-    expect(lines.at(-1)).toContain('refused 1 statement(s)');
-
-    // A file reviewed by hand can be left out, by any spelling of its path.
-    const allowed: string[] = [];
-
-    expect(
-      run(
-        [dir, '--user-table', 'users', '--allow', join(dir, 'nested', '.', '0002_drop.sql')],
-        (line) => allowed.push(line),
-      ),
-    ).toBe(0);
-
-    expect(allowed).toEqual([
-      `${bad}: left out by --allow (reviewed by hand)`,
-      'auth-drizzle: 2 migration file(s) keep every table and column the stores need',
-    ]);
-
-    expect(parseArguments(['a', '--allow']).allow).toBeUndefined();
     rmSync(bad);
   });
 
-  it('prints its usage without a path', () => {
-    const lines: string[] = [];
+  it('checks a file given by name, a rollback included', () => {
+    const { code, lines } = runCli(join(plain, 'down', '0000_auth.down.sql'));
 
-    expect(run([], (line) => lines.push(line))).toBe(2);
+    expect(code).toBe(1);
+    expect(lines.at(-1)).toContain('refused 4 statement(s)');
+  });
+
+  it('checks every .sql file of a folder without a journal, in any case, except under down/', () => {
+    expect(runCli(plain, '--user-table', 'users')).toEqual({
+      code: 0,
+      lines: ['auth-drizzle: 2 migration file(s) pass the check'],
+    });
+
+    // A rollback outside down/ is checked, and refused.
+    const loose = join(plain, '0001_auth.down.sql');
+
+    writeFileSync(loose, down);
+
+    const { code, lines } = runCli(plain);
+
+    expect(code).toBe(1);
+    expect(lines[0]).toMatch(/0001_auth\.down\.sql: touches auth_counter /u);
+    rmSync(loose);
+  });
+
+  it('checks exactly the files a drizzle-kit journal lists', () => {
+    expect(runCli(kit, '--user-table', 'users')).toEqual({
+      code: 0,
+      lines: ['auth-drizzle: 2 migration file(s) pass the check'],
+    });
+
+    // A journal of its own in a subfolder of a folder without one.
+    const outer = join(dir, 'outer');
+
+    mkdirSync(outer);
+    writeFileSync(join(outer, '0000_posts.sql'), 'CREATE TABLE posts (id text);');
+
+    const inner = join(outer, 'auth');
+
+    mkdirSync(inner);
+    journal(inner, [{ tag: '0000_auth' }]);
+    writeFileSync(join(inner, '0000_auth.sql'), up);
+    writeFileSync(join(inner, '0001_drop.sql'), 'DROP TABLE auth_token;');
+
+    expect(runCli(outer).lines).toEqual(['auth-drizzle: 2 migration file(s) pass the check']);
+  });
+
+  it.each([
+    [
+      'a listed file that is missing',
+      [{ tag: '0000_auth' }, { tag: '0001_gone' }],
+      'lists 0001_gone, but',
+    ],
+    ['an entry without a tag', [{ tag: '0000_auth' }, null], 'an entry has no tag'],
+    ['a tag outside the folder', [{ tag: '../0000_auth' }], 'the tag ../0000_auth points outside'],
+    ['no entries list', { tag: '0000_auth' }, 'has no entries list'],
+  ])('exits 2 on a journal with %s', (_, entries, message) => {
+    const folder = mkdtempSync(join(dir, 'broken-'));
+
+    journal(folder, entries);
+    writeFileSync(join(folder, '0000_auth.sql'), up);
+
+    const { code, lines } = runCli(folder);
+
+    expect(code).toBe(2);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain(message);
+  });
+
+  it('exits 2 on a journal that is not JSON', () => {
+    const folder = mkdtempSync(join(dir, 'broken-'));
+
+    mkdirSync(join(folder, 'meta'));
+    writeFileSync(join(folder, 'meta', '_journal.json'), '{ "entries": [');
+
+    const { code, lines } = runCli(folder);
+
+    expect(code).toBe(2);
+
+    expect(lines).toEqual([
+      `auth-drizzle-check-migrations: ${join(folder, 'meta', '_journal.json')}: not valid JSON`,
+    ]);
+  });
+
+  it('lets a path that does not exist fail as it is', () => {
+    expect(() => runCli(join(dir, 'no-such-folder'))).toThrow(/ENOENT/u);
+  });
+
+  it('exits 1 on an unsafe migration, naming the file and the statement, and takes a pinned --allow', () => {
+    const bad = join(plain, 'nested', '0002_drop.sql');
+
+    writeFileSync(bad, 'ALTER TABLE "users" DROP COLUMN "password_hash";');
+
+    const refused = runCli(plain, '--user-table', 'users');
+
+    expect(refused.code).toBe(1);
+
+    expect(refused.lines[0]).toBe(
+      `${bad}: touches users and is not one of the additive forms the check allows\n  alter table "users" drop column "password_hash"`,
+    );
+
+    expect(refused.lines.at(-1)).toContain('refused 1 statement(s)');
+
+    // Reviewed by hand and pinned by its hash, under any spelling of its path.
+    const reviewed = sha256(bad);
+    const spelled = join(plain, 'nested', '.', '0002_drop.sql');
+
+    expect(runCli(plain, '--user-table', 'users', '--allow', `${spelled}:${reviewed}`)).toEqual({
+      code: 0,
+      lines: [
+        `${bad}: left out by --allow (reviewed by hand)`,
+        'auth-drizzle: 2 migration file(s) pass the check',
+      ],
+    });
+
+    expect(
+      runCli(plain, '--user-table', 'users', '--allow', `${bad}:${reviewed.toUpperCase()}`).code,
+    ).toBe(0);
+
+    // Changed after the review: checked again.
+    writeFileSync(bad, 'ALTER TABLE "users" DROP COLUMN "password_hash"; DROP TABLE auth_token;');
+
+    const changed = runCli(plain, '--user-table', 'users', '--allow', `${bad}:${reviewed}`);
+
+    expect(changed.code).toBe(1);
+
+    expect(changed.lines[0]).toBe(
+      `${bad}: changed since it was reviewed (its SHA-256 is now ${sha256(bad)}), so it is checked`,
+    );
+
+    expect(changed.lines.at(-1)).toContain('refused 2 statement(s)');
+    rmSync(bad);
+  });
+
+  it('refuses --allow without the hash of the reviewed file', () => {
+    expect(runCli(plain, '--allow', 'nested/0002_drop.sql')).toEqual({
+      code: 2,
+      lines: [
+        'auth-drizzle-check-migrations: --allow needs <file>:<sha256>, the SHA-256 of the file as you reviewed it (got nested/0002_drop.sql)',
+      ],
+    });
+
+    // The hash is split off at the last colon, so a Windows path keeps its own.
+    const hash = 'a'.repeat(64);
+    const allowed = parseArguments(['x', '--allow', `C:\\m\\0002.sql:${hash}`]).allow;
+
+    expect(allowed?.[0]?.sha256).toBe(hash);
+    expect(allowed?.[0]?.path).toMatch(/C:\\m\\0002\.sql$/u);
+  });
+
+  it('prints its usage without a path', () => {
+    const { code, lines } = runCli();
+
+    expect(code).toBe(2);
     expect(lines[0]).toMatch(/^usage: /u);
   });
 });
