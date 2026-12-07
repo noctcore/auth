@@ -141,6 +141,7 @@ export const KNOWN_REASONS: ReadonlySet<string> = new Set([
   'two-factor-reset',
   'two-factor-standing',
   'membership-changed',
+  'oauth-link-raced',
 ]);
 
 /** The longest a creation grant may live: the cap on a device code. */

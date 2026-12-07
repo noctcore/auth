@@ -33,12 +33,14 @@ import {
   revokeAllForUser,
   revokeApiKey,
   revokeLeaked,
+  revokeWhileSecuring,
   revokeWithSessions,
   type RevokeApiKeyInput,
 } from './manage';
 import { resolveSettings, type ApiKeysOptions } from './options';
 import type { Context, Runtime } from './runtime';
 import { requireScope, verifyApiKey, type VerifiedApiKey, type VerifyApiKeyInput } from './verify';
+import { isSecuringReason, type SecuringReason } from '../../core/hooks';
 import { definePlugin } from '../../core/plugins';
 import type { StoredSession } from '../../ports/stores';
 import { AuthConfigError } from '../../shared/errors';
@@ -65,9 +67,18 @@ export function apiKeys<A = Record<string, never>>(options: ApiKeysOptions) {
     id: 'apiKeys',
     hooks: {
       // An allowlist of reasons: a reason the core or an app adds later
-      // revokes nothing until the app lists it.
-      onSessionsRevoked: async ({ userId, reason }: { userId: string; reason: string }) => {
+      // revokes nothing until the app lists it. A listed reason through
+      // which the owner takes the account back (a password reset or change,
+      // an email revert, signing out everywhere) revokes the keys inside the
+      // revocation, before and after the sessions go, and a store failure
+      // fails the flow; any other listed reason revokes them once the
+      // sessions are gone.
+      secureAccount: async ({ userId, reason }: { userId: string; reason: SecuringReason }) => {
         if (runtime && settings.revokeWithSessions.has(reason))
+          await revokeWhileSecuring(runtime, userId, reason);
+      },
+      onSessionsRevoked: async ({ userId, reason }: { userId: string; reason: string }) => {
+        if (runtime && settings.revokeWithSessions.has(reason) && !isSecuringReason(reason))
           await revokeWithSessions(runtime, userId, reason);
       },
     },
