@@ -12,7 +12,8 @@
 //   `create` runs and stores the checked request as a one-time link token, 256
 //   random bits kept only as a SHA-256 under a purpose that pins the key id;
 //   `createFromGrant` spends it atomically, needs the approving session still
-//   live, then checks the owner, the scopes, the expiry rules and the cap again,
+//   live, then checks the owner, that session's two-factor standing, the
+//   scopes, the expiry rules and the cap again,
 //   and reads the session and the cap once more after the key is stored; a key
 //   id already taken is never minted again),
 //   tokens/one-time-tokens.ts (`issueLink`, `redeemLink`),
@@ -230,5 +231,34 @@ describe('A160: replaying or bending an API key creation grant', () => {
 
     expect(await redeem(t, grant)).toMatchObject({ ok: false, code: 'session_expired' });
     expect(await t.store.listByUser(owner.userId)).toEqual([]);
+  });
+
+  it('mints nothing for an owner who came to owe a second factor since the approval', async () => {
+    for (const state of ['grace', 'enrollment-only'] as const) {
+      let owes = false;
+
+      const t = apiKeyApp({
+        overrides: {
+          hooks: {
+            sessionStanding: [
+              () =>
+                owes ? { twoFactor: { state, graceEndsAt: Date.UTC(2099, 0, 1) } } : undefined,
+            ],
+          },
+        },
+      });
+
+      const { grant, owner } = await approved(t);
+
+      owes = true;
+
+      expect(await redeem(t, grant)).toEqual({
+        ok: false,
+        code: 'two_factor_enrollment_required',
+        reason: state === 'grace' ? 'enrollment_pending' : 'enrollment_only',
+      });
+
+      expect(await t.store.listByUser(owner.userId)).toEqual([]);
+    }
   });
 });
