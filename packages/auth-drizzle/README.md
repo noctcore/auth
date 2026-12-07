@@ -19,6 +19,8 @@ export { authProviderAccountOwners, authProviderAccounts } from '@noctcore/auth-
 export const users = pgTable('users', { ...authUserColumns(), name: text('name') });
 ```
 
+`authTables` (every table the package owns) includes the two OAuth tables, so an app without OAuth that spreads it migrates them too: export the tables one by one to leave them out.
+
 2. Hand the stores your database:
 
 ```ts
@@ -67,7 +69,7 @@ The same design as `@noctcore/auth-prisma`'s Postgres stores: READ COMMITTED on 
 
 ## Provider accounts (OAuth)
 
-`DrizzleProviderAccountStore` is the `ProviderAccountStore` for `@noctcore/auth/oauth`, with the guarantees of `@noctcore/auth-prisma`'s: a provider subject belongs to one user and a user holds one account per provider (the primary key and a unique key, so of concurrent links one gets `true`, and `link` never throws a unique violation), the issuer is stored with the account, `unlink` takes an optional `subject`, and `unlink` with `requireAnother` and `unlinkAll` run one at a time per user, under the lock of the user's row in `auth_provider_account_owner`, whose `version` every unlink bumps. Of two unlinks of a user's last two accounts at once, one answers `last`. `link`, `unlink` and `unlinkAll` run at READ COMMITTED whatever the database's default. The rows have no foreign key to your user table: when you delete a user, call `unlinkAll(userId)` on the store you gave the plugin. The tokens columns hold what the app's cipher wrote, and only when the app keeps tokens.
+`DrizzleProviderAccountStore` is the `ProviderAccountStore` for `@noctcore/auth/oauth`, with the guarantees of `@noctcore/auth-prisma`'s: a provider subject belongs to one user and a user holds one account per provider (the primary key and a unique key, so of concurrent links one gets `true`, and `link` never throws a unique violation), the issuer is stored with the account, `unlink` takes an optional `subject`, and `unlink` with `requireAnother` and `unlinkAll` run one at a time per user, under the lock of the user's row in `auth_provider_account_owner`, whose `version` is bumped by every unlink that removed an account. Of two unlinks of a user's last two accounts at once, one answers `last`. `link`, `unlink` and `unlinkAll` run at READ COMMITTED whatever the database's default. Inside your own transaction (the store given a Drizzle transaction as `db`) its transactions are savepoints and run at your transaction's isolation level, so at REPEATABLE READ or SERIALIZABLE a link or unlink that races another can fail with a serialization error (40001) instead of conflicting. The owner row is written by the first unlink that removes an account of a user, never by one that removes nothing (as with the Prisma store), and it stays after the user's last account goes: delete it with the user if you want none left. The rows have no foreign key to your user table: when you delete a user, call `unlinkAll(userId)` on the store you gave the plugin. The tokens columns hold what the app's cipher wrote, and only when the app keeps tokens.
 
 ```ts
 import { DrizzleProviderAccountStore } from '@noctcore/auth-drizzle';
