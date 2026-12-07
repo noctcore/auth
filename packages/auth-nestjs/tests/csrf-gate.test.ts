@@ -218,7 +218,15 @@ describe('csrfGate on its own', () => {
 
     expect(csrfRewrittenToSafe(req)).toBe(false);
 
+    // An exempt path ran no check, so it is not one that passed the unsafe check.
     markCsrfPassed(req);
+    expect(csrfRewrittenToSafe(req)).toBe(false);
+
+    req.method = 'GET';
+    expect(csrfRewrittenToSafe(req)).toBe(false);
+
+    req.method = 'POST';
+    markCsrfPassed(req, true);
     expect(csrfRewrittenToSafe(req)).toBe(false);
 
     req.method = 'GET';
@@ -230,7 +238,7 @@ describe('csrfGate on its own', () => {
 
     const safe = { method: 'GET', headers: {} };
 
-    markCsrfPassed(safe);
+    markCsrfPassed(safe, true);
     expect(csrfRewrittenToSafe(safe)).toBe(false);
   });
 });
@@ -315,6 +323,7 @@ describe('csrfGate with a method override behind it', () => {
       expect(answer.status).toBe(403);
       expect(answer.body).toEqual({ error: { code: 'forbidden' } });
       expect(answer.setCookies).toEqual([]);
+      expect(answer.headers['cache-control']).toBe('no-store');
     });
 
     it('still refuses the gate-failing POST before the rewrite', async () => {
@@ -332,6 +341,24 @@ describe('csrfGate with a method override behind it', () => {
       );
 
       expect(answer).toMatchObject({ status: 403, body: { error: { code: 'forbidden' } } });
+      expect(answer.body).not.toHaveProperty('csrfToken');
+    });
+
+    it('keeps the setup error on an exempt path, where no check ran', async () => {
+      t = await boot({ beforeInit: overrideToGet });
+
+      const page = new Browser(t.app);
+
+      await page.send('GET', '/api/health');
+
+      const answer = await page.send(
+        'POST',
+        '/open/webhook',
+        {},
+        { 'x-http-method-override': 'GET' },
+      );
+
+      expect(answer.status).toBe(500);
       expect(answer.body).not.toHaveProperty('csrfToken');
     });
 

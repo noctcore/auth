@@ -67,14 +67,19 @@ const states = new WeakMap<object, Promise<SessionState>>();
 const principals = new WeakMap<object, Principal>();
 // The method each request was judged under, so a later rewrite cannot reuse a safe verdict.
 const csrfJudged = new WeakMap<object, string>();
+// Requests an actual check let through (not an exempt path, which runs none).
+const csrfChecked = new WeakSet<object>();
 const handedTokens = new WeakMap<object, string>();
 
 /**
  * Recorded by `judgeCsrf` when a request passed its checks or is on an exempt
- * path, with the method it was judged under.
+ * path, with the method it was judged under. `checked` is true when the
+ * checks ran (not an exempt path, which runs none).
  */
-export function markCsrfPassed(req: RawRequest): void {
+export function markCsrfPassed(req: RawRequest, checked = false): void {
   csrfJudged.set(req, req.method ?? 'GET');
+
+  if (checked) csrfChecked.add(req);
 }
 
 /**
@@ -92,14 +97,20 @@ export function csrfPassed(req: RawRequest): boolean {
 }
 
 /**
- * True for a request judged under an unsafe method (the full check passed)
- * that a later middleware, a method override, rewrote to a safe one. Nothing
- * was handed to it: a token is for a safe verdict, and this request got none.
+ * True for a request that passed the unsafe-method check and that a later
+ * middleware, a method override, rewrote to a safe method. It was handed no
+ * token: a token is for a safe verdict. An exempt path is never true (no
+ * check ran there), so its requests keep the setup error.
  */
 export function csrfRewrittenToSafe(req: RawRequest): boolean {
   const judged = csrfJudged.get(req);
 
-  return judged !== undefined && !isSafeMethod(judged) && isSafeMethod(req.method ?? 'GET');
+  return (
+    judged !== undefined &&
+    csrfChecked.has(req) &&
+    !isSafeMethod(judged) &&
+    isSafeMethod(req.method ?? 'GET')
+  );
 }
 
 /**
