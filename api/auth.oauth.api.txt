@@ -182,7 +182,6 @@ VerifyIdTokenInput [interface]
     readonly algorithms: readonly IdTokenAlgorithm[]
     readonly clientId: string
     readonly issuer: string
-    readonly issuerAliases?: readonly string[]
     readonly keys: (refresh: boolean) => Promise<readonly Jwk[]>
     readonly nonce: string
     readonly now: number
