@@ -230,10 +230,14 @@ export class PrismaUserStore<U extends AuthUser = AuthUser> implements UserStore
   async setPasswordHash(
     id: string,
     passwordHash: string,
-    options: { readonly expected?: string | null } = {},
+    options: { readonly expected?: string | null; readonly email?: NormalizedEmail } = {},
   ): Promise<boolean> {
-    // With `expected`, the hash check is part of the same UPDATE: a compare-and-set.
-    const guard = options.expected === undefined ? {} : { [this.f.passwordHash]: options.expected };
+    // With `expected` (and `email`), the hash (and address) checks are part of
+    // the same UPDATE: a compare-and-set. A null `expected` is `IS NULL`.
+    const guard = {
+      ...(options.expected === undefined ? {} : { [this.f.passwordHash]: options.expected }),
+      ...(options.email === undefined ? {} : { [this.f.email]: options.email }),
+    };
 
     return this.guardedUpdate('password hash', {
       where: this.writable({ [this.f.id]: id, ...guard }),
