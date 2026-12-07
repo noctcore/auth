@@ -30,18 +30,25 @@ import {
   type SignedIn,
 } from './state';
 
-export function createNextAuth<U extends AuthUser = AuthUser>(input: NextAuthOptions<U>) {
+/**
+ * Leave the type arguments out: the user type and the session attributes
+ * are inferred from `input.auth`, so `SignedIn.session` fits the same
+ * instance's flows. Naming `U` alone would reset the attributes to `unknown`.
+ */
+export function createNextAuth<U extends AuthUser = AuthUser, A = unknown>(
+  input: NextAuthOptions<U, A>,
+) {
   const options = resolveOptions(input);
   const { logger } = options.auth.context;
 
   /** The request's state, resolved once per request; null when the store failed (logged). */
-  const readState = cache(async (): Promise<RequestState<U> | null> => {
+  const readState = cache(async (): Promise<RequestState<U, A> | null> => {
     await connection();
 
     const scope = await fromNextHeaders('component');
 
     try {
-      return await resolveState<U>(scope, options);
+      return await resolveState<U, A>(scope, options);
     } catch (error) {
       // Only the error's name: a store error can carry the session key.
       logger.error('Could not read the session', {
@@ -52,7 +59,7 @@ export function createNextAuth<U extends AuthUser = AuthUser>(input: NextAuthOpt
     }
   });
 
-  async function requireSession(checks: GuardOptions = {}): Promise<GuardResult<SignedIn<U>>> {
+  async function requireSession(checks: GuardOptions = {}): Promise<GuardResult<SignedIn<U, A>>> {
     assertGuardOptions(checks, options);
 
     const state = await readState();
@@ -68,7 +75,7 @@ export function createNextAuth<U extends AuthUser = AuthUser>(input: NextAuthOpt
      * session, the user no longer exists, or the store could not be read
      * (logged). `requireSession` tells these apart.
      */
-    async getSession(): Promise<SignedIn<U> | null> {
+    async getSession(): Promise<SignedIn<U, A> | null> {
       return (await readState())?.signedIn ?? null;
     },
 
@@ -84,7 +91,7 @@ export function createNextAuth<U extends AuthUser = AuthUser>(input: NextAuthOpt
     requireRole(
       role: string | readonly string[],
       checks: Omit<GuardOptions, 'role'> = {},
-    ): Promise<GuardResult<SignedIn<U>>> {
+    ): Promise<GuardResult<SignedIn<U, A>>> {
       return requireSession({ ...checks, role });
     },
 
@@ -110,10 +117,10 @@ export function createNextAuth<U extends AuthUser = AuthUser>(input: NextAuthOpt
     csrfHeaderName: options.csrf.headerName,
 
     /** Wraps a Server Action so it cannot be called without the CSRF check and the session guard. */
-    action: createAction<U>(options),
+    action: createAction<U, A>(options),
 
     /** Wraps a Route Handler so it cannot be called without the CSRF check and the session guard. */
-    route: createRoute<U>(options),
+    route: createRoute<U, A>(options),
 
     /**
      * The proxy for `proxy.ts`: a session cookie presence check that
@@ -124,4 +131,6 @@ export function createNextAuth<U extends AuthUser = AuthUser>(input: NextAuthOpt
 }
 
 /** What `createNextAuth` returns. */
-export type NextAuth<U extends AuthUser = AuthUser> = ReturnType<typeof createNextAuth<U>>;
+export type NextAuth<U extends AuthUser = AuthUser, A = unknown> = ReturnType<
+  typeof createNextAuth<U, A>
+>;

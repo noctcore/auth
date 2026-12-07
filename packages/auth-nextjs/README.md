@@ -41,6 +41,7 @@ export const rename = nextAuth.action(async ({ signedIn }, _state: unknown, form
 - **Cookies as the core sets them.** `setSession(issued)` and `signOut()` in an action or a route write the core's cookie specs as they are (`__Host-`, `Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/`), with a CSRF cookie bound to the new session or pre-session. A Server Component cannot set cookies, and the adapter says so instead of losing the write.
 - **Nothing secret reaches the page.** What the helpers return never carries the session token, and `session.id` (the store key) is not enumerable, so React never serializes it into the RSC payload. Pass fields, not whole objects, to Client Components anyway.
 - **Never cached across users.** Every session read awaits `connection()`, so a page that reads the session renders per request and is never prerendered.
+- **Typed from your auth.** `createNextAuth` infers the user type and the session attributes from `auth`, so `signedIn.session` goes straight back into the same instance's flows (`auth.sessions.list(session)`, `auth.sessions.revoke({ session, handle, meta })`) without a cast. Leave the type arguments out: naming the user type alone resets the attributes to `unknown`.
 - **Server-only.** The package imports `server-only`, so importing it into a Client Component fails the build. Outside Next.js (a unit test of your actions), resolve it with the `react-server` condition or alias `server-only` to an empty module.
 
 ## Client IP

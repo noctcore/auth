@@ -60,11 +60,11 @@ function refusal(code: RefusalCode): Response {
   return Response.json({ error: { code } }, { status: STATUS[code] });
 }
 
-export function createRoute<U extends AuthUser>(options: ResolvedOptions) {
+export function createRoute<U extends AuthUser, A>(options: ResolvedOptions) {
   return function route<C, const O extends EntryOptions | undefined = undefined>(
     handler: (
       request: Request,
-      context: EntryContext<U, SessionMode<O>>,
+      context: EntryContext<U, SessionMode<O>, A>,
       segment: C,
     ) => Response | Promise<Response>,
     entry?: O,
@@ -77,7 +77,7 @@ export function createRoute<U extends AuthUser>(options: ResolvedOptions) {
       const scope = fromRequest(request);
       const safe = isSafeMethod(scope.method);
       const token = scope.header(options.csrf.headerName);
-      const checked = await checkEntry<U>(scope, options, checks, token, safe);
+      const checked = await checkEntry<U, A>(scope, options, checks, token, safe);
 
       clearRefusedCookie(scope, options, checked.state);
 
@@ -95,7 +95,7 @@ export function createRoute<U extends AuthUser>(options: ResolvedOptions) {
         signedIn: checked.signedIn,
         meta: checked.state.meta,
         deviceToken: checked.state.deviceToken,
-      } as EntryContext<U, SessionMode<O>>;
+      } as EntryContext<U, SessionMode<O>, A>;
 
       const response = await handler(request, context, segment);
 

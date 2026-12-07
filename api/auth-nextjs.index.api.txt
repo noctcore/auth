@@ -21,12 +21,12 @@ NO_STORE
 createNextAuth
 
 ## declarations
-createNextAuth [function]: <U extends AuthUser = AuthUser>(input: NextAuthOptions<U>) => { getSession(): Promise<SignedIn<U> | null>; requireSession: (checks?: GuardOptions) => Promise<GuardResult<SignedIn<U>>>; requireRole(role: string | readonly string[], checks?: Omit<GuardOptions, "role">): Promise<GuardResult<SignedIn<U>>>; csrfToken(): Promise<string | null>; csrfFieldName: string; csrfHeaderName: string; action: <A extends readonly unknown[], R, const O extends EntryOptions | undefined = undefined>(body: (context: EntryContext<U, SessionMode<O>>, ...args: A) => R | Promise<R>, entry?: O | undefined) => (...args: A) => Promise<Refusal | R>; route: <C, const O extends EntryOptions | undefined = undefined>(handler: (request: Request, context: EntryContext<U, SessionMode<O>>, segment: C) => Response | Promise<Response>, entry?: O | undefined) => (request: Request, segment: C) => Promise<Response>; presenceProxy: (config: PresenceProxyOptions) => PresenceProxy; }
+createNextAuth [function]: <U extends AuthUser = AuthUser, A = unknown>(input: NextAuthOptions<U, A>) => { getSession(): Promise<SignedIn<U, A> | null>; requireSession: (checks?: GuardOptions) => Promise<GuardResult<SignedIn<U, A>>>; requireRole(role: string | readonly string[], checks?: Omit<GuardOptions, "role">): Promise<GuardResult<SignedIn<U, A>>>; csrfToken(): Promise<string | null>; csrfFieldName: string; csrfHeaderName: string; action: <Args extends readonly unknown[], R, const O extends EntryOptions | undefined = undefined>(body: (context: EntryContext<U, SessionMode<O>, A>, ...args: Args) => R | Promise<R>, entry?: O | undefined) => (...args: Args) => Promise<Refusal | R>; route: <C, const O extends EntryOptions | undefined = undefined>(handler: (request: Request, context: EntryContext<U, SessionMode<O>, A>, segment: C) => Response | Promise<Response>, entry?: O | undefined) => (request: Request, segment: C) => Promise<Response>; presenceProxy: (config: PresenceProxyOptions) => PresenceProxy; }
 CsrfMode [type] = 'token' | 'origin'
-EntryContext [interface]<U extends AuthUser, S extends 'required' | 'optional'>
+EntryContext [interface]<U extends AuthUser, S extends 'required' | 'optional', A = unknown>
     readonly deviceToken: string | null
     readonly meta: RequestMeta
-    readonly signedIn: S extends 'optional' ? SignedIn<U> | null : SignedIn<U>
+    readonly signedIn: S extends 'optional' ? SignedIn<U, A> | null : SignedIn<U, A>
     setSession(issued: SessionToWrite): { csrfToken: string; }
     signOut(): Promise<{ csrfToken: string; }>
 EntryOptions [interface]
@@ -41,17 +41,17 @@ GuardOptions [interface]
     readonly role?: string | readonly string[]
 GuardResult [type]<T> = { readonly ok: true; readonly value: T; } | Refusal
 MAX_TRUSTED_HOPS [const]: 16
-NextAuth [type]<U extends AuthUser = AuthUser> = ReturnType<typeof createNextAuth<U>>
-NextAuthCore [interface]<U extends AuthUser = AuthUser>
+NextAuth [type]<U extends AuthUser = AuthUser, A = unknown> = ReturnType<typeof createNextAuth<U, A>>
+NextAuthCore [interface]<U extends AuthUser = AuthUser, A = unknown>
     logout(input: { token: string | null | undefined; meta: RequestMeta; }): Promise<{ cookie: CookieSpec; }>
     readDeviceToken(cookieHeader: string | null | undefined): string | null
     readSessionToken(cookieHeader: string | null | undefined): string | null
     readonly context: { readonly users: { findById(id: string): Promise<U | null>; }; readonly clock: Clock; readonly logger: { error(message: string, context?: Record<string, unknown>): void; }; /** * The session cookie config. The CSRF, pre-session and blank session * cookies take their `SameSite` from it, per request `Origin`, exactly as * the session cookie does. Missing (a hand-made stand-in): `Lax`. */ readonly cookie?: SessionCookieConfig; }
     readonly cookieName: string
-    requireFreshAuth(session: StoredSession<unknown>): AuthResult<void>
-    validateRequest(input: { token: string | null | undefined; meta?: RequestMeta; }): Promise<AuthResult<ValidatedSession<unknown>>>
-NextAuthOptions [interface]<U extends AuthUser = AuthUser>
-    readonly auth: NextAuthCore<U>
+    requireFreshAuth(session: StoredSession<A>): AuthResult<void>
+    validateRequest(input: { token: string | null | undefined; meta?: RequestMeta; }): Promise<AuthResult<ValidatedSession<A>>>
+NextAuthOptions [interface]<U extends AuthUser = AuthUser, A = unknown>
+    readonly auth: NextAuthCore<U, A>
     readonly csrf: NextCsrfOptions
     readonly roles?: (user: U) => readonly string[] | Promise<readonly string[]>
     readonly trustedHops: number
@@ -76,8 +76,8 @@ SessionToWrite [type] = Pick<IssuedSession<unknown>, 'cookie' | 'deviceCookie' |
 SessionWriter [interface]
     setSession(issued: SessionToWrite): { csrfToken: string; }
     signOut(): Promise<{ csrfToken: string; }>
-SignedIn [interface]<U extends AuthUser = AuthUser>
-    readonly session: ValidatedSession<unknown>
+SignedIn [interface]<U extends AuthUser = AuthUser, A = unknown>
+    readonly session: ValidatedSession<A>
     readonly user: U
 
 ## types reached through the exports (not exported by name)
