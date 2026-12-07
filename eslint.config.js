@@ -26,6 +26,7 @@ import tseslint from 'typescript-eslint';
 
 import { exactEmailLookup } from './scripts/eslint/exact-email-lookup.js';
 import noSecretComparison from './scripts/eslint/no-secret-comparison.js';
+import { noRawSqlVariable } from './scripts/eslint/no-raw-sql-variable.js';
 
 const TS = ['**/*.ts'];
 const TESTS = ['**/tests/**/*.ts'];
@@ -220,6 +221,16 @@ export default tseslint.config(
     },
   },
   {
+    // The Drizzle adapter, its tests and the docs' Drizzle samples build every
+    // statement with Drizzle's `sql` template and query builder, so each
+    // value is a bound parameter. `sql.raw` and postgres.js's `unsafe` splice
+    // text in unescaped: only a string literal may reach them
+    // (scripts/eslint/no-raw-sql-variable.js, proved by
+    // packages/auth-drizzle/tests/lint.test.ts).
+    files: ['packages/auth-drizzle/**/*.ts'],
+    rules: { 'no-restricted-syntax': ['error', ...noRawSqlVariable] },
+  },
+  {
     // Library code never writes to the console: logging goes through the
     // injected Logger so the app decides where it lands and what is redacted.
     files: ['packages/*/src/**/*.ts'],
@@ -294,6 +305,13 @@ export default tseslint.config(
     // accepts any delegate with the methods it calls: these shapes are `any`
     // on purpose, and every row read through them is typed where it lands.
     files: ['packages/auth-prisma/src/delegates.ts'],
+    rules: { '@typescript-eslint/no-explicit-any': 'off' },
+  },
+  {
+    // The Drizzle adapter takes any PostgreSQL database whatever schema type
+    // the app gave it: the schema generics are `any` on purpose, and the
+    // stores never use the relational API that reads them.
+    files: ['packages/auth-drizzle/src/database.ts'],
     rules: { '@typescript-eslint/no-explicit-any': 'off' },
   },
   {
