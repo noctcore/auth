@@ -1,4 +1,4 @@
-// A243: signing in to, or getting tokens for, a soft-deleted account on the
+// A162: signing in to, or getting tokens for, a soft-deleted account on the
 // Drizzle user store.
 //
 // The app closes an account by setting `deleted_at` and keeps the row. The
@@ -26,7 +26,7 @@ import {
   users,
 } from './support';
 
-describe.skipIf(!databaseUrl)('A243 a soft-deleted user signing in on drizzle', () => {
+describe.skipIf(!databaseUrl)('A162 a soft-deleted user signing in on drizzle', () => {
   const open = nodePostgres();
 
   afterAll(async () => {

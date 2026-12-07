@@ -1,4 +1,4 @@
-// A241: bringing an old password back through a login rehash that races a
+// A160: bringing an old password back through a login rehash that races a
 // password change on the Drizzle user store.
 //
 // The attacker knows the old password and signs in at the moment the owner
@@ -29,7 +29,7 @@ import {
   users,
 } from './support';
 
-describe.skipIf(!databaseUrl)('A241 a rehash racing a password change on drizzle', () => {
+describe.skipIf(!databaseUrl)('A160 a rehash racing a password change on drizzle', () => {
   const pg = nodePostgres();
   const js = postgresJs();
 
