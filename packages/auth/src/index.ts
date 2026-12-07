@@ -120,6 +120,8 @@ export type {
   CounterStore,
   CounterWindow,
   EmailChangeResult,
+  SessionCreateOptions,
+  SessionCreateResult,
   SessionStore,
   StoredSession,
   StoredToken,

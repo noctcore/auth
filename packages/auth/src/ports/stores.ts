@@ -94,6 +94,18 @@ export interface StoredSession<A = unknown> {
   readonly attributes: A;
 }
 
+/** What the session manager tells `SessionStore.create`. */
+export interface SessionCreateOptions {
+  /** The cap on the user's live sessions (`session.maxPerUser`); null for no cap. */
+  readonly maxPerUser: number | null;
+}
+
+/** What a store that enforces the cap itself answers from `SessionStore.create`. */
+export interface SessionCreateResult {
+  /** The ids of the user's older sessions this write deleted to stay within `maxPerUser`. */
+  readonly evicted: readonly string[];
+}
+
 export interface SessionStore {
   /**
    * Longest session TTL this store can guard (for example a revocation epoch
@@ -111,8 +123,23 @@ export interface SessionStore {
    * positive number is refused.
    */
   readonly epochTtlMs?: number;
-  /** Stores the session with a TTL of `ttlMs` and indexes it under its user. */
-  create(session: StoredSession, ttlMs: number): Promise<void>;
+  /**
+   * Stores the session with a TTL of `ttlMs` and indexes it under its user.
+   *
+   * A store may also enforce the epoch fence and the per-user cap in the same
+   * write (the Postgres store in `@noctcore/auth-prisma` does): it writes
+   * nothing when `session.epoch` is no longer the user's epoch, and deletes
+   * the user's oldest live sessions beyond `options.maxPerUser`, never the one
+   * it writes. It then returns the ids it deleted as `evicted`, so each
+   * eviction is still reported once. A store that returns nothing leaves both
+   * to the session manager, which re-reads the epoch and evicts after the
+   * write either way.
+   */
+  create(
+    session: StoredSession,
+    ttlMs: number,
+    options?: SessionCreateOptions,
+  ): Promise<void | SessionCreateResult>;
   get(id: string): Promise<StoredSession | null>;
   /**
    * Replaces the stored value ONLY IF the session still exists, keeping its
