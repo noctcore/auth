@@ -14,7 +14,7 @@ import {
 } from '../core/hooks';
 import type { Clock } from '../ports/clock';
 import type { AuthUser, StoredSession } from '../ports/stores';
-import { fail, ok, type AuthResult } from '../shared/errors';
+import { fail, ok, type AuthErrorCode, type AuthFailure, type AuthResult } from '../shared/errors';
 import type { RequestMeta } from '../shared/meta';
 
 export async function validateRequest<U extends AuthUser, A>(
@@ -25,36 +25,55 @@ export async function validateRequest<U extends AuthUser, A>(
 
   if (!result.ok) return fail('session_expired', `session_${result.reason}`);
 
+  // Without hooks, nothing to copy: this runs on every request.
+  if (core.hooks.onSessionValidate.length === 0 && core.hooks.sessionStanding.length === 0)
+    return ok(result.session);
+
   // The hooks get a frozen view: none can change the session a later hook
-  // checks (its user, its id) or the one this answers with.
+  // checks (its user, its id) or the one this answers with. A session no view
+  // can be made of is ended, as a hook's refusal would end it.
   const view = core.readOnlySession(result.session, 'validate');
 
-  if (!view.ok) return fail('session_expired', view.reason);
+  if (!view.ok)
+    return revokeRefused(
+      core,
+      result.session,
+      { code: 'session_expired', reason: view.reason },
+      input.meta,
+    );
 
   const refusal = await firstRefusal(core.hooks.onSessionValidate, {
     session: view.value,
     meta: input.meta,
   });
 
-  if (refusal) {
-    const ids = await core.sessions.revoke(result.session.userId, [result.session.id]);
-
-    await core.emit(
-      { type: 'session.revoked', userId: result.session.userId, reason: refusal.reason },
-      input.meta,
-    );
-
-    await core.notifyRevoked(result.session.userId, ids, refusal.reason);
-
-    return fail(
-      refusal.code === 'invalid_credentials' ? 'session_expired' : refusal.code,
-      refusal.reason,
-    );
-  }
+  if (refusal) return revokeRefused(core, result.session, refusal, input.meta);
 
   const standing = await standingOf(core, view.value, input.meta);
 
   return ok(standing ? { ...result.session, ...standing } : result.session);
+}
+
+/** Ends a session validation refused, with its audit row and the revocation hooks. */
+async function revokeRefused<U extends AuthUser, A>(
+  core: AuthCore<U, A>,
+  session: StoredSession<A>,
+  refusal: { readonly code: AuthErrorCode; readonly reason: string },
+  meta: RequestMeta | undefined,
+): Promise<AuthFailure> {
+  const ids = await core.sessions.revoke(session.userId, [session.id]);
+
+  await core.emit(
+    { type: 'session.revoked', userId: session.userId, reason: refusal.reason },
+    meta,
+  );
+
+  await core.notifyRevoked(session.userId, ids, refusal.reason);
+
+  return fail(
+    refusal.code === 'invalid_credentials' ? 'session_expired' : refusal.code,
+    refusal.reason,
+  );
 }
 
 /**
