@@ -36,7 +36,11 @@
  * const request = await auth.oauth.authorize({ provider: 'acme', returnTo: '/app', meta });
  * ```
  *
- * Guide: Build, "Generic OIDC".
+ * Named providers: `google()`, `github()` and `discord()`, each a plain
+ * `OAuthProvider` that only supplies endpoints and the identity, so every
+ * rule above applies to them unchanged.
+ *
+ * Guide: Build, "Generic OIDC", and a setup page per named provider.
  */
 import {
   authorize,
@@ -63,11 +67,18 @@ import { AuthConfigError } from '../../shared/errors';
 
 export type { AuthorizationRequest, AuthorizeInput, AuthorizeLinkInput } from './authorize';
 export type { CallbackInput, CallbackParams, CallbackResult } from './callback';
+export { discord } from './discord';
+export type { DiscordProviderOptions } from './discord';
 export { OAuthError } from './errors';
+export { github } from './github';
+export type { GitHubProviderOptions } from './github';
+export { google, GOOGLE_ISSUER } from './google';
+export type { GoogleProviderOptions } from './google';
 export type { OAuthHttp } from './http';
 export { ID_TOKEN_ALGORITHMS, verifyIdToken } from './jwt';
 export type { IdTokenAlgorithm, IdTokenClaims, Jwk, VerifyIdTokenInput } from './jwt';
 export type { LinkedAccount, OAuthOutcome, ProviderTokensInput, UnlinkInput } from './linking';
+export type { OAuth2ProviderOptions } from './oauth2';
 export { oidc } from './oidc';
 export type { OidcProviderOptions } from './oidc';
 export type { AttemptRule, OAuthOptions } from './options';
