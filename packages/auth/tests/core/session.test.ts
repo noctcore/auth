@@ -610,6 +610,7 @@ describe('SessionManager.endToken when the store cannot delete', () => {
     };
 
     await expect(m.endToken(minted.token)).rejects.toBe('delete refused');
+
     expect(lines[0]?.context).toEqual({
       userId: 'u1',
       error: 'string',
