@@ -138,6 +138,18 @@ describe("'at-issue': stamps that must not be trusted", () => {
     expect((await t.validate(token)).reads).toEqual(LIVE);
   });
 
+  it('reads a session whose attributes are undefined live', async () => {
+    const t = await stampedApp();
+    const token = generateToken();
+
+    await t.stores.sessions.create(
+      { ...t.session, id: sha256Hex(token), attributes: undefined as never },
+      3600_000,
+    );
+
+    expect((await t.validate(token)).reads).toEqual(LIVE);
+  });
+
   it('reads any stamp live when the version is not well-formed text', async () => {
     const t = await stampedApp({ mode: 'at-issue', version: 'v\uD800' });
     const token = await t.carrying(`${t.clock.now()}.${'a'.repeat(64)}`);

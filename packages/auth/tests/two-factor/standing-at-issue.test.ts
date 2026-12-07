@@ -260,6 +260,7 @@ describe('stampIsOurs', () => {
     const issue = {};
 
     expect(stampIsOurs(issue, null)).toBe(true);
+    expect(stampIsOurs(issue, undefined)).toBe(true);
     expect(stampIsOurs(issue, 'attributes')).toBe(true);
     expect(stampIsOurs(issue, { twoFactorStanding: 'anything' })).toBe(false);
   });
