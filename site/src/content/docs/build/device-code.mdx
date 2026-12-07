@@ -81,6 +81,7 @@ Five flows, in two groups. The CLI's two have no session; the browser's three ne
 | `session_expired` | The session is not live in the store, or is another user's. |
 | `rate_limited` | `approvalsPerUser`, `approvalsPerIp` or `approvalsSiteWide` is spent. The count comes before the code is compared. |
 | `invalid_token` | The code is wrong, expired, or already decided: one answer for all three. |
+| `forbidden` (`unknown_client`) | The login's client is no longer in `clients`: you removed it after the login started. Checked after the session, the budgets and the code, so the try still counts. A deny still works. |
 
 ### Approve
 
@@ -91,7 +92,7 @@ Five flows, in two groups. The CLI's two have no session; the browser's three ne
 | `{ login }`, the same view | The login is approved. It carries no credential: the CLI receives that when it polls. |
 | `forbidden` (`scopes_fixed_at_start`) | The input names `scopes`. The scopes were fixed at start. |
 | `forbidden` (`confirmation_missing`) | `startedOnMyDevice` is anything but a literal `true`. Checked after the session, the budgets and the code. |
-| `session_expired`, `rate_limited`, `invalid_token` | As for lookup. |
+| `session_expired`, `rate_limited`, `invalid_token`, `forbidden` (`unknown_client`) | As for lookup. Nothing is granted and no decision is written, so no instance can pay it out. |
 | `fresh_auth_required` | The session is not fresh under `session.freshAuthAge`. |
 | `second_factor_required`, `invalid_second_factor` | The two-factor plugin wants a factor and the request has no step-up in this session and no valid `secondFactor`. |
 | `two_factor_enrollment_required` | The user owes a factor: the session is confined to enrolling one, or is still inside its enrollment grace. |

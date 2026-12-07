@@ -74,7 +74,7 @@ Lookup, approve and deny each count against `approvalsPerUser` (10 per 15 minute
 
 `lookup` answers what a typed code asks for, and decides nothing:
 
-- **The client.** Its name comes from your `clients`, not from what the CLI claims.
+- **The client.** Its name comes from your `clients`, not from what the CLI claims. Remove a client and its live logins can no longer be looked up or approved, only denied ([A178](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A178-approving-a-device-login-for-a-removed-client.test.ts)), so a user is never told a client you disabled was approved, and an instance still on the old config has nothing to pay out.
 - **The device name.** Whatever the device called itself at start, shown as claimed, never proved.
 - **The scopes.** Exactly what the approval will grant.
 - **Where it started.** The address, its user agent and a rough location from your `locate`, if you give one.
@@ -182,6 +182,7 @@ RFC 8628 is the guide. The package follows its names and its flow, and is strict
 | [A174](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A174-a-device-login-outliving-the-owner-taking-the-account-back.test.ts) | A device login, or the credential it produced, outliving the owner taking the account back | `plugins/device-code/poll.ts`, `plugins/api-keys/index.ts` |
 | [A175](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A175-a-device-code-session-passing-for-fresh-authentication.test.ts) | A device-code session passing for fresh authentication | `plugins/device-code/poll.ts` |
 | [A176](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A176-redeeming-a-device-login-grant-read-from-the-database.test.ts) | Redeeming a device login's API key grant read from the database | `plugins/device-code/codes.ts`, `plugins/api-keys/create.ts` |
+| [A178](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A178-approving-a-device-login-for-a-removed-client.test.ts) | Approving a device login for a client the app has removed | `plugins/device-code/approve.ts` |
 
 </div>
 
