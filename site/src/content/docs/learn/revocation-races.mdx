@@ -74,6 +74,8 @@ The counter is the source of truth; deleting sessions only reclaims space.
 | [A006](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A006-revoked-session-replay-epoch.test.ts) | Replaying a revoked session | `session/session-manager.ts` |
 | [A067](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A067-stale-privileges-after-role-change.test.ts) | Keeping a role, or a scope, after it was taken away | `plugins/membership/guards.ts`, `session/session-manager.ts` |
 | [A097](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A097-reviving-a-revoked-session-through-the-legacy-store.test.ts) | Bringing back a revoked session through the legacy store an app adopts sessions from | `session/legacy-sessions.ts` |
+| [A116](https://github.com/noctcore/auth/blob/main/packages/auth-prisma/tests/attacks/A116-a-login-racing-revoke-all-on-postgres.test.ts) | Keeping a session alive through a login that races a revoke-all on the Postgres store | `auth-prisma/session-store.ts` |
+| [A119](https://github.com/noctcore/auth/blob/main/packages/auth-prisma/tests/attacks/A119-touching-a-revoked-session-on-postgres.test.ts) | Bringing a revoked session back through a touch on the Postgres store | `auth-prisma/session-store.ts` |
 
 </div>
 

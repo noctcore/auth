@@ -40,7 +40,7 @@ export const essentials: readonly ConfigRow[] = [
     type: 'object',
     default: 'required',
     anchor: 'required',
-    does: 'Users and tokens from `@noctcore/auth-prisma`, sessions and counters from `@noctcore/auth-redis`.',
+    does: 'Users and tokens from `@noctcore/auth-prisma`, sessions and counters from `@noctcore/auth-redis` (or, without Redis, from `@noctcore/auth-prisma` on PostgreSQL).',
   },
   {
     key: 'password.hasher',
@@ -97,13 +97,13 @@ export const required: readonly ConfigRow[] = [
     key: 'stores.sessions',
     type: 'SessionStore',
     default: 'required',
-    does: 'Sessions. `@noctcore/auth-redis` ships one.',
+    does: 'Sessions. `@noctcore/auth-redis` ships one, and `@noctcore/auth-prisma` one on PostgreSQL.',
   },
   {
     key: 'stores.counters',
     type: 'CounterStore',
     default: 'required',
-    does: 'Rate limits and lockout. `@noctcore/auth-redis` ships one.',
+    does: 'Rate limits and lockout. `@noctcore/auth-redis` ships one, and `@noctcore/auth-prisma` one on PostgreSQL.',
   },
   {
     key: 'password.hasher',
@@ -690,6 +690,57 @@ export const redisStoresOptions: readonly ConfigRow[] = [
     does: "How long a user's revocation epoch outlives its last write. Must be longer than `maxSessionTtl`, and at least a minute (the clock skew a device cookie is allowed) longer than `throttle.lockout.deviceMaxAge` and a two-factor `trustedDevices.ttl`.",
   },
   { key: 'clock', type: 'Clock', default: 'system clock', does: 'For tests.' },
+];
+
+export const prismaSessionStoreOptions: readonly ConfigRow[] = [
+  {
+    key: 'client',
+    type: 'PrismaSessionClient',
+    default: 'required',
+    does: 'Your `PrismaClient`: tagged-template raw SQL and the interactive transaction `create` runs in. Its connections need the auth tables on their `search_path`.',
+  },
+  {
+    key: 'transaction',
+    type: '{ maxWait?, timeout? }',
+    default: "Prisma's defaults",
+    does: 'Limits, in ms, of the `create` transaction: the wait for a connection and the longest it may run.',
+  },
+];
+
+export const prismaCounterStoreOptions: readonly ConfigRow[] = [
+  {
+    key: 'client',
+    type: 'PrismaRawClient',
+    default: 'required',
+    does: 'Your `PrismaClient` (tagged-template raw SQL only).',
+  },
+  {
+    key: 'clock',
+    type: 'Clock',
+    default: 'system clock',
+    does: "Turns the database's remaining window into `resetAt`. For tests.",
+  },
+];
+
+export const deleteExpiredOptions: readonly ConfigRow[] = [
+  {
+    key: 'batchSize',
+    type: 'number',
+    default: '`1000`',
+    does: 'Rows per `DELETE` statement; batches run until one deletes fewer.',
+  },
+  {
+    key: 'graceMs',
+    type: 'number',
+    default: '`60_000`',
+    does: 'How long past `validUntil` a row must be before it is deleted, a margin for a database clock that is stepped back.',
+  },
+  {
+    key: 'tables',
+    type: "('sessions' | 'counters')[]",
+    default: 'both',
+    does: 'Which tables to sweep: leave out one you do not use.',
+  },
 ];
 
 export const legacySessionsOptions: readonly ConfigRow[] = [

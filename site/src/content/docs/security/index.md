@@ -46,7 +46,7 @@ Argon2id with 19 MiB of memory, t=3, p=1: OWASP's memory floor with the auth gui
 
 ## Sessions and scope
 
-- Redis is the only production session store the packages ship (`@noctcore/auth-redis`); the in-memory store under `@noctcore/auth/testing` is for tests only.
+- The packages ship two production session stores: Redis (`@noctcore/auth-redis`) and PostgreSQL (`PrismaSessionStore` in `@noctcore/auth-prisma`, see [Running without Redis](/auth/build/without-redis/)). The in-memory store under `@noctcore/auth/testing` is for tests only.
 - There is no OAuth or OIDC sign-in yet ([#30](https://github.com/noctcore/auth/issues/30)).
 
 ## How to report
