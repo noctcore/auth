@@ -21,11 +21,8 @@
 //     is for runtimes whose setTimeout returns a number, which the Node test
 //     run cannot reach.
 // - crypto/hash.ts:
-//   - L58, L61: `crypto?.timingSafeEqual` made non-optional and
-//     `catch { return undefined; }` emptied in `findNativeTimingSafeEqual`
-//     (both paths still return undefined when `node:crypto` is absent or throws).
-// - crypto/random.ts:
-//   - L20: the `u` flag on TOKEN_PATTERN. The pattern is ASCII only.
+//   - L61: `catch { return undefined; }` emptied in `findNativeTimingSafeEqual`
+//     (still returns undefined when `node:crypto` throws).
 // - flows/email-change.ts:
 //   - L113, L257, L306: `'email-change'` mutated to `""` in the three
 //     `permanentLockRefusal` calls (`permanentLockRefusal` only compares
@@ -80,12 +77,8 @@
 // - plugins/api-keys:
 //   - create.ts: L217 (2 no coverage) `= ''` destructuring defaults for `id` and
 //     `token` in `createFromGrant` (`GRANT` always captures both groups;
-//     noUncheckedIndexedAccess needs them); L231 `data['session'] ?? ''` mutated
-//     to `"Stryker was here!"` (`authorizeCreation` always stores `session`, and
-//     equivalence holds for stores keyed by string ids where
-//     `findActive("Stryker was here!")` finds no session and refuses with
-//     `grant_session_ended`); L441 `catch { return undefined; }` emptied in
-//     `expiry` (`ttlMs` stays undefined and `undefined > 0` is false);
+//     noUncheckedIndexedAccess needs them); L441 `catch { return undefined; }`
+//     emptied in `expiry` (`ttlMs` stays undefined and `undefined > 0` is false);
 //   - format.ts: L36 the `u` flag on `keyPattern` (ASCII only);
 //   - runtime.ts: L36 `DUMMY_HASH = secretHash('')` string mutated to
 //     `"Stryker was here!"` (constant-time stand-in digest only compared when
@@ -98,11 +91,7 @@
 //     element); L144 `(input.url ?? '')` mutated to `"Stryker was here!"` (never
 //     matches the stray-key regex); L153 `text === null` turned `false` before
 //     `loose.exec(text)` (`loose.exec(null)` coerces to `"null"`, which never
-//     matches); L174 `stray.secret !== undefined` turned `true` before
-//     `secretMatches` (`TextEncoder.encode(undefined)` is 0 bytes so
-//     `secretHash(undefined)` equals `sha256Hex('')`, which never matches any
-//     stored 256-bit hex secret hash; equivalence holds for stores keyed by
-//     string ids).
+//     matches).
 // - plugins/device-code:
 //   - approve.ts: L75 `NO_CODE = '\u0000not-a-user-code'` mutated to `""`
 //     (stand-in for constant-work lookup; neither is a valid 9-char user code);
@@ -197,8 +186,7 @@
 //   - index.ts: L112-113 (4 mutants) `ttlMs !== undefined && epochTtlMs !== undefined`
 //     guards in `assertEpochOutlivesTrustedDevices` (an undefined operand makes
 //     the sum or comparison NaN/undefined, which is never greater);
-//   - options.ts: L205 `never` returning undefined instead of false (both falsy)
-//     and L343 `option !== null` turned `true` in `resolveTrustedDevices`
+//   - options.ts: L343 `option !== null` turned `true` in `resolveTrustedDevices`
 //     (`typeof null === 'object'`, so the third check already passes null);
 //   - proofs.ts: L66 the `'totp'` kind from `parseProof` turned into `""`
 //     (anything that is not `'recovery-code'` is checked as a TOTP code); L105
@@ -242,10 +230,7 @@
 //   - L193: the `'000000'` stand-in code. It only keeps the HMAC work the same
 //     for malformed input; the result is decided afterwards;
 //   - L198: `this.keys.slice(1)` mutated to `this.keys` in `verifyCode` (without
-//     the slice the current key is hashed twice; the match result is the same);
-//   - `extendLink`: the `isTokenShape` guard (a value of another shape hashes to
-//     a row that does not exist, so nothing changes) and `>=` vs `>` on the
-//     expiry (moving a link to the expiry it already has writes the same row).
+//     the slice the current key is hashed twice; the match result is the same).
 import process from 'node:process';
 
 /** @type {import('@stryker-mutator/api/core').PartialStrykerOptions} */
