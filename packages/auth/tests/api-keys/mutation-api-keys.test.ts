@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { apiKeys, NON_EXPIRING_OPT_IN, type ApiKeysOptions } from '../../src/plugins/api-keys';
 import { secretMatches } from '../../src/plugins/api-keys/runtime';
 import { Throttle } from '../../src/throttle/throttle';
-import { MemoryApiKeyStore } from '../../src/testing';
+import { manualClock, MemoryApiKeyStore, memoryStores } from '../../src/testing';
 import { apiKeyApp, bearer, meta, PREFIX, SCOPES, type ApiKeyApp } from './setup';
 
 type Owner = Awaited<ReturnType<ApiKeyApp['user']>>;
@@ -788,6 +788,25 @@ describe('api keys: startup', () => {
     );
   });
 
+  it('recognises the built-in two-factor and membership revocation reasons without warning', () => {
+    const t = apiKeyApp({
+      plugin: {
+        revokeWithSessions: [
+          'two-factor-enabled',
+          'two-factor-reset',
+          'two-factor-standing',
+          'membership-changed',
+        ],
+      },
+    });
+
+    expect(
+      t.lines.filter(
+        (l) => l.message === 'apiKeys: revokeWithSessions names reasons no built-in flow sends',
+      ),
+    ).toHaveLength(0);
+  });
+
   it('names the setting in the message of a duration it cannot read', () => {
     expect(() => apiKeys(base({ lastUsedInterval: 'soon' as never }))).toThrow(
       'apiKeys: lastUsedInterval must be a duration',
@@ -841,5 +860,27 @@ describe('api keys: the failure window of one key id', () => {
     } finally {
       hit.mockRestore();
     }
+  });
+});
+
+describe('api keys: first use stamps lastUsedAt', () => {
+  it('writes lastUsedAt on first verify even when the clock is within one lastUsedInterval of the epoch', async () => {
+    const clock = manualClock(1_000);
+
+    const t = apiKeyApp({
+      plugin: { lastUsedInterval: '1h' },
+      overrides: { clock, stores: memoryStores(clock) } as never,
+    });
+
+    const owner = await t.user();
+    const { token } = await t.key(owner);
+
+    expect(await t.auth.apiKeys.verify({ headers: bearer(token), meta: meta() })).toMatchObject({
+      ok: true,
+    });
+
+    const listed = await t.auth.apiKeys.list({ session: owner.session, meta: meta() });
+
+    expect(listed.ok && listed.value[0]?.lastUsedAt).toEqual(new Date(1_000));
   });
 });

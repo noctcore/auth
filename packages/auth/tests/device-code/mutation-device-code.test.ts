@@ -649,6 +649,7 @@ describe('device code: configuration messages and edges', () => {
       'http://127.0.0.2/device',
       'http://app.example/device',
       'ftp://app.example/device',
+      'ftp://localhost/device',
     ])
       expect(settingsError({ verificationUri: uri })).toContain('must be https');
 

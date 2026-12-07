@@ -38,6 +38,18 @@ describe('a replaced standing stamp', () => {
       ok: true,
     });
   });
+
+  it('allows a sign-in when the session attribute schema drops the standing stamp', async () => {
+    const t = standingApp('at-issue', { required: false }, {
+      session: { attributes: { parse: () => ({}) } },
+    } as never);
+
+    await t.auth.register({ email: EMAIL, password: PASSWORD, meta: meta() });
+
+    expect(await t.auth.login({ email: EMAIL, password: PASSWORD, meta: meta() })).toMatchObject({
+      ok: true,
+    });
+  });
 });
 
 describe('which hooks the options switch on', () => {
