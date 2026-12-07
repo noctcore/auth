@@ -26,9 +26,9 @@ CsrfMode [type] = 'token' | 'origin'
 EntryContext [interface]<U extends AuthUser, S extends 'required' | 'optional', A = unknown>
     readonly deviceToken: string | null
     readonly meta: RequestMeta
+    readonly setSession: (issued: SessionToWrite) => { csrfToken: string; }
+    readonly signOut: () => Promise<{ csrfToken: string; }>
     readonly signedIn: S extends 'optional' ? SignedIn<U, A> | null : SignedIn<U, A>
-    setSession(issued: SessionToWrite): { csrfToken: string; }
-    signOut(): Promise<{ csrfToken: string; }>
 EntryOptions [interface]
     readonly allowEnrollment?: boolean
     readonly csrf?: CsrfMode
@@ -74,8 +74,8 @@ RefusalCode [type] = 'session_expired' | 'forbidden' | 'fresh_auth_required' | '
 SessionMode [type]<O extends EntryOptions | undefined> = O extends { readonly session: 'optional'; } ? 'optional' : 'required'
 SessionToWrite [type] = Pick<IssuedSession<unknown>, 'cookie' | 'deviceCookie' | 'session'>
 SessionWriter [interface]
-    setSession(issued: SessionToWrite): { csrfToken: string; }
-    signOut(): Promise<{ csrfToken: string; }>
+    readonly setSession: (issued: SessionToWrite) => { csrfToken: string; }
+    readonly signOut: () => Promise<{ csrfToken: string; }>
 SignedIn [interface]<U extends AuthUser = AuthUser, A = unknown>
     readonly session: ValidatedSession<A>
     readonly user: U
