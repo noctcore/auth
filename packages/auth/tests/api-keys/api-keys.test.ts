@@ -1,9 +1,16 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
 import { describe, expect, it, vi } from 'vitest';
 
 import { createAuth } from '../../src';
 import { apiKeys, NON_EXPIRING_OPT_IN, type ApiKeysOptions } from '../../src/plugins/api-keys';
+import { KNOWN_REASONS } from '../../src/plugins/api-keys/options';
 import { MemoryApiKeyStore } from '../../src/testing';
 import { apiKeyApp, bearer, meta, PREFIX, SCOPES } from './setup';
+
+const SRC = fileURLToPath(new URL('../../src/', import.meta.url));
 
 const base = (overrides: Partial<ApiKeysOptions> = {}): ApiKeysOptions => ({
   store: new MemoryApiKeyStore(),
@@ -485,6 +492,61 @@ describe('api keys: revoked with sessions', () => {
 
     await expect(hook({ userId: 'u', reason: 'revoke-all' })).resolves.toBeUndefined();
   });
+
+  it('tries the key store again when revoking with the sessions fails once', async () => {
+    const t = apiKeyApp();
+    const owner = await t.user();
+    const { token } = await t.key(owner);
+
+    vi.spyOn(t.store, 'revokeAll').mockRejectedValueOnce(new Error('store down'));
+    await t.auth.context.revokeAllSessions(owner.userId, 'email-reverted');
+
+    expect(await t.verify(token)).toMatchObject({ ok: false, reason: 'invalid_api_key' });
+  });
+
+  it('writes an audit row and an error when revoking with the sessions fails twice', async () => {
+    const t = apiKeyApp();
+    const owner = await t.user();
+    const { token } = await t.key(owner);
+
+    vi.spyOn(t.store, 'revokeAll').mockRejectedValue(new Error('store down'));
+    await t.auth.context.revokeAllSessions(owner.userId, 'email-reverted');
+
+    expect(t.audit.events).toContainEqual(
+      expect.objectContaining({
+        type: 'api_key.refused',
+        userId: owner.userId,
+        reason: 'revoke_with_sessions_failed',
+        data: { sessions: 'email-reverted' },
+      }),
+    );
+
+    expect(t.lines.map((l) => l.message)).toContain(
+      'apiKeys: keys not revoked with the sessions; run revokeAllForUser',
+    );
+
+    expect(JSON.stringify(t.lines)).not.toContain(token.split('_')[2]);
+  });
+
+  it('knows every revocation reason a built-in flow sends', () => {
+    const files = readdirSync(SRC, { recursive: true, encoding: 'utf8' }).filter((f) =>
+      f.endsWith('.ts'),
+    );
+
+    const sent = new Set<string>();
+
+    for (const file of files) {
+      const text = readFileSync(join(SRC, file), 'utf8');
+
+      for (const m of text.matchAll(/revokeAllSessions\([^,]+,\s*'([a-z-]+)'/gu))
+        sent.add(m[1] ?? '');
+
+      for (const m of text.matchAll(/_REVOCATION = '([a-z-]+)'/gu)) sent.add(m[1] ?? '');
+    }
+
+    expect(sent.size).toBeGreaterThan(5);
+    expect([...sent].filter((reason) => !KNOWN_REASONS.has(reason))).toEqual([]);
+  });
 });
 
 describe('api keys: grants and session standing', () => {
@@ -520,12 +582,12 @@ describe('api keys: grants and session standing', () => {
 });
 
 describe('api keys: startup warnings and settling a new key', () => {
-  const unknownReasons = 'apiKeys: revokeWithSessions names reasons the core never sends';
+  const unknownReasons = 'apiKeys: revokeWithSessions names reasons no built-in flow sends';
 
   const noSecondFactor =
     'apiKeys: beforePasswordChange hooks are set but no beforeSensitiveAction hook, so creating a key asks for no second factor';
 
-  it('warns about revokeWithSessions reasons the core never sends', () => {
+  it('warns about revokeWithSessions reasons no built-in flow sends', () => {
     const t = apiKeyApp({
       plugin: { revokeWithSessions: ['revoke_all' as never, 'revoke-all'] },
     });
