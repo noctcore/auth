@@ -1,6 +1,6 @@
 // What a failed statement lets out: never the statement, its parameters or
 // the driver's message (a duplicate key's detail), only the SQLSTATE; an
-// outage keeps its driver error as the cause.
+// outage gets a fresh cause holding only the driver error's system fields.
 import { DrizzleQueryError } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import { guarded, sqlState, withoutStatement } from '../src/errors';
@@ -58,29 +58,77 @@ describe('the store error mapping', () => {
       expect(everything).not.toContain(leak);
   });
 
-  it('keeps the driver error of a statement that never reached the database, without the statement', () => {
-    const refused = Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:1'), {
+  it('builds a fresh cause from the system fields of a failure that never reached the database', () => {
+    // postgres.js decorates the error of an in-flight query with the query
+    // and its parameters, a refused connection included.
+    const refused = Object.assign(new Error(`connect ECONNREFUSED 127.0.0.1:1 ${HASH}`), {
       code: 'ECONNREFUSED',
+      errno: -61,
+      syscall: 'connect',
+      address: '127.0.0.1',
+      port: 1,
+      query: 'update "users" set "password_hash" = $1',
+      parameters: [HASH],
+      args: [HASH],
+      types: [25],
     });
 
     const clean = withoutStatement(
       new DrizzleQueryError('select 1', [HASH], refused),
       'session store',
       'lookup',
-    ) as Error;
+    );
 
     expect(clean.message).toBe(
       'Drizzle session store: the lookup failed before the database answered',
     );
 
-    expect(clean.cause).toBe(refused);
-    expect(clean.message).not.toContain(HASH);
+    const cause = clean.cause as Error & Record<string, unknown>;
+
+    expect(cause).not.toBe(refused);
+    expect(cause.name).toBe('DrizzleDriverError');
+    expect(cause.message).toBe('connect ECONNREFUSED 127.0.0.1:1');
+
+    expect(Object.getOwnPropertyNames(cause).sort()).toEqual(
+      ['address', 'code', 'errno', 'message', 'name', 'port', 'stack', 'syscall'].sort(),
+    );
+
+    expect(JSON.stringify([cause.stack, clean.stack, Object.entries(cause)])).not.toContain(HASH);
   });
 
-  it('lets anything else through as it is', () => {
-    const outage = new Error('socket hang up');
+  it('never keeps a driver error, nor a field that is free text', () => {
+    const outage = new Error(`socket hang up ${HASH}`);
+    const clean = withoutStatement(outage, 'token store', 'consume');
 
-    expect(withoutStatement(outage, 'token store', 'consume')).toBe(outage);
+    expect(clean).not.toBe(outage);
+    expect(clean.name).toBe('DrizzleAuthStoreError');
+    expect((clean.cause as Error).message).toBe('the driver error had no code');
+
+    const odd = withoutStatement(
+      Object.assign(new Error('x'), { code: `E ${HASH}`, syscall: { HASH } }),
+      'token store',
+      'consume',
+    );
+
+    expect(Object.getOwnPropertyNames(odd.cause)).not.toContain('code');
+    expect(Object.getOwnPropertyNames(odd.cause)).not.toContain('syscall');
+
+    expect(withoutStatement('not an error', 'token store', 'consume').name).toBe(
+      'DrizzleAuthStoreError',
+    );
+  });
+
+  it('takes no errno name for a SQLSTATE', () => {
+    for (const code of ['EPIPE', 'EBADF', 'EPERM', 'ENOENT', 'EXDEV'])
+      expect(sqlState(Object.assign(new Error('x'), { code }))).toBeUndefined();
+
+    // A system error names its syscall, whatever its code looks like.
+    expect(sqlState(Object.assign(new Error('x'), { code: '23505', syscall: 'read' }))).toBe(
+      undefined,
+    );
+
+    for (const code of ['23505', '40001', '22P02', 'P0001', 'XX000', 'HV00B'])
+      expect(sqlState(Object.assign(new Error('x'), { code }))).toBe(code);
   });
 
   it('runs a statement and maps its failure', async () => {

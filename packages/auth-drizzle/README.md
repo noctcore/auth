@@ -56,7 +56,7 @@ A Drizzle `db.select().from(table)`, and a relational query without `columns`, s
 
 - **Bound parameters only.** The stores use Drizzle's query builder and `sql` template; nothing is built from strings. The repo's lint refuses `sql.raw` (and postgres.js's `unsafe`) with anything but a string literal.
 - **No read-then-write.** Sign-up is `INSERT ... ON CONFLICT DO NOTHING RETURNING`: a taken address returns `null` and never fails a statement. Every credential write is one `UPDATE` with its guard in the `WHERE` (live row, the expected hash for a rehash, the expected address), checked by the rows it returned. Consuming a token is a `DELETE ... RETURNING`; the attempt cap is in the `UPDATE`'s `WHERE`.
-- **No secrets in errors.** Drizzle's query error prints the statement and its parameters (a new password hash). The stores rethrow it as a `DrizzleAuthStoreError` that carries only the SQLSTATE `code`.
+- **No secrets in errors.** Drizzle's query error prints the statement and its parameters (a new password hash), and postgres.js puts the query and its parameters on the error of every in-flight query, a refused connection included. The stores rethrow every failure as a `DrizzleAuthStoreError`: a refused statement carries only the SQLSTATE `code`, and an outage gets a fresh `cause` with only the driver error's `code`, `errno`, `syscall`, `address` and `port`. The driver's error is never kept.
 
 ## Session and counter stores (without Redis)
 

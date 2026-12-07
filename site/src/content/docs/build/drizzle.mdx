@@ -27,7 +27,7 @@ Drizzle is a peer dependency, tested from `0.44.4` up to (not including) `1.0`.
 
 <Code code={authTs} lang="ts" title="src/auth.ts" />
 
-During an outage every store call rejects and the core does not catch it, so `validateRequest` or a sign-in rejects instead of returning a result. Catch the rejection in your handler, answer 503 and log only `error.name`: a refused statement comes back as a `DrizzleAuthStoreError` that carries only the SQLSTATE `code`, because Drizzle's own query error prints the statement and its parameters, a new password hash among them.
+During an outage every store call rejects and the core does not catch it, so `validateRequest` or a sign-in rejects instead of returning a result. Catch the rejection in your handler, answer 503 and log only `error.name`: every failure comes back as a `DrizzleAuthStoreError`. A refused statement carries only the SQLSTATE `code`; an outage carries a fresh `cause` with only the driver error's `code`, `errno`, `syscall`, `address` and `port` (such as `connect ECONNREFUSED 10.0.0.5:5432`). The driver's own error is never kept, because Drizzle's query error prints the statement and its parameters, a new password hash among them, and postgres.js puts both on the error of every in-flight query, a refused connection included.
 
 ## Your user table
 
