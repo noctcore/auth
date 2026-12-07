@@ -29,6 +29,7 @@ import {
 import type { ResolvedOptions } from './options';
 import {
   appendCookie,
+  blankSessionCookie,
   csrfRewrittenToSafe,
   handedCsrfToken,
   principalOf,
@@ -112,6 +113,11 @@ export class SessionCookies {
   /**
    * Signs the request's session out through the core (`auth.logout`), clears
    * its cookie, and starts a fresh pre-session with a CSRF token bound to it.
+   *
+   * The cookies are cleared even when `auth.logout` throws (the core could
+   * neither delete the session nor fence it): the browser stops sending the
+   * token and the session's CSRF token, and the error is then rethrown, so
+   * Nest answers it as any other failure (a 500 by default).
    */
   async signOut(request: unknown, response: unknown): Promise<{ csrfToken: string }> {
     const req = rawRequest(request);
@@ -123,13 +129,23 @@ export class SessionCookies {
       : this.options.auth.readSessionToken(req.headers.cookie);
 
     const meta = principal?.meta ?? requestMeta(req, this.options);
-    const { cookie } = await this.options.auth.logout({ token, meta });
     const sameSite = sameSiteFor(req, this.options);
+
+    const ended = await this.options.auth.logout({ token, meta }).then(
+      ({ cookie }) => ({ cookie, failure: null }),
+      (error: unknown) => ({
+        cookie: blankSessionCookie(this.options, sameSite),
+        failure: { error },
+      }),
+    );
+
     const fresh = startCsrfPreSession(this.options, sameSite);
 
-    appendCookie(res, cookie);
+    appendCookie(res, ended.cookie);
 
     for (const next of fresh.cookies) appendCookie(res, next);
+
+    if (ended.failure) throw ended.failure.error;
 
     return { csrfToken: fresh.token };
   }
