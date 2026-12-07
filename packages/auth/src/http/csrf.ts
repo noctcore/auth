@@ -95,7 +95,6 @@ export function verifyFetchSite(input: {
   const listedOrigin = verifyRequestOrigin({
     method: input.method,
     origin: input.origin,
-    // Stryker disable next-line ArrayDeclaration: a junk stand-in is not an origin, so it matches nothing, like an empty list.
     allowedOrigins: input.crossSiteOrigins ?? [],
   });
 

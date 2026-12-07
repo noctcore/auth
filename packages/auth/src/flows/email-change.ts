@@ -110,7 +110,6 @@ export async function requestEmailChange<U extends AuthUser, A>(
   if (!checked.ok) return changeFailed(core, input.session.userId, checked, meta);
 
   const session = checked.value;
-  // Stryker disable next-line StringLiteral: the door is only ever compared with 'session', so any other text is the email-change door
   const locked = await permanentLockRefusal(core, session.userId, 'email-change');
 
   if (locked) return changeFailed(core, session.userId, locked, meta);
@@ -255,7 +254,6 @@ export async function confirmEmailChangeCode<U extends AuthUser, A>(
     );
 
   // A permanently locked account cannot finish a change either; the code is left unspent.
-  // Stryker disable next-line StringLiteral: the door is only ever compared with 'session', so any other text is the email-change door
   const locked = await permanentLockRefusal(core, live.userId, 'email-change');
 
   if (locked) return changeFailed(core, live.userId, locked, input.meta);
@@ -305,7 +303,6 @@ export async function confirmEmailChangeLink<U extends AuthUser, A>(
     return fail('session_expired', 'email_change_session_required');
   }
 
-  // Stryker disable next-line StringLiteral: the door is only ever compared with 'session', so any other text is the email-change door
   const locked = await permanentLockRefusal(core, live.userId, 'email-change');
 
   if (locked) return changeFailed(core, live.userId, locked, input.meta);

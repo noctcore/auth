@@ -187,7 +187,6 @@ async function openToken(
 ): Promise<string | null> {
   let sealed: unknown;
 
-  // Stryker disable BlockStatement: the catch block is equivalent, an unset `sealed` is no object and returns null just below.
   try {
     sealed = JSON.parse(
       fromUtf8.decode(await cipher.decrypt(ciphertext, tokenContext(binding, field))),
@@ -195,9 +194,7 @@ async function openToken(
   } catch {
     return null;
   }
-  // Stryker restore BlockStatement
 
-  // Stryker disable next-line ConditionalExpression: equivalent, a primitive has no `v` field, so the checks below refuse it as well.
   if (typeof sealed !== 'object' || sealed === null) return null;
 
   const fields = sealed as Record<string, unknown>;

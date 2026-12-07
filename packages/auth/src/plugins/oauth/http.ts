@@ -38,7 +38,6 @@ export interface HttpSettings {
 
 /** Reads the body, refusing it once it passes `max` bytes. */
 async function readCapped(response: Response, max: number): Promise<string> {
-  // Stryker disable next-line StringLiteral: Number('') is 0, the same as Number('0')
   const declared = Number(response.headers.get('content-length') ?? '0');
 
   if (declared > max) {

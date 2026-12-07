@@ -97,23 +97,16 @@ async function readPolicy(
 function graceEnd(value: TwoFactorPolicy['graceEndsAt']): number | null {
   const ms = value instanceof Date ? value.getTime() : value;
 
-  return Number.isFinite(ms) &&
-    // Stryker disable next-line ConditionalExpression: `Number.isFinite` is false for anything that is not a number
-    typeof ms === 'number'
-    ? ms
-    : null;
+  return Number.isFinite(ms) && typeof ms === 'number' ? ms : null;
 }
 
 /** Where a required user without a factor stands now, from a read policy. */
 function standingFrom(policy: ReadPolicy, now: number): TwoFactorStanding | null {
   if (!policy.required) return null;
 
-  return (
-    // Stryker disable next-line ConditionalExpression: `null > now` is false, so the null check changes nothing
-    policy.graceEndsAt !== null && policy.graceEndsAt > now
-      ? { state: 'grace', graceEndsAt: policy.graceEndsAt }
-      : { state: 'enrollment-only' }
-  );
+  return policy.graceEndsAt !== null && policy.graceEndsAt > now
+    ? { state: 'grace', graceEndsAt: policy.graceEndsAt }
+    : { state: 'enrollment-only' };
 }
 
 /** What the policy says of a user without a confirmed factor: `required`, and the standing it implies. */
@@ -197,7 +190,6 @@ function stampedUnrestricted(runtime: Runtime, session: StoredSession<unknown>):
 
   const message = stampMessage(session.userId, standing.version, session.epoch, issuedAt);
 
-  // Stryker disable next-line ConditionalExpression: a message that cannot be built is never stamped, so a stamp on such a session matches no hash anyway
   if (message === null) return false;
 
   return runtime.core
@@ -363,7 +355,6 @@ export async function sweepUnenrolled(runtime: Runtime, input: SweepInput): Prom
 
     if (first.failed) failed += 1;
 
-    // Stryker disable next-line ConditionalExpression: the second read below answers null for the same user and continues
     if (first.user === null) continue;
 
     // No live session: nothing to end, and no audit row for nothing.

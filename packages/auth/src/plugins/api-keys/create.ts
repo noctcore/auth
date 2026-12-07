@@ -214,7 +214,6 @@ export async function createFromGrant(
 
   if (!parsed) return refused(r, 'invalid_token', 'grant_unknown', null, meta);
 
-  // Stryker disable next-line StringLiteral: equivalent, GRANT always captures both groups; the defaults only satisfy noUncheckedIndexedAccess.
   const [, id = '', token = ''] = parsed;
 
   const redeemed = await r.core.tokens.redeemLink(`${GRANT_PURPOSE}:${id}`, token);
@@ -229,7 +228,6 @@ export async function createFromGrant(
     );
 
   const { userId, data } = redeemed;
-  // Stryker disable next-line StringLiteral: equivalent, any fallback is an id with no live session.
   const sessionId = data['session'] ?? '';
 
   const approving = sessionId ? await r.core.sessions.findActive(sessionId) : null;
@@ -438,13 +436,11 @@ function expiry(r: Runtime, expiresIn: unknown): number | null | undefined {
 
   let ttlMs: number;
 
-  // Stryker disable BlockStatement: equivalent in the catch below, ttlMs stays undefined and `undefined > 0` refuses the same way.
   try {
     ttlMs = toMilliseconds(expiresIn as Duration);
   } catch {
     return undefined;
   }
-  // Stryker restore BlockStatement
 
   return ttlMs > 0 && ttlMs <= r.settings.maxTtlMs ? ttlMs : undefined;
 }

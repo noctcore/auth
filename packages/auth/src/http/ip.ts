@@ -112,7 +112,6 @@ export function resolveClientIpHeader(
 }
 
 function headerList(raw: string | readonly string[] | null | undefined): string[] {
-  // Stryker disable next-line StringLiteral: a junk stand-in for a missing header is not an address, so it is dropped like no entry.
   const header: string = typeof raw === 'string' ? raw : raw ? raw.join(',') : '';
 
   return header
@@ -137,7 +136,6 @@ const isPort = (text: string): boolean => PORT.test(text) && Number(text) <= 65_
  * one IPv4 or IPv6 address (an IPv4-mapped one included), as `isIp` reads it.
  */
 function forwardedAddress(entry: string): string | undefined {
-  // Stryker disable next-line MethodExpression: `headerList` already trims every entry.
   let value = entry.trim();
 
   if (value.startsWith('[')) {
@@ -177,7 +175,6 @@ function forwardedAddress(entry: string): string | undefined {
 
 /** The one address in a trusted header, or undefined when it is missing or not exactly one IP. */
 function singleAddress(raw: string | readonly string[] | null | undefined): string | undefined {
-  // Stryker disable next-line ArrayDeclaration: a junk stand-in for a missing header is not an IP, so it is refused like none.
   const [first, ...rest] = typeof raw === 'string' ? [raw] : (raw ?? []);
 
   if (first === undefined || rest.length > 0) return undefined;
@@ -217,7 +214,6 @@ export function clientIp(input: {
   const remote = input.remoteAddress === '' ? undefined : input.remoteAddress;
 
   const peerTrusted =
-    // Stryker disable next-line ConditionalExpression,EqualityOperator,StringLiteral: `peerTrusted` is read only for a proxy list; a hop count never looks at it. An absent peer is refused by `isTrustedAddress` and the `remote === undefined` guard alike.
     typeof hops === 'number' ? hops > 0 : remote !== undefined && isTrustedAddress(remote, hops);
 
   // A hop count never checks the socket, so the header needs a list.
@@ -239,18 +235,12 @@ export function clientIp(input: {
     for (const entry of chain) {
       client = forwardedAddress(entry);
 
-      if (
-        // Stryker disable next-line ConditionalExpression: `isTrustedAddress(undefined)` is false, so the `break` is reached either way.
-        client === undefined ||
-        !isTrustedAddress(client, hops)
-      )
-        break;
+      if (client === undefined || !isTrustedAddress(client, hops)) break;
     }
 
     return client ?? remote;
   }
 
-  // Stryker disable next-line ConditionalExpression,EqualityOperator: with 0 hops the pick below indexes past the header's end, which is undefined, so the socket address is returned either way.
   if (hops <= 0) return remote;
 
   // The socket address is the last proxy, so the client is `hops` entries
