@@ -183,7 +183,7 @@ describe('races between the check and the write', () => {
       meta: meta(),
     });
 
-    expect(result).toMatchObject({ ok: false, code: 'session_expired', reason: 'user_missing' });
+    expect(result).toMatchObject({ ok: false, code: 'session_expired', reason: 'write_refused' });
   });
 
   it('refuses a reset link whose account vanished, or whose write is refused', async () => {
