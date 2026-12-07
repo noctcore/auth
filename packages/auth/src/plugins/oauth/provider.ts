@@ -12,9 +12,10 @@
  *   as verified only when `emailVerified` is exactly `true`.
  *
  * A provider without an ID token (GitHub) returns its numeric user id as the
- * subject and, as the email, only the verified primary address from its API,
- * with `emailVerified: true`; a provider with its own verified flag (Discord)
- * maps that flag. A provider without a reliable flag returns false.
+ * subject and, as the email, only the primary address from its emails API,
+ * with `emailVerified` reflecting that entry's `verified` flag (the linking
+ * rules refuse an unverified one); a provider with its own verified flag
+ * (Discord) maps that flag. A provider without a reliable flag returns false.
  */
 import type { OAuthHttp } from './http';
 import { codeChallenge } from './token';
