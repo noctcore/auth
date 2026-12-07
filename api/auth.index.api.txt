@@ -485,6 +485,7 @@ OneTimeTokens [class]
     redeemCode(purpose: string, userId: string | null, code: unknown, maxAttempts: number): Promise<TokenRedemption>
     redeemLink(purpose: string, token: unknown): Promise<TokenRedemption>
     revokeAll(userId: string, purposes: readonly string[]): Promise<void>
+    voidLinkByHash(purpose: string, hash: string): Promise<void>
 OutcomeHook [type]<O> = (outcome: O) => void | Promise<void>
 parseCookieHeader [function]: (header: string | null | undefined) => Map<string, string>
 parseTrustProxy [function]: (raw: string | undefined) => number | string | false
