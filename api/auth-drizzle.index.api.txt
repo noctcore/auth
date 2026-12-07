@@ -147,6 +147,7 @@ ProtectedTable [interface]
     readonly constraints?: readonly string[]
     readonly name: string
     readonly notNull?: readonly string[]
+    readonly otherNames?: readonly string[]
 
 ## types reached through the exports (not exported by name)
 QueryBuilder [type] = Pick<PgDatabase<PgQueryResultHKT>, 'select' | 'selectDistinct' | 'insert' | 'update' | 'delete' | 'execute'>
