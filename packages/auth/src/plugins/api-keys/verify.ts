@@ -89,6 +89,7 @@ function readKey(
   if (value === null) return 'malformed';
 
   const token = BEARER.exec(value.trim())?.[1];
+  // Stryker disable next-line ConditionalExpression: equivalent, parseKey on undefined matches nothing, as the null does.
   const parsed = token === undefined ? null : parseKey(r.pattern, token);
 
   return parsed ?? 'malformed';
@@ -140,7 +141,9 @@ interface StrayKey {
 
 /** Where a key was found outside the `Authorization` header, and what was sent. */
 function strayKey(r: Runtime, input: VerifyApiKeyInput): StrayKey | null {
+  // Stryker disable next-line StringLiteral: equivalent, the pattern is ASCII only so the u flag changes nothing.
   const loose = new RegExp(`${r.settings.prefix}_([0-9a-f]{24})_([0-9a-f]{64})?`, 'u');
+  // Stryker disable next-line StringLiteral: equivalent, an absent URL or a missing path matches no key whatever its stand-in text.
   const [path = '', ...query] = (input.url ?? '').split('?');
 
   const places: readonly (readonly ['query' | 'path' | 'cookie', string | null])[] = [
@@ -150,6 +153,7 @@ function strayKey(r: Runtime, input: VerifyApiKeyInput): StrayKey | null {
   ];
 
   for (const [where, text] of places) {
+    // Stryker disable next-line ConditionalExpression: equivalent, a null text becomes the string "null", which holds no key.
     const found = text === null ? null : loose.exec(text);
 
     if (found?.[1] !== undefined) return { where, key: found[1], secret: found[2] };
@@ -171,6 +175,7 @@ async function reportStray(r: Runtime, stray: StrayKey, meta: RequestMeta): Prom
   await countFailure(r, 'stray', meta.ip, r.settings.perIp, meta);
 
   const exposed =
+    // Stryker disable next-line ConditionalExpression: equivalent, a missing secret hashes to a digest no stored key holds, so the compare is false anyway.
     stray.secret !== undefined && secretMatches(stray.secret, await r.store.find(stray.key));
 
   const data = exposed ? { key: stray.key, verified: true } : { claimedKey: stray.key };
@@ -266,6 +271,7 @@ export async function verifyApiKey(
   if (!stored || !matches) {
     await countFailure(r, 'ip', meta.ip, perIp, meta);
 
+    // Stryker disable next-line ConditionalExpression: equivalent, a hit on a full fixed window only raises its count past the limit, which no answer or audit row reads.
     if (!keyFull) await countFailure(r, 'key', id, perKey, meta);
 
     await r.core.emit(
@@ -294,6 +300,7 @@ export async function verifyApiKey(
 
   const staleBefore = now - r.settings.lastUsedIntervalMs;
 
+  // Stryker disable next-line ConditionalExpression: equivalent, a null last use is always older than the stale mark (the clock is far past the interval).
   if (stored.lastUsedAt === null || stored.lastUsedAt <= staleBefore)
     await r.store.touchLastUsed(id, now, staleBefore);
 

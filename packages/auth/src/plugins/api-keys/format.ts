@@ -33,6 +33,7 @@ export function formatKey(prefix: string, id: string, secret: string): string {
 
 /** The pattern of a key with this prefix, anchored, for parsing a presented key. */
 export function keyPattern(prefix: string): RegExp {
+  // Stryker disable next-line StringLiteral: equivalent, the pattern is ASCII only so the u flag changes nothing.
   return new RegExp(`^${prefix}_([0-9a-f]{24})_([0-9a-f]{64})$`, 'u');
 }
 
