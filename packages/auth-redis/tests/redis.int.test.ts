@@ -319,6 +319,48 @@ describe.skipIf(!url)('redis stores', () => {
     expect(await redis.zrange(`${prefix}s-gone:u:${userId}`, '0', '-1')).toEqual([kept.id]);
   });
 
+  it('fences a sign-out whose delete fails: the token stops validating on this store', async () => {
+    const { SessionManager, cryptoRandom, silentLogger, systemClock } =
+      await import('@noctcore/auth');
+
+    const store = new RedisSessionStore(redis, { prefix: `${prefix}fence:` });
+
+    // Every call reaches Redis except the delete, which an outage would refuse.
+    const refusing = {
+      maxSessionTtlMs: store.maxSessionTtlMs,
+      epochTtlMs: store.epochTtlMs,
+      create: store.create.bind(store),
+      get: store.get.bind(store),
+      touch: store.touch.bind(store),
+      delete: async (): Promise<never> => {
+        throw new Error('delete refused');
+      },
+      listByUser: store.listByUser.bind(store),
+      getEpoch: store.getEpoch.bind(store),
+      bumpEpoch: store.bumpEpoch.bind(store),
+    };
+
+    const manager = new SessionManager(refusing, {}, systemClock, cryptoRandom, silentLogger);
+    const userId = uniqueId('user');
+
+    const minted = await manager.mint({
+      userId,
+      attributes: {},
+      rememberMe: false,
+      persistentCookie: false,
+      authenticatedAt: Date.now(),
+      meta: { ip: '203.0.113.7' },
+    });
+
+    if (!minted.ok) throw new Error('mint failed');
+
+    expect((await manager.endToken(minted.token))?.fenced).toBe(true);
+    expect(await manager.validate(minted.token)).toEqual({ ok: false, reason: 'epoch' });
+    expect(await store.getEpoch(userId)).toBe(1);
+    // The bumped epoch is kept under a TTL like every other key.
+    expect(await store.epochTtlRemaining(userId)).toBeGreaterThan(0);
+  });
+
   it('keeps every key it writes under a TTL', async () => {
     const { sessions, counters } = redisStores(redis, { prefix: `${prefix}ttl:` });
     const now = Date.now();
