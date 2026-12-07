@@ -345,7 +345,7 @@ const EXPECTED: Record<string, Record<string, string>> = {
     'devicecode-startsperip': deviceRule('startsPerIp'),
     'devicecode-approvalsperuser': deviceRule('approvalsPerUser'),
     'devicecode-approvalsperip': deviceRule('approvalsPerIp'),
-    'devicecode-wrongcodessitewide': deviceRule('wrongCodesSiteWide'),
+    'devicecode-approvalssitewide': deviceRule('approvalsSiteWide'),
   },
   turnstileOptions: {
     'turnstile-secret': 'required',

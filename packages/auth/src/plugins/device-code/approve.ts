@@ -68,9 +68,6 @@ export interface DeviceDecision {
 /** The session as the hooks take it. */
 type HookSession = Parameters<Runtime['core']['hooks']['sessionStanding'][number]>[0]['session'];
 
-/** The throttle scope of the site-wide wrong-code window: one for every user and address. */
-const SITE_WINDOW = 'device-wrong-codes:site';
-
 /** A code that never matches: what an unreadable entry is looked up as, so it costs the same. */
 const NO_CODE = '\u0000not-a-user-code';
 
@@ -91,33 +88,21 @@ async function find<A>(r: Runtime, input: DeviceCodeInput<A>): Promise<AuthResul
 
   if (!live) return refused(r, 'session_expired', 'session_not_active', null, meta);
 
-  // Counted before the code is compared, right or wrong.
+  // Counted before the code is compared, right or wrong, each window by one
+  // atomic increment: a concurrent burst gets no more comparisons than the
+  // windows hold. The site-wide one bounds a guesser with many accounts and
+  // addresses.
   const limited =
     (await limit(r, 'approve-user', live.userId, r.settings.approvalsPerUser, meta)) ??
-    (await limit(r, 'approve-ip', meta.ip, r.settings.approvalsPerIp, meta));
+    (await limit(r, 'approve-ip', meta.ip, r.settings.approvalsPerIp, meta)) ??
+    (await limit(r, 'approve-site', 'all', r.settings.approvalsSiteWide, meta));
 
   if (limited) return limited;
-
-  // Site-wide, wrong codes only: a full window refuses everyone until it resets.
-  const site = await r.core.throttle.peek(SITE_WINDOW, r.settings.wrongCodesSiteWide);
-
-  if (!site.allowed)
-    return fail('rate_limited', 'rate_limited:device-wrong-codes', {
-      retryAfterSeconds: site.retryAfterSeconds,
-    });
 
   const code = normalizeUserCode(input.userCode);
   const found = await r.logins.byUserCode(r.core.keyedHashes(USER_CODE_PURPOSE, code ?? NO_CODE));
 
-  if (!code || !found) {
-    const wrong = await r.core.throttle.hit(SITE_WINDOW, r.settings.wrongCodesSiteWide);
-
-    // The wrong code that fills the window writes the one alert row.
-    if (wrong.count === r.settings.wrongCodesSiteWide.limit)
-      await r.core.emit({ type: 'rate_limit.exceeded', reason: 'device-wrong-codes' }, meta);
-
-    return invalid(r, live.userId, meta);
-  }
+  if (!code || !found) return invalid(r, live.userId, meta);
 
   return ok({ live, ...found });
 }

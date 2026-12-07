@@ -6,9 +6,9 @@
 // table would find every live code if it were stored as typed.
 //
 // Stopped by: plugins/device-code/approve.ts (every lookup, approve and deny
-//   counts against `approvalsPerUser` and `approvalsPerIp` before the code
-//   is compared, right or wrong, and wrong codes fill a site-wide window
-//   that refuses every lookup once full; a wrong, expired or decided code answers the
+//   counts against `approvalsPerUser`, `approvalsPerIp` and the site-wide
+//   `approvalsSiteWide`, each an atomic increment, before the code is
+//   compared, right or wrong; a wrong, expired or decided code answers the
 //   same `invalid_token`), plugins/device-code/codes.ts (9 characters from 31,
 //   over 40 bits, stored only as an HMAC under the server secret),
 //   ports/device-logins.ts (the lookup is by that HMAC).
@@ -114,12 +114,12 @@ describe('A400: guessing a device user code', () => {
       expect(answer).toEqual({ ok: false, code: 'invalid_token', reason: 'user_code_invalid' });
   });
 
-  it('caps wrong codes site-wide, across many accounts and addresses, with one alert row', async () => {
-    const t = deviceApp({ plugin: { wrongCodesSiteWide: { limit: 3, window: '1m' } } });
+  it('caps lookups site-wide, across many accounts and addresses, with one alert row', async () => {
+    const t = deviceApp({ plugin: { approvalsSiteWide: { limit: 4, window: '1m' } } });
     const owner = await t.user();
     const { userCode } = await t.start();
 
-    // A right code does not count.
+    // A right code counts too: every lookup is one comparison.
     expect(
       await t.auth.deviceCode.lookup({ session: owner.session, userCode, meta: meta() }),
     ).toMatchObject({ ok: true });
@@ -134,22 +134,49 @@ describe('A400: guessing a device user code', () => {
       });
     }
 
+    // Now every lookup is refused, the right code included, until the window resets.
+    const late = await t.user();
+
+    for (let i = 0; i < 2; i++)
+      expect(await t.approve(late, userCode, { ip: '192.0.2.99' })).toMatchObject({
+        ok: false,
+        code: 'rate_limited',
+      });
+
     const alerts = t.audit.events.filter(
-      (e) => e.type === 'rate_limit.exceeded' && e.reason === 'device-wrong-codes',
+      (e) => e.type === 'rate_limit.exceeded' && e.reason === 'device-approve-site',
     );
 
     expect(alerts).toHaveLength(1);
 
-    // Now every lookup is refused, the right code included, until the window resets.
-    const late = await t.user();
-
-    expect(await t.approve(late, userCode, { ip: '192.0.2.99' })).toMatchObject({
-      ok: false,
-      code: 'rate_limited',
-    });
-
     t.clock.advance(60_000);
 
     expect(await t.approve(late, userCode, { ip: '192.0.2.99' })).toMatchObject({ ok: true });
+  });
+
+  it('holds the site-wide bound under a concurrent burst of guesses', async () => {
+    // The per-user and per-address windows are wide here, so only the
+    // site-wide one can stop the burst.
+    const wide = { limit: 100, window: '1m' } as const;
+
+    const t = deviceApp({
+      plugin: {
+        approvalsPerUser: wide,
+        approvalsPerIp: wide,
+        approvalsSiteWide: { limit: 3, window: '1m' },
+      },
+    });
+
+    const guesser = await t.user();
+
+    const answers = await Promise.all(
+      Array.from({ length: 12 }, (_, i) =>
+        t.approve(guesser, 'ABC-DEF-GHJ', { ip: `192.0.2.${i + 10}` }),
+      ),
+    );
+
+    // Only as many codes as the window holds are ever compared.
+    expect(answers.filter((a) => !a.ok && a.code === 'invalid_token')).toHaveLength(3);
+    expect(answers.filter((a) => !a.ok && a.code === 'rate_limited')).toHaveLength(9);
   });
 });

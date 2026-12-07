@@ -885,10 +885,10 @@ export const deviceCodeOptions: readonly ConfigRow[] = [
     does: 'Code lookups and decisions per client IP, counted before the code is compared, right or wrong.',
   },
   {
-    key: 'wrongCodesSiteWide',
+    key: 'approvalsSiteWide',
     type: 'AttemptRule',
-    default: "1000 per `'15m'`",
-    does: "Wrong user codes across the whole site. A full window refuses every lookup and decision until it resets and writes one `rate_limit.exceeded` row (`device-wrong-codes`): the bound on guessing with many accounts and addresses, at the price that a guesser can pause approvals for the window.",
+    default: "3000 per `'15m'`",
+    does: "Code lookups and decisions across the whole site, counted before the code is compared, right or wrong. A full window refuses every one until it resets, and its first refusal writes one `rate_limit.exceeded` row (`device-approve-site`): the bound on guessing with many accounts and addresses, at the price that a guesser can pause approvals for the window. Leave room for your real approvals, which take a lookup and a decision each.",
   },
 ];
 

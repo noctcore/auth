@@ -156,14 +156,15 @@ const deviceIntervalBounds = /intervalMs < ([\d_]+) \|\| intervalMs > ([\d_]+)/u
 const deviceStarts = ruleDefault(DEVICE_OPTIONS, 'startsPerIp');
 const deviceApprovalsUser = ruleDefault(DEVICE_OPTIONS, 'approvalsPerUser');
 const deviceApprovalsIp = ruleDefault(DEVICE_OPTIONS, 'approvalsPerIp');
-const deviceWrongCodes = ruleDefault(DEVICE_OPTIONS, 'wrongCodesSiteWide');
+const deviceApprovalsSite = ruleDefault(DEVICE_OPTIONS, 'approvalsSiteWide');
 const userCodeAlphabet = read(DEVICE_CODES, /export const USER_CODE_ALPHABET = '(\w+)';/u);
 const userCodeLength = num(DEVICE_CODES, /export const USER_CODE_LENGTH = (\d+);/u);
 const userCodeBits = userCodeLength * Math.log2(userCodeAlphabet.length);
-// The odds the page gives: the most wrong codes a day the site-wide window
-// lets through, against 1000 logins live at every moment.
-const deviceWrongPerDay = deviceWrongCodes.limit * (DAY / ms(deviceWrongCodes.window));
-const deviceDayOdds = Math.round(userCodeAlphabet.length ** userCodeLength / (deviceWrongPerDay * 1000) / 1000) * 1000;
+// The odds the page gives: the most codes a day the site-wide window lets
+// anyone compare (every one a guess, at worst), against 1000 logins live at
+// every moment.
+const deviceSitePerDay = deviceApprovalsSite.limit * (DAY / ms(deviceApprovalsSite.window));
+const deviceDayOdds = Math.round(userCodeAlphabet.length ** userCodeLength / (deviceSitePerDay * 1000) / 1000) * 1000;
 
 const ARGON2 = 'auth/src/password/argon2.ts';
 const argon2 = /export const DEFAULT_ARGON2ID = \{ memoryCost: ([\d_]+), timeCost: (\d+), parallelism: (\d+) \}/u.exec(
@@ -240,8 +241,8 @@ const PAGES: Record<string, readonly string[]> = {
     `(${deviceStarts.limit} per ${inUnit(deviceStarts.window, MINUTE)} minutes)`,
     `(${deviceApprovalsUser.limit} per ${inUnit(deviceApprovalsUser.window, MINUTE)} minutes)`,
     `(${deviceApprovalsIp.limit} per ${inUnit(deviceApprovalsIp.window, MINUTE)} minutes)`,
-    `(${deviceWrongCodes.limit} per ${inUnit(deviceWrongCodes.window, MINUTE)} minutes)`,
-    `at most ${deviceWrongPerDay.toLocaleString('en-US')} wrong codes a day`,
+    `(${deviceApprovalsSite.limit} per ${inUnit(deviceApprovalsSite.window, MINUTE)} minutes)`,
+    `at most ${deviceSitePerDay.toLocaleString('en-US')} codes a day`,
     `with 1,000 logins live at every moment, about 1 in ${deviceDayOdds.toLocaleString('en-US')}`,
     `${ms(deviceInterval) / 1000} seconds by default, whole seconds from ${Number(deviceIntervalBounds?.[1]?.replaceAll('_', '')) / 1000} to ${Number(deviceIntervalBounds?.[2]?.replaceAll('_', '')) / 1000}`,
     `grows by ${deviceSlowStepMs / 1000} seconds`,
@@ -403,7 +404,7 @@ describe('Learn account code samples and diagrams', () => {
       [deviceCodeLimits.startsPerIp, deviceStarts],
       [deviceCodeLimits.approvalsPerUser, deviceApprovalsUser],
       [deviceCodeLimits.approvalsPerIp, deviceApprovalsIp],
-      [deviceCodeLimits.wrongCodesSiteWide, deviceWrongCodes],
+      [deviceCodeLimits.approvalsSiteWide, deviceApprovalsSite],
     ] as const) {
       expect([mine.limit, ms(mine.window)]).toEqual([theirs.limit, ms(theirs.window)]);
     }
