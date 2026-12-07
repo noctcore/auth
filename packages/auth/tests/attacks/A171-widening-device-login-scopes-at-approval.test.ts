@@ -1,4 +1,4 @@
-// A406: widening a device login's scopes at approval.
+// A171: widening a device login's scopes at approval.
 //
 // The approval screen shows the scopes asked for at start. If the approval
 // request could carry scopes of its own, a tampered page, a confused route
@@ -16,7 +16,7 @@
 import { describe, expect, it } from 'vitest';
 import { cliMeta, CLIENT, deviceApp, meta } from '../device-code/setup';
 
-describe('A406: widening scopes at approval', () => {
+describe('A171: widening scopes at approval', () => {
   it('refuses an approval that names scopes, wider or not', async () => {
     const t = deviceApp();
     const owner = await t.user('admin');

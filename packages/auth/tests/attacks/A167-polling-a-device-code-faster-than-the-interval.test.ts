@@ -1,4 +1,4 @@
-// A402: polling a device code faster than the interval.
+// A167: polling a device code faster than the interval.
 //
 // A client that polls as fast as it can loads the server and, with a stolen
 // device code, races the real CLI for the credential. RFC 8628 leaves the
@@ -15,7 +15,7 @@ import { describe, expect, it } from 'vitest';
 import { MAX_SLOW_DOWNS } from '../../src/plugins/device-code';
 import { deviceApp } from '../device-code/setup';
 
-describe('A402: polling faster than the interval', () => {
+describe('A167: polling faster than the interval', () => {
   it('answers slow_down inside the interval and raises it by 5 seconds each time', async () => {
     const t = deviceApp();
     const { deviceCode } = await t.start();

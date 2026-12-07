@@ -1,4 +1,4 @@
-// A410: a device-code session passing for fresh authentication.
+// A175: a device-code session passing for fresh authentication.
 //
 // The CLI never typed a password. If its session were stamped as
 // authenticated at the poll, it would count as fresh for the next minutes:
@@ -16,7 +16,7 @@ import { deviceApp, meta } from '../device-code/setup';
 
 const MINUTE = 60_000;
 
-describe('A410: a device-code session passing for fresh authentication', () => {
+describe('A175: a device-code session passing for fresh authentication', () => {
   it('cannot approve another login once the approver is no longer fresh', async () => {
     const t = deviceApp({ credential: 'session' });
     const owner = await t.user();

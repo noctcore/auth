@@ -1,4 +1,4 @@
-// A405: approving a device login an attacker started (consent phishing).
+// A170: approving a device login an attacker started (consent phishing).
 //
 // The attacker starts a login on their own machine and sends the victim the
 // user code with a pretext ("enter this code to keep your account active").
@@ -19,7 +19,7 @@
 import { describe, expect, it } from 'vitest';
 import { BROWSER_IP, CLI_IP, deviceApp, meta } from '../device-code/setup';
 
-describe('A405: consent phishing with a device code', () => {
+describe('A170: consent phishing with a device code', () => {
   it('approves nothing without the explicit confirmation', async () => {
     const t = deviceApp();
     const victim = await t.user();
