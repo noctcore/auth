@@ -1,5 +1,5 @@
-// Keeps the numbers on five Learn pages (second factors, email change,
-// invitations, API keys, design choices) tied to the code, the same way
+// Keeps the numbers on six Learn pages (second factors, email change,
+// invitations, API keys, device codes, design choices) tied to the code, the same way
 // learn-numbers.test.ts does for the pages it lists: each fact is a phrase the
 // page must contain, built from the value the code uses, and once the facts
 // are taken out no other digit may be left on the page. The pages must link
@@ -11,6 +11,7 @@
 import { DEFAULT_DOOR_LIMITS, TOKEN_BYTES } from '@noctcore/auth';
 import { describe, expect, it } from 'bun:test';
 import { apiKeyLimits } from '../snippets/learn/api-keys';
+import { deviceCodeLimits } from '../snippets/learn/device-code';
 import { emailChange, freshAuthAge } from '../snippets/learn/email-change';
 import { oauthDefaults } from '../snippets/learn/account-linking';
 import { invitationLimits } from '../snippets/learn/invitations';
@@ -144,6 +145,21 @@ const keyRevokeWith = [...read(KEY_OPTIONS, /export const DEFAULT_REVOKE_WITH_SE
 const keyPrefix = /const PREFIX = \/\^\[a-z\]\[a-z0-9\]\{(\d+),(\d+)\}\$\/u;/u.exec(source(KEY_OPTIONS));
 const keyIdBytes = num('auth/src/plugins/api-keys/format.ts', /export const KEY_ID_BYTES = (\d+);/u);
 
+const DEVICE_OPTIONS = 'auth/src/plugins/device-code/options.ts';
+const DEVICE_CODES = 'auth/src/plugins/device-code/codes.ts';
+const deviceTtl = read(DEVICE_OPTIONS, /options\.ttl, '(\w+)'\)/u);
+const deviceInterval = read(DEVICE_OPTIONS, /options\.interval, '(\w+)'\)/u);
+const deviceMaxTtlMs = lifetime(DEVICE_OPTIONS, 'MAX_TTL_MS');
+const deviceSlowStepMs = lifetime(DEVICE_OPTIONS, 'SLOW_DOWN_STEP_MS');
+const deviceMaxSlowDowns = num(DEVICE_OPTIONS, /export const MAX_SLOW_DOWNS = (\d+);/u);
+const deviceIntervalBounds = /intervalMs < ([\d_]+) \|\| intervalMs > ([\d_]+)/u.exec(source(DEVICE_OPTIONS));
+const deviceStarts = ruleDefault(DEVICE_OPTIONS, 'startsPerIp');
+const deviceApprovalsUser = ruleDefault(DEVICE_OPTIONS, 'approvalsPerUser');
+const deviceApprovalsIp = ruleDefault(DEVICE_OPTIONS, 'approvalsPerIp');
+const userCodeAlphabet = read(DEVICE_CODES, /export const USER_CODE_ALPHABET = '(\w+)';/u);
+const userCodeLength = num(DEVICE_CODES, /export const USER_CODE_LENGTH = (\d+);/u);
+const userCodeBits = userCodeLength * Math.log2(userCodeAlphabet.length);
+
 const ARGON2 = 'auth/src/password/argon2.ts';
 const argon2 = /export const DEFAULT_ARGON2ID = \{ memoryCost: ([\d_]+), timeCost: (\d+), parallelism: (\d+) \}/u.exec(
   source(ARGON2),
@@ -211,6 +227,17 @@ const PAGES: Record<string, readonly string[]> = {
     `create ${keyPerUser.limit} per hour and hold ${keyMaxPerUser} at once`,
     `${inUnit(keyGrantTtl, MINUTE)} minutes by default, at most ${keyGrantMaxMs / MINUTE}`,
   ],
+  'device-codes': [
+    `The device code is ${TOKEN_BYTES * 8} random bits`,
+    `${userCodeLength} characters from ${userCodeAlphabet.length} letters and digits`,
+    `about ${userCodeBits.toFixed(1)} bits`,
+    `${inUnit(deviceTtl, MINUTE)} minutes by default, at most ${deviceMaxTtlMs / MINUTE}`,
+    `(${deviceStarts.limit} per ${inUnit(deviceStarts.window, MINUTE)} minutes)`,
+    `(${deviceApprovalsUser.limit} per ${inUnit(deviceApprovalsUser.window, MINUTE)} minutes)`,
+    `(${deviceApprovalsIp.limit} per ${inUnit(deviceApprovalsIp.window, MINUTE)} minutes)`,
+    `${ms(deviceInterval) / 1000} seconds by default, whole seconds from ${Number(deviceIntervalBounds?.[1]?.replaceAll('_', '')) / 1000} to ${Number(deviceIntervalBounds?.[2]?.replaceAll('_', '')) / 1000}`,
+    `grows by ${deviceSlowStepMs / 1000} seconds`,
+  ],
   'design-choices': [
     // The auth guide's own values.
     '16 MiB, t=3, p=1',
@@ -254,6 +281,8 @@ describe('Learn account page numbers', () => {
     expect(ms(touchInterval)).toBe(MINUTE);
     // "create 10 per hour".
     expect(ms(keyPerUser.window)).toBe(HOUR);
+    // "the third `slow_down`".
+    expect(deviceMaxSlowDowns).toBe(3);
     // "valid for 7 days or more": the default is also the shortest allowed.
     expect(ms(revertTtl)).toBe(minRevertMs);
   });
@@ -356,5 +385,22 @@ describe('Learn account code samples and diagrams', () => {
     ] as const) {
       expect([mine.limit, ms(mine.window)]).toEqual([theirs.limit, ms(theirs.window)]);
     }
+  });
+
+  it('writes out the device-code defaults options.ts uses', () => {
+    expect(ms(deviceCodeLimits.ttl)).toBe(ms(deviceTtl));
+    expect(ms(deviceCodeLimits.interval)).toBe(ms(deviceInterval));
+
+    for (const [mine, theirs] of [
+      [deviceCodeLimits.startsPerIp, deviceStarts],
+      [deviceCodeLimits.approvalsPerUser, deviceApprovalsUser],
+      [deviceCodeLimits.approvalsPerIp, deviceApprovalsIp],
+    ] as const) {
+      expect([mine.limit, ms(mine.window)]).toEqual([theirs.limit, ms(theirs.window)]);
+    }
+  });
+
+  it('draws the device code from the same random bytes as every other secret token', () => {
+    expect(source(DEVICE_CODES)).toContain('return generateToken(random);');
   });
 });

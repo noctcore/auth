@@ -1,0 +1,188 @@
+---
+title: Device codes
+description: Why a CLI signs in through the browser with two codes, how the package keeps an attacker from getting a user to approve their login, and the other rules the device-code plugin follows.
+---
+
+import { Aside, Code } from '@astrojs/starlight/components';
+import InShort from '../../../components/docs/InShort.astro';
+import DeviceCodeFlow from '../../../components/docs/diagrams/DeviceCodeFlow.astro';
+import deviceCodeTs from '../../../../snippets/learn/device-code.ts?raw';
+
+<InShort>
+  <Fragment slot="threat">
+    A login starts on one machine and is approved on another, so an attacker can start one on their
+    own machine and send the victim its code: the victim approves, and the attacker's CLI receives
+    the victim's credential.
+  </Fragment>
+  <Fragment slot="rule">
+    Show who is asking and from where, make the user say the login is theirs, count every guess at
+    the code before it is compared, keep the poll to its interval, and mint the credential only for
+    the CLI and only while the approving session lives.
+  </Fragment>
+  <Fragment slot="where">
+    The device-code plugin, `@noctcore/auth/device-code`, set up with `deviceCode()`.
+  </Fragment>
+</InShort>
+
+## What goes wrong
+
+A CLI, a TV app or a script on a server has no good keyboard and must never see a password. So it starts a login and shows a short code, and the user types that code on your site, signed in, in a browser they trust. The split is the whole design, and also the attack surface: the machine that asks and the browser that approves are two different places, and a code is all that ties them together.
+
+**Consent phishing is the attack that matters most.** Nothing here steals a password or breaks a second factor. The victim's own sign-in, fresh authentication and second factor do the approving, for a device that is not theirs:
+
+1. The attacker runs your CLI on their own machine, or calls your start route, and gets a user code.
+2. They send it to the victim with a pretext: "your Acme account needs verifying, open the device page and enter this code", a fake support chat, a message that looks like it came from a colleague.
+3. The victim is signed in. They open your real page on your real domain, type the code and approve.
+4. The attacker's CLI polls with its device code and receives a session or an API key for the victim's account.
+
+The page is real, the domain is real and the code is valid, so nothing on the page looks wrong. The only thing wrong is who started the login, and only the victim can tell.
+
+The other ways a device login fails are quieter:
+
+- **Guessing the user code.** It is short enough to type, so it is short enough to try at scale. A guesser who hits a pending code approves it with their own account, and the CLI of whoever started that login signs in as the guesser.
+- **Reading a code out of the table.** A database dump or backup that holds codes in the clear holds every pending login.
+- **Replaying the device code.** It is the CLI's bearer secret: a second poll, polls racing for one approval, or another client presenting it must each get nothing.
+- **Polling without pause.** A client that ignores the interval turns the token route into a load test, or into a way to catch an approval the moment it lands.
+- **Widening a login.** An approval that adds scopes, or a start that asks for scopes the app never listed.
+- **A login that outlives the owner taking the account back.** Approved before a password reset, minted after it.
+
+<DeviceCodeFlow />
+
+## The rule
+
+A login is approved by a signed-in user who says it is theirs, after seeing who asks, with every guess counted, and its credential goes to exactly one poll.
+
+### Two codes, two jobs
+
+The **device code** is the CLI's secret. The device code is 256 random bits as hex, shown to nobody. It is stored only as a SHA-256 of the client id and the code, so it works only for the client that started the login, and a database read gives nothing to poll with.
+
+The **user code** is what a person types: 9 characters from 31 letters and digits, leaving out zero, one and the letters O, I and L, which look alike. That is about 44.6 bits, shown as `XXX-XXX-XXX` and read without regard to case, spaces or dashes.
+
+**A person has to type it, so it is protected twice over.** It is stored only as an HMAC under the server secret, looked up under each key of a rotation so a rotation strands no pending login, and every lookup is throttled before it is compared (next section).
+
+Both codes live as long as the login: 10 minutes by default, at most 15, so a code sent in a message goes stale quickly ([A403](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A403-approving-an-expired-device-code.test.ts)).
+
+### Every guess is counted before it is compared
+
+Lookup, approve and deny each count against `approvalsPerUser` (10 per 15 minutes) and `approvalsPerIp` (20 per 15 minutes), right code or wrong. The count comes before the code is looked up, so a counter store that fails throws instead of letting a guess through. Starting a login is throttled per address too, `startsPerIp` (10 per 15 minutes).
+
+**A wrong code, an expired one and one already decided all answer `invalid_token`.** A guesser learns nothing about which codes exist, and the unreadable entry costs the same lookup as a real one ([A400](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A400-guessing-a-device-user-code.test.ts)).
+
+### The approval screen says who is asking
+
+`lookup` answers what a typed code asks for, and decides nothing:
+
+- **The client.** Its name comes from your `clients`, not from what the CLI claims.
+- **The device name.** Whatever the device called itself at start, shown as claimed, never proved.
+- **The scopes.** Exactly what the approval will grant.
+- **Where it started.** The address, its user agent and a rough location from your `locate`, if you give one.
+- **Whether that is this address.** `sameAddress` is `false` when the login started somewhere other than the request the user is on.
+
+None of it is proof: the device name and the user agent are what the starter sent. It is there for the user's eyes. `sameAddress` being `false` is common (a CLI on a remote server) and is also exactly what a login an attacker started and sent you looks like, so say so on the screen, in words, above the button ([A405](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A405-approving-a-device-login-an-attacker-started.test.ts)).
+
+### The user says the login is theirs
+
+`approve` takes `startedOnMyDevice: true`, a literal `true`: anything else is refused (`confirmation_missing`), before the code is even looked up. Ask it as a control of its own, unchecked by default, worded as a statement the user can get wrong ("I started this on my own device, just now").
+
+**The code is never put in a link.** The start answer carries `verification_uri` and no `verification_uri_complete`. The user types the code on your page, so a phishing message cannot carry a link that arrives with the code filled in and an Approve button one click away.
+
+<Aside type="caution" title="This is the user's judgment, not a proof">
+  A user who reads the screen, sees an address they do not know, and approves anyway is approved. The plugin cannot tell a phished approval from a real one: it can only make the facts visible and refuse to proceed without an explicit yes. Keep the verification page free of any path that approves without the screen (a pre-filled code, an auto-submit), and keep the confirmation unchecked.
+</Aside>
+
+### Only a fresh, signed-in user approves
+
+Every browser step needs a live session read from the session store: a hand-built, revoked, expired or relabelled session never approves ([A404](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A404-approving-a-device-code-without-a-signed-in-session.test.ts)). Approving also needs:
+
+- **fresh authentication**, under the same `session.freshAuthAge` as a password change;
+- **the second factor**, through the `beforeSensitiveAction` hooks (action `device_code_approve`); with an API key credential the checks are the ones `apiKeys.authorizeCreation` runs;
+- **an owner who owes no factor**: a session confined to enrolling one is refused.
+
+**The scopes are fixed when the login starts.** A start may ask only for scopes on the plugin's own list, which is empty unless you fill it, and each must also be on the API keys allowlist. An approval that names scopes is refused (`scopes_fixed_at_start`), so no caller can believe it narrowed or widened what the user saw. A session credential carries every right of its owner, so it allows no scopes at all ([A406](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A406-widening-device-login-scopes-at-approval.test.ts)).
+
+### One decision, made once
+
+Consuming the user code is the decision. Of an approve and a deny racing for one login, exactly one consumes it and only that one writes the outcome, so a decision is never flipped ([A407](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A407-racing-an-approval-against-a-denial.test.ts)). An approval landing as the code expires decides nothing.
+
+### The poll keeps the interval
+
+The start answer tells the CLI how long to wait between polls: 5 seconds by default, whole seconds from 1 to 60. The server enforces it, so a client that ignores it gets nothing for the rest of the login.
+
+| The poll | The answer |
+| --- | --- |
+| Undecided, on time | `authorization_pending` |
+| Inside the interval | `slow_down`, and the interval grows by 5 seconds for the rest of the login |
+| Another early poll after the third `slow_down` | `access_denied`, and the login ends, approved or not |
+| Denied | `access_denied`, once |
+| Approved | the credential, once |
+| An unknown, expired or spent code, or another client's | `expired_token` |
+
+Of many polls racing, one passes the interval ([A402](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A402-polling-a-device-code-faster-than-the-interval.test.ts)).
+
+### The credential goes to the CLI, once
+
+The poll that receives the approval consumes it atomically, and the device code goes with it: a second poll, polls racing for one approval, or another client presenting the code answer `expired_token` ([A401](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A401-replaying-a-device-code-after-success.test.ts)).
+
+**The credential is minted at that poll, never at the approval.** The approving browser gets a confirmation and nothing it could keep, and audit rows and logs never carry the credential ([A408](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A408-a-device-login-credential-in-the-approving-browser.test.ts)).
+
+- **A session** is issued as a re-issue of the approving session, so its epoch fences it and a sign out everywhere ends it.
+- **An API key** is made from the grant the approval obtained, by `createFromGrant`, which checks the session, the owner, the scopes and the cap again.
+
+<Aside type="caution" title="With the two-factor plugin, the approving session may need a step-up">
+  The two-factor plugin applies its rule for an app's own re-issue to the CLI's session: a session that began before the user's factor was set up and holds no step-up is refused at the poll. For the session credential, have the approval page ask the user to step up (`twoFactor.stepUp`) first.
+</Aside>
+
+### A login ends when the owner takes the account back
+
+The credential is minted only while the approving session is still live. A login approved before a password reset, an email revert, a password change, a sign out everywhere or a sign out of the approving session mints nothing: the poll answers `access_denied`. After the mint, a CLI session dies with every `revokeAllSessions`, and a CLI key follows the API keys plugin's `revokeWithSessions` list ([A409](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A409-a-device-login-outliving-the-owner-taking-the-account-back.test.ts)). What each reason ends is a table in [Device-code login](/auth/build/device-code/#what-revocation-ends) in Build.
+
+## In code
+
+The plugin's limits written out, and what an approval screen builds from `lookup`. How to wire it, routes and CLI included: [Device-code login](/auth/build/device-code/) in Build.
+
+<Code code={deviceCodeTs} lang="ts" title="device-code.ts" />
+
+## What it does not do
+
+**Prove the device.** The device name and the user agent are the starter's own claim. The screen shows them as claimed, and the user decides.
+
+**Decide for the user.** A phished approval and a real one look the same to the plugin once the user has said yes. The defence is information and friction, not a verdict.
+
+**Authenticate the client.** A device client is public: anyone can run it, so its client id names it but does not prove it. The id binds a device code to the client that started it, and nothing more.
+
+## Where the package and the guide differ
+
+RFC 8628 is the guide. The package follows its names and its flow, and is stricter in places:
+
+- **No `verification_uri_complete`.** The guide allows a URI that carries the code, for QR codes. The package never issues one, so a link cannot arrive with the code filled in.
+- **An explicit confirmation.** The guide recommends confirming that the device is in the user's possession. The package requires `startedOnMyDevice: true` and shows where the login started.
+- **The server enforces the interval.** The guide tells the client to wait and to lengthen the interval on `slow_down`. The package also counts `slow_down` answers and ends the login of a client that ignores them, and sends the new `interval` with the answer.
+- **One answer for a bad code.** A wrong, expired or decided user code all answer `invalid_token`, where the guide leaves the answers to the server.
+- **A longer code from a larger alphabet.** The guide's example user code is a short one from a small alphabet, kept safe by rate limits alone. The package uses a longer one, and still counts every attempt before it compares.
+- **JSON, and your routes.** The plugin adds flows, never routes: the start and the poll are your two JSON routes, where the guide posts a form, and the token response is yours to write in the guide's names.
+- **A session or an API key**, not an OAuth access token, and no refresh token.
+
+## Attack tests
+
+<div class="nc-attacks">
+
+| Test | Attack | Stopped by |
+| ---- | ------ | ---------- |
+| [A400](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A400-guessing-a-device-user-code.test.ts) | Guessing a device login's user code, in bulk, past the cap, or reading one out of the token table | `plugins/device-code/approve.ts`, `plugins/device-code/codes.ts` |
+| [A401](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A401-replaying-a-device-code-after-success.test.ts) | Replaying a device code after it succeeded, racing polls, or polling as another client | `ports/device-logins.ts`, `plugins/device-code/codes.ts`, `plugins/api-keys/create.ts` |
+| [A402](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A402-polling-a-device-code-faster-than-the-interval.test.ts) | Polling a device code faster than the interval | `plugins/device-code/poll.ts`, `ports/device-logins.ts` |
+| [A403](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A403-approving-an-expired-device-code.test.ts) | Approving an expired device code, or an approval landing as the code expires | `ports/device-logins.ts`, `plugins/device-code/options.ts` |
+| [A404](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A404-approving-a-device-code-without-a-signed-in-session.test.ts) | Approving without a signed-in session: hand-built, revoked, expired, relabelled or not fresh | `plugins/device-code/runtime.ts`, `plugins/device-code/approve.ts` |
+| [A405](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A405-approving-a-device-login-an-attacker-started.test.ts) | Approving a device login an attacker started (consent phishing) | `plugins/device-code/approve.ts`, `plugins/device-code/start.ts` |
+| [A406](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A406-widening-device-login-scopes-at-approval.test.ts) | Widening a device login's scopes at approval, or asking at start for scopes the app never listed | `plugins/device-code/approve.ts`, `plugins/device-code/start.ts`, `plugins/api-keys/create.ts` |
+| [A407](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A407-racing-an-approval-against-a-denial.test.ts) | Racing an approval against a denial of one login | `ports/device-logins.ts` |
+| [A408](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A408-a-device-login-credential-in-the-approving-browser.test.ts) | A device login's credential reaching the approving browser, an audit row or a log line | `plugins/device-code/approve.ts`, `plugins/device-code/poll.ts` |
+| [A409](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A409-a-device-login-outliving-the-owner-taking-the-account-back.test.ts) | A device login, or the credential it produced, outliving the owner taking the account back | `plugins/device-code/poll.ts`, `plugins/api-keys/index.ts` |
+
+</div>
+
+## Further reading
+
+- [RFC 8628](https://www.rfc-editor.org/rfc/rfc8628), the OAuth device authorization grant: [Remote Phishing](https://www.rfc-editor.org/rfc/rfc8628#section-5.4), [User Code Brute Forcing](https://www.rfc-editor.org/rfc/rfc8628#section-5.1) and [User Code Recommendations](https://www.rfc-editor.org/rfc/rfc8628#section-6.1).
+- [API keys](/auth/learn/api-keys/), which a device login can mint, and [Second factors](/auth/learn/second-factors/), which approving asks.
+- [Brute force and lockout](/auth/learn/brute-force-and-lockout/) and [Entropy and tokens](/auth/learn/entropy-and-tokens/), on why a short code needs a budget.

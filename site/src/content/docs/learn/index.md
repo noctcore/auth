@@ -21,6 +21,7 @@ Each page covers one concept: what goes wrong, the attack, the rule the package 
 - [Invitations](/auth/learn/invitations/)
 - [Account linking](/auth/learn/account-linking/)
 - [API keys](/auth/learn/api-keys/)
+- [Device codes](/auth/learn/device-codes/)
 - [Entropy and tokens](/auth/learn/entropy-and-tokens/)
 - [Why tokens are hashed](/auth/learn/why-tokens-are-hashed/)
 - [Captcha](/auth/learn/captcha/)
