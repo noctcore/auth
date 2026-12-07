@@ -18,7 +18,7 @@
  * dollar quoting, so the pass is linear in the text. A comment, string, name
  * or dollar body that never closes stops the pass: the rest of the file
  * cannot be read safely (PostgreSQL refuses such a file too), and the check
- * reports it instead of guessing.
+ * reports it instead of guessing. So do bodies nested more than three deep.
  */
 
 export interface SqlText {
@@ -28,9 +28,11 @@ export interface SqlText {
   readonly bodyStatements: string[];
   /** What never closed, when the pass had to stop: `a block comment`, `a string`, and so on. */
   readonly unclosed?: string;
+  /** Set when dollar-quoted bodies nest deeper than the pass reads: the rest is not read either. */
+  readonly tooDeep?: true;
 }
 
-/** Dollar-quoted bodies inside bodies are read this deep; a deeper one is kept as text. */
+/** Dollar-quoted bodies inside bodies are read this deep; a deeper one stops the pass. */
 const MAX_DEPTH = 3;
 
 const DOLLAR_TAG = /\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$/uy;
@@ -122,11 +124,13 @@ export function readSql(text: string, depth = 0): SqlText {
     parts = [];
   };
 
-  const stop = (unclosed: string): SqlText => {
+  const stop = (unclosed: string | null): SqlText => {
     flushPlain(at);
     endStatement();
 
-    return { statements, bodyStatements, unclosed };
+    return unclosed === null
+      ? { statements, bodyStatements, tooDeep: true }
+      : { statements, bodyStatements, unclosed };
   };
 
   while (at < text.length) {
@@ -181,13 +185,15 @@ export function readSql(text: string, depth = 0): SqlText {
 
         const body = text.slice(at + tag.length, close);
 
-        if (depth < MAX_DEPTH) {
-          const inner = readSql(body, depth + 1);
+        if (depth >= MAX_DEPTH) return stop(null);
 
-          bodyStatements.push(...inner.statements, ...inner.bodyStatements);
+        const inner = readSql(body, depth + 1);
 
-          if (inner.unclosed) return stop(`${inner.unclosed} inside a dollar-quoted body`);
-        }
+        bodyStatements.push(...inner.statements, ...inner.bodyStatements);
+
+        if (inner.tooDeep) return stop(null);
+
+        if (inner.unclosed) return stop(`${inner.unclosed} inside a dollar-quoted body`);
 
         parts.push(' $$ ');
         skipTo = close + tag.length;
