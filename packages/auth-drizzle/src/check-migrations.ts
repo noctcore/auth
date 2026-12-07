@@ -6,15 +6,24 @@
  * tables are additive: a new release only adds tables, columns and indexes,
  * and each addition has a `.down.sql` that removes it again.
  *
+ * It also refuses what would empty or rewrite those tables behind the
+ * stores' back: a `DELETE FROM` a library table, a `CREATE RULE` on a
+ * protected table, a renamed key or index of one (a rename is how a later
+ * drop slips by), and `DROP SCHEMA ... CASCADE` or `DROP OWNED`, which drop
+ * whatever is in the way.
+ *
  * Run it over your migrations folder in CI (`auth-drizzle-check-migrations
- * drizzle/`) or call `checkMigrationSql` yourself. It reads the SQL text
- * the way PostgreSQL's lexer splits it (`readSql`: comments, strings, quoted
- * names and dollar-quoted bodies, which are read as SQL too), then each
- * statement lowercased, with a `public.` prefix taken off. A file with a
- * comment, string or body that never closes is refused, since the rest of it
- * cannot be read. It is a guard against the usual mistakes, not a SQL
- * parser: a statement built at run time (`EXECUTE 'DROP ...'`), or a table
- * reached through another schema name, is not seen.
+ * drizzle/`) or call `checkMigrationSql` yourself. It splits the SQL text
+ * with `readSql` (comments, strings, quoted names and dollar-quoted bodies,
+ * which are read as SQL too), then reads each statement lowercased, with any
+ * schema prefix taken off (so a table of the same name in another schema
+ * counts as protected too). A file with a comment, string or body that never
+ * closes is refused, since the rest of it cannot be read, and so is a `DO`
+ * block or function whose body is a single-quoted string, since the check
+ * cannot read SQL inside a string. It is a guard against the usual mistakes,
+ * not a SQL parser: a statement built at run time (`EXECUTE 'DROP ...'`, or
+ * from a variable), a trigger, or a function defined elsewhere and called
+ * here is not seen.
  */
 import { getTableConfig, type PgTable } from 'drizzle-orm/pg-core';
 import { readSql } from './sql-text';
@@ -85,13 +94,11 @@ export const LIBRARY_TABLES: readonly ProtectedTable[] = [
   authCounters,
 ].map(describe);
 
-/** One statement normalised for matching: lowercased, spaces collapsed, no `public.` prefix. */
+const LIBRARY_NAMES = new Set(LIBRARY_TABLES.map((table) => table.name));
+
+/** One statement normalised for matching: lowercased, spaces collapsed, no schema prefix. */
 function normalise(statement: string): string {
-  return statement
-    .replace(/\bpublic\./gu, '')
-    .replace(/\s+/gu, ' ')
-    .trim()
-    .toLowerCase();
+  return statement.toLowerCase().replace(SCHEMA_PREFIX, '').replace(/\s+/gu, ' ').trim();
 }
 
 /** The statements of a migration file, normalised; see `readSql` for how it is split. */
@@ -114,10 +121,30 @@ export function migrationStatements(text: string): {
 
 const NAME = '([a-z_][a-z0-9_$]*)';
 const IF_EXISTS = '(?:if exists )?';
+/** A table to alter: `[ONLY] name`, `ONLY (name)` or `name *` (with or without spaces). */
+const RELATION = `(?:only (?:\\( ?)?|only\\( ?|\\( ?)?${NAME}(?: ?\\))?(?: ?\\*)?`;
+
+// A name followed by a dot and another name; the lookbehind starts it only
+// at the start of a word, so the pass stays linear.
+const SCHEMA_PREFIX = /(?<![a-z0-9_$])[a-z_][a-z0-9_$]*\s*\.\s*(?=[a-z_])/gu;
 
 // Built once: every statement and action is matched against the same patterns.
 const DROP_TABLE = new RegExp(`^drop table ${IF_EXISTS}`, 'u');
-const ALTER_TABLE = new RegExp(`^alter table ${IF_EXISTS}(?:only )?${NAME} (.+)$`, 'u');
+const ALTER_TABLE = new RegExp(`^alter table ${IF_EXISTS}${RELATION} ?(.+)$`, 'u');
+/** `ALTER INDEX ... RENAME TO` renames a key's index (and the key), and a table too. */
+const ALTER_RENAME = new RegExp(`^alter index ${IF_EXISTS}${NAME} rename to `, 'u');
+const RENAME_CONSTRAINT = new RegExp(`^rename constraint ${NAME} to `, 'u');
+const DELETE_FROM = new RegExp(`^delete from ${RELATION}(?: |$)`, 'u');
+
+const CREATE_RULE = new RegExp(
+  `^create (?:or replace )?rule ${NAME} as on [a-z]+ to ${RELATION}(?: |$)`,
+  'u',
+);
+
+/** A DO block has one body: when it is not dollar-quoted, it is a string. */
+const DO_STRING_BODY = /^do (?!.*\$\$)/u;
+const DO_BLOCK = /^do (?:\$\$|[a-z&]*''|language )/u;
+const FUNCTION_STRING_BODY = /^create (?:or replace )?(?:function|procedure) .*\bas [a-z&]*''/u;
 const DROP_COLUMN = new RegExp(`^drop (?:column )?${IF_EXISTS}${NAME}`, 'u');
 const RENAME_COLUMN = new RegExp(`^rename (?:column )?${NAME} to `, 'u');
 const RETYPE_COLUMN = new RegExp(`^alter (?:column )?${NAME} (?:set data )?type `, 'u');
@@ -141,7 +168,12 @@ function tableNames(rest: string, options: readonly string[]): string[] {
       }
   }
 
-  return names.split(',').map((name) => name.trim());
+  return names.split(',').map((name) =>
+    name
+      .trim()
+      .replace(/^only ?/u, '')
+      .replace(/ ?\*$/u, ''),
+  );
 }
 
 /** The actions of an ALTER TABLE, split on the commas outside parentheses. */
@@ -171,6 +203,40 @@ function problemsIn(statement: string, tables: readonly ProtectedTable[]): strin
   const byName = new Map(tables.map((table) => [table.name, table]));
   const keys = new Map(tables.flatMap((t) => (t.constraints ?? []).map((k) => [k, t.name])));
   const reasons: string[] = [];
+
+  if (statement.startsWith('drop schema ') && statement.endsWith(' cascade'))
+    reasons.push('drops a schema with CASCADE, which drops every table in it');
+
+  if (/^drop owned /u.test(statement))
+    reasons.push('drops everything a role owns, the protected tables included');
+
+  if (DO_STRING_BODY.test(statement))
+    reasons.push('runs a DO block whose body is a string, which the check cannot read');
+
+  if (FUNCTION_STRING_BODY.test(statement))
+    reasons.push('defines a function whose body is a string, which the check cannot read');
+
+  const deleted = DELETE_FROM.exec(statement);
+
+  if (deleted && LIBRARY_NAMES.has(deleted[1] ?? ''))
+    reasons.push(`deletes rows of the table ${deleted[1]}`);
+
+  const rule = CREATE_RULE.exec(statement);
+
+  if (rule && byName.has(rule[2] ?? ''))
+    reasons.push(`creates the rule ${rule[1]} on the table ${rule[2]}`);
+
+  const renamed = ALTER_RENAME.exec(statement);
+
+  if (renamed) {
+    const name = renamed[1] ?? '';
+
+    if (byName.has(name)) reasons.push(`renames the table ${name}`);
+
+    const owner = keys.get(name);
+
+    if (owner) reasons.push(`renames the key ${name} of ${owner}`);
+  }
 
   const droppedIndex = /^drop index (?:concurrently )?(?:if exists )?/u.exec(statement);
 
@@ -238,6 +304,11 @@ function problemsIn(statement: string, tables: readonly ProtectedTable[]): strin
 
     if (constraint && constraints.has(constraint[1] ?? ''))
       reasons.push(`drops the key ${constraint[1]} of ${table.name}`);
+
+    const renamedKey = RENAME_CONSTRAINT.exec(action);
+
+    if (renamedKey && constraints.has(renamedKey[1] ?? ''))
+      reasons.push(`renames the key ${renamedKey[1]} of ${table.name}`);
   }
 
   return reasons;
@@ -255,18 +326,26 @@ export function checkMigrationSql(
 
   const read = migrationStatements(text);
 
-  const problems = [
-    ...read.statements.flatMap((statement) =>
-      problemsIn(statement, tables).map((reason) => ({ statement, reason })),
-    ),
-    // Inside a body a statement may follow BEGIN, THEN or a label, so it is
-    // checked from every verb that could start one.
-    ...read.bodyStatements.flatMap((statement) =>
-      fromEachVerb(statement).flatMap((part) =>
-        problemsIn(part, tables).map((reason) => ({ statement, reason })),
-      ),
-    ),
-  ];
+  const check = (statement: string): MigrationProblem[] => {
+    const parts = fromEachVerb(statement);
+
+    // Each part is read to the end of the statement, so a statement with
+    // very many of them is refused instead of read many times over.
+    if (parts.length > MAX_PARTS)
+      return [
+        {
+          statement: statement.slice(0, 200),
+          reason: `holds more than ${MAX_PARTS} statements in one, too many to check; split it`,
+        },
+      ];
+
+    return [...new Set(parts.flatMap((part) => problemsIn(part, tables)))].map((reason) => ({
+      statement,
+      reason,
+    }));
+  };
+
+  const problems = [...read.statements, ...read.bodyStatements].flatMap(check);
 
   if (read.tooDeep)
     problems.push({
@@ -283,22 +362,36 @@ export function checkMigrationSql(
   return problems;
 }
 
-const VERBS = ['drop ', 'alter ', 'truncate '];
+const VERBS = ['drop ', 'alter ', 'truncate ', 'delete ', 'create ', 'do '];
 
-/** The statement from each word that starts a verb the check reads. */
+/** Verb starts read in one statement before it is refused as too many to check. */
+const MAX_PARTS = 100;
+
+/**
+ * The statement from each verb the check reads, wherever a statement could
+ * start with it: inside a body after BEGIN, THEN, LOOP or a label, inside a
+ * WITH after its `(`, after EXPLAIN ANALYZE, and so on. So every word is a
+ * possible start.
+ */
 function fromEachVerb(statement: string): string[] {
   const parts: string[] = [];
 
   for (const verb of VERBS)
     for (let at = statement.indexOf(verb); at !== -1; at = statement.indexOf(verb, at + 1))
-      if (at === 0 || statement[at - 1] === ' ') parts.push(statement.slice(at));
+      if (at === 0 || statement[at - 1] === ' ' || statement[at - 1] === '(') {
+        const part = statement.slice(at);
+
+        // `ON CONFLICT DO ...` or a rule's `DO INSTEAD` is not a DO block.
+        if (verb !== 'do ' || DO_BLOCK.test(part)) parts.push(part);
+      }
 
   return parts;
 }
 
 /** The protected entry for the app's user table (see `CheckMigrationOptions.userTable`). */
 function userTableOf(userTable: NonNullable<CheckMigrationOptions['userTable']>): ProtectedTable {
-  const name = userTable.name.toLowerCase();
+  // Statements are read without their schema prefix, so the name is too.
+  const name = userTable.name.toLowerCase().replace(/^.*\./u, '');
   const columns = userTable.columns.map((c) => c.toLowerCase());
   const email = columns[1];
 

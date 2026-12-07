@@ -254,6 +254,154 @@ describe('the migration check', () => {
     ).toEqual(['drops the key accounts_mail_lower_idx of accounts']);
   });
 
+  // Each of these runs on PostgreSQL 17 and takes away what the stores need.
+  it.each([
+    [
+      'a dollar tag with a non-ASCII letter',
+      'DO $é$ BEGIN DROP TABLE auth_token; END $é$;',
+      ['drops the table auth_token'],
+    ],
+    [
+      'a dollar tag of non-ASCII letters only',
+      'DO $ключ$ BEGIN DROP TABLE auth_session; END $ключ$;',
+      ['drops the table auth_session'],
+    ],
+    [
+      'a DO block with a single-quoted body',
+      "DO 'BEGIN DROP TABLE auth_counter; END';",
+      ['runs a DO block whose body is a string, which the check cannot read'],
+    ],
+    [
+      'a DO block with an escape string body and a language',
+      "DO LANGUAGE plpgsql E'BEGIN DROP TABLE auth_counter; END';",
+      ['runs a DO block whose body is a string, which the check cannot read'],
+    ],
+    [
+      'a function with a single-quoted body',
+      "CREATE OR REPLACE FUNCTION wipe() RETURNS void LANGUAGE plpgsql AS 'BEGIN DROP TABLE auth_token; END';",
+      ['defines a function whose body is a string, which the check cannot read'],
+    ],
+    [
+      'a procedure with a single-quoted body',
+      "CREATE PROCEDURE wipe() LANGUAGE sql AS 'TRUNCATE auth_token';",
+      ['defines a function whose body is a string, which the check cannot read'],
+    ],
+    [
+      'a single-quoted DO block inside a dollar body',
+      "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN DO 'BEGIN DROP TABLE auth_token; END'; END $$;",
+      ['runs a DO block whose body is a string, which the check cannot read'],
+    ],
+    [
+      'an ALTER TABLE with a star',
+      'ALTER TABLE auth_session * DROP COLUMN ip;',
+      ['drops the column auth_session.ip'],
+    ],
+    [
+      'an ALTER TABLE with a star and no spaces',
+      'ALTER TABLE auth_session*DROP COLUMN ip;',
+      ['drops the column auth_session.ip'],
+    ],
+    [
+      'an ALTER TABLE IF EXISTS ONLY',
+      'ALTER TABLE IF EXISTS ONLY auth_token DROP COLUMN hash;',
+      ['drops the column auth_token.hash'],
+    ],
+    [
+      'an ALTER TABLE ONLY with parentheses',
+      'ALTER TABLE ONLY (auth_token) DROP COLUMN hash;',
+      ['drops the column auth_token.hash'],
+    ],
+    [
+      'a TRUNCATE with a star and an ONLY in its list',
+      'TRUNCATE posts, ONLY auth_counter, auth_token *;',
+      ['empties the table auth_counter', 'empties the table auth_token'],
+    ],
+    [
+      'a schema dropped with CASCADE',
+      'DROP SCHEMA public CASCADE;',
+      ['drops a schema with CASCADE, which drops every table in it'],
+    ],
+    [
+      'a role dropping what it owns',
+      'DROP OWNED BY app_owner;',
+      ['drops everything a role owns, the protected tables included'],
+    ],
+    [
+      'a rule on a library table',
+      'CREATE RULE keep AS ON INSERT TO auth_token DO INSTEAD NOTHING;',
+      ['creates the rule keep on the table auth_token'],
+    ],
+    [
+      'a rule on the user table',
+      'CREATE OR REPLACE RULE hide AS ON UPDATE TO public.users DO INSTEAD NOTHING;',
+      ['creates the rule hide on the table users'],
+    ],
+    [
+      'a DELETE FROM a library table',
+      'DELETE FROM auth_session WHERE true;',
+      ['deletes rows of the table auth_session'],
+    ],
+    [
+      'a DELETE inside a WITH',
+      'WITH gone AS (DELETE FROM ONLY auth_token RETURNING id) SELECT count(*) FROM gone;',
+      ['deletes rows of the table auth_token'],
+    ],
+    [
+      'a DELETE inside a DO block',
+      'DO $$ BEGIN DELETE FROM auth_counter; END $$;',
+      ['deletes rows of the table auth_counter'],
+    ],
+    [
+      'a renamed key, then dropped under its new name',
+      'ALTER TABLE auth_token RENAME CONSTRAINT auth_token_purpose_hash_key TO k; ALTER TABLE auth_token DROP CONSTRAINT k;',
+      ['renames the key auth_token_purpose_hash_key of auth_token'],
+    ],
+    [
+      'a renamed unique index of the user table',
+      'ALTER INDEX IF EXISTS users_email_unique RENAME TO old_email;',
+      ['renames the key users_email_unique of users'],
+    ],
+    [
+      'a table renamed through ALTER INDEX',
+      'ALTER INDEX auth_token RENAME TO t; DROP TABLE t;',
+      ['renames the table auth_token'],
+    ],
+    [
+      'a DELETE run by EXPLAIN ANALYZE',
+      'EXPLAIN ANALYZE DELETE FROM auth_token;',
+      ['deletes rows of the table auth_token'],
+    ],
+    [
+      'a statement holding more verbs than the check reads',
+      `ALTER TABLE posts ${Array.from({ length: 101 }, (_, i) => `DROP COLUMN c${i}`).join(', ')};`,
+      ['holds more than 100 statements in one, too many to check; split it'],
+    ],
+    [
+      'a table in another schema',
+      'ALTER TABLE app.users DROP COLUMN email;',
+      ['drops the column users.email'],
+    ],
+  ])('refuses %s', (_, text, expected) => {
+    expect(reasons(text)).toEqual(expected);
+  });
+
+  it.each([
+    'INSERT INTO posts (id) VALUES (1) ON CONFLICT DO NOTHING;',
+    "DO $$ BEGIN INSERT INTO posts (id) VALUES ('a') ON CONFLICT DO NOTHING; END $$;",
+    "DO $$ BEGIN RAISE NOTICE 'x'; END $$ LANGUAGE plpgsql;",
+    "CREATE FUNCTION f(a text DEFAULT 'x') RETURNS text LANGUAGE sql AS $$ SELECT a $$;",
+    'CREATE RULE keep AS ON INSERT TO posts DO INSTEAD NOTHING;',
+    'DELETE FROM posts WHERE id = 1;',
+    'DELETE FROM users WHERE deleted_at IS NOT NULL;',
+    'DROP SCHEMA archive;',
+    'ALTER INDEX posts_title_idx RENAME TO posts_heading_idx;',
+    'ALTER TABLE auth_token RENAME CONSTRAINT auth_token_note_check TO auth_token_memo_check;',
+    'ALTER TABLE posts * DROP COLUMN body;',
+    `ALTER TABLE posts ${Array.from({ length: 99 }, (_, i) => `DROP COLUMN c${i}`).join(', ')};`,
+  ])('passes %s', (text) => {
+    expect(reasons(text)).toEqual([]);
+  });
+
   it.each([
     ['many unclosed comment openers', `/*${'a/*'.repeat(200_000)}`, 1],
     ['many line comment markers', `--${'--'.repeat(200_000)}`, 0],
@@ -263,6 +411,16 @@ describe('the migration check', () => {
     ['many dollar openers', `${'$a$ '.repeat(100_000)}`, 0],
     ['many quoted names', `${'"a" '.repeat(100_000)}`, 0],
     ['many statements', `${'SELECT 1; '.repeat(50_000)}`, 0],
+    ['a word of many dollar signs', `SELECT ${'a$'.repeat(200_000)}`, 0],
+    ['many schema-like names', `SELECT ${'a.'.repeat(200_000)}`, 0],
+    ['many DO verbs in a body', `DO $$ ${'do '.repeat(100_000)} $$`, 0],
+    [
+      'many ALTER TABLE verbs',
+      `ALTER TABLE auth_token ${'alter table auth_token '.repeat(50_000)}`,
+      1,
+    ],
+    ['many DO LANGUAGE verbs in a body', `DO $$ ${'do language '.repeat(50_000)} $$`, 1],
+    ['many verbs after parentheses', `SELECT ${'(delete '.repeat(100_000)}`, 1],
   ])('reads %s in linear time', (_, text, problems) => {
     const started = performance.now();
 

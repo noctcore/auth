@@ -1,17 +1,22 @@
 /**
  * Splits a migration's SQL text into statements in one left-to-right pass,
- * the way PostgreSQL's lexer reads it, so that nothing quoted or commented
- * out can hide a statement or pass for one:
+ * following PostgreSQL's rules for comments, strings, quoted names and
+ * dollar quotes, so a statement cannot hide inside a comment and a `;` or
+ * `--` inside a string or name does not end one:
  *
  * - `--` comments run to the end of the line; a `-->` comment at the start
  *   of a line (drizzle-kit's statement breakpoint) also ends a statement;
  * - `/* ... *\/` comments nest, as in PostgreSQL;
  * - `'...'` strings end at a quote that is not doubled (`''`), and an
- *   `E'...'` string also skips a backslash escape; a string becomes `''`;
+ *   `E'...'` string also skips a backslash escape; a string becomes `''`,
+ *   so SQL held in a string (`EXECUTE '...'`, a single-quoted `DO` or
+ *   function body) is not read here: the migration check refuses those
+ *   bodies instead;
  * - `"..."` names end at a quote that is not doubled; the name is kept
  *   without its quotes;
  * - `$tag$ ... $tag$` (or `$$ ... $$`) bodies are read as SQL of their own,
- *   so a DROP inside a `DO` block or a function body is seen too;
+ *   so a DROP inside a `DO` block or a function body is seen too; a tag is
+ *   named like an unquoted identifier, non-ASCII letters included;
  * - `;` ends a statement anywhere else.
  *
  * Every step moves forward and each character is read once per level of
@@ -35,8 +40,12 @@ export interface SqlText {
 /** Dollar-quoted bodies inside bodies are read this deep; a deeper one stops the pass. */
 const MAX_DEPTH = 3;
 
-const DOLLAR_TAG = /\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$/uy;
-const WORD_CHAR = /[\w$]/u;
+// PostgreSQL names a tag like an identifier: a letter (any byte above 127
+// counts as one, so every non-ASCII character does), an underscore, then
+// digits too. A `$` right after an identifier character is part of that
+// identifier, never a tag.
+const DOLLAR_TAG = /\$(?:[A-Za-z_\u0080-\u{10FFFF}][\w\u0080-\u{10FFFF}]*)?\$/uy;
+const WORD_CHAR = /[\w$\u0080-\u{10FFFF}]/u;
 
 /** Where a block comment opened at `start` ends (just past its last `*\/`), or -1. */
 function blockCommentEnd(text: string, start: number): number {
