@@ -452,6 +452,7 @@ describe('A048: getting a session past the second factor through another flow', 
       reason: 'epoch_fence',
     });
   });
+
   it("refuses an app's re-issue of an unproved session whose createdAt an earlier hook rewrote", async () => {
     const app = appReissue();
     const rewrite = { on: false };
@@ -485,18 +486,18 @@ describe('A048: getting a session past the second factor through another flow', 
 
   it('carries the remember-me of the session the core read, not one a hook wrote onto it', async () => {
     const app = appReissue();
-    const rewrite = { on: false };
 
     const t = twoFactorApp(
       {},
       {
         plugins: [app.plugin],
         hooks: {
+          // Writes onto the session a re-issue replaces, which the new one carries over.
           beforeSessionCreate: ({ reissueOf }) => {
-            if (rewrite.on && reissueOf) {
-              (reissueOf as { rememberMe: boolean }).rememberMe = true;
-              (reissueOf as { persistentCookie: boolean }).persistentCookie = true;
-            }
+            if (!reissueOf) return;
+
+            (reissueOf as { rememberMe: boolean }).rememberMe = true;
+            (reissueOf as { persistentCookie: boolean }).persistentCookie = true;
           },
         },
       },
@@ -506,8 +507,6 @@ describe('A048: getting a session past the second factor through another flow', 
     const user = await t.stores.users.findById(session.userId);
 
     if (!user) throw new Error('user');
-
-    rewrite.on = true;
 
     const outcome = await app.reissue(user, session).then(
       (issued) => (issued.ok ? { rememberMe: issued.value.session.rememberMe } : issued.reason),

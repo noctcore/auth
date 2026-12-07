@@ -66,6 +66,7 @@ export function twoFactorApp(
   const store = new MemoryTwoFactorStore();
   const { cipher, calls } = testCipher();
   const tf = twoFactor({ store, cipher, issuer: 'Acme', ...plugin });
+
   const env = setup({
     ...overrides,
     plugins: [...(ahead ?? []), tf, ...(overrides.plugins ?? [])],
