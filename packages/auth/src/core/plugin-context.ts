@@ -88,6 +88,7 @@ export type SessionAccess<A> = Pick<
   | 'listActive'
   | 'revoke'
   | 'revokeToken'
+  | 'endToken'
   | 'revokeAll'
 >;
 

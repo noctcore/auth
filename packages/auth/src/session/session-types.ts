@@ -68,3 +68,24 @@ export type MintResult<A> =
 export type ValidateResult<A> =
   | { readonly ok: true; readonly session: StoredSession<A> }
   | { readonly ok: false; readonly reason: SessionRefusal };
+
+/**
+ * What `SessionManager.endToken` answers when the token named a session that
+ * this call ended.
+ */
+export interface EndedSession {
+  /** The session the token named. */
+  readonly session: StoredSession;
+  /**
+   * False when the session was deleted. True when the delete failed and the
+   * user's revocation epoch was bumped instead: the session stopped
+   * validating, and so did every other session of the user.
+   */
+  readonly fenced: boolean;
+  /**
+   * Store keys of the sessions this call ended: the one session, or, when
+   * fenced, every session of the user the epoch bump ended that the store
+   * could still list (always including `session.id`).
+   */
+  readonly ended: readonly string[];
+}

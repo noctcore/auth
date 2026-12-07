@@ -176,16 +176,35 @@ export async function revokeAllSessions<U extends AuthUser, A>(
   return { cookie: createBlankSessionCookie(core.cookie, input.meta.origin) };
 }
 
-/** Ends the session the token names. Always returns the blank cookie, even for an unknown token. */
+/**
+ * Ends the session the token names. Returns the blank cookie, even for an
+ * unknown token.
+ *
+ * Fails closed: when the store cannot delete the session, the user's epoch is
+ * bumped instead, so the token stops validating, and so does every other
+ * session of the user (`SessionManager.endToken`). The `logout` event then
+ * carries `fenced: true`, a `sessions.revoked` event follows, and
+ * `onSessionsRevoked` hears every session the fence ended. Only when the epoch
+ * write fails as well does this throw, with the session still live; the
+ * adapters clear the cookies all the same.
+ */
 export async function logout<U extends AuthUser, A>(
   core: AuthCore<U, A>,
   input: { token: string | null | undefined; meta: RequestMeta },
 ): Promise<{ cookie: CookieSpec }> {
-  const ended = await core.sessions.revokeToken(input.token);
+  const ending = await core.sessions.endToken(input.token);
 
-  if (ended) {
-    await core.emit({ type: 'logout', userId: ended.userId }, input.meta);
-    await core.notifyRevoked(ended.userId, [ended.id], 'logout');
+  if (ending) {
+    const { userId } = ending.session;
+
+    if (ending.fenced) {
+      await core.emit({ type: 'logout', userId, data: { fenced: true } }, input.meta);
+      await core.emit({ type: 'sessions.revoked', userId, reason: 'logout' }, input.meta);
+    } else {
+      await core.emit({ type: 'logout', userId }, input.meta);
+    }
+
+    await core.notifyRevoked(userId, ending.ended, 'logout');
   }
 
   return { cookie: createBlankSessionCookie(core.cookie, input.meta.origin) };

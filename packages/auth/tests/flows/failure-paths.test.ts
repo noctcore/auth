@@ -115,6 +115,87 @@ describe('a failing audit sink, mailer or hook', () => {
   });
 });
 
+describe('a sign-out whose session delete fails', () => {
+  it('fences every session of the user, answers the blank cookie and reports the fence', async () => {
+    const revoked: { sessionIds: readonly string[]; reason: string }[] = [];
+
+    const t = setup({
+      hooks: {
+        onSessionsRevoked: async ({ sessionIds, reason }) =>
+          void revoked.push({ sessionIds, reason }),
+      },
+    });
+
+    const device = await t.signedInUser(EMAIL);
+    const laptop = await t.auth.login({ email: EMAIL, password: PASSWORD, meta: meta() });
+
+    if (!laptop.ok || laptop.value.kind !== 'session') throw new Error('login failed');
+
+    const laptopToken = laptop.value.session.token;
+    const deleteSessions = vi.spyOn(t.stores.sessions, 'delete');
+
+    deleteSessions.mockRejectedValue(new Error('session store unavailable'));
+
+    const result = await t.auth.logout({ token: device.token, meta: meta() });
+
+    expect(result.cookie.value).toBe('');
+    expect(result.cookie.attributes.maxAge).toBe(0);
+
+    deleteSessions.mockRestore();
+
+    expect(await t.sessionOf(device.token)).toBeNull();
+    expect(await t.sessionOf(laptopToken)).toBeNull();
+
+    const logout = t.audit.events.find((e) => e.type === 'logout');
+
+    expect(logout).toMatchObject({ userId: device.session.userId, data: { fenced: true } });
+    expect(t.audit.events.at(-1)).toMatchObject({ type: 'sessions.revoked', reason: 'logout' });
+    expect(revoked).toHaveLength(1);
+    expect(revoked[0]?.reason).toBe('logout');
+
+    expect([...(revoked[0]?.sessionIds ?? [])].sort()).toEqual(
+      [device.session.id, laptop.value.session.session.id].sort(),
+    );
+  });
+
+  it('throws when the epoch bump fails too, leaving the session valid', async () => {
+    const t = setup();
+    const device = await t.signedInUser(EMAIL);
+
+    const deleteSessions = vi
+      .spyOn(t.stores.sessions, 'delete')
+      .mockRejectedValue(new Error('session store unavailable'));
+
+    const bump = vi
+      .spyOn(t.stores.sessions, 'bumpEpoch')
+      .mockRejectedValue(new Error('epoch write failed'));
+
+    await expect(t.auth.logout({ token: device.token, meta: meta() })).rejects.toThrow(
+      'session store unavailable',
+    );
+
+    deleteSessions.mockRestore();
+    bump.mockRestore();
+
+    expect(t.audit.types()).not.toContain('logout');
+    expect(await t.sessionOf(device.token)).not.toBeNull();
+  });
+
+  it('keeps a plain sign-out to the one session, with no fence', async () => {
+    const t = setup();
+    const device = await t.signedInUser(EMAIL);
+    const laptop = await t.auth.login({ email: EMAIL, password: PASSWORD, meta: meta() });
+
+    if (!laptop.ok || laptop.value.kind !== 'session') throw new Error('login failed');
+
+    await t.auth.logout({ token: device.token, meta: meta() });
+
+    expect(await t.sessionOf(laptop.value.session.token)).not.toBeNull();
+    expect(t.audit.events.find((e) => e.type === 'logout')?.data).toBeUndefined();
+    expect(t.audit.types()).not.toContain('sessions.revoked');
+  });
+});
+
 describe('a metrics port that throws', () => {
   it('logs it and still finishes a password change, the mail included', async () => {
     const { logger, lines } = recordingLogger();

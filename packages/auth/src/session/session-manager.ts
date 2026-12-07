@@ -16,10 +16,15 @@
  *   password hash while a password change was committing cannot produce a live
  *   session even though the cleanup walk never saw it. The mint re-reads the
  *   epoch and rolls back on a mismatch.
+ * - Sign-out fails closed: when the store cannot delete the session, the
+ *   user's epoch is bumped instead, so the token stops validating (with every
+ *   other session of the user). Only when that write fails too does the
+ *   sign-out throw with the session still live.
  *
  * Guide: Learn, "Sessions and expiry" and "Revocation races and the epoch fence".
  */
 import type {
+  EndedSession,
   MintInput,
   MintResult,
   SessionOptions,
@@ -34,6 +39,7 @@ import type { Clock } from '../ports/clock';
 import type { Logger } from '../ports/logger';
 import type { SessionStore, StoredSession } from '../ports/stores';
 import { configMilliseconds } from '../shared/config-checks';
+import { describeError } from '../shared/describe-error';
 import { toMilliseconds } from '../shared/duration';
 import { AuthConfigError } from '../shared/errors';
 
@@ -205,7 +211,7 @@ export class SessionManager<A> {
     const refusal = await this.refusalFor(stored, now);
 
     if (refusal) {
-      await this.store.delete(stored.userId, [stored.id]);
+      await this.reap(stored);
 
       return { ok: false, reason: refusal };
     }
@@ -213,7 +219,7 @@ export class SessionManager<A> {
     const session = this.parse(stored);
 
     if (!session) {
-      await this.store.delete(stored.userId, [stored.id]);
+      await this.reap(stored);
 
       return { ok: false, reason: 'corrupt' };
     }
@@ -229,6 +235,22 @@ export class SessionManager<A> {
     }
 
     return { ok: true, session };
+  }
+
+  /**
+   * Deletes a session validation refused. A refusal stays a refusal when the
+   * store cannot delete the row (a sign-out that fell back to the epoch fence
+   * while the store fails): the row is reaped on a later try or expires.
+   */
+  private async reap(stored: StoredSession): Promise<void> {
+    try {
+      await this.store.delete(stored.userId, [stored.id]);
+    } catch (error) {
+      this.logger.warn('Could not delete a refused session; it stays refused', {
+        userId: stored.userId,
+        error: describeError(error),
+      });
+    }
   }
 
   private async refusalFor(stored: StoredSession, now: number): Promise<SessionRefusal | null> {
@@ -374,20 +396,103 @@ export class SessionManager<A> {
   }
 
   /**
-   * Deletes the session a token names (single-device logout; no epoch bump).
-   * Returns it only if this call removed it: a session another call ended
-   * first (an eviction, a revocation) was already reported there.
+   * Deletes the session a token names (single-device logout; no epoch bump
+   * while the delete works). Returns it only if this call ended it: a session
+   * another call ended first (an eviction, a revocation) was already reported
+   * there. Fails closed as `endToken` describes.
    */
   async revokeToken(token: unknown): Promise<StoredSession | null> {
+    return (await this.endToken(token))?.session ?? null;
+  }
+
+  /**
+   * Ends the session a token names, failing closed. The session is deleted;
+   * when the delete throws (a store outage, a row another table still
+   * references), the user's revocation epoch is bumped instead, so the token
+   * stops validating at once. That fence ends every other session of the user
+   * too: when the store cannot delete one row, signing one device out costs
+   * the others rather than leaving this one signed in. The fenced rows are
+   * deleted where the store still can, and otherwise reaped when presented.
+   *
+   * Throws the delete's error only when the epoch bump fails as well; the
+   * session then stays valid, and both failures are logged. A store that
+   * cannot even read the session throws its error with nothing ended.
+   *
+   * Null for a token that names no session, or one another call ended first.
+   */
+  async endToken(token: unknown): Promise<EndedSession | null> {
     if (!isTokenShape(token)) return null;
 
     const stored = await this.store.get(sha256Hex(token));
 
     if (!stored) return null;
 
-    const removed = await this.deleteAndReport(stored.userId, [stored.id]);
+    let removed: string[];
 
-    return removed.length > 0 ? stored : null;
+    try {
+      removed = await this.deleteAndReport(stored.userId, [stored.id]);
+    } catch (error) {
+      return this.fenceAfterFailedDelete(stored, error);
+    }
+
+    return removed.length > 0 ? { session: stored, fenced: false, ended: removed } : null;
+  }
+
+  /** The fallback of `endToken`: the user's epoch moves, ending every session of theirs. */
+  private async fenceAfterFailedDelete(
+    stored: StoredSession,
+    deleteError: unknown,
+  ): Promise<EndedSession> {
+    const userId = stored.userId;
+    let epoch: number;
+
+    // Only the user id and the errors' messages: never the token, and never
+    // the session's store key.
+    try {
+      epoch = await this.store.bumpEpoch(userId);
+    } catch (fenceError) {
+      this.logger.error(
+        'Sign-out could not delete the session or bump the epoch; the session stays valid',
+        { userId, error: describeError(deleteError), fenceError: describeError(fenceError) },
+      );
+
+      throw deleteError;
+    }
+
+    this.logger.error(
+      'Sign-out could not delete the session; bumped the epoch, so every session of the user stopped validating',
+      { userId, error: describeError(deleteError) },
+    );
+
+    return { session: stored, fenced: true, ended: await this.reclaimFenced(stored, epoch) };
+  }
+
+  /**
+   * The ids the fence ended, the signed-out session first, and a best-effort
+   * delete of their rows: the epoch already ended them, so a store that still
+   * fails here only leaves rows for validation to reap.
+   */
+  private async reclaimFenced(stored: StoredSession, epoch: number): Promise<string[]> {
+    let ids: string[];
+
+    try {
+      const listed = await this.store.listByUser(stored.userId);
+
+      ids = [
+        stored.id,
+        ...listed.filter((s) => s.epoch < epoch && s.id !== stored.id).map((s) => s.id),
+      ];
+    } catch {
+      return [stored.id];
+    }
+
+    try {
+      await this.store.delete(stored.userId, ids);
+    } catch {
+      // Logged once by the fence already; the rows no longer validate.
+    }
+
+    return ids;
   }
 
   /**
