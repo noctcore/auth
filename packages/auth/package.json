@@ -76,8 +76,8 @@
       "require": {
         "types": "./dist/oauth.d.cts",
         "default": "./dist/oauth.cjs"
-        }
-      },
+      }
+    },
     "./api-keys": {
       "import": {
         "types": "./dist/api-keys.d.ts",
