@@ -91,7 +91,8 @@ async function find<A>(r: Runtime, input: DeviceCodeInput<A>): Promise<AuthResul
   // Counted before the code is compared, right or wrong, each window by one
   // atomic increment: a concurrent burst gets no more comparisons than the
   // windows hold. The site-wide one bounds a guesser with many accounts and
-  // addresses.
+  // addresses. It is counted last, so during a site-wide pause a real user's
+  // refused tries still spend their per-user and per-address slots.
   const limited =
     (await limit(r, 'approve-user', live.userId, r.settings.approvalsPerUser, meta)) ??
     (await limit(r, 'approve-ip', meta.ip, r.settings.approvalsPerIp, meta)) ??

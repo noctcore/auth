@@ -88,7 +88,9 @@ export interface DeviceCodeOptions {
    * `device-approve-site`). The bound on guessing with many accounts and
    * addresses, at the price that a guesser can pause approvals for the
    * window; leave room for your real approvals (each takes a lookup and a
-   * decision). Default 3000 per 15 minutes.
+   * decision). It is counted after `approvalsPerUser` and `approvalsPerIp`,
+   * so during a pause a real user's refused tries still spend those slots.
+   * Default 3000 per 15 minutes.
    */
   readonly approvalsSiteWide?: AttemptRule;
 }
