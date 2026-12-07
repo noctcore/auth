@@ -101,6 +101,7 @@ describe('the bounded client the README documents', () => {
     await expect(store.increment('k', 60_000)).rejects.toThrow(
       'enableOfflineQueue options is false',
     );
+
     expect(client.commandQueue.length).toBe(0);
   });
 

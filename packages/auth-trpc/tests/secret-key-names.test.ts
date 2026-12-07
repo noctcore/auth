@@ -198,6 +198,7 @@ describe('words', () => {
       const took = performance.now() - started;
 
       best = Math.min(best, took);
+
       if (took > SLOW_MS) break;
     }
 
