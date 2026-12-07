@@ -1,0 +1,109 @@
+/**
+ * One request, as the adapter reads and writes it, whichever Next.js entry
+ * point it arrived through.
+ *
+ * - A Route Handler hands over the `Request`; cookies the adapter sets are
+ *   collected and appended to the handler's `Response`.
+ * - A Server Component and a Server Action read the request through
+ *   `next/headers` (`headers()` and `cookies()`). A Server Action writes
+ *   through `cookies().set`; a Server Component cannot write cookies at all,
+ *   so its scope refuses a write instead of losing it.
+ *
+ * The client IP always comes from the core's `clientIp`. Next.js hands an
+ * app no socket address: it writes the peer address into `X-Forwarded-For`
+ * only when the request carries none, and every proxy in front appends one
+ * entry. So the client is the entry `trustedHops` from the right, counting
+ * Next.js itself as the first when no proxy is configured.
+ */
+import { headers as nextHeaders, cookies as nextCookies } from 'next/headers';
+import { AuthConfigError, clientIp, type CookieSpec, type RequestMeta } from '@noctcore/auth';
+
+/** The `Cache-Control` of every response the adapter answers or hands cookies out on: never kept by a shared cache. */
+export const NO_STORE = 'private, no-store';
+
+/** What the adapter reads from a request and where it writes cookies. */
+export interface RequestScope {
+  /** `GET`, `POST`, ... (a Server Action is always `POST`). */
+  readonly method: string;
+  header(name: string): string | undefined;
+  /** The request's cookies as one `Cookie` header, for the core's parsers. */
+  readonly cookieHeader: string;
+  /** Sets a cookie on the response. Throws where Next.js cannot write one (a Server Component). */
+  setCookie(spec: CookieSpec): void;
+}
+
+/** A Route Handler's request, with the cookies set for its response collected in `written`. */
+export function fromRequest(request: Request): RequestScope & { readonly written: CookieSpec[] } {
+  const written: CookieSpec[] = [];
+
+  return {
+    method: request.method.toUpperCase(),
+    header: (name) => request.headers.get(name) ?? undefined,
+    cookieHeader: request.headers.get('cookie') ?? '',
+    setCookie: (spec) => written.push(spec),
+    written,
+  };
+}
+
+/**
+ * The request behind a Server Component or a Server Action, from
+ * `next/headers`. Cookies are read through `cookies()`, not the `Cookie`
+ * header, so a page rendered after a Server Action set a cookie sees it.
+ */
+export async function fromNextHeaders(
+  kind: 'component' | 'action',
+): Promise<RequestScope & { readonly jar: Awaited<ReturnType<typeof nextCookies>> }> {
+  const [headers, jar] = await Promise.all([nextHeaders(), nextCookies()]);
+
+  const cookieHeader = jar
+    .getAll()
+    .map(({ name, value }) => `${name}=${encodeURIComponent(value)}`)
+    .join('; ');
+
+  return {
+    method: kind === 'action' ? 'POST' : 'GET',
+    header: (name) => headers.get(name) ?? undefined,
+    cookieHeader,
+    jar,
+    setCookie: (spec) => {
+      if (kind === 'component') {
+        throw new AuthConfigError(
+          'A Server Component cannot set cookies: write the session from a Server Action or a Route Handler',
+        );
+      }
+
+      jar.set(spec.name, spec.value, toNextCookie(spec));
+    },
+  };
+}
+
+/** A core cookie as `cookies().set` takes its attributes. */
+export function toNextCookie(spec: CookieSpec): {
+  httpOnly: boolean;
+  secure: boolean;
+  sameSite: 'lax' | 'strict' | 'none';
+  path: string;
+  maxAge?: number;
+} {
+  const { httpOnly, secure, sameSite, path, maxAge } = spec.attributes;
+
+  return maxAge === undefined
+    ? { httpOnly, secure, sameSite, path }
+    : { httpOnly, secure, sameSite, path, maxAge };
+}
+
+export function requestMeta(scope: RequestScope, trustedHops: number): RequestMeta {
+  const origin = scope.header('origin');
+
+  return {
+    // Next.js wrote the rightmost entry when no proxy did, so it counts as one hop.
+    ip:
+      clientIp({
+        remoteAddress: undefined,
+        forwardedFor: scope.header('x-forwarded-for'),
+        trustedHops: Math.max(trustedHops, 1),
+      }) ?? 'unknown',
+    userAgent: scope.header('user-agent') ?? '',
+    ...(origin === undefined ? {} : { origin }),
+  };
+}

@@ -126,6 +126,7 @@ verify.
 | [`@noctcore/auth-prisma`](packages/auth-prisma) | `UserStore`, `TokenStore` and the two-factor, membership and invitations plugins' stores on Prisma 7, `SessionStore` and `CounterStore` on PostgreSQL for apps without Redis, plus the schema to merge into yours |
 | [`@noctcore/auth-nestjs`](packages/auth-nestjs) | A NestJS module: a closed-by-default session guard, CSRF middleware, decorators and trust-proxy setup |
 | [`@noctcore/auth-trpc`](packages/auth-trpc) | tRPC middlewares: a session context, guarded procedures, CSRF on mutations, safe error mapping and Zod schemas, for plain tRPC and nestjs-trpc |
+| [`@noctcore/auth-nextjs`](packages/auth-nextjs) | Next.js App Router helpers: the session in Server Components, Server Actions and Route Handlers guarded by CSRF and the session check, cookie writes and a presence-only proxy |
 
 Any store that passes the conformance suite in `@noctcore/auth/testing` works, so Redis and Prisma
 are a starting point, not a requirement. A project with PostgreSQL and no Redis can keep sessions

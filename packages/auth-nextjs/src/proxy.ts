@@ -1,0 +1,118 @@
+/**
+ * The proxy (Next.js 16's name for middleware): a presence check and a
+ * redirect, never the security check.
+ *
+ * The proxy runs before routing and can be skipped: by a matcher that misses
+ * a path, by a deployment that does not run it, by the next bypass bug in
+ * Next.js itself (CVE-2025-29927 let a header skip middleware entirely). So
+ * it reads no store and decides nothing about who may see what: it only
+ * sends a browser with no session cookie on a protected path to the sign-in
+ * page, and hands out the pre-session and the CSRF cookie a page needs to
+ * render its forms. Every page, action and route still checks the session
+ * itself (`requireSession`, `action`, `route`).
+ *
+ * The handout runs on safe methods only (a Server Action POST passes through
+ * the proxy too, and a token replaced under it would fail its own check). The
+ * cookies are set on the response and also forwarded on the request, so the
+ * page rendered for this very request (a first visit) can read the token.
+ */
+import { NextResponse, type NextRequest } from 'next/server';
+import { AuthConfigError, isSafeMethod, serializeCookie, type CookieSpec } from '@noctcore/auth';
+import { handOut } from './csrf';
+import type { ResolvedOptions } from './options';
+import { NO_STORE } from './scope';
+
+export interface PresenceProxyOptions {
+  /**
+   * Paths that send a browser without a session cookie to `signIn`. A string
+   * matches the path and everything under it (`/account` matches
+   * `/account/sessions`, not `/accounts`); a RegExp is tested against the
+   * path. Only a convenience for the user: the page itself still checks.
+   */
+  readonly protect: readonly (string | RegExp)[];
+  /** Where to send them: a path on this site, such as `/login`. */
+  readonly signIn: string;
+}
+
+/** A Next.js proxy function, as `proxy.ts` exports it. */
+export type PresenceProxy = (request: NextRequest) => NextResponse;
+
+function matches(rules: readonly (string | RegExp)[], path: string): boolean {
+  return rules.some((rule) =>
+    typeof rule === 'string'
+      ? path === rule || path.startsWith(rule.endsWith('/') ? rule : `${rule}/`)
+      : rule.test(path),
+  );
+}
+
+/** The request's `Cookie` header with the handed-out cookies in place of any it carried. */
+function forwardedCookies(header: string, cookies: readonly CookieSpec[]): string {
+  const names = new Set(cookies.map((cookie) => cookie.name));
+
+  const kept = header
+    .split(';')
+    .map((pair) => pair.trim())
+    .filter((pair) => pair !== '' && !names.has(pair.slice(0, pair.indexOf('=')).trim()));
+
+  const added = cookies.map((cookie) => `${cookie.name}=${encodeURIComponent(cookie.value)}`);
+
+  return [...kept, ...added].join('; ');
+}
+
+export function createPresenceProxy(
+  options: ResolvedOptions,
+  config: PresenceProxyOptions,
+): PresenceProxy {
+  const protect: unknown = config.protect;
+
+  if (
+    !Array.isArray(protect) ||
+    !protect.every(
+      (rule) => (typeof rule === 'string' && rule.startsWith('/')) || rule instanceof RegExp,
+    )
+  ) {
+    throw new AuthConfigError('protect must be a list of paths starting with `/` and RegExps');
+  }
+
+  // A plain path on this site only: `//host` and `/\host` would leave it,
+  // and a query or a fragment has no place in it.
+  if (typeof config.signIn !== 'string' || !/^\/(?![/\\])[^\s\\?#]*$/u.test(config.signIn)) {
+    throw new AuthConfigError('signIn must be a path on this site, such as `/login`');
+  }
+
+  const signIn = config.signIn;
+  const rules = [...(protect as readonly (string | RegExp)[])];
+
+  return (request) => {
+    const cookieHeader = request.headers.get('cookie') ?? '';
+    const token = options.auth.readSessionToken(cookieHeader);
+    const path = request.nextUrl.pathname;
+
+    if (token === null && matches(rules, path) && path !== signIn) {
+      // A relative Location: the browser stays on the origin it asked, never
+      // one rebuilt from a Host header.
+      return new NextResponse(null, { status: 307, headers: { location: signIn } });
+    }
+
+    if (!isSafeMethod(request.method)) return NextResponse.next();
+
+    const read = { header: (name: string) => request.headers.get(name) ?? undefined, cookieHeader };
+    const handout = handOut(read, options, token);
+
+    if (handout.cookies.length === 0) return NextResponse.next();
+
+    const headers = new Headers(request.headers);
+
+    headers.set('cookie', forwardedCookies(cookieHeader, handout.cookies));
+
+    const response = NextResponse.next({ request: { headers } });
+
+    // A shared cache that kept this response would hand every visitor the same pre-session.
+    response.headers.set('cache-control', NO_STORE);
+
+    for (const cookie of handout.cookies)
+      response.headers.append('set-cookie', serializeCookie(cookie));
+
+    return response;
+  };
+}

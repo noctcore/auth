@@ -1,0 +1,76 @@
+{
+  "name": "@noctcore/auth-nextjs",
+  "version": "0.12.0",
+  "description": "Next.js App Router helpers for @noctcore/auth: sessions in Server Components, guarded Server Actions and Route Handlers with CSRF, cookie writes and a presence-only proxy.",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "sideEffects": false,
+  "keywords": [
+    "noctcore",
+    "auth",
+    "nextjs",
+    "next",
+    "app-router",
+    "server-actions",
+    "sessions",
+    "csrf"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/noctcore/auth.git",
+    "directory": "packages/auth-nextjs"
+  },
+  "homepage": "https://noctcore.github.io/auth/",
+  "bugs": "https://github.com/noctcore/auth/issues",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsup",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --coverage"
+  },
+  "dependencies": {
+    "@noctcore/auth": "0.12.0",
+    "server-only": "0.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.5",
+    "@types/react": "19.3.3",
+    "@vitest/coverage-v8": "^5.1.0",
+    "next": "16.5.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "tsup": "^9.0.0",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.0"
+  },
+  "peerDependencies": {
+    "next": ">=16.4.5 <17",
+    "react": ">=19.0.0 <20"
+  }
+}
