@@ -182,6 +182,20 @@ export type AuthMailEvent =
       readonly dedupeKey: string;
     }
   /**
+   * The OAuth plugin: an identity provider was linked to the account, from a
+   * session or automatically at a provider sign-in. `meta` is the request
+   * that linked it. Tell the owner to recover the account if it was not them.
+   */
+  | {
+      readonly type: 'provider-linked';
+      readonly to: string;
+      readonly userId: string;
+      readonly provider: string;
+      readonly at: Date;
+      readonly meta?: MailRequestMeta;
+      readonly dedupeKey: string;
+    }
+  /**
    * The invitations plugin: an invitation to `scope`. No `userId`: the address
    * may have no account, and the mail is the same whether it has one or not.
    */

@@ -3,7 +3,9 @@
  * on. A provider subject belongs to one user and a user holds one account per
  * provider, also under concurrent links; an unlink that must leave the user
  * another account is decided atomically, so concurrent unlinks never strip
- * the last one; tokens are stored as given and only for the named account.
+ * the last one; `unlinkAll` removes every account of one user and no other;
+ * the issuer and the tokens are stored as given, tokens only for the named
+ * account.
  *
  * Guide: Build, "Writing a store adapter".
  */
@@ -17,6 +19,7 @@ function account(overrides: Partial<StoredProviderAccount> = {}): StoredProvider
     provider: uniqueId('provider'),
     subject: uniqueId('subject'),
     userId: uniqueId('user'),
+    issuer: 'https://idp.example',
     // Whole seconds survive every store's date column.
     createdAt: Math.floor(systemClock.now() / 1000) * 1000,
     accessToken: null,
@@ -187,6 +190,41 @@ export function providerAccountStoreConformance(store: ProviderAccountStore): Co
         assert.equal(results.filter((r) => r === 'unlinked').length, accounts.length - 1);
         assert.equal(results.filter((r) => r === 'last').length, 1);
         assert.equal((await store.listByUser(userId)).length, 1);
+      },
+    },
+    {
+      name: 'keeps a null issuer as null',
+      async run() {
+        const stored = account({ issuer: null });
+
+        assert.equal(await store.link(stored), true);
+        assert.deepEqual(await store.find(stored.provider, stored.subject), stored);
+      },
+    },
+    {
+      name: "unlinkAll removes every account of the user, names their providers, and leaves others'",
+      async run() {
+        const first = account();
+        const second = account({ userId: first.userId });
+        const neighbour = account({ provider: first.provider });
+
+        for (const stored of [first, second, neighbour]) await store.link(stored);
+
+        assert.deepEqual(
+          (await store.unlinkAll(first.userId)).sort(),
+          [first.provider, second.provider].sort(),
+        );
+
+        assert.deepEqual(await store.listByUser(first.userId), []);
+        assert.equal(await store.find(first.provider, first.subject), null);
+        assert.deepEqual(await store.find(neighbour.provider, neighbour.subject), neighbour);
+        assert.deepEqual(await store.unlinkAll(first.userId), []);
+
+        // The subject is free again.
+        assert.equal(
+          await store.link(account({ provider: first.provider, subject: first.subject })),
+          true,
+        );
       },
     },
     {

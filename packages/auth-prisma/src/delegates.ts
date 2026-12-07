@@ -88,6 +88,7 @@ export interface PrismaProviderAccountDelegates {
     count(args: any): PromiseLike<number>;
     create(args: any): PromiseLike<any>;
     delete(args: any): PromiseLike<any>;
+    deleteMany(args: any): PromiseLike<{ count: number }>;
     updateMany(args: any): PromiseLike<{ count: number }>;
   };
   /** `prisma.authProviderAccountOwner` */

@@ -11,7 +11,9 @@
  *   one account per provider, also under concurrent links;
  * - `unlink` with `requireAnother` removes an account only while the user
  *   keeps another one, in one atomic step, so two unlinks at once can never
- *   leave a passwordless user with no way to sign in.
+ *   leave a passwordless user with no way to sign in;
+ * - `unlinkAll` removes every account of a user (account recovery, account
+ *   deletion: the rows have no foreign key to your user table).
  *
  * Guide: Learn, "Account linking"; Build, "Generic OIDC".
  */
@@ -23,6 +25,13 @@ export interface StoredProviderAccount {
   /** The provider's stable id for the person: the OIDC `sub`, or a numeric id as a string. */
   readonly subject: string;
   readonly userId: string;
+  /**
+   * The issuer the provider was configured with when the account was linked
+   * (an OIDC issuer URL), or null for a provider that names none. A sign-in
+   * through a provider whose issuer has changed since is refused: the same
+   * subject at another issuer is another person.
+   */
+  readonly issuer: string | null;
   /** ms since the epoch. */
   readonly createdAt: number;
   /**
@@ -69,6 +78,11 @@ export interface ProviderAccountStore {
     readonly provider: string;
     readonly requireAnother: boolean;
   }): Promise<UnlinkResult>;
+  /**
+   * Removes every account of the user and returns the provider ids it
+   * removed. For account recovery, and when you delete the user.
+   */
+  unlinkAll(userId: string): Promise<string[]>;
   /** Replaces the stored tokens of the account; does nothing when it is gone. */
   setTokens(provider: string, subject: string, tokens: StoredProviderTokens): Promise<void>;
 }

@@ -124,6 +124,11 @@ function resolveProviders(providers: readonly OAuthProvider[]): Map<string, OAut
     checkProviderId(provider.id);
     checkRedirectUri(provider.id, provider.redirectUri);
 
+    const issuer: unknown = provider.issuer;
+
+    if (issuer !== undefined && (typeof issuer !== 'string' || issuer.length === 0))
+      throw new AuthConfigError(`oauth ${provider.id}: issuer must be a non-empty string`);
+
     if (map.has(provider.id))
       throw new AuthConfigError(`oauth: duplicate provider id ${provider.id}`);
 

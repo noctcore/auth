@@ -182,6 +182,7 @@ model AuthProviderAccount {
   provider             String
   subject              String
   userId               String
+  issuer               String?
   createdAt            DateTime
   accessToken          String?
   refreshToken         String?

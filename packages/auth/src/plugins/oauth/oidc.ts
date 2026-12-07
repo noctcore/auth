@@ -5,7 +5,11 @@
  *   are fetched through the plugin's HTTP client (HTTPS only, the app's
  *   timeout, a size cap, no redirects) and cached for `cacheTtl` (default 1
  *   hour, at most 24). The document's `issuer` must equal the configured
- *   one exactly, and every endpoint in it must be https.
+ *   one exactly, and every endpoint in it must be https. Every endpoint the
+ *   plugin calls comes from the document at the configured issuer, never
+ *   from a request. Concurrent sign-ins share one discovery fetch, and a
+ *   failed one is remembered for 30 seconds, so an unreachable provider is
+ *   not asked again by every request.
  * - The authorization request is built by `arctic`'s `OAuth2Client` with the
  *   S256 PKCE challenge, plus the `nonce`.
  * - The callback's `iss` parameter, when present, must be the issuer, and
@@ -60,6 +64,8 @@ interface Cached<T> {
 }
 
 const MAX_CACHE_TTL_MS = 24 * 3_600_000;
+/** How long a failed discovery is remembered before it is tried again. */
+const DISCOVERY_RETRY_MS = 30_000;
 /** The key set is fetched again for an unknown `kid` at most this often. */
 const KEY_REFRESH_INTERVAL_MS = 60_000;
 
@@ -118,12 +124,41 @@ export function oidc(options: OidcProviderOptions): OAuthProvider {
   const client = new OAuth2Client(clientId, clientSecret, redirectUri);
 
   let discovery: Cached<Discovery> | null = null;
+  let discovering: Promise<Discovery> | null = null;
+  let failed: { readonly error: Error; readonly until: number } | null = null;
   let keys: Cached<readonly Jwk[]> | null = null;
   let keysFetchedAt = Number.NEGATIVE_INFINITY;
 
-  async function discover(context: ProviderContext): Promise<Discovery> {
-    if (discovery && discovery.expiresAt > context.now()) return discovery.value;
+  /** The cached document, the fetch already under way, or a fresh one; a recent failure again. */
+  function discover(context: ProviderContext): Promise<Discovery> {
+    const now = context.now();
 
+    if (discovery && discovery.expiresAt > now) return Promise.resolve(discovery.value);
+    if (failed && failed.until > now) return Promise.reject(failed.error);
+
+    discovering ??= fetchDiscovery(context).then(
+      (value) => {
+        discovering = null;
+        failed = null;
+
+        return value;
+      },
+      (error: unknown) => {
+        discovering = null;
+
+        failed = {
+          error: error instanceof Error ? error : new OAuthError('discovery_failed'),
+          until: context.now() + DISCOVERY_RETRY_MS,
+        };
+
+        throw error;
+      },
+    );
+
+    return discovering;
+  }
+
+  async function fetchDiscovery(context: ProviderContext): Promise<Discovery> {
     const url = `${issuer.replace(/\/+$/u, '')}/.well-known/openid-configuration`;
     const document = await context.http.getJson(url);
 
@@ -172,6 +207,7 @@ export function oidc(options: OidcProviderOptions): OAuthProvider {
 
   return {
     id: options.id,
+    issuer,
     redirectUri,
     async authorizationUrl(input, context) {
       const { authorizationEndpoint } = await discover(context);

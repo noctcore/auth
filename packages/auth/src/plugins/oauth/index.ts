@@ -13,7 +13,9 @@
  * - The identity is the provider and its subject, never the address. An
  *   address links to an existing account only when the provider vouches for
  *   it, the account's own address is verified and the account has no second
- *   factor; see Learn, "Account linking".
+ *   factor; see Learn, "Account linking". Every link to an existing
+ *   account mails its owner (`provider-linked`), and an account recovery
+ *   (`email-reverted`, `password-reset`) removes every link.
  * - Sessions come from `issueSession` (`via: 'oauth'`), after the
  *   `loginChallenge` hooks, so the two-factor plugin still asks for a factor.
  * - Discovery, keys and the token endpoint go through one HTTP client: HTTPS
@@ -43,6 +45,8 @@ import {
 import { callback, type CallbackInput } from './callback';
 import {
   accounts,
+  dropLinks,
+  DROPS_PROVIDER_LINKS,
   providerTokens,
   unlink,
   type ProviderTokensInput,
@@ -92,6 +96,12 @@ export function oauth<A = Record<string, never>>(options: OAuthOptions) {
 
   return definePlugin({
     id: 'oauth',
+    hooks: {
+      // The account recovery paths take back every way in an intruder may have added.
+      onSessionsRevoked: async ({ userId, reason }: { userId: string; reason: string }) => {
+        if (runtime && DROPS_PROVIDER_LINKS.has(reason)) await dropLinks(runtime, userId, reason);
+      },
+    },
     flows: (context) => {
       if (runtime) throw new AuthConfigError('oauth: one plugin instance per createAuth');
 

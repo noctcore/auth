@@ -102,7 +102,7 @@ describe.skipIf(!url)('prisma stores on postgres', () => {
   it('bumps the owner version with every unlink, and decides on the rows a concurrent unlink left', async () => {
     const userId = uniqueId('user');
     const at = new Date(Math.floor(Date.now() / 1000) * 1000).getTime();
-    const base = { userId, createdAt: at, accessToken: null, refreshToken: null };
+    const base = { userId, issuer: null, createdAt: at, accessToken: null, refreshToken: null };
 
     const a = {
       ...base,

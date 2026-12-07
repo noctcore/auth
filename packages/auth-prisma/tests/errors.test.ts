@@ -473,6 +473,7 @@ describe('PrismaProviderAccountStore errors', () => {
     provider: 'p',
     subject: 's',
     userId: 'u1',
+    issuer: 'https://idp.example',
     createdAt: new Date(Date.UTC(2026, 0, 1)),
     accessToken: null,
     refreshToken: null,
@@ -481,7 +482,11 @@ describe('PrismaProviderAccountStore errors', () => {
 
   const input = { userId: 'u1', provider: 'p', requireAnother: true };
 
-  function store(transaction: () => Promise<unknown>, version: number | null = 3) {
+  function store(
+    transaction: () => Promise<unknown>,
+    version: number | null = 3,
+    rows: unknown[] = [row],
+  ) {
     return new PrismaProviderAccountStore({
       client: { $transaction: transaction },
       account: delegate({
@@ -489,9 +494,10 @@ describe('PrismaProviderAccountStore errors', () => {
           throw outage;
         },
         findUnique: async () => row,
-        findMany: async () => [row],
+        findMany: async () => rows,
         count: async () => 1,
         delete: async () => ({}),
+        deleteMany: async () => ({ count: rows.length }),
         updateMany: async () => ({ count: 1 }),
       }),
       owner: delegate({
@@ -512,6 +518,30 @@ describe('PrismaProviderAccountStore errors', () => {
     );
 
     await expect(failing.unlink(input)).rejects.toBe(outage);
+    await expect(failing.unlinkAll('u1')).rejects.toBe(outage);
+  });
+
+  it('unlinkAll names the providers it removed, decides again after a race, and writes nothing for none', async () => {
+    let calls = 0;
+
+    const racing = store(async () => {
+      if (calls++ === 0) throw prismaError('P2025');
+
+      return [];
+    });
+
+    expect(await racing.unlinkAll('u1')).toEqual(['p']);
+    expect(calls).toBe(2);
+
+    const none = store(
+      async () => {
+        throw new Error('no write expected');
+      },
+      3,
+      [],
+    );
+
+    expect(await none.unlinkAll('u1')).toEqual([]);
   });
 
   it('decides again when a concurrent first unlink created the owner row', async () => {
@@ -538,5 +568,7 @@ describe('PrismaProviderAccountStore errors', () => {
 
     await expect(losing.unlink(input)).rejects.toThrow('lost the race 50 times');
     expect(calls).toBe(50);
+    await expect(losing.unlinkAll('u1')).rejects.toThrow('unlinkAll lost the race 50 times');
+    expect(calls).toBe(100);
   });
 });

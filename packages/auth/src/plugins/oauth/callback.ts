@@ -17,7 +17,8 @@
  * 7. the sign-in or link decision (see `linking.ts`).
  *
  * Every parameter must appear once: a repeated `state` or `code` is refused,
- * not resolved.
+ * not resolved. A store or hook that throws on the way is logged and answered
+ * with `oauth_failed` (`internal_error`), the state cookie still cleared.
  */
 import { OAuthError } from './errors';
 import { checkedIdentity, type ProviderIdentity } from './provider';
@@ -27,7 +28,8 @@ import { clearStateCookie, readStateCookie } from './state';
 import { secretsEqual } from '../../crypto/hash';
 import type { CookieSpec } from '../../http/cookie';
 import type { StoredSession } from '../../ports/stores';
-import type { AuthResult } from '../../shared/errors';
+import { describeError } from '../../shared/describe-error';
+import { fail, type AuthResult } from '../../shared/errors';
 import type { RequestMeta } from '../../shared/meta';
 
 /** The callback's query: a `URLSearchParams`, or a record such as a framework's parsed query. */
@@ -142,10 +144,11 @@ async function finish<A>(
 
   // The record is the plugin's own (authorize.ts writes every field).
   const returnTo = String(record['returnTo']);
+  const ref = { id: provider.id, issuer: provider.issuer ?? null };
 
   if (record['intent'] === 'link')
     return linkIdentity(r, {
-      provider: provider.id,
+      provider: ref,
       identity,
       session: input.session,
       userId: String(record['userId']),
@@ -155,7 +158,7 @@ async function finish<A>(
     });
 
   return loginWithIdentity(r, {
-    provider: provider.id,
+    provider: ref,
     identity,
     rememberMe: record['rememberMe'] === 'yes',
     returnTo,
@@ -165,7 +168,14 @@ async function finish<A>(
 
 /** Finishes a flow. Set `clearStateCookie` on the response whatever the result. */
 export async function callback<A>(r: Runtime, input: CallbackInput<A>): Promise<CallbackResult<A>> {
-  const result = await finish(r, input);
+  const clear = clearStateCookie(r.core.cookie);
 
-  return { ...result, clearStateCookie: clearStateCookie(r.core.cookie) };
+  try {
+    return { ...(await finish(r, input)), clearStateCookie: clear };
+  } catch (error) {
+    // The state may already be spent: the browser must still drop its cookie.
+    r.core.logger.error('oauth: the callback failed', { error: describeError(error) });
+
+    return { ...fail('oauth_failed', 'internal_error'), clearStateCookie: clear };
+  }
 }

@@ -136,6 +136,7 @@ export type { AuthMailEvent, Mailer, MailRequestMeta } from './ports/mail';
 export type { AuditSink, AuthEvent, AuthEventType } from './ports/audit';
 export type {
   SecretCipher,
+  SecretCipherContext,
   StoredStepUp,
   StoredTotpFactor,
   StoredTrustedDevice,

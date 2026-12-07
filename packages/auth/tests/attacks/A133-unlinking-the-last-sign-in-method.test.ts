@@ -52,6 +52,7 @@ describe('A133: unlinking the last sign-in method', () => {
       provider: 'second',
       subject: 'x',
       userId: session.userId,
+      issuer: null,
       createdAt: 0,
       accessToken: null,
       refreshToken: null,

@@ -4,7 +4,7 @@ import { OAuthError, type OAuthProvider, type ProviderIdentity } from '../../src
 import { Throttle } from '../../src/throttle/throttle';
 import { changed } from '../flows/email-change-support';
 import { testCipher } from '../two-factor/setup';
-import { REDIRECT_URI } from './fixture-idp';
+import { ISSUER, REDIRECT_URI } from './fixture-idp';
 import { meta, oauthApp, type OAuthApp } from './setup';
 
 const TOKENS = { accessToken: 'at', refreshToken: null, accessTokenExpiresAt: null };
@@ -546,6 +546,7 @@ describe('oauth sign-in', () => {
       provider: 'acme',
       subject: 's',
       userId: 'ghost',
+      issuer: ISSUER,
       createdAt: 0,
       accessToken: null,
       refreshToken: null,

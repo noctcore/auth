@@ -93,13 +93,29 @@ export interface TwoFactorStore {
 }
 
 /**
- * Encrypts TOTP secrets for storage. The app owns the key and its rotation
- * (an AES-256-GCM key from a KMS or the environment, for example); the plugin
- * never handles key material. `userId` is there to bind each ciphertext to its
- * row (as associated data), so a secret copied onto another user's row does not
- * decrypt.
+ * What a ciphertext belongs to. `userId` is always there. The OAuth plugin
+ * also names its `purpose` (`oauth-token`), the `provider`, the `subject` and
+ * the `field` (`access` or `refresh`) of a provider token.
+ */
+export interface SecretCipherContext {
+  readonly userId: string;
+  readonly purpose?: string;
+  readonly provider?: string;
+  readonly subject?: string;
+  readonly field?: string;
+}
+
+/**
+ * Encrypts secrets for storage: TOTP secrets, and provider tokens when the
+ * OAuth plugin keeps them. The app owns the key and its rotation (an
+ * AES-256-GCM key from a KMS or the environment, for example); the plugins
+ * never handle key material. Bind every field of the context as associated
+ * data, so a ciphertext copied onto another row does not decrypt. (The OAuth
+ * plugin also seals its own binding inside the plaintext, so a cipher that
+ * binds only `userId` still refuses a provider token moved to another row,
+ * field or table.)
  */
 export interface SecretCipher {
-  encrypt(secret: Uint8Array, context: { readonly userId: string }): Promise<string>;
-  decrypt(ciphertext: string, context: { readonly userId: string }): Promise<Uint8Array>;
+  encrypt(secret: Uint8Array, context: SecretCipherContext): Promise<string>;
+  decrypt(ciphertext: string, context: SecretCipherContext): Promise<Uint8Array>;
 }
