@@ -187,6 +187,7 @@ describe('words', () => {
   // so each sample repeats the call until it has used SAMPLE_MS and divides by the
   // count; a call that is slow on its own is one repeat. The cost is the best of
   // a few samples, which drops what is left (garbage collection, a cold cache).
+  // It cannot see a slowdown that is linear (a constant factor), only growth with length.
   const SMALL = 20_000;
   const GROWTH = 4;
   const MAX_RATIO = 10;
