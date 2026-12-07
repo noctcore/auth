@@ -89,10 +89,10 @@ describe('the page holds every published version', () => {
 });
 
 describe('the data', () => {
-  it('names only the six packages this repository releases', () => {
+  it('names only the seven packages this repository releases', () => {
     const known = new Set(config.packages);
 
-    expect(config.packages).toHaveLength(6);
+    expect(config.packages).toHaveLength(7);
     for (const version of fixedData().versions) {
       for (const entry of version.entries) for (const name of entry.packages) expect(known.has(name)).toBe(true);
     }

@@ -65,7 +65,7 @@ npm. `bun run release-notes release --recover` run by a person always fails with
 The notes are written once, in the changesets, and rendered from one data file by the `harness
 release-notes` command of `@noctcore/harness` (a root devDependency, so the changesets hook resolves
 from the repository root; the settings are in `.noctcore/release-notes.json`: one fixed version group,
-the six packages, the pre-1.0 warning). The command's guide is on the
+the seven packages, the pre-1.0 warning). The command's guide is on the
 [harness docs site](https://noctcore.github.io/harness/guides/release-notes/).
 
 - `changelog/releases.json` holds every version from 0.5.0 on (newest first), each entry with its
