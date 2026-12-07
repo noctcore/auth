@@ -21,6 +21,7 @@ import { mailMeta } from '../ports/mail';
 import type { AuthUser, StoredSession, WithPasswordHash } from '../ports/stores';
 import { sha256Hex } from '../crypto/hash';
 import { fail, ok, type AuthFailure, type AuthResult } from '../shared/errors';
+import type { NormalizedEmail } from '../shared/email';
 import type { RequestMeta } from '../shared/meta';
 import { accountKey } from '../throttle/counter-keys';
 
@@ -63,7 +64,7 @@ export async function reauthenticate<U extends AuthUser, A>(
     await core.notifyRevoked(live.userId, ended, 'reauthenticate');
   }
 
-  return core.issueSession(proved.value, {
+  return core.issueSession(proved.value.user, {
     via: 'reauthenticate',
     meta: input.meta,
     inherit: live,
@@ -101,7 +102,7 @@ export async function changePassword<U extends AuthUser, A>(
   // Frozen views, id and email pinned: no hook can steer a later hook's
   // check (a step-up on the session, a factor of the user) or the write
   // after the hooks at another account or session.
-  const userView = core.readOnlyUser(proved.value, 'password-change');
+  const userView = core.readOnlyUser(proved.value.user, 'password-change');
 
   if (!userView.ok) return changeRefused(core, session.userId, userView, meta);
 
@@ -143,7 +144,15 @@ export async function changePassword<U extends AuthUser, A>(
   let written: boolean;
 
   try {
-    written = await writePasswordHash(core, user.id, hashed.value, 'password-change');
+    // A compare-and-set on the hash just verified and the address the
+    // account had: an email revert that moved the account back and removed
+    // the password while this change hashed makes the write refuse, instead
+    // of setting the new password on the recovered account (and re-issuing
+    // a session the revert ended).
+    written = await writePasswordHash(core, user.id, hashed.value, 'password-change', {
+      expected: proved.value.passwordHash,
+      email: user.email as NormalizedEmail,
+    });
   } catch (error) {
     // The password may or may not have changed (a write can commit and still
     // throw; every session, this one included, was ended in case it did).
@@ -155,7 +164,14 @@ export async function changePassword<U extends AuthUser, A>(
     throw error;
   }
 
-  if (!written) return fail('session_expired', 'user_missing');
+  if (!written) {
+    await core.emit(
+      { type: 'password.change_failed', userId: user.id, reason: 'write_refused' },
+      meta,
+    );
+
+    return fail('session_expired', 'write_refused');
+  }
 
   // Stricter than the auth guide's "offer it": every session ends, the
   // current one is re-issued, and the change is mailed to the owner.
@@ -190,6 +206,12 @@ async function changeRefused<U extends AuthUser, A>(
   return failure;
 }
 
+/** The proved user, and the hash the password was verified against (what a change writes over). */
+interface ProvedPassword<U> {
+  readonly user: U;
+  readonly passwordHash: string;
+}
+
 /**
  * Each attempt reserves a slot in login's lockout budget BEFORE the verify,
  * through the same gate and keys as login (`Throttle.gateLogin`): the
@@ -211,7 +233,7 @@ async function proveCurrentPassword<U extends AuthUser, A>(
   password: string,
   meta: RequestMeta,
   door: 'password-change' | 'reauthenticate',
-): Promise<AuthResult<U>> {
+): Promise<AuthResult<ProvedPassword<U>>> {
   const limited = await core.rateLimit(door, session.userId, meta);
 
   if (limited) return limited;
@@ -262,7 +284,7 @@ async function proveCurrentPassword<U extends AuthUser, A>(
   // back now. A device slot was handed back above, and owed nothing.
   if (!gate.viaDevice) await core.throttle.refundSuccess(account);
 
-  return ok(publicUser(credential));
+  return ok({ user: publicUser(credential), passwordHash: credential.passwordHash });
 }
 
 /**
@@ -281,14 +303,14 @@ async function proveAtDoor<U extends AuthUser, A>(
   password: string,
   meta: RequestMeta,
   door: 'password-change' | 'reauthenticate',
-): Promise<AuthResult<U>> {
+): Promise<AuthResult<ProvedPassword<U>>> {
   if (!(await core.verifyPassword(hash, password))) {
     await emitChangeFailed(core, credential.id, `wrong_password:${door}`, meta);
 
     return fail('invalid_credentials', 'wrong_password');
   }
 
-  return ok(publicUser(credential));
+  return ok({ user: publicUser(credential), passwordHash: hash });
 }
 
 /**
