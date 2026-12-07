@@ -141,11 +141,14 @@ export async function register<U extends AuthUser, A>(
     // cannot read (an own getter that throws, say). The port has no delete,
     // so the account stays, inert: its sign-in is refused the same way until
     // the store is fixed. Nothing else runs for it.
+    const userId = readableId(user);
+
     core.logger.error('A sign-up created an account the hooks cannot be handed; it stopped there', {
       reason: view.reason,
+      ...(userId === undefined ? {} : { userId }),
     });
 
-    return refused(core, view, meta);
+    return refused(core, view, meta, userId);
   }
 
   for (const hook of core.hooks.afterRegister) await hook({ user: view.value, meta });
@@ -174,8 +177,27 @@ async function refused<U extends AuthUser, A>(
   core: AuthCore<U, A>,
   failure: AuthFailure,
   meta: RequestMeta,
+  userId?: string,
 ): Promise<AuthFailure> {
-  await core.emit({ type: 'register.refused', reason: failure.reason }, meta);
+  await core.emit(
+    {
+      type: 'register.refused',
+      ...(userId === undefined ? {} : { userId }),
+      reason: failure.reason,
+    },
+    meta,
+  );
 
   return failure;
+}
+
+/** The id of an account the store handed back, when it reads as text without throwing. */
+function readableId(user: AuthUser): string | undefined {
+  try {
+    const { id } = user;
+
+    return typeof id === 'string' ? id : undefined;
+  } catch {
+    return undefined;
+  }
 }
