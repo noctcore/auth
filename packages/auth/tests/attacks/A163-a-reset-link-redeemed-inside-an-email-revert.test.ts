@@ -1,4 +1,4 @@
-// A500: a reset link redeemed inside an email revert.
+// A163: a reset link redeemed inside an email revert.
 //
 // An intruder holding the owner's session moves the account to their address
 // and asks for a password reset there. The owner clicks the revert link. The
@@ -93,7 +93,7 @@ const redeem = (t: App, token: string) =>
 const login = (t: App) =>
   t.auth.login({ email: 'ada@example.com', password: NEW_PASSWORD, meta: meta() });
 
-describe('A500: a reset link redeemed inside an email revert', () => {
+describe('A163: a reset link redeemed inside an email revert', () => {
   it("refuses the intruder's reset link between the revert's address write and its token sweep", async () => {
     const t = setup({ logger: quiet });
     const { session } = await t.signedInUser();
