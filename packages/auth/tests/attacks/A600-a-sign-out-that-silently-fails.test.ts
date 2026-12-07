@@ -9,7 +9,9 @@
 //
 // Stopped by: session/session-manager.ts (`endToken` bumps the user's epoch
 //   when the delete throws, so the token stops validating at once; only a
-//   failed bump as well lets the error out, logged), flows/session-management.ts
+//   failed bump as well lets the error out, logged; a row that can never
+//   validate again is not fenced, so a dead token cannot be replayed to sign
+//   the owner out over and over), flows/session-management.ts
 //   (`logout` reports the fenced sessions), and validation refusing the token
 //   even while the store still cannot reap its row.
 // Learn: Sessions and expiry (/auth/learn/sessions-and-expiry/)
@@ -98,7 +100,7 @@ describe('A600: keeping a session usable through a sign-out that silently fails'
     expect(await t.sessionOf(fresh)).not.toBeNull();
   });
 
-  it('does not let an idle token whose row cannot be deleted sign the owner out', async () => {
+  it('fences an idle token whose row cannot be deleted once, and a replay costs the owner nothing', async () => {
     const t = setup();
 
     await t.signedInUser(EMAIL);
@@ -107,16 +109,26 @@ describe('A600: keeping a session usable through a sign-out that silently fails'
 
     if (!stolenSession) throw new Error('no session');
 
-    // Unused past the idle timeout (30 minutes by default); its row is still stored.
+    // Unused past the idle timeout (30 minutes by default); its row is still
+    // stored, and a refresh racing the sign-out (or an instance whose clock
+    // lags) could still move its last activity, so it is fenced.
     t.clock.advance(31 * 60_000);
     stuckRow(t, stolenSession.id);
 
-    const fresh = await signIn(t);
     const epoch = await t.stores.sessions.getEpoch(stolenSession.userId);
 
     await t.auth.logout({ token: stolen, meta: meta() }).catch(() => null);
 
-    expect(await t.stores.sessions.getEpoch(stolenSession.userId)).toBe(epoch);
+    expect(await t.stores.sessions.getEpoch(stolenSession.userId)).toBe(epoch + 1);
+
+    // The owner signs in again; the stuck row is now on an old epoch.
+    const fresh = await signIn(t);
+
+    for (let i = 0; i < 3; i += 1)
+      await t.auth.logout({ token: stolen, meta: meta() }).catch(() => null);
+
+    expect(await t.stores.sessions.getEpoch(stolenSession.userId)).toBe(epoch + 1);
     expect(await t.sessionOf(fresh)).not.toBeNull();
+    expect(await t.sessionOf(stolen)).toBeNull();
   });
 });

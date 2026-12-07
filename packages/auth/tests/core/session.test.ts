@@ -559,25 +559,23 @@ describe('SessionManager.endToken when the store cannot delete', () => {
     expect(await store.getEpoch('u1')).toBe(0);
   });
 
-  it('never fences for a stored session that had already ended: idle, expired, old epoch or corrupt', async () => {
+  it('never fences for a stored row that can never validate again: expired, old epoch or corrupt', async () => {
     const { logger, lines } = recordingLogger();
     const m = new SessionManager<Attrs>(store, { attributes }, clock, cryptoRandom, logger);
-    const idle = await mintFor(m);
     const expired = await mintFor(m, 'u1', { rememberMe: true });
     const old = await mintFor(m);
     const corrupt = await mintFor(m);
 
-    if (!idle.ok || !expired.ok || !old.ok || !corrupt.ok) throw new Error('mint failed');
+    if (!expired.ok || !old.ok || !corrupt.ok) throw new Error('mint failed');
 
-    // Rows the store still holds, each of which validation would refuse.
-    await store.touch({ ...idle.session, lastActiveAt: clock.now() - idle.session.idleTimeoutMs });
+    // Rows the store still holds, none of which any instance would accept again.
     await store.touch({ ...expired.session, expiresAt: clock.now() });
     await store.touch({ ...old.session, epoch: 7 });
     await store.touch({ ...corrupt.session, attributes: { role: 1 } });
 
     failingDeletes();
 
-    for (const token of [idle.token, expired.token, old.token, corrupt.token])
+    for (const token of [expired.token, old.token, corrupt.token])
       expect(await m.endToken(token)).toBeNull();
 
     expect(await store.getEpoch('u1')).toBe(0);
@@ -585,12 +583,94 @@ describe('SessionManager.endToken when the store cannot delete', () => {
     expect(
       lines.filter((l) => l.message.startsWith('Sign-out could not delete a session')),
     ).toEqual(
-      Array.from({ length: 4 }, () => ({
+      Array.from({ length: 3 }, () => ({
         level: 'warn',
         message: 'Sign-out could not delete a session that had already ended',
         context: { userId: 'u1', error: 'Error 23503' },
       })),
     );
+  });
+
+  it('fences an idle row, since a touch can still move its last activity, and only once', async () => {
+    const m = manager();
+    const idle = await mintFor(m);
+
+    if (!idle.ok) throw new Error('mint failed');
+
+    await store.touch({ ...idle.session, lastActiveAt: clock.now() - idle.session.idleTimeoutMs });
+    failingDeletes();
+
+    expect((await m.endToken(idle.token))?.fenced).toBe(true);
+    expect(await store.getEpoch('u1')).toBe(1);
+    // Now on an old epoch: replaying the sign-out bumps nothing.
+    expect(await m.endToken(idle.token)).toBeNull();
+    expect(await store.getEpoch('u1')).toBe(1);
+  });
+
+  it('judges the row as read after the failed delete: a refresh that landed meanwhile is fenced', async () => {
+    const m = manager();
+    const minted = await mintFor(m);
+
+    if (!minted.ok) throw new Error('mint failed');
+
+    // The copy sign-out reads first says idle.
+    await store.touch({
+      ...minted.session,
+      lastActiveAt: clock.now() - minted.session.idleTimeoutMs,
+    });
+
+    const original = store.delete.bind(store);
+
+    // A request on another instance refreshes the row while the delete fails.
+    store.delete = async () => {
+      await store.touch({ ...minted.session, lastActiveAt: clock.now() });
+      store.delete = original;
+      throw new Error('down');
+    };
+
+    const ending = await m.endToken(minted.token);
+
+    expect(ending?.fenced).toBe(true);
+    expect(ending?.session.lastActiveAt).toBe(clock.now());
+    expect(await store.getEpoch('u1')).toBe(1);
+    expect((await m.validate(minted.token)).ok).toBe(false);
+  });
+
+  it('answers null when the row is gone after the failed delete, and fences when it cannot be read', async () => {
+    const m = manager();
+    const gone = await mintFor(m);
+    const unreadable = await mintFor(m);
+
+    if (!gone.ok || !unreadable.ok) throw new Error('mint failed');
+
+    const original = store.delete.bind(store);
+
+    // The delete removed the row but answered with an error.
+    store.delete = async (userId, ids) => {
+      await original(userId, ids);
+      throw new Error('lost the answer');
+    };
+
+    expect(await m.endToken(gone.token)).toBeNull();
+    expect(await store.getEpoch('u1')).toBe(0);
+
+    store.delete = async () => {
+      throw new Error('down');
+    };
+
+    const get = store.get.bind(store);
+    let reads = 0;
+
+    store.get = async (id) => {
+      reads += 1;
+
+      if (reads > 1) throw new Error('read failed');
+
+      return get(id);
+    };
+
+    expect((await m.endToken(unreadable.token))?.fenced).toBe(true);
+    expect(await store.getEpoch('u1')).toBe(1);
   });
 
   it('logs a thrown value that is not an Error by its type, and a numeric code beside the name', async () => {
