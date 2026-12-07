@@ -80,7 +80,9 @@ export interface ApiKeysOptions {
    * back, and a provider link taken back after a race is an intruder's
    * signal, so keys made meanwhile die with their sessions. The cost: a
    * forgotten-password reset ends every key, CI ones included. To keep keys
-   * through a reset, pass the list without `'password-reset'`. Add
+   * through a reset, pass the list without `'password-reset'`. A raced link
+   * is also what the owner's own linking racing their own sign-out
+   * everywhere looks like, and it revokes every key then too. Add
    * `'revoke-all'` to make "sign out everywhere" revoke keys too. Any other
    * reason (a sign-out, a step-up, a session evicted) leaves keys alone. A reason
    * the core does not know is accepted (your app may add its own) and
