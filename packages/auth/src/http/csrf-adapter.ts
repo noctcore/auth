@@ -309,12 +309,12 @@ export function csrfOriginAllowed(
 
   const siteOk = fetchSiteOk || secFetchSite === undefined;
 
-  const originOk =
-    origin === undefined
-      ? policy.allowMissingOrigin === true
-      : verifyRequestOrigin({ method, origin, allowedOrigins: csrf.allowedOrigins });
+  // The allowlist runs on every request, and refuses a missing Origin; only
+  // the policy can let an absent header (never `null` or empty) through.
+  const listed = verifyRequestOrigin({ method, origin, allowedOrigins: csrf.allowedOrigins });
+  const missingOk = origin === undefined && policy.allowMissingOrigin === true;
 
-  return originOk && siteOk;
+  return (listed || missingOk) && siteOk;
 }
 
 /**
