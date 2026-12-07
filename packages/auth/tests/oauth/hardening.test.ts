@@ -4,6 +4,7 @@
 // two-factor plugin.
 import { describe, expect, it, vi } from 'vitest';
 import { refuse } from '../../src';
+import type { OAuthProvider } from '../../src/plugins/oauth';
 import { Throttle } from '../../src/throttle/throttle';
 import { testCipher } from '../two-factor/setup';
 import { ISSUER } from './fixture-idp';
@@ -100,6 +101,21 @@ describe('sealed provider tokens', () => {
     });
   });
 
+  it('opens an access token kept without a refresh token', async () => {
+    const { app, session, account } = await withTokens();
+
+    await app.store.setTokens('acme', account.subject, {
+      accessToken: account.accessToken,
+      refreshToken: null,
+      accessTokenExpiresAt: null,
+    });
+
+    expect(await app.auth.oauth.providerTokens({ session, provider: 'acme' })).toMatchObject({
+      ok: true,
+      value: { accessToken: 'access-s', refreshToken: null },
+    });
+  });
+
   it('refuses a ciphertext moved to another field, another account or from another table', async () => {
     const { app, session, account } = await withTokens();
     const { cipher } = testCipher();
@@ -107,9 +123,18 @@ describe('sealed provider tokens', () => {
     const swaps = [
       // The refresh token where the access token goes.
       { accessToken: account.refreshToken, refreshToken: account.accessToken },
+      // A good access token next to the access token copied into the refresh field.
+      { accessToken: account.accessToken, refreshToken: account.accessToken },
       // A TOTP secret of the same user, encrypted with the same cipher and user id.
       {
         accessToken: await cipher.encrypt(new Uint8Array([1, 2, 3]), { userId: session.userId }),
+        refreshToken: null,
+      },
+      // Readable JSON that is not a sealed token.
+      {
+        accessToken: await cipher.encrypt(new TextEncoder().encode('null'), {
+          userId: session.userId,
+        }),
         refreshToken: null,
       },
     ];
@@ -234,6 +259,35 @@ describe('the discovery cache', () => {
     expect(await authorize()).toMatchObject({ ok: true });
     expect(discoveries(app)).toBe(2);
   });
+
+  it('remembers a discovery that failed with something other than an Error', async () => {
+    let served = 0;
+
+    const app = await oauthApp({
+      plugin: {
+        http: {
+          fetch: async () => {
+            served++;
+
+            // A body stream that errors with a plain string.
+            return new Response(
+              new ReadableStream({
+                start(controller) {
+                  controller.error('a string');
+                },
+              }),
+            );
+          },
+        },
+      },
+    });
+
+    const authorize = () => app.auth.oauth.authorize({ provider: 'acme', meta: meta() });
+
+    expect(await authorize()).toMatchObject({ reason: 'provider_unavailable' });
+    expect(await authorize()).toMatchObject({ reason: 'provider_unavailable' });
+    expect(served).toBe(1);
+  });
 });
 
 describe('a changed issuer', () => {
@@ -247,6 +301,46 @@ describe('a changed issuer', () => {
     if (!result.ok || result.value.kind !== 'session') throw new Error('no session');
 
     expect(await app.store.find('acme', 's')).toMatchObject({ issuer: ISSUER });
+  });
+
+  it('stores no issuer for a provider that names none', async () => {
+    const redirectUri = 'https://app.example/auth/callback/plain';
+
+    const plain: OAuthProvider = {
+      id: 'plain',
+      redirectUri,
+      pkce: false,
+      async authorizationUrl({ state }) {
+        const url = new URL('https://plain.example/authorize');
+
+        url.searchParams.set('state', state);
+        url.searchParams.set('redirect_uri', redirectUri);
+        url.searchParams.set('response_type', 'code');
+
+        return url;
+      },
+      async exchange() {
+        return {
+          subject: 'p',
+          email: 'p@example.com',
+          emailVerified: true,
+          tokens: { accessToken: 'a', refreshToken: null, accessTokenExpiresAt: null },
+        };
+      },
+    };
+
+    const app = await oauthApp({ providers: [plain] });
+    const started = await app.auth.oauth.authorize({ provider: 'plain', meta: meta() });
+
+    if (!started.ok) throw new Error(started.reason);
+
+    expect(
+      await app.finish({ state: started.value.state, code: 'c' }, app.cookieHeader(started.value), {
+        provider: 'plain',
+      }),
+    ).toMatchObject({ ok: true, value: { kind: 'session' } });
+
+    expect(await app.store.find('plain', 'p')).toMatchObject({ issuer: null });
   });
 
   it('refuses a sign-in or a link for an account linked under another issuer', async () => {
