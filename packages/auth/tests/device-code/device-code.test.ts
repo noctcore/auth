@@ -439,6 +439,43 @@ describe('device code: the whole flow', () => {
 });
 
 describe('device code: approval checks', () => {
+  it('checks the session and counts the throttles before refusing a malformed approval', async () => {
+    const t = deviceApp({ plugin: { approvalsPerUser: { limit: 2, window: '15m' } } });
+    const owner = await t.user();
+    const victim = await t.user();
+    const { userCode } = await t.start();
+
+    // A hand-built session naming someone else: no row may carry that name.
+    const forged = {
+      ...owner.session,
+      id: 'forged',
+      userId: victim.userId,
+    } as typeof owner.session;
+
+    const malformed = [
+      { session: forged, userCode, startedOnMyDevice: false, meta: meta() },
+      { session: forged, userCode, startedOnMyDevice: true, scopes: ['admin'], meta: meta() },
+    ];
+
+    for (const input of malformed)
+      expect(await t.auth.deviceCode.approve(input as never)).toMatchObject({
+        ok: false,
+        code: 'session_expired',
+      });
+
+    expect(
+      t.audit.events.filter((e) => e.userId === victim.userId && e.type === 'device_code.refused'),
+    ).toEqual([]);
+
+    // A live session's malformed approvals count like any other attempt.
+    for (const input of malformed)
+      expect(
+        await t.auth.deviceCode.approve({ ...input, session: owner.session } as never),
+      ).toMatchObject({ ok: false, code: 'forbidden' });
+
+    expect(await t.approve(owner, userCode)).toMatchObject({ ok: false, code: 'rate_limited' });
+  });
+
   it('needs fresh authentication', async () => {
     for (const credential of ['api-key', 'session'] as const) {
       const t = deviceApp({ credential });
