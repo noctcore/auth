@@ -466,20 +466,37 @@ describe('api keys: list and revoke', () => {
 });
 
 describe('api keys: revoked with sessions', () => {
-  it('revokes keys on the listed reasons only (default: an email revert)', async () => {
+  it('revokes keys on the listed reasons only (default: a revert, a reset, a raced link)', async () => {
     const t = apiKeyApp();
     const owner = await t.user();
     const { token } = await t.key(owner);
 
-    await t.auth.context.revokeAllSessions(owner.userId, 'revoke-all');
+    for (const reason of ['revoke-all', 'password-change', 'logout', 'two-factor-required'])
+      await t.auth.context.revokeAllSessions(owner.userId, reason);
+
     expect(await t.verify(token)).toMatchObject({ ok: true });
 
-    await t.auth.context.revokeAllSessions(owner.userId, 'email-reverted');
-    expect(await t.verify(token)).toMatchObject({ ok: false, reason: 'invalid_api_key' });
+    for (const reason of ['email-reverted', 'password-reset', 'oauth-link-raced']) {
+      const other = await t.user();
+      const { token: fresh } = await t.key(other);
 
-    expect(t.audit.events.find((e) => e.type === 'api_key.revoked')?.reason).toBe(
-      'sessions_email-reverted',
-    );
+      await t.auth.context.revokeAllSessions(other.userId, reason);
+      expect(await t.verify(fresh)).toMatchObject({ ok: false, reason: 'invalid_api_key' });
+
+      expect(
+        t.audit.events.find((e) => e.type === 'api_key.revoked' && e.userId === other.userId)
+          ?.reason,
+      ).toBe(`sessions_${reason}`);
+    }
+  });
+
+  it('keeps keys through a password reset when the app leaves it out of the list', async () => {
+    const t = apiKeyApp({ plugin: { revokeWithSessions: ['email-reverted'] } });
+    const owner = await t.user();
+    const { token } = await t.key(owner);
+
+    await t.auth.context.revokeAllSessions(owner.userId, 'password-reset');
+    expect(await t.verify(token)).toMatchObject({ ok: true });
   });
 
   it("revokes keys on sign out everywhere when the app lists 'revoke-all'", async () => {

@@ -75,11 +75,14 @@ export interface ApiKeysOptions {
   readonly allowNonExpiring?: typeof NON_EXPIRING_OPT_IN;
   /**
    * Revocation reasons (`onSessionsRevoked`) that also revoke every key of
-   * the user. Default `['email-reverted']`: a revert is the owner taking the
-   * account back from whoever moved it, so keys made meanwhile die with
-   * their sessions. Add `'revoke-all'` to make "sign out everywhere" revoke
-   * keys too, and `'password-reset'` for a reset. Any other reason (a
-   * sign-out, a step-up, a session evicted) leaves keys alone. A reason
+   * the user. Default `['email-reverted', 'password-reset',
+   * 'oauth-link-raced']`: a revert or a reset is the owner taking the account
+   * back, and a provider link taken back after a race is an intruder's
+   * signal, so keys made meanwhile die with their sessions. The cost: a
+   * forgotten-password reset ends every key, CI ones included. To keep keys
+   * through a reset, pass the list without `'password-reset'`. Add
+   * `'revoke-all'` to make "sign out everywhere" revoke keys too. Any other
+   * reason (a sign-out, a step-up, a session evicted) leaves keys alone. A reason
    * the core does not know is accepted (your app may add its own) and
    * logged as a warning at startup, so a typo does not go unnoticed.
    */
@@ -144,6 +147,17 @@ export const KNOWN_REASONS: ReadonlySet<string> = new Set([
   'oauth-link-raced',
 ]);
 
+/**
+ * The reasons that revoke keys when the app names none: the owner taking the
+ * account back (a revert, a reset), and a provider link taken back after a
+ * race.
+ */
+export const DEFAULT_REVOKE_WITH_SESSIONS: readonly RevocationReason[] = [
+  'email-reverted',
+  'password-reset',
+  'oauth-link-raced',
+];
+
 /** The longest a creation grant may live: the cap on a device code. */
 export const MAX_GRANT_TTL_MS = 15 * 60_000;
 
@@ -198,7 +212,7 @@ export function resolveSettings(options: ApiKeysOptions): ApiKeysSettings {
   if (grantTtlMs <= 0 || grantTtlMs > MAX_GRANT_TTL_MS)
     throw new AuthConfigError('apiKeys: grantTtl must be positive and at most 15 minutes');
 
-  const reasons: readonly string[] = options.revokeWithSessions ?? ['email-reverted'];
+  const reasons: readonly string[] = options.revokeWithSessions ?? DEFAULT_REVOKE_WITH_SESSIONS;
 
   return {
     prefix: options.prefix,
