@@ -109,7 +109,27 @@ describe.skipIf(!databaseUrl)('postgres session and counter stores', () => {
 
         // Its own pool, so the spy counts this store's transactions only.
         const own = driver.open();
-        const attempts = vi.spyOn(own.db, 'transaction');
+        const transaction = own.db.transaction.bind(own.db);
+
+        let retrying = () => {};
+
+        let released = () => {};
+
+        const retried = new Promise<void>((resolve) => (retrying = resolve));
+        const free = new Promise<void>((resolve) => (released = resolve));
+
+        // The second attempt starts only once the holder has committed: no
+        // timing window, however slow the runner.
+        const attempts = vi.spyOn(own.db, 'transaction').mockImplementation((async (
+          ...args: Parameters<typeof transaction>
+        ) => {
+          if (attempts.mock.calls.length === 2) {
+            retrying();
+            await free;
+          }
+
+          return transaction(...args);
+        }) as typeof transaction);
 
         const bounded = new DrizzleSessionStore({
           db: own.db,
@@ -128,16 +148,14 @@ describe.skipIf(!databaseUrl)('postgres session and counter stores', () => {
 
           const pending = bounded.create(s, 60_000);
 
-          // Held until the first wait timed out and the second attempt began,
-          // however slow the runner: the lock is released when this
-          // transaction commits, early in the second 500 ms wait.
-          await vi.waitFor(() => expect(attempts).toHaveBeenCalledTimes(2), {
-            timeout: 10_000,
-            interval: 5,
-          });
+          // Held until the first wait timed out and the create tried again.
+          await retried;
 
           return { pending };
         });
+
+        // Committed: the lock is free, and the second attempt may start.
+        released();
 
         expect((await created.pending).fenced).not.toBe(true);
         expect(attempts).toHaveBeenCalledTimes(2);
@@ -233,7 +251,7 @@ describe.skipIf(!databaseUrl)('postgres session and counter stores', () => {
 
           return open.db
             .transaction(async (tx) => {
-              // Stricter than the store's 2000 ms default: it stays.
+              // Stricter than the store's 5000 ms default: it stays.
               await tx.execute(sql`SET LOCAL lock_timeout = '200ms'`);
               started = performance.now();
 
@@ -275,7 +293,7 @@ describe.skipIf(!databaseUrl)('postgres session and counter stores', () => {
 
           expect(build).toThrow(
             new AuthConfigError(
-              `DrizzleSessionStore: transaction.statementTimeoutMs (${transaction.statementTimeoutMs ?? 10_000}) must be greater than transaction.lockTimeoutMs (${transaction.lockTimeoutMs ?? 5_000})`,
+              `DrizzleSessionStore: transaction.statementTimeoutMs (${transaction.statementTimeoutMs ?? '10000, default'}) must be greater than transaction.lockTimeoutMs (${transaction.lockTimeoutMs ?? '5000, default'})`,
             ),
           );
         }

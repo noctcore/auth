@@ -175,10 +175,14 @@ export class DrizzleSessionStore implements SessionStore {
 
     // A lock wait counts toward its statement: at or below the lock limit the
     // statement timeout ends the wait first, and the create is never retried.
-    if (this.statementTimeoutMs <= this.lockTimeoutMs)
+    if (this.statementTimeoutMs <= this.lockTimeoutMs) {
+      const shown = (value: number, given: number | undefined) =>
+        given === undefined ? `${value}, default` : `${value}`;
+
       throw new AuthConfigError(
-        `DrizzleSessionStore: transaction.statementTimeoutMs (${this.statementTimeoutMs}) must be greater than transaction.lockTimeoutMs (${this.lockTimeoutMs})`,
+        `DrizzleSessionStore: transaction.statementTimeoutMs (${shown(this.statementTimeoutMs, options.transaction?.statementTimeoutMs)}) must be greater than transaction.lockTimeoutMs (${shown(this.lockTimeoutMs, options.transaction?.lockTimeoutMs)})`,
       );
+    }
 
     this.nested = is(options.db, PgTransaction);
   }
