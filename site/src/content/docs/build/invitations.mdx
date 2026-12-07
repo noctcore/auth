@@ -39,7 +39,7 @@ Your own store must pass `invitationStoreConformance` (see [Writing a store adap
 | --- | --- | --- |
 | `store` | required | |
 | `authorize` | required | `({ user, scope, action, email?, payload? }) => boolean`. `action` is `create`, `list` or `revoke`; `email` and `payload` are set for `create` and for the inviter check on accept. Only `true` allows; throwing refuses. |
-| `onAccept` | required | `({ user, invitation, created, meta }) => void`. Runs after the invitation is spent. A throw reaches the caller and the invitation stays spent: send a new one. |
+| `onAccept` | required | `({ user, invitation, created, meta }) => void`. Runs after the invitation is spent. `user` is a frozen view of the account, new or existing, with its `id` and `email` pinned (see [what the hooks do](/reference/configuration/#what-the-hooks-do)). A throw reaches the caller and the invitation stays spent: send a new one. |
 | `url` | required | `(token) => string`, the link in the mail. Must be absolute and carry the token in the path or the fragment; a token in the query string is refused at startup. Serve the page with `Referrer-Policy: no-referrer`. |
 | `ttl` | `'7d'` | At most 30 days. |
 | `recheckInviter` | `true` | Ask `authorize` again for the inviter on accept. |
