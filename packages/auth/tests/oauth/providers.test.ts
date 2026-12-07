@@ -170,6 +170,29 @@ describe('github', () => {
     }
   });
 
+  it('skips entries of the emails list that are not objects', async () => {
+    const app = await providersApp();
+
+    app.githubApi.user('79', {
+      id: 79,
+      emailsRaw: [
+        null,
+        ['octo@example.com'],
+        'octo@example.com',
+        7,
+        { email: 'octo@example.com', primary: true, verified: true },
+      ],
+    });
+
+    const done = await app.signInWith('github', '79');
+
+    if (!done.ok || done.value.kind !== 'session') throw new Error(JSON.stringify(done));
+
+    expect((await app.stores.users.findById(done.value.session.session.userId))?.email).toBe(
+      'octo@example.com',
+    );
+  });
+
   it('refuses an id that is not a positive integer', async () => {
     const app = await providersApp();
 
@@ -366,6 +389,8 @@ describe('named providers: configuration', () => {
     expect(() => github({ ...credentials('github'), scopes: ['read:user'] })).toThrow('user:email');
     expect(() => discord({ ...credentials('discord'), scopes: ['email'] })).toThrow('identify');
     expect(() => google({ ...credentials('google'), scopes: ['email'] })).toThrow('openid');
+    expect(() => google({ ...credentials('google'), cacheTtl: '2d' })).toThrow('cacheTtl');
+    expect(google({ ...credentials('google'), cacheTtl: '2h' }).id).toBe('google');
 
     expect(github({ ...credentials('github'), scopes: ['user'] }).id).toBe('github');
     expect(discord({ ...credentials('discord'), id: 'discord-eu' }).id).toBe('discord-eu');
