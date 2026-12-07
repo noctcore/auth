@@ -45,6 +45,18 @@ function afterNextWrite(t: App, during: () => Promise<void>) {
   });
 }
 
+/** Runs `before` right before the next address write reaches the store. */
+function beforeNextWrite(t: App, before: () => Promise<void>) {
+  const users = t.stores.users;
+  const write = users.changeEmail.bind(users);
+
+  vi.spyOn(users, 'changeEmail').mockImplementationOnce(async (...args) => {
+    await before();
+
+    return write(...args);
+  });
+}
+
 /** Redeems the reset link with the intruder's password; resolves to the reset's answer. */
 const redeem = (t: App, token: string) =>
   t.auth.resetPassword({ token, password: NEW_PASSWORD, meta: meta() });
@@ -93,7 +105,10 @@ describe('A500: a reset link redeemed inside an email revert', () => {
     );
 
     expect(reset).not.toBe('');
-    expect(await t.auth.context.tokens.findKeyed('email-revert-retry', moved.revert)).not.toBeNull();
+
+    expect(
+      await t.auth.context.tokens.findKeyed('email-revert-retry', moved.revert),
+    ).not.toBeNull();
 
     // The retry: the intruder redeems that link once the address write is in.
     let redeemed: unknown;
@@ -112,15 +127,3 @@ describe('A500: a reset link redeemed inside an email revert', () => {
     expect(await t.stores.sessions.listByUser(session.userId)).toEqual([]);
   });
 });
-
-/** Runs `before` right before the next address write reaches the store. */
-function beforeNextWrite(t: App, before: () => Promise<void>) {
-  const users = t.stores.users;
-  const write = users.changeEmail.bind(users);
-
-  vi.spyOn(users, 'changeEmail').mockImplementationOnce(async (...args) => {
-    await before();
-
-    return write(...args);
-  });
-}
