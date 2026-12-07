@@ -226,6 +226,7 @@ describe('route answers', () => {
     const response = await browser.fetch(
       next.route(() => new Response('ok'), { session: 'optional' }),
     );
+
     const cleared = response.headers.getSetCookie().find((line) => line.startsWith('session='));
 
     expect(cleared?.split(';').map((part) => part.trim())).toEqual(
