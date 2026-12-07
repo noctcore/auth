@@ -55,6 +55,59 @@ describe.skipIf(!databaseUrl)('postgres session and counter stores', () => {
 
       const sessions = new DrizzleSessionStore({ db: open.db });
 
+      it('gives up on a create stuck behind the epoch row lock after its lock timeout, and the limits end with it', async () => {
+        const holder = driver.open();
+
+        const bounded = new DrizzleSessionStore({
+          db: open.db,
+          transaction: { lockTimeoutMs: 200, statementTimeoutMs: 1_000 },
+        });
+
+        const s = session();
+
+        // The epoch row exists and another connection holds its lock.
+        await bounded.create(session({ userId: s.userId }), 60_000);
+
+        let started = 0;
+
+        const outcome = await holder.db.transaction(async (tx) => {
+          await tx.execute(
+            sql`SELECT 1 FROM auth_session_epoch WHERE user_id = ${s.userId} FOR UPDATE`,
+          );
+
+          started = performance.now();
+
+          return bounded.create(s, 60_000).then(
+            () => 'created',
+            (error: unknown) => (error as { code?: string }).code,
+          );
+        });
+
+        await holder.close();
+
+        expect(outcome).toBe('55P03');
+        expect(performance.now() - started).toBeLessThan(3_000);
+        expect(await bounded.get(s.id)).toBeNull();
+
+        // SET LOCAL: the pooled connection keeps no limit after the transaction.
+        const [after] = await rowsOf<{ lock: string }>(
+          open.db.execute(sql`SELECT current_setting('lock_timeout') AS "lock"`),
+        );
+
+        expect(after?.lock).toBe('0');
+      });
+
+      it('refuses a transaction limit that is not a positive integer', () => {
+        for (const value of [0, -1, 1.5, Number.NaN])
+          expect(
+            () => new DrizzleSessionStore({ db: open.db, transaction: { lockTimeoutMs: value } }),
+          ).toThrow(/transaction\.lockTimeoutMs must be a positive integer/u);
+
+        expect(
+          () => new DrizzleSessionStore({ db: open.db, transaction: { statementTimeoutMs: 0 } }),
+        ).toThrow(/transaction\.statementTimeoutMs/u);
+      });
+
       it('deletes any number of ids in one statement, bound as one array parameter', async () => {
         const s = session();
 

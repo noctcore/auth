@@ -10,6 +10,10 @@
  *   one transaction (`create`). Every other method is one statement, atomic
  *   on its own; a write is guarded in its WHERE and checked by the rows it
  *   returned.
+ * - Bounded: the transaction sets its own `lock_timeout` and
+ *   `statement_timeout` (`SET LOCAL`, through `set_config`), so a create
+ *   stuck behind another holder of the user's epoch row fails in seconds
+ *   instead of holding a pooled connection.
  * - The epoch fence: `create` creates the user's epoch row if it is missing
  *   (INSERT ... ON CONFLICT DO NOTHING), locks it (`FOR UPDATE`) and writes
  *   the session only when it carries that epoch. `bumpEpoch` updates the same
@@ -103,14 +107,38 @@ const byteOrder = sql`${s.id} COLLATE "C"`;
 export interface DrizzleSessionStoreOptions {
   /** Your Drizzle database (node-postgres or postgres.js). */
   readonly db: AuthDrizzleDatabase;
+  /**
+   * Time limits of the one transaction (`create`), in ms, set with
+   * `SET LOCAL` so they end with it. `lockTimeoutMs` bounds the wait for the
+   * user's epoch row lock, `statementTimeoutMs` each statement. Default 2000
+   * and 5000.
+   */
+  readonly transaction?: {
+    readonly lockTimeoutMs?: number;
+    readonly statementTimeoutMs?: number;
+  };
+}
+
+/** A time limit in ms: a positive integer. */
+function limitMs(value: number | undefined, fallback: number, name: string): number {
+  if (value === undefined) return fallback;
+
+  if (!Number.isInteger(value) || value < 1)
+    throw new RangeError(`DrizzleSessionStore: transaction.${name} must be a positive integer`);
+
+  return value;
 }
 
 /** The `SessionStore` on PostgreSQL. */
 export class DrizzleSessionStore implements SessionStore {
   private readonly db: AuthDrizzleDatabase;
+  private readonly lockTimeout: string;
+  private readonly statementTimeout: string;
 
   constructor(options: DrizzleSessionStoreOptions) {
     this.db = options.db;
+    this.lockTimeout = `${limitMs(options.transaction?.lockTimeoutMs, 2_000, 'lockTimeoutMs')}ms`;
+    this.statementTimeout = `${limitMs(options.transaction?.statementTimeoutMs, 5_000, 'statementTimeoutMs')}ms`;
   }
 
   async create(
@@ -129,6 +157,11 @@ export class DrizzleSessionStore implements SessionStore {
     return guarded(STORE, 'create', () =>
       this.db.transaction(
         async (tx) => {
+          // Local to this transaction: they end with it.
+          await tx.execute(
+            sql`SELECT set_config('lock_timeout', ${this.lockTimeout}, true), set_config('statement_timeout', ${this.statementTimeout}, true)`,
+          );
+
           if (!(await lockCurrentEpoch(tx, session))) return { evicted: [], fenced: true };
 
           await tx.insert(s).values({

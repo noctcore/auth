@@ -60,7 +60,7 @@ During an outage every store call rejects and the core does not catch it, so `va
 - **One use per token.** Consuming a token is a `DELETE ... RETURNING`, so of two requests with one token only one gets the row. The attempt cap on a code is in the `UPDATE`'s `WHERE`.
 - **Soft deletion.** A user with `deleted_at` set is never found by a lookup, so it cannot sign in, and a reset or verification mail is never sent to it.
 
-The session and counter stores follow the same design as `@noctcore/auth-prisma`'s, described in [Running without Redis](/auth/build/without-redis/#how-the-guarantees-hold): READ COMMITTED on the one transaction (`create`), the epoch fence and the per-user cap under the user's epoch row lock, `valid_until` on the database clock compared with `now()` everywhere, a touch that never brings a session back, and one `INSERT ... ON CONFLICT DO UPDATE` per counter hit. The trade-offs against Redis on that page apply here too.
+The session and counter stores follow the same design as `@noctcore/auth-prisma`'s, described in [Running without Redis](/auth/build/without-redis/#how-the-guarantees-hold): READ COMMITTED on the one transaction (`create`), which sets its own `lock_timeout` and `statement_timeout` with `SET LOCAL` (`transaction: { lockTimeoutMs, statementTimeoutMs }`, 2000 and 5000 ms by default) so a create stuck behind the epoch row lock fails fast, the epoch fence and the per-user cap under the user's epoch row lock, `valid_until` on the database clock compared with `now()` everywhere, a touch that never brings a session back, and one `INSERT ... ON CONFLICT DO UPDATE` per counter hit. The trade-offs against Redis on that page apply here too.
 
 ## The cleanup job
 

@@ -79,9 +79,12 @@ DrizzleSessionStore [class]
     getEpoch(userId: string): Promise<number>
     listByUser(userId: string): Promise<StoredSession[]>
     private readonly db
+    private readonly lockTimeout
+    private readonly statementTimeout
     touch(session: StoredSession): Promise<boolean>
 DrizzleSessionStoreOptions [interface]
     readonly db: AuthDrizzleDatabase
+    readonly transaction?: { readonly lockTimeoutMs?: number; readonly statementTimeoutMs?: number; }
 drizzleStores [function]: <U extends AuthUser = AuthUser>(options: DrizzleUserStoreOptions<U>) => { users: DrizzleUserStore<U>; tokens: DrizzleTokenStore; }
 DrizzleTokenStore [class]
     (new) (options: DrizzleTokenStoreOptions): DrizzleTokenStore
