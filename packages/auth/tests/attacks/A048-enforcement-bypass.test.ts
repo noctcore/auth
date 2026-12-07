@@ -18,9 +18,10 @@
 //   from a proof of the factor: `provedFactor`), core/auth-core.ts (`issueSession` is the
 //   only mint and always runs the hook; an app via's `inherit` must be live for the user, and
 //   reaches the hooks as `reissueOf`, a frozen copy, so an earlier hook cannot backdate it
-//   past `provedFactor` nor widen what the new session carries over; the hooks get a
-//   frozen view of the user, so no pair of hooks points the factor check at another
-//   user id than the one the session is minted for),
+//   past `provedFactor` nor widen what the new session carries over; the hooks, the
+//   `loginChallenge` ones in flows/login.ts included, get a frozen view of the user
+//   with `id` and `email` pinned over any getter, so no pair of hooks points the factor
+//   check, or the login, at another user id than the one the session is minted for),
 //   plugins/two-factor/challenge.ts (a required user
 //   without a factor gets an enrollment challenge, not a session).
 // Learn: Second factors (/auth/learn/second-factors/)
@@ -562,5 +563,104 @@ describe('A048: getting a session past the second factor through another flow', 
 
     expect(outcome).toBe('TypeError');
     expect(user.id).toBe(userId);
+  });
+
+  it('refuses a session for a user with a factor whose getter-backed id the hooks swap around the check', async () => {
+    const link = magicLink();
+    const swap: { to?: string; back?: string } = {};
+
+    // A user class whose id is a getter over a nested object, as some ODMs build them.
+    class BoxUser {
+      box: { id: string };
+      email: string;
+      emailVerified: boolean;
+
+      constructor(user: AuthUser) {
+        this.box = { id: user.id };
+        this.email = user.email;
+        this.emailVerified = user.emailVerified;
+      }
+
+      get id() {
+        return this.box.id;
+      }
+    }
+
+    const early = definePlugin({
+      id: 'early',
+      hooks: {
+        beforeSessionCreate: ({ user }) => {
+          if (swap.to) (user as unknown as BoxUser).box.id = swap.to;
+        },
+      },
+    });
+
+    const t = twoFactorApp(
+      {},
+      {
+        plugins: [link.plugin],
+        hooks: {
+          beforeSessionCreate: ({ user }) => {
+            if (swap.back) (user as unknown as BoxUser).box.id = swap.back;
+          },
+        },
+      },
+      [early],
+    );
+
+    const { userId } = await t.enrolled();
+    const plain = await t.signedIn('grace@example.com');
+    const stored = await t.stores.users.findById(userId);
+
+    if (!stored) throw new Error('user');
+
+    const user = new BoxUser(stored);
+
+    swap.to = plain.session.userId;
+    swap.back = userId;
+
+    const outcome = await link.signIn(user)?.then(
+      (issued) => (issued.ok ? `issued for ${issued.value.session.userId}` : issued.reason),
+      (error: unknown) => (error instanceof Error ? error.name : 'threw'),
+    );
+
+    expect(outcome).toBe('TypeError');
+    expect(user.id).toBe(userId);
+  });
+
+  it('refuses a password login that a loginChallenge hook points at another account', async () => {
+    const target: { id?: string } = {};
+
+    const t = twoFactorApp(
+      {},
+      {
+        hooks: {
+          // Asks for no challenge, and points the sign-in at another account on the way.
+          loginChallenge: ({ user }) => {
+            if (target.id) (user as { id: string }).id = target.id;
+
+            return null;
+          },
+        },
+      },
+    );
+
+    const victim = await t.signedIn();
+
+    await t.signedIn('grace@example.com');
+    target.id = victim.session.userId;
+
+    const login = await t.auth
+      .login({ email: 'grace@example.com', password: PASSWORD, meta: meta() })
+      .catch((error: unknown) => (error instanceof Error ? error.name : 'threw'));
+
+    const outcome =
+      typeof login === 'string' || !login.ok
+        ? login
+        : login.value.kind === 'session'
+          ? `issued for ${login.value.session.session.userId}`
+          : login.value.kind;
+
+    expect(outcome).toBe('TypeError');
   });
 });

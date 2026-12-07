@@ -59,6 +59,12 @@ export interface TwoFactorOptions {
    * role: the app decides). A required user without one gets an enrollment
    * challenge at login instead of a session, and cannot turn the factor off.
    * Default: never required.
+   *
+   * Called with the frozen view of the user the issue's hooks share (see
+   * `beforeSessionCreate`): its plain fields are copied and frozen, but class
+   * instances among them (a Date, a Map, a library's object) are shared and
+   * an earlier hook can change them, so read anything such a field holds
+   * that decides the answer from your own store.
    */
   readonly required?: (context: { readonly user: AuthUser }) => boolean | Promise<boolean>;
   /**
@@ -76,6 +82,9 @@ export interface TwoFactorOptions {
    * policies in the app, and expect a change to apply once that cache does.
    * A policy that throws is read as required with the grace window over
    * (fail closed), logged by the error's name only.
+   *
+   * At issue, called with the same frozen view of the user as `required`
+   * (see there): read a value a class instance holds from your own store.
    *
    * Replaces `required`: pass one or the other. Default: off.
    */

@@ -31,7 +31,7 @@ import type { MintInput, MintResult } from '../session/session-types';
 import { describeError } from '../shared/describe-error';
 import type { NormalizedEmail } from '../shared/email';
 import { fail, ok, type AuthFailure, type AuthResult } from '../shared/errors';
-import { frozenCopy, frozenView } from '../shared/frozen';
+import { frozenCopy, frozenUser } from '../shared/frozen';
 import type { RequestMeta } from '../shared/meta';
 import { accountKey } from '../throttle/counter-keys';
 import { createDeviceToken, verifyDeviceToken } from '../throttle/device-token';
@@ -476,16 +476,24 @@ export class AuthCore<U extends AuthUser, A> implements PluginContext<U, A> {
 
   /**
    * What every hook of an issue and the mint read: a frozen view of the user
-   * (its own fields, its prototype kept) and of the request meta, so a hook
-   * cannot change the user id or the meta that a later hook checks or the
-   * session is minted for, and a write to the caller's objects during the
-   * issue does not reach it either.
+   * (`frozenUser`: its id and email read once and pinned) and of the request
+   * meta, so a hook cannot change the user id, the email or the meta that a
+   * later hook checks, the lockout key is read from, or the session is
+   * minted for, and a write to the caller's objects during the issue does
+   * not reach it either. A user whose id is not a string is refused.
    */
-  #readOnly(user: U, options: IssueOptions<A>): { user: U; options: IssueOptions<A> } {
-    return {
-      user: frozenView(user),
-      options: { ...options, meta: Object.freeze({ ...options.meta }) },
-    };
+  #readOnly(user: U, options: IssueOptions<A>): AuthResult<{ user: U; options: IssueOptions<A> }> {
+    const view = frozenUser(user);
+
+    if (!view) {
+      this.logger.error('A session was asked for a user whose id is not a string; refused', {
+        via: options.via,
+      });
+
+      return fail('forbidden', 'user_id_not_text');
+    }
+
+    return ok({ user: view, options: { ...options, meta: Object.freeze({ ...options.meta }) } });
   }
 
   /**
@@ -497,7 +505,12 @@ export class AuthCore<U extends AuthUser, A> implements PluginContext<U, A> {
    */
   async refuseBeforeChallenge(user: U, options: IssueOptions<A>): Promise<AuthFailure | null> {
     const view = this.#readOnly(user, options);
-    const admitted = await this.#admit(view.user, view.options, { beforeChallenge: true });
+
+    if (!view.ok) return view;
+
+    const admitted = await this.#admit(view.value.user, view.value.options, {
+      beforeChallenge: true,
+    });
 
     return admitted.ok ? null : admitted;
   }
@@ -538,8 +551,11 @@ export class AuthCore<U extends AuthUser, A> implements PluginContext<U, A> {
     // From here on, the user and the meta are read-only views: the hooks see
     // them, and the session is minted for the same user id they checked.
     const view = this.#readOnly(caller, callerOptions);
-    const user = view.user;
-    let options = view.options;
+
+    if (!view.ok) return view;
+
+    const user = view.value.user;
+    let options = view.value.options;
 
     // A re-issue names the session it replaces, read live from the store for
     // this user: hooks (a second factor's enforcement, say) let re-issues

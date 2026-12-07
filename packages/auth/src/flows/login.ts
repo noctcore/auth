@@ -35,6 +35,7 @@ import type { AuthCore } from '../core/auth-core';
 import type { IssuedSession } from '../core/plugin-context';
 import { NO_SUCH_USER_ID, type AuthUser } from '../ports/stores';
 import { fail, ok, type AuthFailure, type AuthResult } from '../shared/errors';
+import { frozenUser } from '../shared/frozen';
 import type { RequestMeta } from '../shared/meta';
 import { accountKey } from '../throttle/counter-keys';
 import type { LoginGate, NewLock } from '../throttle/rules';
@@ -121,7 +122,20 @@ export async function login<U extends AuthUser, A>(
     return fail('invalid_credentials', reason);
   }
 
-  const user = publicUser(credential);
+  // A frozen view, id and email pinned: a `loginChallenge` hook can change
+  // neither for the hooks after it, nor for the session issued below.
+  const user = frozenUser(publicUser(credential));
+
+  if (!user)
+    return refusedAsWrong(
+      core,
+      credential,
+      account,
+      gate,
+      fail('invalid_credentials', 'user_id_not_text'),
+      meta,
+    );
+
   const issue = { via: 'password', meta, rememberMe, epoch } as const;
 
   // Only once no hook refuses the account does the correct password count as
