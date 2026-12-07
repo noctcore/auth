@@ -168,10 +168,16 @@ export interface AuthHooks<U extends AuthUser, A> {
      */
     readonly issue: object;
   }) => MaybePromise<HookResult>;
-  /** Runs on every validated request; a refusal revokes the session. Keep it cheap. */
+  /**
+   * Runs on every validated request; a refusal revokes the session. Keep it
+   * cheap. `session` is a frozen view: a session no view can be made of
+   * (`session_too_deep`, `session_not_readable`) is revoked before any hook
+   * runs. With no `onSessionValidate` and no `sessionStanding` hook,
+   * validation makes no view at all.
+   */
   onSessionValidate: (context: {
-    session: StoredSession<A>;
-    meta: RequestMeta | undefined;
+    readonly session: StoredSession<Readonly<A>>;
+    readonly meta: RequestMeta | undefined;
   }) => MaybePromise<HookResult>;
   /**
    * Runs on every validated request after `onSessionValidate` accepted the
@@ -180,8 +186,8 @@ export interface AuthHooks<U extends AuthUser, A> {
    * an `enrollment-only` from any hook wins over a `grace`. Keep it cheap.
    */
   sessionStanding: (context: {
-    session: StoredSession<A>;
-    meta: RequestMeta | undefined;
+    readonly session: StoredSession<Readonly<A>>;
+    readonly meta: RequestMeta | undefined;
   }) => MaybePromise<SessionStanding | undefined | void>;
   /**
    * After a correct password, before a session: return a challenge to finish
@@ -220,7 +226,7 @@ export interface AuthHooks<U extends AuthUser, A> {
   /** Before a password change is applied, after the current password was checked. */
   beforePasswordChange: (context: {
     user: U;
-    session: StoredSession<A>;
+    readonly session: StoredSession<Readonly<A>>;
     secondFactor: string | undefined;
     meta: RequestMeta;
   }) => MaybePromise<HookResult>;
@@ -232,7 +238,7 @@ export interface AuthHooks<U extends AuthUser, A> {
    */
   beforeEmailChange: (context: {
     user: U;
-    session: StoredSession<A>;
+    readonly session: StoredSession<Readonly<A>>;
     newEmail: string;
     secondFactor: string | undefined;
     meta: RequestMeta;
