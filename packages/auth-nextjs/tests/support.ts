@@ -189,8 +189,19 @@ export class Browser {
     return form;
   }
 
-  /** Puts a signed-in session in the jar, as a sign-in response would. */
-  hold(issued: Pick<IssuedSession<unknown>, 'cookie'>): void {
+  /**
+   * Puts a signed-in session in the jar, as a sign-in response would: the
+   * session cookie, and the trusted-device cookie when the sign-in set one.
+   */
+  hold(
+    issued: Pick<IssuedSession<unknown>, 'cookie'> &
+      Partial<Pick<IssuedSession<unknown>, 'deviceCookie'>>,
+  ): void {
     this.cookies.set(issued.cookie.name, issued.cookie.value);
+
+    const device = issued.deviceCookie;
+
+    if (device !== undefined && device.value !== '' && device.attributes.maxAge !== 0)
+      this.cookies.set(device.name, device.value);
   }
 }

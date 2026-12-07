@@ -108,7 +108,7 @@ The guide hashes its session secret with SHA-256 before storage and compares the
 | [A029](https://github.com/noctcore/auth/blob/main/packages/auth-trpc/tests/attacks/A029-secret-in-a-query.test.ts) | Sending a secret in a query, where it lands in URLs and logs | `auth-trpc/secret-queries.ts` |
 | [A030](https://github.com/noctcore/auth/blob/main/packages/auth-trpc/tests/attacks/A030-hash-field-in-an-output.test.ts) | Leaking a password or token hash through a tRPC output | `auth-trpc/schemas.ts` |
 | [A078](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A078-secret-comparison-timing.test.ts) | Learning a secret from how long its comparison takes | `crypto/hash.ts` |
-| [A182](https://github.com/noctcore/auth/blob/main/packages/auth-nextjs/tests/attacks/A182-secrets-in-the-rsc-payload.test.ts) | Reading a session token, its store key, a password hash or a secret out of a Next.js page's RSC payload | `auth-nextjs/state.ts` |
+| [A182](https://github.com/noctcore/auth/blob/main/packages/auth-nextjs/tests/attacks/A182-secrets-in-the-rsc-payload.test.ts) | Reading a session token, its store key, the trusted-device token, a password hash or a secret out of a Next.js page's RSC payload | `auth-nextjs/state.ts` |
 
 </div>
 

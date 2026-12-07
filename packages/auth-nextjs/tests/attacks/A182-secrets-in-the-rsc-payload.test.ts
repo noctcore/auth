@@ -3,19 +3,21 @@
 // Whatever a Server Component passes to a Client Component, and whatever a
 // Server Action returns, is serialized into the RSC payload the browser
 // downloads, and a page the attacker can load (their own, or a cached one)
-// shows it. A helper that handed out the cookie token, the store key of the
-// session (`session.id`, server-side only), a password hash, the CSRF
-// secret or the auth secret would leak it the moment a page passed the
-// helper's result along whole.
+// shows it. A helper that handed out the cookie token, the trusted-device
+// token, the store key of the session (`session.id`, server-side only), a
+// password hash, the CSRF secret or the auth secret would leak it the moment
+// a page passed the helper's result along whole.
 //
 // Stopped by: auth-nextjs src/state.ts (`SignedIn` carries the session the
 //   core validated and the user from the store: never the token, and
 //   `session.id` is not enumerable, so React's serializer, like
 //   `JSON.stringify`, never writes it), src/action.ts and src/route.ts (the
-//   context gives a body the meta and the writers, never the token; a
-//   refusal carries only its code), src/create.ts (`csrfToken` hands out the
-//   token the browser already holds, never a secret). The example app's end
-//   to end suite renders real pages and greps the real RSC payload.
+//   context gives a body the meta and the writers, never the session token;
+//   its `deviceToken`, the trusted-device credential from an HttpOnly
+//   cookie, is not enumerable either; a refusal carries only its code),
+//   src/create.ts (`csrfToken` hands out the token the browser already
+//   holds, never a secret). The example app's end to end suite renders real
+//   pages and greps the real RSC payload.
 // Learn: Build, "Use with Next.js"; Why tokens are hashed
 import { describe, expect, it } from 'vitest';
 import { AUTH_SECRET, Browser, CSRF_SECRET, issue, PASSWORD, setup } from '../support';

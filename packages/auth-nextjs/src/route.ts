@@ -24,6 +24,7 @@ import {
   assertEntryOptions,
   checkEntry,
   clearRefusedCookie,
+  entryContext,
   type EntryContext,
   type EntryOptions,
   type SessionMode,
@@ -32,7 +33,6 @@ import { handOut } from './csrf';
 import type { ResolvedOptions } from './options';
 import { fromRequest, NO_STORE } from './scope';
 import type { RefusalCode } from './state';
-import { sessionWriter } from './writers';
 
 const STATUS: Record<RefusalCode, number> = {
   session_expired: 401,
@@ -91,12 +91,11 @@ export function createRoute<U extends AuthUser, A>(options: ResolvedOptions) {
         for (const cookie of handout.cookies) scope.setCookie(cookie);
       }
 
-      const context = {
-        ...sessionWriter(scope, options, checked.state),
-        signedIn: checked.signedIn,
-        meta: checked.state.meta,
-        deviceToken: checked.state.deviceToken,
-      } as EntryContext<U, SessionMode<O>, A>;
+      const context = entryContext(scope, options, checked.state, checked.signedIn) as EntryContext<
+        U,
+        SessionMode<O>,
+        A
+      >;
 
       const response = await handler(request, context, segment);
 
