@@ -1,12 +1,14 @@
 // The full store conformance suite against a real PostgreSQL, on both
 // drivers: the user store on an authUserColumns() table and on a legacy table
-// through a column map, the token store, the session and counter stores (with
-// a second pool for the races, and on a SERIALIZABLE default), and the
-// provider account store (on a SERIALIZABLE default too).
+// through a column map, the token store (and the device-code steps on it),
+// the session and counter stores (with a second pool for the races, and on a
+// SERIALIZABLE default), and the provider account store (on a SERIALIZABLE
+// default too).
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, describe, it } from 'vitest';
 import {
   counterStoreConformance,
+  deviceCodeStoreConformance,
   providerAccountStoreConformance,
   runConformance,
   sessionStoreConformance,
@@ -80,6 +82,12 @@ describe.skipIf(!databaseUrl)('drizzle stores on postgres', () => {
       runConformance(
         'token store',
         tokenStoreConformance(new DrizzleTokenStore({ db: main.db })),
+        api,
+      );
+
+      runConformance(
+        'device-code steps on the token store',
+        deviceCodeStoreConformance(new DrizzleTokenStore({ db: main.db })),
         api,
       );
 
