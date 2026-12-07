@@ -7,6 +7,7 @@
   "packages": [
     "@noctcore/auth",
     "@noctcore/auth-nestjs",
+    "@noctcore/auth-nextjs",
     "@noctcore/auth-prisma",
     "@noctcore/auth-redis",
     "@noctcore/auth-trpc"
