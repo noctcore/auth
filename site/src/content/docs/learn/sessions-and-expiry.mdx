@@ -77,11 +77,13 @@ Each eviction is reported once: when two racing sign-ins both pick the same olde
 
 A sign-out that cannot delete the session must not leave it usable. The store can refuse the delete (an outage, or a row another table still references), and if sign-out only deleted, the failed request would leave the cookie working for whoever holds it while the owner believes they are signed out ([A600](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A600-a-sign-out-that-silently-fails.test.ts)).
 
-**The epoch takes over.** When the delete throws, `logout` bumps the user's revocation epoch instead, the same fence a sign-out everywhere uses, so the token stops validating at once. The answer is the usual blank cookie. Validation refuses the token even while the store still cannot reap its row.
+**The epoch takes over.** When the delete throws, `logout` bumps the user's revocation epoch instead, the same fence a sign-out everywhere uses, so the token stops validating at once. The answer is the usual blank cookie. Validation, the session list and the per-user cap treat the row as refused even while the store still cannot reap it.
 
-**It costs the other devices.** The epoch is per user, so every other session of the user ends too. The `logout` audit event carries `fenced: true`, a `sessions.revoked` event follows, and `onSessionsRevoked` hears every session the fence ended, with reason `logout`.
+**Only a live session is fenced.** A row the store still holds but that validation would refuse anyway (expired, idle, on an old epoch) is left alone, so a dead token whose row keeps failing to delete cannot be replayed to sign the owner out again and again. When the epoch cannot even be read for that check, the session is fenced all the same.
 
-**Only a second failure throws.** When the epoch write fails as well, `logout` throws and the session stays valid; both failures are logged with the user id, never the token. The NestJS, tRPC and Next.js sign-out helpers clear the session and CSRF cookies even then, and answer the error.
+**It costs the other devices.** The epoch is per user, so every other session of the user ends too, and so does everything else the epoch fences: the two-factor trusted devices, the lockout device tokens and any two-factor challenge in flight. The user passes the second factor again on every device; the trusted-device rows are kept, as on a plain sign-out, but no longer match. The `logout` audit event carries `fenced: true`, a `sessions.revoked` event follows, and `onSessionsRevoked` hears every session the fence ended, with reason `logout`.
+
+**Only a second failure throws.** When the epoch write fails as well, `logout` throws and the session stays valid; both failures are logged with the user id and the error's name and code, never the token or a store message. The NestJS, tRPC and Next.js sign-out helpers clear the session and CSRF cookies even then, and answer the error.
 
 ## Session handles
 
