@@ -81,7 +81,15 @@ function build<E extends ReturnType<typeof setup>>(
     RIGHTS[roles.get(user.id) ?? 'member'].includes(scope),
   );
 
-  const plugged = apiKeys({ store, prefix: PREFIX, scopes: SCOPES, permits, ...options.plugin });
+  const plugged = apiKeys({
+    store,
+    prefix: PREFIX,
+    scopes: SCOPES,
+    permits,
+    isActive: 'no-disabled-accounts',
+    ...options.plugin,
+  });
+
   const overrides = { logger, ...options.overrides };
   const env = makeEnv({ ...overrides, plugins: [plugged, ...(overrides.plugins ?? [])] });
 

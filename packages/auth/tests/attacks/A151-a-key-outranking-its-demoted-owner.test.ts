@@ -25,6 +25,7 @@ describe('A151: a key outranking its owner, after the owner was demoted', () => 
         prefix: PREFIX,
         scopes: SCOPES,
         permits: undefined as never,
+        isActive: 'no-disabled-accounts',
       }),
     ).toThrow('apiKeys: permits is required, so a key never outranks its owner');
   });
