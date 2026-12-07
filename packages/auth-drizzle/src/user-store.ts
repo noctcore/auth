@@ -75,13 +75,21 @@ export interface DrizzleUserStoreOptions<U extends AuthUser> {
    */
   readonly writeWhere?: SQLWrapper;
   /**
-   * The store requires a unique index on the email column: two sign-ups of
-   * one address at once are decided by it (the loser's INSERT conflicts and
-   * returns no row). The store reads it from your Drizzle table (`.unique()`,
-   * a `unique()` or `uniqueIndex()` on the email alone, or the email as the
-   * primary key) and refuses a table without one. Set this only when the
-   * unique index exists in the database but not in the Drizzle table, such
-   * as a unique index on `lower(email)` created by hand.
+   * The store requires the email to be unique across the whole table: two
+   * sign-ups of one address at once are decided by that index (the loser's
+   * INSERT conflicts and returns no row), and every lookup is by the email
+   * alone. The store reads it from your Drizzle definition, not from the
+   * database: `.unique()`, a `unique()` or `uniqueIndex()` on the email
+   * alone, or the email as the primary key. It refuses a table without one,
+   * and does not count a key over the email and another column (a
+   * `(tenant, email)` key lets one address sign up once per tenant, and a
+   * lookup by email could then find either account) or a partial unique
+   * index (`.where(...)`), which leaves some rows unchecked.
+   *
+   * Set this only when an index that makes the email alone unique exists in
+   * the database but not in the Drizzle table, such as a unique index on
+   * `lower(email)` created by hand. Setting it for a per-tenant or partial
+   * key breaks the store's guarantees.
    */
   readonly emailUniqueInDatabase?: boolean;
 }
@@ -352,9 +360,10 @@ function refuseSelectedHash(
 }
 
 /**
- * Refuses a table whose Drizzle definition makes the email column unique in
- * no way: without that index two sign-ups of one address at once would both
- * insert, and one address would belong to two accounts.
+ * Refuses a table whose Drizzle definition does not make the email column
+ * unique on its own: without that index two sign-ups of one address at once
+ * would both insert, and one address would belong to two accounts. A key
+ * over more columns and a partial index do not count.
  */
 function requireUniqueEmail(table: PgTable, email: PgColumn): void {
   const config = getTableConfig(table);
@@ -373,11 +382,14 @@ function requireUniqueEmail(table: PgTable, email: PgColumn): void {
     email.primary ||
     config.uniqueConstraints.some((key) => alone(key.columns)) ||
     config.primaryKeys.some((key) => alone(key.columns)) ||
-    config.indexes.some((index) => index.config.unique && alone(index.config.columns));
+    // A partial index leaves the rows outside its WHERE unchecked.
+    config.indexes.some(
+      (index) => index.config.unique && !index.config.where && alone(index.config.columns),
+    );
 
   if (!unique)
     throw new TypeError(
-      `DrizzleUserStore: the email column "${email.name}" has no unique index in the Drizzle table; sign-up relies on it to refuse a second account for one address. Add .unique() (or a uniqueIndex on it alone), or set emailUniqueInDatabase when the index exists only in the database`,
+      `DrizzleUserStore: the email column "${email.name}" has no unique index in the Drizzle table; sign-up relies on it to refuse a second account for one address. Add .unique() (or a uniqueIndex on it alone, without a where); a key with another column such as a tenant does not count. Set emailUniqueInDatabase only when such an index exists in the database but not in the Drizzle table`,
     );
 }
 

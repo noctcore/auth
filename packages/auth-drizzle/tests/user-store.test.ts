@@ -138,6 +138,15 @@ describe('the user store column map', () => {
       () => new DrizzleUserStore({ db, table: loose, emailUniqueInDatabase: true }),
     ).not.toThrow();
 
+    // A partial unique index leaves the rows outside its WHERE unchecked.
+    const partial = pgTable('partial', columns(), (t) => [
+      uniqueIndex('partial_email_idx').on(t.email).where(isNull(t.deletedAt)),
+    ]);
+
+    expect(() => new DrizzleUserStore({ db, table: partial })).toThrow(
+      /a key with another column such as a tenant does not count/u,
+    );
+
     const tables = [
       pgTable('by_column', { ...columns(), email: text('email').notNull().unique() }),
       pgTable('by_constraint', columns(), (t) => [unique('by_constraint_email').on(t.email)]),
