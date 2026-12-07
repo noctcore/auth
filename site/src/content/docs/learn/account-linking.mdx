@@ -1,0 +1,127 @@
+---
+title: Account linking
+description: How signing in through an identity provider hands out accounts it should not, the linking rules the OAuth plugin follows, and the flow checks that keep a callback tied to the browser that started it.
+---
+
+import { Code } from '@astrojs/starlight/components';
+import InShort from '../../../components/docs/InShort.astro';
+import accountLinkingTs from '../../../../snippets/learn/account-linking.ts?raw';
+
+<InShort>
+  <Fragment slot="threat">
+    A provider sign-in that trusts the address the provider gives, or a callback that is not tied
+    to the browser that started the flow, hands someone else's account to whoever controls the
+    provider account or the link.
+  </Fragment>
+  <Fragment slot="rule">
+    The identity is the provider and its subject, never the address; an address links to an
+    existing account only when both sides vouch for it and the account has no second factor.
+  </Fragment>
+  <Fragment slot="where">
+    The OAuth plugin, `@noctcore/auth/oauth`, configured under `autoLink`.
+  </Fragment>
+</InShort>
+
+## What goes wrong
+
+Signing in through Google, GitHub or a company's identity provider adds a second way into an account, and every place where the two ways meet is a way in for someone else:
+
+- **Linking by an address nobody proved.** Many providers let anyone put any address on an account. A plugin that links by address alone signs the attacker in to the victim's account.
+- **Skipping a second factor.** An account with a factor is protected by more than its address. Linking it to a provider sign-in with the same address lets whoever reads the mailbox skip the factor.
+- **Pre-hijacking.** The attacker prepares an account on the victim's address before the victim arrives (a password account, or a sign-up from a provider that does not vouch for the address) and keeps a way in after the victim makes it theirs.
+- **Moving by changing the address.** An attacker with a linked provider account changes its address at the provider to the victim's, hoping the next sign-in looks the account up by address.
+- **Login CSRF.** The attacker stops their own flow before the callback and makes the victim's browser load it: the victim is signed in to the attacker's account and saves their data there.
+- **A stolen code, a forged token, a wrong destination.** An authorization code leaks from a log, an ID token minted for another app is replayed, a `redirect_uri` built from a forged `Host` header sends the code elsewhere, or the return path after sign-in points at a look-alike site.
+- **No way back in.** An account made through a provider has no password; unlinking its only provider locks it out for good.
+
+## The rule
+
+A provider account is identified by the provider and its subject, the flow is bound to one browser and used once, and the address decides only what a subject no account holds yet may do.
+
+### The linking rules
+
+The plugin looks the provider and its subject up first. A linked subject signs in to its own account, whatever address the provider now gives ([A130](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A130-moving-into-an-account-by-changing-the-provider-address.test.ts)). Only for a subject no account holds does the address count:
+
+| The provider says                            | The local side                            | What happens                       |
+| -------------------------------------------- | ----------------------------------------- | ---------------------------------- |
+| no address, or one it does not vouch for     | anything                                  | refused, `oauth_failed`            |
+| a verified address                           | no account has it                         | a new account, verified, linked    |
+| a verified address                           | held for an email change revert           | refused, `oauth_link_required`     |
+| a verified address                           | an account with an unverified address     | refused, `oauth_link_required`     |
+| a verified address                           | an account with a second factor           | refused, `oauth_link_required`     |
+| a verified address                           | a verified account, no second factor      | linked when `autoLink` is on       |
+
+**Vouched for means the boolean `true`.** An address counts as verified only when the provider marks it so as a boolean (`email_verified` in an ID token); a string or a missing flag counts as unverified ([A127](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A127-auto-linking-through-an-unverified-provider-address.test.ts)). An address the provider does not vouch for creates no account either, so a pre-hijacker cannot sign up on the victim's address and keep the link ([A129](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A129-pre-hijacking-an-account-through-a-provider.test.ts)).
+
+**A second factor stops auto-linking.** The plugin asks the `secondFactorActive` hooks (the two-factor plugin answers for a confirmed factor); any `true`, or a hook that throws, refuses the link ([A128](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A128-auto-linking-past-a-second-factor.test.ts)). The owner signs in their own way and links from inside the session.
+
+**Every sign-in still asks for the factor.** A session comes from the same seam as every other, after the `loginChallenge` hooks, so an account with a factor gets a challenge, not a session.
+
+**One account per provider.** A user holds at most one account of each provider, and a subject belongs to at most one user, also under concurrent links.
+
+### Linking from inside a session
+
+`authorizeLink` needs a live session with fresh authentication, of an account whose own address is verified, and the callback must arrive in that same session, still fresh. The provider's address plays no part: the signed-in owner chose the provider account.
+
+### The flow is bound to one browser and used once
+
+Every flow carries a state of 256 random bits, a PKCE verifier and a nonce, all kept in one `__Host-` cookie, `HttpOnly` and `SameSite=Lax`, which lives 10 minutes.
+
+**Bound to the browser.** The callback needs that cookie and the same state in the query, compared in constant time, so a callback loaded in any other browser is refused ([A124](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A124-login-csrf-through-the-oauth-callback.test.ts)).
+
+**Used once.** The state is also a one-time token in the token store, spent atomically before anything else, so a replayed, forged or expired callback ends nowhere ([A123](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A123-forged-or-replayed-oauth-state.test.ts)).
+
+**A stolen code is useless.** The code is exchanged with the flow's PKCE verifier, so a code redeemed in another flow is refused by the provider ([A125](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A125-stolen-authorization-code-without-the-pkce-verifier.test.ts)).
+
+### What the provider sends back is checked
+
+**The ID token.** Its signature is checked against the provider's published keys with only the algorithms the app allows (never `none`), then its issuer exactly, its audience, its expiry and its nonce ([A131](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A131-a-forged-or-replayed-id-token.test.ts)). The callback's `iss` parameter, when the provider sends it, must name the same issuer.
+
+**The destinations are configured.** Each provider has one `redirect_uri`, fixed at startup and never built from a request ([A126](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A126-redirect-uri-from-a-forged-host-header.test.ts)). The return path is an app-relative path from an allowlist, checked when the flow starts and stored with it; anything else becomes the fallback ([A132](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A132-open-redirect-through-the-oauth-return-path.test.ts)).
+
+**Requests to the provider are bounded.** Discovery, the keys and the code exchange go through one client: HTTPS only, no redirects, a timeout and a cap on the response size.
+
+### An account keeps a way in
+
+`unlink` needs fresh authentication. For an account without a password, the store removes a provider only while the account keeps another one, decided and written in one atomic step, so two unlinks at once cannot both pass ([A133](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A133-unlinking-the-last-sign-in-method.test.ts)).
+
+## In code
+
+The plugin's defaults written out. How to wire it, routes included: [Generic OIDC](/auth/build/oidc/) in Build.
+
+<Code code={accountLinkingTs} lang="ts" title="account-linking.ts" />
+
+## What it does not do
+
+**Hide that an address has an account from its owner at the provider.** A sign-in with a verified address that belongs to an account the rules do not link answers `oauth_link_required`, where a free address would get a new account. The person asking controls a provider account the provider says holds that address, so they could learn the same through a password reset.
+
+**Undo a sign-up that lost a race.** If the subject is linked by a concurrent sign-in between the account's creation and its link, the new account stays behind without a way in; it holds no data and no session.
+
+**Keep provider tokens unless asked.** Access and refresh tokens are dropped by default. With `tokens: { cipher }` they are kept encrypted, bound to the user id only.
+
+## Attack tests
+
+<div class="nc-attacks">
+
+| Test | Attack | Stopped by |
+| ---- | ------ | ---------- |
+| [A123](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A123-forged-or-replayed-oauth-state.test.ts) | Finishing a flow with a state that is missing, forged, replayed or expired | `plugins/oauth/callback.ts`, `plugins/oauth/authorize.ts`, `plugins/oauth/state.ts` |
+| [A124](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A124-login-csrf-through-the-oauth-callback.test.ts) | Login CSRF through the callback | `plugins/oauth/callback.ts`, `plugins/oauth/state.ts` |
+| [A125](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A125-stolen-authorization-code-without-the-pkce-verifier.test.ts) | Redeeming a stolen code without the PKCE verifier | `plugins/oauth/authorize.ts`, `plugins/oauth/provider.ts`, `plugins/oauth/oidc.ts` |
+| [A126](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A126-redirect-uri-from-a-forged-host-header.test.ts) | A `redirect_uri` from a forged `Host` header | `plugins/oauth/options.ts`, `plugins/oauth/provider.ts` |
+| [A127](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A127-auto-linking-through-an-unverified-provider-address.test.ts) | Linking through an address the provider does not vouch for | `plugins/oauth/linking.ts`, `plugins/oauth/oidc.ts` |
+| [A128](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A128-auto-linking-past-a-second-factor.test.ts) | Linking past an account's second factor | `plugins/oauth/linking.ts`, `plugins/two-factor/hooks.ts` |
+| [A129](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A129-pre-hijacking-an-account-through-a-provider.test.ts) | Pre-hijacking an account through a provider | `plugins/oauth/linking.ts`, `plugins/oauth/authorize.ts` |
+| [A130](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A130-moving-into-an-account-by-changing-the-provider-address.test.ts) | Moving into an account by changing the provider address | `plugins/oauth/linking.ts`, `ports/provider-accounts.ts` |
+| [A131](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A131-a-forged-or-replayed-id-token.test.ts) | A forged or replayed ID token | `plugins/oauth/jwt.ts`, `plugins/oauth/oidc.ts` |
+| [A132](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A132-open-redirect-through-the-oauth-return-path.test.ts) | An open redirect through the return path | `plugins/oauth/return-to.ts`, `plugins/oauth/authorize.ts` |
+| [A133](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A133-unlinking-the-last-sign-in-method.test.ts) | Unlinking the last sign-in method | `plugins/oauth/linking.ts`, `ports/provider-accounts.ts` |
+
+</div>
+
+## Further reading
+
+- [RFC 9700](https://www.rfc-editor.org/rfc/rfc9700), OAuth security best current practice.
+- [RFC 7636](https://www.rfc-editor.org/rfc/rfc7636), PKCE.
+- [RFC 9207](https://www.rfc-editor.org/rfc/rfc9207), the authorization server issuer identifier.
+- [Email verification and account pre-hijacking](/auth/learn/email-verification/) and [Second factors](/auth/learn/second-factors/).

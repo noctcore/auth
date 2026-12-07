@@ -642,6 +642,111 @@ export const turnstileOptions: readonly ConfigRow[] = [
   { key: 'logger', type: 'Logger', default: 'silent', does: 'Where a throw from `onResult` is reported.' },
 ];
 
+export const oauthOptions: readonly ConfigRow[] = [
+  {
+    key: 'store',
+    type: 'ProviderAccountStore',
+    default: 'required',
+    does: 'Provider accounts, keyed on provider and subject. `PrismaProviderAccountStore` from `@noctcore/auth-prisma`.',
+  },
+  {
+    key: 'providers',
+    type: 'OAuthProvider[]',
+    default: 'required',
+    does: '`oidc({ ... })`, or your own provider. Ids must be unique.',
+  },
+  {
+    key: 'returnTo.allowed',
+    type: 'string[]',
+    default: 'none',
+    does: 'App paths a sign-in may land on: exact paths, or prefixes ending in `/`. Anything else lands on `fallback`.',
+  },
+  {
+    key: 'returnTo.fallback',
+    type: 'string',
+    default: "`'/'`",
+    does: 'Where a sign-in lands without an allowed `returnTo`. Never used as a prefix.',
+  },
+  {
+    key: 'autoLink',
+    type: 'boolean',
+    default: '`true`',
+    does: 'Link a sign-in to an existing account with the same address, only when the provider vouches for it, the account\'s own address is verified and it has no second factor. See [Account linking](/auth/learn/account-linking/).',
+  },
+  {
+    key: 'tokens',
+    type: '{ cipher } | false',
+    default: '`false`',
+    does: 'Keep the provider\'s access and refresh tokens, encrypted with the cipher and bound to the user id.',
+  },
+  { key: 'http.fetch', type: 'typeof fetch', default: 'global `fetch`', does: 'For discovery, keys, the token endpoint and provider APIs.' },
+  {
+    key: 'http.timeout',
+    type: 'Duration',
+    default: "`'5s'`",
+    does: 'Per request, at most a minute.',
+  },
+  {
+    key: 'http.maxResponseBytes',
+    type: 'number',
+    default: '`65536`',
+    does: 'The largest response body read.',
+  },
+  {
+    key: 'perIp',
+    type: 'AttemptRule',
+    default: "10 per `'1m'`",
+    does: 'Authorization requests and callbacks per client IP, each on its own.',
+  },
+  {
+    key: 'perAccount',
+    type: 'AttemptRule',
+    default: "5 per `'1m'`",
+    does: 'Callbacks per provider account, from every IP.',
+  },
+];
+
+export const oidcOptions: readonly ConfigRow[] = [
+  { key: 'id', type: 'string', default: 'required', does: 'Lowercase letters, digits and hyphens: the name in your routes.' },
+  {
+    key: 'issuer',
+    type: 'string',
+    default: 'required',
+    does: 'An https URL, exactly as the discovery document states it.',
+  },
+  { key: 'clientId', type: 'string', default: 'required', does: 'The client registered with the provider.' },
+  {
+    key: 'clientSecret',
+    type: 'string | null',
+    default: 'none',
+    does: 'Sent as HTTP Basic credentials. Leave it out for a public client (PKCE alone).',
+  },
+  {
+    key: 'redirectUri',
+    type: 'string',
+    default: 'required',
+    does: 'The one URI registered with the provider, never built from a request. Plain http only on a loopback host.',
+  },
+  {
+    key: 'scopes',
+    type: 'string[]',
+    default: "`['openid', 'email']`",
+    does: 'Must include `openid`.',
+  },
+  {
+    key: 'algorithms',
+    type: 'IdTokenAlgorithm[]',
+    default: "`['RS256']`",
+    does: 'The ID token signatures accepted. Add others only when your provider signs with them; HMAC and `none` are never accepted.',
+  },
+  {
+    key: 'cacheTtl',
+    type: 'Duration',
+    default: "`'1h'`",
+    does: 'How long the discovery document and key set are kept, at most a day.',
+  },
+];
+
 export const argon2idOptions: readonly ConfigRow[] = [
   {
     key: 'memoryCost',

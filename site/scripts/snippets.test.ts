@@ -33,6 +33,8 @@ const MODELS = [
   'AuthSession',
   'AuthSessionEpoch',
   'AuthCounter',
+  'AuthProviderAccount',
+  'AuthProviderAccountOwner',
 ];
 
 describe('code sample schema', () => {

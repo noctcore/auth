@@ -238,6 +238,7 @@ The guide's MFA page asks for RFC 6238 codes from a 160-bit random secret, a con
 | [A111](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A111-learning-a-refused-password-through-the-challenge.test.ts) | Learning that a refused account's password is right from its second-factor challenge | `flows/login.ts`, `core/auth-core.ts`, `plugins/two-factor/hooks.ts` |
 | [A112](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A112-guessing-codes-through-the-app-doors.test.ts) | Guessing second-factor codes, learning who has a factor, or locking an account with junk codes, through the doors an app calls itself | `plugins/two-factor/step-up.ts`, `plugins/two-factor/challenge.ts`, `plugins/two-factor/proofs.ts` |
 | [A113](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A113-stale-standing-at-issue.test.ts) | A session skipping enforcement on a standing stamped at issue after the user came to need it | `plugins/two-factor/enforcement.ts`, `plugins/two-factor/management.ts`, `session/session-manager.ts` |
+| [A128](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A128-auto-linking-past-a-second-factor.test.ts) | Getting past an account's second factor by signing in through a provider with the same address | `plugins/oauth/linking.ts`, `plugins/two-factor/hooks.ts` |
 
 </div>
 

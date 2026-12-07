@@ -18,6 +18,8 @@ import {
   legacySessionsOptions,
   lockout,
   nestjsAdapterOptions,
+  oauthOptions,
+  oidcOptions,
   password,
   passwordReset,
   prismaCounterStoreOptions,
@@ -534,6 +536,20 @@ The collaborators you build with a factory check theirs when called: `argon2id()
 Every group written out with its default, around the four required keys and the reset link. Leave a group out and you get the same values.
 
 <Code code={configTs} lang="ts" title="config.ts" />
+
+## OAuth plugin options
+
+`oauth(options)` and `oidc(options)` from `@noctcore/auth/oauth`. Source: `plugins/oauth/options.ts`, `oidc.ts`. The wiring and the flows: [Generic OIDC](/auth/build/oidc/).
+
+### `oauth(options)`
+
+<ConfigTable rows={oauthOptions} prefix="oauth" label="Option" />
+
+### `oidc(options)`
+
+<ConfigTable rows={oidcOptions} prefix="oidc" label="Option" />
+
+At startup the plugin refuses a missing `store`, an `autoLink` that is not `true` or `false`, a `returnTo` path that is not app-relative, an `http.timeout` that is not above zero or is longer than a minute, a `tokens.cipher` that is not a `SecretCipher`, no providers, and two providers with one id; `oidc()` refuses an issuer that is not an https URL, a `redirectUri` that is not https (plain http only on a loopback host), a missing `clientId`, `scopes` without `openid`, an algorithm it does not know, and a `cacheTtl` longer than a day.
 
 ## Store and hasher options
 
