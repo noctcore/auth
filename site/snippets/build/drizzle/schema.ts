@@ -10,6 +10,9 @@ export {
   authTokens,
 } from '@noctcore/auth-drizzle';
 
+// Only with the OAuth plugin: the provider account store's tables.
+export { authProviderAccountOwners, authProviderAccounts } from '@noctcore/auth-drizzle';
+
 // A new user table: the auth columns (id, email, email_verified,
 // password_hash, deleted_at) next to your own.
 export const users = pgTable('users', {

@@ -2,9 +2,9 @@
 
 # @noctcore/auth-drizzle
 
-[Drizzle ORM](https://orm.drizzle.team/) user and one-time token stores for [`@noctcore/auth`](https://github.com/noctcore/auth), and PostgreSQL session and counter stores for apps without Redis. PostgreSQL only, on node-postgres or postgres.js. Drizzle `>=0.44.4 <1` is a peer dependency.
+[Drizzle ORM](https://orm.drizzle.team/) user and one-time token stores for [`@noctcore/auth`](https://github.com/noctcore/auth), PostgreSQL session and counter stores for apps without Redis, and the OAuth plugin's provider account store. PostgreSQL only, on node-postgres or postgres.js. Drizzle `>=0.44.4 <1` is a peer dependency.
 
-1. Export the library's tables from your schema file and migrate (drizzle-kit picks them up), or apply `node_modules/@noctcore/auth-drizzle/migrations/0000_auth_tables.sql`:
+1. Export the library's tables from your schema file and migrate (drizzle-kit picks them up), or apply the files in `node_modules/@noctcore/auth-drizzle/migrations/` in order:
 
 ```ts
 // db/schema.ts
@@ -12,6 +12,8 @@ import { pgTable, text } from 'drizzle-orm/pg-core';
 import { authUserColumns } from '@noctcore/auth-drizzle';
 
 export { authCounters, authSessionEpochs, authSessions, authTokens } from '@noctcore/auth-drizzle';
+// With the OAuth plugin:
+export { authProviderAccountOwners, authProviderAccounts } from '@noctcore/auth-drizzle';
 
 // A new user table: the auth columns next to your own.
 export const users = pgTable('users', { ...authUserColumns(), name: text('name') });
@@ -63,9 +65,19 @@ A Drizzle `db.select().from(table)`, and a relational query without `columns`, s
 
 The same design as `@noctcore/auth-prisma`'s Postgres stores: READ COMMITTED on the one transaction (`create`), bounded by its own `lock_timeout` and `statement_timeout` (`transaction: { lockTimeoutMs, statementTimeoutMs }`, 5000 and 10000 ms by default, and a create whose lock wait timed out is tried once more, since nothing was written, so a create stuck behind the lock can hold a pooled connection for about twice the lock limit: leave the pool room for that; the statement limit must be above the lock limit; each wait and each statement, not the transaction as a whole; a stricter value already in force is kept, and inside your own transaction the previous values are put back after `create`), the epoch fence and the per-user cap under the user's epoch row lock (`FOR UPDATE`), `valid_until` on the database clock compared with `now()` everywhere, a touch that never resurrects, one `INSERT ... ON CONFLICT DO UPDATE` per counter hit, and `deleteExpiredAuthRows(db)` for a scheduled cleanup that repeats the expiry test on the outer `DELETE`. The tables are named unqualified: keep them on the connection's `search_path`.
 
+## Provider accounts (OAuth)
+
+`DrizzleProviderAccountStore` is the `ProviderAccountStore` for `@noctcore/auth/oauth`, with the guarantees of `@noctcore/auth-prisma`'s: a provider subject belongs to one user and a user holds one account per provider (the primary key and a unique key, so of concurrent links one gets `true`, and `link` never throws a unique violation), the issuer is stored with the account, `unlink` takes an optional `subject`, and `unlink` with `requireAnother` and `unlinkAll` run one at a time per user, under the lock of the user's row in `auth_provider_account_owner`, whose `version` every unlink bumps. Of two unlinks of a user's last two accounts at once, one answers `last`. `link`, `unlink` and `unlinkAll` run at READ COMMITTED whatever the database's default. The rows have no foreign key to your user table: when you delete a user, call `unlinkAll(userId)` on the store you gave the plugin. The tokens columns hold what the app's cipher wrote, and only when the app keeps tokens.
+
+```ts
+import { DrizzleProviderAccountStore } from '@noctcore/auth-drizzle';
+
+const providerAccounts = new DrizzleProviderAccountStore({ db });
+```
+
 ## Migrations
 
-`migrations/0000_auth_tables.sql` creates the tables (new tables only, every statement `IF NOT EXISTS`); `migrations/down/0000_auth_tables.down.sql` removes them (kept out of `migrations/`, so a runner that applies every `.sql` file there never runs it). A later release only adds. Check your own migrations in CI, to catch one that would break or empty the library's tables by mistake:
+`migrations/0000_auth_tables.sql` creates the token, session and counter tables and `migrations/0001_provider_accounts.sql` the OAuth tables (new tables only, every statement `IF NOT EXISTS`); the files in `migrations/down/` remove them (kept out of `migrations/`, so a runner that applies every `.sql` file there never runs them). A later release only adds. Check your own migrations in CI, to catch one that would break or empty the library's tables by mistake:
 
 ```sh
 npx auth-drizzle-check-migrations drizzle/ --user-table users
