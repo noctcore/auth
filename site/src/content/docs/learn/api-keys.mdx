@@ -71,7 +71,7 @@ A scope is one thing a key may do (`repo:read`, `deploy`), and your app defines 
 
 ### Every key expires
 
-Creation needs an expiry, at most 365 days by default (`maxTtl`). A key with no expiry is possible only after setting `allowNonExpiring` to `'keys-never-expire'`, and the plugin warns at startup while that is on ([A152](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A152-using-an-expired-api-key.test.ts)). An expired key is refused from that moment, and the refusal writes no last use.
+Creation needs an expiry, at most 365 days by default (`maxTtl`). A key with no expiry is possible only after setting `allowNonExpiring` to `'keys-never-expire'`, and the plugin warns at startup while that is on ([A152](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A152-using-an-expired-api-key.test.ts)). An expired key is refused from that moment, and the refusal writes no last use. A key that expires between `verify` and `requireScope` is refused there too.
 
 ### Revoking takes effect on the next request
 
@@ -83,14 +83,18 @@ Nothing is cached: every verification reads the key from the store. Revoking one
 
 A key is read from `Authorization: Bearer <key>` and nowhere else ([A156](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A156-an-api-key-outside-the-authorization-header.test.ts)):
 
-- **A key in the query string or a cookie refuses the request**, even beside a valid header, and is logged as a warning: it is already exposed, so revoke it.
-- **The header sent twice is refused**, rather than one copy picked.
+- **A key in the query string, the URL path or a cookie refuses the request**, even beside a valid header, counts against the address, and is logged as a warning: it is already exposed, so revoke it.
+- **The header sent twice is refused**, rather than one copy picked. Node's `req.headers` keeps only the first of two `Authorization` headers, so pass `req.headersDistinct` for this check to see both.
 - **A session cookie never authenticates a key route**, and a key is never accepted where a session is expected.
 - **CSRF does not apply:** a browser never attaches an `Authorization` header on its own.
 
 ### Failures are throttled, successes never
 
-Failed verifications are counted per client IP (20 per 5 minutes) and per key id, known or not (10 per 15 minutes). Each window is read before the secret is checked, so a full one refuses even the right secret, and a counter store that fails throws instead of letting the request through ([A158](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A158-guessing-api-key-secrets.test.ts)).
+Failed verifications are counted per client IP (20 per 5 minutes) and per key id, known or not (10 per 15 minutes). Both windows are read before the secret is checked, so a counter store that fails throws instead of letting the request through ([A158](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A158-guessing-api-key-secrets.test.ts)).
+
+**A full address window refuses everything from that address**, even the right secret: that is where a guesser sits.
+
+**A full key window refuses only misses.** A key id is public, so if a full window refused the right secret too, anyone who knew the id could send a few bad guesses from addresses of their own and keep a production key switched off ([A162](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A162-locking-an-api-key-out-by-its-public-id.test.ts)). Guesses on a full key window are still refused, and still count against the guessing address.
 
 **A busy script is never slowed.** A success spends nothing. The last-use time is written only after a full success, and at most once every 5 minutes per key, so a failure never touches it and a hot key does not write on every request.
 
@@ -101,11 +105,11 @@ A key outlives every session, so minting one is the step a thief would take. `cr
 - **a live session**, read from the session store, so a key can never create a key;
 - **fresh authentication**, under the same `session.freshAuthAge` as a password change;
 - **the second factor**, through the `beforeSensitiveAction` hook: with the two-factor plugin, a step-up in this session or a code sent with the request;
-- **a session that is not confined to enrolling a factor.**
+- **an owner who owes no factor**: a session confined to enrolling one is refused, and so is a session still inside its enrollment grace, since a key would outlive the grace.
 
-Each user may create 10 per hour and hold 50 at once.
+Each user may create 10 per hour and hold 50 at once. The session and the cap are read again once the key is stored, so a sign out everywhere that lands meanwhile, or a burst of parallel creates, leaves no key behind.
 
-**A device-code login approves now and creates later.** `authorizeCreation` runs every check of `create` and answers with a one-time grant instead of the key: 10 minutes by default, at most 15. The polling CLI spends it with `createFromGrant`, which works once and checks the owner, the scopes, the expiry and the cap again ([A160](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A160-replaying-or-bending-an-api-key-creation-grant.test.ts)). The approving browser never sees the secret.
+**A device-code login approves now and creates later.** `authorizeCreation` runs every check of `create` and answers with a one-time grant instead of the key: 10 minutes by default, at most 15. The grant is tied to the session that approved it. The polling CLI spends it with `createFromGrant`, which works once, needs that session still live, and checks the owner, the scopes, the expiry and the cap again ([A160](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A160-replaying-or-bending-an-api-key-creation-grant.test.ts)). The approving browser never sees the secret.
 
 ### The secret is never written down
 
@@ -145,6 +149,7 @@ The plugin's limits written out. How to wire it, routes and scanner registration
 | [A159](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A159-an-api-key-secret-in-logs-audit-rows-or-errors.test.ts) | Reading an API key secret out of logs, audit rows or error answers | `plugins/api-keys/create.ts`, `plugins/api-keys/verify.ts`, `plugins/api-keys/runtime.ts`, `ports/api-keys.ts` |
 | [A160](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A160-replaying-or-bending-an-api-key-creation-grant.test.ts) | Replaying or bending an API key creation grant | `plugins/api-keys/create.ts`, `tokens/one-time-tokens.ts`, `plugins/api-keys/options.ts` |
 | [A161](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A161-revoking-a-key-through-a-forged-leak-report.test.ts) | Revoking someone's API key through a forged leak report | `plugins/api-keys/manage.ts`, `plugins/api-keys/runtime.ts` |
+| [A162](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A162-locking-an-api-key-out-by-its-public-id.test.ts) | Locking an API key out by its public id | `plugins/api-keys/verify.ts` |
 
 </div>
 

@@ -345,7 +345,7 @@ describe('Learn account code samples and diagrams', () => {
     expect(ms(apiKeyLimits.lastUsedInterval)).toBe(ms(keyLastUsed));
     expect(ms(apiKeyLimits.grantTtl)).toBe(ms(keyGrantTtl));
     expect(apiKeyLimits.maxPerUser).toBe(keyMaxPerUser);
-    expect(apiKeyLimits.revokeWithSessions).toEqual([keyRevokeWith]);
+    expect<readonly string[]>(apiKeyLimits.revokeWithSessions).toEqual([keyRevokeWith]);
 
     for (const [mine, theirs] of [
       [apiKeyLimits.perIp, keyPerIp],

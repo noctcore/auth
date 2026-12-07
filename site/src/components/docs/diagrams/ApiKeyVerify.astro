@@ -2,11 +2,11 @@
 /**
  * API keys: what a request with a key crosses, in the order verify.ts and
  * requireScope check it. The key must come in the Authorization header (one
- * in the query string refuses the request); the per-IP and per-key failure
- * windows must have room; the secret's SHA-256 must match; the key must be
+ * in the URL refuses the request); the per-IP failure window must have room
+ * (a full per-key window refuses only misses); the secret's SHA-256 must match; the key must be
  * unexpired and its owner found and active; then permits must allow the
  * scope for the owner as they stand now. The script gets through; a key in
- * the URL, a guess, a key whose window is full, a disabled owner and a
+ * the URL, a guess, an address whose window is full, a disabled owner and a
  * demoted owner are refused; a key past its expiry has simply ended.
  * Values from snippets/learn/api-keys.ts.
  */
@@ -15,8 +15,8 @@ import DiagramFrame from '../DiagramFrame.astro';
 import Stop from './Stop.astro';
 import { shortDuration, toMs } from './duration';
 
-const perKey = apiKeyLimits.perKey.limit;
-const perKeyWindow = shortDuration(toMs(apiKeyLimits.perKey.window));
+const perIp = apiKeyLimits.perIp.limit;
+const perIpWindow = shortDuration(toMs(apiKeyLimits.perIp.window));
 const maxTtl = shortDuration(toMs(apiKeyLimits.maxTtl));
 
 interface Gate {
@@ -28,7 +28,7 @@ interface Gate {
 
 const gates: readonly Gate[] = [
   { name: 'Header', note: 'only', code: false },
-  { name: 'Budget', note: 'perKey', code: true },
+  { name: 'Budget', note: 'perIp', code: true },
   { name: 'Secret', note: 'SHA-256', code: false },
   { name: 'Live', note: 'isActive', code: true },
   { name: 'Scope', note: 'permits', code: true },
@@ -48,7 +48,7 @@ const lanes: readonly Lane[] = [
   { title: 'The script', note: 'verified, capped by its owner', at: gates.length, outcome: 'passes' },
   { title: 'A key in the URL', note: 'refused, even beside a header', at: 0, outcome: 'refused' },
   { title: 'A guessed secret', note: 'refused, counted per IP and key', at: 2, outcome: 'refused' },
-  { title: `After ${perKey} misses`, note: 'refused, even the right secret', at: 1, outcome: 'refused' },
+  { title: `${perIp} misses from an IP`, note: 'refused, even the right secret', at: 1, outcome: 'refused' },
   { title: 'A disabled owner', note: 'refused at once', at: 3, outcome: 'refused' },
   { title: 'A demoted owner', note: 'refused: permits says no now', at: 4, outcome: 'refused' },
   { title: 'After expiresIn', note: `expired; ${maxTtl} at most`, at: 3, outcome: 'ended' },
@@ -96,9 +96,10 @@ const layouts: readonly Layout[] = [
 const title = 'What a request with an API key has to get past';
 const description =
   'A request with a key crosses five checks in order. The key must come in the Authorization header: ' +
-  'a key in the query string refuses the request, even beside a valid header. The failure windows ' +
-  `must have room: after ${perKey} misses on one key id in ${perKeyWindow}, the key is refused even ` +
-  "with the right secret. The secret's SHA-256 must match the stored one: a guessed secret is refused " +
+  'a key in the URL refuses the request, even beside a valid header. The address must have room: ' +
+  `after ${perIp} misses from one address in ${perIpWindow}, that address is refused even with the ` +
+  'right secret, while a full window on one key id refuses only wrong secrets, so a public key id ' +
+  "cannot lock its owner out. The secret's SHA-256 must match the stored one: a guessed secret is refused " +
   'and counted against the client IP and the key id. The key must be live: a key past its expiry has ' +
   `ended (no key lives longer than ${maxTtl}), and a key whose owner the app disabled is refused at ` +
   'once. Then permits must allow the scope for the owner as they stand now, so a key whose owner was ' +
@@ -195,6 +196,6 @@ const description =
 
   <Fragment slot="caption">
     <strong>A key works only from the header, only for an owner who could still do the same</strong>,
-    and a wrong guess spends the budget of the key it named.
+    and a wrong guess spends the budget of the address that sent it.
   </Fragment>
 </DiagramFrame>
