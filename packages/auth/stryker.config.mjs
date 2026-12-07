@@ -21,8 +21,16 @@
 //     is for runtimes whose setTimeout returns a number, which the Node test
 //     run cannot reach.
 // - crypto/hash.ts:
+//   - L58: `crypto?.timingSafeEqual` made non-optional in
+//     `findNativeTimingSafeEqual` (an absent `crypto` throws a TypeError that
+//     the L61 catch turns into undefined, same as the original; static mutant:
+//     Timeout on CI runners, Survived when the full suite finishes);
 //   - L61: `catch { return undefined; }` emptied in `findNativeTimingSafeEqual`
 //     (still returns undefined when `node:crypto` throws).
+// - crypto/random.ts:
+//   - L20: the `u` flag on `TOKEN_PATTERN` (`^[0-9a-f]{64}$` is ASCII only;
+//     static mutant: Timeout on CI runners, Survived when the full suite
+//     finishes).
 // - flows/email-change.ts:
 //   - L113, L257, L306: `'email-change'` mutated to `""` in the three
 //     `permanentLockRefusal` calls (`permanentLockRefusal` only compares
