@@ -16,6 +16,8 @@
 //   name the core would have handed out.
 // - state.ts: the empty `catch` in `windowMilliseconds`. Without it the window
 //   is undefined instead of NaN, and `!(undefined > 0)` refuses the same.
+import process from 'node:process';
+
 /** @type {import('@stryker-mutator/api/core').PartialStrykerOptions} */
 export default {
   testRunner: 'vitest',

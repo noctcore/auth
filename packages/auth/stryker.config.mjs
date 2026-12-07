@@ -53,6 +53,8 @@
 //   task timeout and the flush limit). Node timers always have `unref`; the
 //   `?.` is for runtimes whose setTimeout returns a number, which the Node
 //   test run cannot reach.
+import process from 'node:process';
+
 /** @type {import('@stryker-mutator/api/core').PartialStrykerOptions} */
 export default {
   testRunner: 'vitest',
