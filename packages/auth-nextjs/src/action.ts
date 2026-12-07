@@ -17,7 +17,8 @@
  * to show. A session the core refused for good gets its cookie cleared. A
  * store failure is logged by its error name only and answered with
  * `internal`. Errors the action body throws (Next's `redirect()` included)
- * pass through untouched.
+ * pass through untouched, except a failed `signOut`: its cookies are already
+ * cleared, and it is answered with `internal` too, so they reach the browser.
  */
 import { AuthConfigError, type AuthUser, type RequestMeta } from '@noctcore/auth';
 import { csrfAllowed, formToken, sameSiteFor, type CsrfMode } from './csrf';
@@ -33,7 +34,7 @@ import {
   type RequestState,
   type SignedIn,
 } from './state';
-import { blankSessionCookie, sessionWriter, type SessionWriter } from './writers';
+import { blankSessionCookie, isFailedSignOut, sessionWriter, type SessionWriter } from './writers';
 
 export interface EntryOptions extends GuardOptions {
   /**
@@ -204,7 +205,32 @@ export function createAction<U extends AuthUser, A>(options: ResolvedOptions) {
         A
       >;
 
-      return body(context, ...args);
+      try {
+        return await body(context, ...args);
+      } catch (error) {
+        if (!answersFailedSignOut(options, checked.state, error)) throw error;
+
+        return refuse('internal');
+      }
     };
   };
+}
+
+/**
+ * True, and logged by the error's name only, when `error` is a sign-out of
+ * this request that failed after clearing the cookies: answered `internal`,
+ * so the cleared cookies go out with the answer.
+ */
+export function answersFailedSignOut(
+  options: ResolvedOptions,
+  state: RequestState,
+  error: unknown,
+): boolean {
+  if (!isFailedSignOut(state, error)) return false;
+
+  options.auth.context.logger.error('Could not sign out; the cookies were cleared', {
+    error: error instanceof Error ? error.name : typeof error,
+  });
+
+  return true;
 }

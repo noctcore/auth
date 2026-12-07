@@ -51,6 +51,10 @@ export interface SessionWriter {
   /**
    * Signs the request's session out through the core (`auth.logout`), clears
    * its cookie, and starts a fresh pre-session with a CSRF token bound to it.
+   * When `auth.logout` throws (the core could neither delete the session nor
+   * fence it), the cookies are still cleared and the error is thrown; left
+   * uncaught, the wrapper answers `internal` (a 500 from a route), with the
+   * cleared cookies.
    */
   readonly signOut: () => Promise<{ csrfToken: string }>;
 }
@@ -103,14 +107,40 @@ export function sessionWriter(
     },
 
     signOut: async () => {
-      const { cookie } = await options.auth.logout({ token: state.token, meta: state.meta });
-      const fresh = startCsrfPreSession(options, sameSiteFor(scope, options));
+      const sameSite = sameSiteFor(scope, options);
 
-      scope.setCookie(cookie);
+      // The cookies are cleared even when the core could neither delete nor
+      // fence the session; the wrapper then answers `internal`.
+      const ended = await options.auth.logout({ token: state.token, meta: state.meta }).then(
+        ({ cookie }) => ({ cookie, failure: null }),
+        (error: unknown) => ({ cookie: blankSessionCookie(options, sameSite), failure: { error } }),
+      );
+
+      const fresh = startCsrfPreSession(options, sameSite);
+
+      scope.setCookie(ended.cookie);
 
       for (const next of fresh.cookies) scope.setCookie(next);
+
+      if (ended.failure) {
+        failedSignOuts.set(state, ended.failure.error);
+
+        throw ended.failure.error;
+      }
 
       return { csrfToken: fresh.token };
     },
   };
+}
+
+/** The error each request's `signOut` threw after clearing the cookies, keyed on its state. */
+const failedSignOuts = new WeakMap<object, unknown>();
+
+/**
+ * True when `error` is the one this request's `signOut` threw after clearing
+ * the cookies: the action and route wrappers answer it as `internal`, so the
+ * cleared cookies reach the browser with the answer.
+ */
+export function isFailedSignOut(state: RequestState, error: unknown): boolean {
+  return failedSignOuts.has(state) && failedSignOuts.get(state) === error;
 }

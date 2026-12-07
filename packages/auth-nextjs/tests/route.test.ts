@@ -1,6 +1,6 @@
 // Route Handlers through `route()`: real `Request` and `Response` objects.
 import { AuthConfigError } from '@noctcore/auth';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { NO_STORE } from '../src';
 import { Browser, issue, META, setup } from './support';
 
@@ -130,6 +130,73 @@ describe('route()', () => {
     expect(response.headers.get('location')).toBe('http://app.test/login');
     expect(browser.cookies.has(auth.cookieName)).toBe(false);
     expect((await auth.validateRequest({ token: issued.token, meta: META })).ok).toBe(false);
+  });
+
+  it('answers a failed sign-out with internal and the cleared session and CSRF cookies', async () => {
+    const { auth, next, stores } = setup();
+    const issued = await issue(auth);
+    const browser = new Browser();
+
+    browser.hold(issued);
+    await browser.fetch(next.route(() => new Response('page')));
+
+    const before = { presession: browser.cookie('presession'), csrf: browser.cookie('csrf') };
+
+    vi.spyOn(stores.sessions, 'delete').mockRejectedValue(new Error('down'));
+    vi.spyOn(stores.sessions, 'bumpEpoch').mockRejectedValue(new Error('down'));
+
+    const logout = next.route(async (_request, ctx) => {
+      await ctx.signOut();
+
+      return Response.redirect('http://app.test/login', 303);
+    });
+
+    const response = await browser.fetch(logout, 'POST', {
+      'x-csrf-token': browser.cookie('csrf') ?? '',
+    });
+
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ error: { code: 'internal' } });
+    expect(response.headers.get('cache-control')).toBe(NO_STORE);
+    expect(browser.cookies.has(auth.cookieName)).toBe(false);
+    expect(browser.cookie('presession')).not.toBe(before.presession);
+    expect(browser.cookie('csrf')).not.toBe(before.csrf);
+    // Documented: with the fence failed too, the session itself stays valid.
+    expect((await auth.validateRequest({ token: issued.token, meta: META })).ok).toBe(true);
+  });
+
+  it('signs out through a route when the store cannot delete the session: the core fences it', async () => {
+    const { auth, next, stores } = setup();
+    const issued = await issue(auth);
+    const browser = new Browser();
+
+    browser.hold(issued);
+    await browser.fetch(next.route(() => new Response('page')));
+    vi.spyOn(stores.sessions, 'delete').mockRejectedValue(new Error('down'));
+
+    const logout = next.route(async (_request, ctx) => Response.json(await ctx.signOut()));
+
+    const response = await browser.fetch(logout, 'POST', {
+      'x-csrf-token': browser.cookie('csrf') ?? '',
+    });
+
+    expect(response.status).toBe(200);
+    expect(browser.cookies.has(auth.cookieName)).toBe(false);
+    expect((await auth.validateRequest({ token: issued.token, meta: META })).ok).toBe(false);
+  });
+
+  it('passes a handler error that is not a failed sign-out through', async () => {
+    const { next } = setup();
+    const browser = new Browser();
+
+    const failing = next.route(
+      () => {
+        throw new Error('the handler failed');
+      },
+      { session: 'optional' },
+    );
+
+    await expect(browser.fetch(failing)).rejects.toThrow('the handler failed');
   });
 
   it('clears a refused session cookie and hands out as signed out on a GET', async () => {
