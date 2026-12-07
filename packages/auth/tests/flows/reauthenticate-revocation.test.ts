@@ -126,4 +126,68 @@ describe('reauthenticate reports the session it ends', () => {
     expect(heard).toEqual([]);
     expect(t.audit.events.some((e) => e.type === 'session.revoked')).toBe(false);
   });
+
+  describe('writes exactly one session.revoked audit row per step-up', () => {
+    const revokedRows = (t: ReturnType<typeof setup>) =>
+      t.audit.events.filter((e) => e.type === 'session.revoked');
+
+    it('on success', async () => {
+      const t = setup();
+      const { session } = await t.signedInUser();
+      const renewed = await t.auth.reauthenticate({ session, password: PASSWORD, meta: meta() });
+
+      expect(renewed.ok).toBe(true);
+      expect(revokedRows(t)).toHaveLength(1);
+      expect(revokedRows(t)[0]).toMatchObject({ userId: session.userId, reason: 'reauthenticate' });
+    });
+
+    it('when the reissue is then refused', async () => {
+      const t = setup({
+        hooks: {
+          beforeSessionCreate: ({ via }) =>
+            via === 'reauthenticate' ? refuse('membership_ended') : undefined,
+        },
+      });
+
+      const { session } = await t.signedInUser();
+      const refused = await t.auth.reauthenticate({ session, password: PASSWORD, meta: meta() });
+
+      expect(refused.ok).toBe(false);
+      expect(revokedRows(t)).toHaveLength(1);
+    });
+
+    it('when the reissue throws', async () => {
+      const t = setup({
+        hooks: {
+          beforeSessionCreate: ({ via }) => {
+            if (via === 'reauthenticate') throw new Error('store down');
+          },
+        },
+      });
+
+      const { session } = await t.signedInUser();
+
+      await expect(
+        t.auth.reauthenticate({ session, password: PASSWORD, meta: meta() }),
+      ).rejects.toThrow('store down');
+
+      expect(revokedRows(t)).toHaveLength(1);
+    });
+
+    it('when an onSessionsRevoked hook throws', async () => {
+      const t = setup({
+        hooks: {
+          onSessionsRevoked: () => {
+            throw new Error('socket server down');
+          },
+        },
+      });
+
+      const { session } = await t.signedInUser();
+      const renewed = await t.auth.reauthenticate({ session, password: PASSWORD, meta: meta() });
+
+      expect(renewed.ok).toBe(true);
+      expect(revokedRows(t)).toHaveLength(1);
+    });
+  });
 });
