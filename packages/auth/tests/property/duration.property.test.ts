@@ -75,7 +75,8 @@ describe('toMilliseconds', () => {
       }),
       runs(),
     );
-  });
+    // Generous: a run passes the 5 s default when other test runs compete for the cores.
+  }, 60_000);
 
   it('either returns a finite whole number or throws, for any value the pattern accepts', () => {
     fc.assert(

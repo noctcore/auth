@@ -92,5 +92,6 @@ describe('checkPasswordPolicy', () => {
       }),
       runs(),
     );
-  });
+    // Generous: a run passes the 5 s default when other test runs compete for the cores.
+  }, 60_000);
 });

@@ -18,9 +18,6 @@ export default defineConfig({
   test: {
     include: ['tests/**/*.test.ts'],
     exclude: ['tests/**/*.int.test.ts'],
-    // Property tests with coverage on take a second or two alone and past the 5 s default
-    // when the repo's other test runs compete for the cores; a hang still ends the run.
-    testTimeout: 30_000,
     coverage: {
       provider: 'v8',
       include: ['src/**/*.ts'],
