@@ -55,6 +55,14 @@ describe('the migration check', () => {
     ['drop table if exists public.auth_counter cascade;', 'drops the table auth_counter'],
     ['DROP TABLE "posts", "auth_session";', 'drops the table auth_session'],
     ['TRUNCATE auth_session_epoch;', 'empties the table auth_session_epoch'],
+    [
+      'TRUNCATE TABLE ONLY auth_counter RESTART IDENTITY CASCADE;',
+      'empties the table auth_counter',
+    ],
+    [
+      'ALTER TABLE auth_token ADD CONSTRAINT c CHECK (attempts IN (1, 2)), DROP COLUMN expires_at;',
+      'drops the column auth_token.expires_at',
+    ],
     ['ALTER TABLE "auth_token" DROP COLUMN "hash";', 'drops the column auth_token.hash'],
     [
       'ALTER TABLE auth_session DROP COLUMN IF EXISTS valid_until CASCADE;',
@@ -132,10 +140,15 @@ describe('the migration check', () => {
     expect(reasons('SELECT 1; /*\nDROP TABLE auth_token;')).toEqual(['drops the table auth_token']);
   });
 
-  it('reads a file of many unclosed comment openers in linear time', () => {
+  it.each([
+    ['many unclosed comment openers', `/*${'a/*'.repeat(200_000)}`],
+    ['many line comment markers', `--${'--'.repeat(200_000)}`],
+    ['an ALTER TABLE of many commas', `ALTER TABLE auth_token ${','.repeat(200_000)}(`],
+    ['a TRUNCATE of many options', `TRUNCATE x${' cascade'.repeat(50_000)}a`],
+  ])('reads %s in linear time', (_, text) => {
     const started = performance.now();
 
-    expect(reasons(`/*${'a/*'.repeat(200_000)}`)).toEqual([]);
+    expect(reasons(text)).toEqual([]);
     expect(performance.now() - started).toBeLessThan(2_000);
   });
 });

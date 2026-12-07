@@ -91,11 +91,18 @@ function withoutBlockComments(text: string): string {
   }
 }
 
+/** The line up to its `--` comment. */
+function withoutLineComment(line: string): string {
+  const at = line.indexOf('--');
+
+  return at === -1 ? line : line.slice(0, at);
+}
+
 /** The statements of a migration file, comments removed, normalised for matching. */
 export function migrationStatements(text: string): string[] {
   return withoutBlockComments(text)
     .split('\n')
-    .map((line) => (line.trimStart().startsWith('-->') ? ';' : line.replace(/--.*$/u, '')))
+    .map((line) => (line.trimStart().startsWith('-->') ? ';' : withoutLineComment(line)))
     .join('\n')
     .split(';')
     .map((statement) =>
@@ -112,25 +119,68 @@ export function migrationStatements(text: string): string[] {
 const NAME = '([a-z_][a-z0-9_$]*)';
 const IF_EXISTS = '(?:if exists )?';
 
+/**
+ * The table names of a DROP TABLE or TRUNCATE after its keywords, with the
+ * trailing options taken off one by one (string checks, no backtracking).
+ */
+function tableNames(rest: string, options: readonly string[]): string[] {
+  let names = rest;
+
+  for (let cut = true; cut;) {
+    cut = false;
+
+    for (const option of options)
+      if (names.endsWith(option)) {
+        names = names.slice(0, -option.length);
+        cut = true;
+      }
+  }
+
+  return names.split(',').map((name) => name.trim());
+}
+
+/** The actions of an ALTER TABLE, split on the commas outside parentheses. */
+function actionsOf(body: string): string[] {
+  const actions: string[] = [];
+  let depth = 0;
+  let start = 0;
+
+  for (let i = 0; i < body.length; i++) {
+    const char = body[i];
+
+    if (char === '(') depth++;
+    else if (char === ')') depth = Math.max(0, depth - 1);
+    else if (char === ',' && depth === 0) {
+      actions.push(body.slice(start, i));
+      start = i + 1;
+    }
+  }
+
+  actions.push(body.slice(start));
+
+  return actions.map((action) => action.trim());
+}
+
 /** Every problem in one statement, against the protected tables. */
 function problemsIn(statement: string, tables: readonly ProtectedTable[]): string[] {
   const byName = new Map(tables.map((table) => [table.name, table]));
   const reasons: string[] = [];
 
-  const dropped = new RegExp(`^drop table ${IF_EXISTS}(.+?)(?: cascade| restrict)?$`, 'u').exec(
-    statement,
-  );
+  const dropped = new RegExp(`^drop table ${IF_EXISTS}`, 'u').exec(statement);
 
   if (dropped)
-    for (const name of (dropped[1] ?? '').split(',').map((n) => n.trim()))
+    for (const name of tableNames(statement.slice(dropped[0].length), [' cascade', ' restrict']))
       if (byName.has(name)) reasons.push(`drops the table ${name}`);
 
-  const truncated = /^truncate (?:table )?(?:only )?(.+?)(?: restart identity| cascade)*$/u.exec(
-    statement,
-  );
+  const truncated = /^truncate (?:table )?(?:only )?/u.exec(statement);
 
   if (truncated)
-    for (const name of (truncated[1] ?? '').split(',').map((n) => n.trim()))
+    for (const name of tableNames(statement.slice(truncated[0].length), [
+      ' restart identity',
+      ' continue identity',
+      ' cascade',
+      ' restrict',
+    ]))
       if (byName.has(name)) reasons.push(`empties the table ${name}`);
 
   const altered = new RegExp(`^alter table ${IF_EXISTS}(?:only )?${NAME} (.+)$`, 'u').exec(
@@ -150,7 +200,7 @@ function problemsIn(statement: string, tables: readonly ProtectedTable[]): strin
 
   if (/^set schema /u.test(body)) reasons.push(`moves the table ${table.name} to another schema`);
 
-  for (const action of body.split(/,(?![^(]*\))/u).map((a) => a.trim())) {
+  for (const action of actionsOf(body)) {
     const column =
       new RegExp(`^drop (?:column )?${IF_EXISTS}${NAME}`, 'u').exec(action) ??
       new RegExp(`^rename (?:column )?${NAME} to `, 'u').exec(action);
