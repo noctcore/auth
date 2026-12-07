@@ -583,13 +583,19 @@ describe('SessionManager.endToken when the store cannot delete', () => {
 
     expect(
       lines.filter((l) => l.message.startsWith('Sign-out could not delete a session')),
-    ).toEqual(
-      Array.from({ length: 2 }, () => ({
+    ).toEqual([
+      {
         level: 'warn',
         message: 'Sign-out could not delete a session that had already ended',
         context: { userId: 'u1', error: 'Error 23503' },
-      })),
-    );
+      },
+      {
+        level: 'warn',
+        message:
+          'Sign-out could not delete a session ahead of the current epoch; it is refused for now',
+        context: { userId: 'u1', error: 'Error 23503' },
+      },
+    ]);
   });
 
   it('fences an expired row, since expiry is judged on each instance clock, and only once', async () => {
