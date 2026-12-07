@@ -21,6 +21,14 @@
  *   POST   /api/orgs/:org/members/:user   { role }   change a role (owners for the owner role)
  *   DELETE /api/orgs/:org/members/:user              remove a member (owners for an owner)
  *
+ * Sign-in through an OpenID Connect provider (`@noctcore/auth/oauth`), when
+ * `oidc` is configured; the provider id is `idp`:
+ *   GET  /api/oauth/idp/authorize?returnTo=    redirect to the provider (sets the state cookie)
+ *   GET  /api/oauth/idp/callback               the provider sends the browser back here
+ *   POST /api/oauth/idp/link                   signed in, fresh: { url } to send the browser to
+ *   POST /api/oauth/idp/unlink                 signed in, fresh
+ *   GET  /api/oauth/accounts                   signed in: the linked providers
+ *
  * There is no route that adds someone by user id: adding a user who never
  * asked to join is app policy, and this example leaves it out. A full app
  * lets members join through an invitation they accept
@@ -46,7 +54,12 @@ import {
 } from '@noctcore/auth';
 import { argon2id } from '@noctcore/auth/argon2';
 import { membership } from '@noctcore/auth/membership';
-import { PrismaMembershipStore, prismaStores } from '@noctcore/auth-prisma';
+import { oauth, oidc } from '@noctcore/auth/oauth';
+import {
+  PrismaMembershipStore,
+  PrismaProviderAccountStore,
+  prismaStores,
+} from '@noctcore/auth-prisma';
 import { redisStores } from '@noctcore/auth-redis';
 import type { Redis } from 'ioredis';
 import type { PrismaClient } from './generated/prisma/client';
@@ -65,6 +78,16 @@ export interface AppOptions {
   readonly secureCookies: boolean;
   /** Key prefix in Redis, so several apps can share one. */
   readonly redisPrefix?: string;
+  /** An OpenID Connect provider to sign in with, as `idp`. Leave out to run without one. */
+  readonly oidc?: {
+    readonly issuer: string;
+    readonly clientId: string;
+    readonly clientSecret: string;
+    /** Registered with the provider: https, or http on localhost for development. */
+    readonly redirectUri: string;
+    /** The fetch the plugin sends discovery, keys and the code exchange through. Default: the global one. */
+    readonly fetch?: typeof fetch;
+  };
 }
 
 const STATUS: Record<string, number> = {
@@ -74,10 +97,15 @@ const STATUS: Record<string, number> = {
   account_locked: 423,
   fresh_auth_required: 403,
   forbidden: 403,
+  oauth_account_in_use: 409,
+  last_sign_in_method: 409,
   self_target: 403,
   last_admin: 409,
   captcha_unavailable: 503,
 };
+
+/** /api/oauth/:provider/:action */
+const OAUTH = /^\/api\/oauth\/([a-z0-9-]{1,32})\/(authorize|callback|link|unlink)$/u;
 
 /** /api/orgs/:org/members/:user */
 const MEMBERS = /^\/api\/orgs\/([0-9a-f]{16})\/members\/([^/]+)$/u;
@@ -114,6 +142,28 @@ export function createApp(options: AppOptions) {
     scope: options.prisma.authMemberScope,
   });
 
+  // Provider accounts, keyed on the provider and its subject, never the address.
+  const oauthPlugin = options.oidc
+    ? oauth({
+        store: new PrismaProviderAccountStore({
+          client: options.prisma,
+          account: options.prisma.authProviderAccount,
+          owner: options.prisma.authProviderAccountOwner,
+        }),
+        providers: [
+          oidc({
+            id: 'idp',
+            issuer: options.oidc.issuer,
+            clientId: options.oidc.clientId,
+            clientSecret: options.oidc.clientSecret,
+            redirectUri: options.oidc.redirectUri,
+          }),
+        ],
+        returnTo: { allowed: ['/app/', '/settings'] },
+        ...(options.oidc.fetch ? { http: { fetch: options.oidc.fetch } } : {}),
+      })
+    : null;
+
   const auth = createAuth({
     stores: { users, tokens, sessions, counters },
     password: { hasher: argon2id(), breachCheck: false },
@@ -138,8 +188,13 @@ export function createApp(options: AppOptions) {
         // Roles are read from the store on every request and never copied into
         // sessions, so a role change has no session to revoke.
       }),
+      ...(oauthPlugin ? [oauthPlugin] : []),
     ],
   });
+
+  // The plugin is optional here, so its flows are typed by hand.
+  type OAuthFlows = ReturnType<NonNullable<NonNullable<typeof oauthPlugin>['flows']>>;
+  const oauthFlows = oauthPlugin ? (auth as unknown as { oauth: OAuthFlows }).oauth : null;
 
   const csrfCookieName = options.secureCookies ? '__Host-csrf' : 'csrf';
   const preSessionCookieName = options.secureCookies ? '__Host-presession' : 'presession';
@@ -364,9 +419,103 @@ export function createApp(options: AppOptions) {
         return send(res, 201, { orgId });
       }
 
+      case 'GET /api/oauth/accounts': {
+        if (!session || !oauthFlows)
+          return failure(res, { ok: false, code: 'session_expired', reason: 'no_session' });
+
+        const result = await oauthFlows.accounts(session);
+
+        return result.ok ? send(res, 200, { accounts: result.value }) : failure(res, result);
+      }
+
       default:
+        if (OAUTH.test(url.pathname)) return handleOAuth(req, res, url, method, session, meta);
+
         return handleMembers(res, url, method, body, session, meta);
     }
+  }
+
+  /**
+   * The OAuth routes. The callback is a top-level navigation from the
+   * provider, so it answers with a redirect: to the checked return path on
+   * success, to the sign-in page with the error code otherwise, clearing the
+   * state cookie either way.
+   */
+  async function handleOAuth(
+    req: IncomingMessage,
+    res: ServerResponse,
+    url: URL,
+    method: string,
+    session: StoredSession<Record<string, never>> | null,
+    meta: RequestMeta,
+  ): Promise<void> {
+    const [, provider = '', action = ''] = OAUTH.exec(url.pathname) ?? [];
+
+    if (!oauthFlows) return send(res, 404, { error: { code: 'not_found' } });
+
+    if (method === 'GET' && action === 'authorize') {
+      const result = await oauthFlows.authorize({
+        provider,
+        returnTo: url.searchParams.get('returnTo'),
+        meta,
+      });
+
+      if (!result.ok) return found(res, `/sign-in?error=${result.code}`);
+
+      return found(res, result.value.url, [result.value.cookie]);
+    }
+
+    if (method === 'GET' && action === 'callback') {
+      const result = await oauthFlows.callback({
+        provider,
+        params: url.searchParams,
+        cookieHeader: req.headers.cookie,
+        session,
+        meta,
+      });
+
+      const clear = result.clearStateCookie;
+
+      if (!result.ok) return found(res, `/sign-in?error=${result.code}`, [clear]);
+
+      const outcome = result.value;
+
+      // A second factor is due. This example wires no second factor, so this
+      // never happens here; an app that does keeps the challenge server-side
+      // (never in a URL) and sends the browser to its two-factor page.
+      if (outcome.kind === 'challenge')
+        return found(res, '/sign-in?error=second_factor_required', [clear]);
+
+      if (outcome.kind === 'linked') return found(res, outcome.returnTo, [clear]);
+
+      // A new session means a new CSRF binding.
+      const csrf = csrfCookie(binding(outcome.session.session, null) ?? '');
+
+      return found(res, outcome.returnTo, [
+        clear,
+        outcome.session.cookie,
+        outcome.session.deviceCookie,
+        csrf.spec,
+      ]);
+    }
+
+    if (!session) return failure(res, { ok: false, code: 'session_expired', reason: 'no_session' });
+
+    if (method === 'POST' && action === 'link') {
+      const result = await oauthFlows.authorizeLink({ session, provider, meta });
+
+      return result.ok
+        ? send(res, 200, { url: result.value.url }, [result.value.cookie])
+        : failure(res, result);
+    }
+
+    if (method === 'POST' && action === 'unlink') {
+      const result = await oauthFlows.unlink({ session, provider, meta });
+
+      return result.ok ? send(res, 200, { unlinked: true }) : failure(res, result);
+    }
+
+    return send(res, 404, { error: { code: 'not_found' } });
   }
 
   /** The member routes. The flows refuse self-targets and the last admin, and revoke on change. */
@@ -461,6 +610,22 @@ function send(
   });
 
   res.end(JSON.stringify(body));
+}
+
+/**
+ * A 302. Every location handed in is fixed, the provider's authorization URL
+ * the plugin built and checked, or a return path the plugin checked against
+ * its allowlist when the flow started (never a value read from the callback).
+ */
+function found(res: ServerResponse, location: string, cookies: CookieSpec[] = []) {
+  res.writeHead(302, {
+    location,
+    'cache-control': 'no-store',
+    'referrer-policy': 'no-referrer',
+    ...(cookies.length ? { 'set-cookie': cookies.map(serializeCookie) } : {}),
+  });
+
+  res.end();
 }
 
 function header(req: IncomingMessage, name: string): string | undefined {
