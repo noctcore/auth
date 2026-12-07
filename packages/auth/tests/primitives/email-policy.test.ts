@@ -285,8 +285,8 @@ describe('the unicode policy', () => {
     }
 
     expect(remapped).toEqual([]);
-    // About 18 s of CPU alone; the long timeout is for a loaded machine, not a hang.
-  }, 300_000);
+    // About 32 s with coverage; the long timeout is for a loaded machine, not a hang.
+  }, 120_000);
 
   it('refuses a very long input before any Unicode work', () => {
     const normalize = vi.spyOn(String.prototype, 'normalize');
