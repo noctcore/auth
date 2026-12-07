@@ -1,0 +1,188 @@
+---
+title: Device-code login
+description: Signing a CLI in through the browser with a short code, in the style of RFC 8628, with the start and poll routes the CLI calls, the lookup, approve and deny routes a signed-in user calls, and a CLI that polls for its credential.
+---
+
+import { Aside, Code } from '@astrojs/starlight/components';
+import authTs from '../../../../snippets/build/device-code/auth.ts?raw';
+import routesTs from '../../../../snippets/build/device-code/routes.ts?raw';
+import cliTs from '../../../../snippets/build/device-code/cli.ts?raw';
+
+The device-code plugin, `@noctcore/auth/device-code`, signs a CLI, a TV app or any device without a good keyboard in through the user's browser, without a password typed into a terminal. The CLI starts a login and shows a short code; the user, signed in, types it on your verification page, sees who is asking, and approves; the CLI polls and receives a session or an API key, once. Like the core, the plugin has no HTTP endpoints: its flows live under `auth.deviceCode`, and your routes call them. Why each rule is there, consent phishing first: [Device codes](/auth/learn/device-codes/) in Learn. This guide builds on [A Node server with Redis and Prisma](/auth/build/node-server/), and the example mints API keys, so it also builds on [API keys](/auth/build/api-keys/) and takes the second factor from [Two-factor](/auth/build/two-factor/).
+
+## What it guarantees
+
+- **A short code is guarded like a password.** The user code is 9 characters from 31 and is stored only as an HMAC under the server secret. Every lookup, approval and denial is counted per user and per address before the code is compared, and a wrong, an expired and an already decided code all answer `invalid_token`.
+- **The user says the login is theirs.** `approve` needs `startedOnMyDevice: true`, and the screen data names the client, the device name it gave, where the login started and whether that is this address. The start answer carries no `verification_uri_complete`: the code is never in a link.
+- **Only a fresh, signed-in user approves.** A live session read from the store, fresh authentication, the second factor through `beforeSensitiveAction` and an owner who owes no factor.
+- **The scopes are fixed at start.** An approval that names scopes is refused. The plugin's scope list is empty unless you fill it, and a session credential allows none.
+- **One decision, one credential.** An approve and a deny racing decide once. The poll that gets the approval consumes it and the device code goes with it.
+- **The browser never receives the credential.** It is minted at the poll, and only if the approving session is still live.
+- **The server keeps the poll interval.** A poll inside it answers `slow_down` with a longer interval, and a client that keeps ignoring it loses the login.
+
+## What it does not do
+
+It does not prove the device: the device name and the user agent are the starter's own claim. It cannot tell a phished approval from a real one once the user has said yes, so the approval screen has to make the facts visible. It does not authenticate the client: a client id names a CLI, it does not prove one. And it does not write your routes, your approval page or your token response: the snippets below are the starting point.
+
+## The token store
+
+The flows keep their state in a `TokenStore`, the `store` option. The one you give `createAuth` works: the rows use purposes of their own (`device-code`, `device-user-code` and `device-decision`) and a key of their own per login, so they never collide with a user's tokens. The store has to implement `incrementAttemptsByHash`, which counts `slow_down` answers atomically; the plugin refuses to start without it. The token store of `@noctcore/auth-prisma` and the in-memory one from `@noctcore/auth/testing` have it.
+
+Your own store must pass `deviceCodeStoreConformance` from `@noctcore/auth/testing`, next to `tokenStoreConformance` (see [Writing a store adapter](/auth/build/store-adapter/)): it checks that of many concurrent callers exactly one takes a decision, exactly one decides an approve and a deny racing, and the `slow_down` count stops at its cap.
+
+## Wiring the plugin
+
+<Code code={authTs} lang="ts" title="src/auth.ts" />
+
+**List `apiKeys` before `deviceCode`, in the same `createAuth`,** and pass that very instance as `credential.apiKeys`. The plugin refuses to start otherwise, and refuses a second `deviceCode` in one `createAuth`. With `{ kind: 'session' }` there is no `apiKeys`, and `scopes` must be left out.
+
+The two-factor plugin is what makes approving ask for the second factor: without it, `beforeSensitiveAction` has no hook and fresh authentication is the only extra check. If your app asks a second factor of its own through `beforePasswordChange`, add the same check as a `beforeSensitiveAction` hook, or logins are approved without it; the plugin warns at startup when it sees the first hook without the second.
+
+| Option | Default | |
+| --- | --- | --- |
+| `store` | required | The token store, with `incrementAttemptsByHash` ([The token store](#the-token-store)). |
+| `verificationUri` | required | Where a signed-in user types the code. `https`, or `http` on `localhost`, `.localhost` and `.test` names for development; no credentials or fragment in it. The start answer hands it to the CLI. |
+| `clients` | required | The clients that may start a login, `{ [clientId]: { name } }`. A client id is 1 to 64 lowercase letters, digits and `. _ -`, the name 1 to 64 characters shown on the approval screen. A device code works only for the client that started it. |
+| `credential` | required | `{ kind: 'session' }` or `{ kind: 'api-key', apiKeys, expiresIn }`, the `expiresIn` at most the API keys plugin's `maxTtl`. |
+| `scopes` | none | Every scope a CLI may ask for at start, each also on the API keys allowlist. Closed by default: a start may ask for none. Not allowed with the session credential. |
+| `ttl` | `'10m'` | How long a code can be approved and polled; positive and at most 15 minutes. |
+| `interval` | `'5s'` | The poll interval the CLI is told to keep and the server enforces, whole seconds from 1 to 60. |
+| `locate` | none | `(ip) => string \| null`, a rough place for the address a login started from ("Berlin, Germany"), called once at start. A throw, `null` or junk shows none. |
+| `startsPerIp` | 10 per 15 minutes | Logins started per client IP. |
+| `approvalsPerUser` | 10 per 15 minutes | Code lookups and decisions per signed-in user, right or wrong. |
+| `approvalsPerIp` | 20 per 15 minutes | Code lookups and decisions per client IP, right or wrong. |
+
+## The routes
+
+<Code code={routesTs} lang="ts" title="src/routes/device-code.ts" />
+
+Five flows, in two groups. The CLI's two have no session; the browser's three need one.
+
+### Start
+
+`start({ clientId, deviceName, scopes?, meta })`, called by the CLI.
+
+| Answer | When |
+| --- | --- |
+| `{ deviceCode, userCode, verificationUri, expiresIn, interval }` | The login is open. `userCode` is `XXX-XXX-XXX`, `expiresIn` and `interval` are in seconds. Send them in RFC 8628's names (`device_code`, `user_code`, `verification_uri`, `expires_in`, `interval`) with `Cache-Control: no-store`. |
+| `forbidden` (`unknown_client`) | The client id is not in `clients`. Checked before the throttle. |
+| `rate_limited` | `startsPerIp` is spent for this address. |
+| `forbidden` (`invalid_device_name`) | The name is missing, over 64 characters, or holds a control character. |
+| `forbidden` (`invalid_scopes`, `unknown_scope`) | The scopes are not a list of strings, or one is not on the plugin's list. |
+
+### Lookup
+
+`lookup({ session, userCode, meta })`, called by the signed-in browser to fill the approval screen. It decides nothing.
+
+| Answer | When |
+| --- | --- |
+| a `DeviceLoginView`: `client { id, name }`, `deviceName`, `scopes`, `startedFrom { ip, userAgent, location }`, `sameAddress`, `createdAt`, `expiresAt` | The code is live. Nothing in it is a secret and none of it is proof: the device name and the user agent are what the starter sent. |
+| `session_expired` | The session is not live in the store, or is another user's. |
+| `rate_limited` | `approvalsPerUser` or `approvalsPerIp` is spent. The count comes before the code is compared. |
+| `invalid_token` | The code is wrong, expired, or already decided: one answer for all three. |
+
+### Approve
+
+`approve({ session, userCode, startedOnMyDevice: true, secondFactor?, meta })`, called by the signed-in browser.
+
+| Answer | When |
+| --- | --- |
+| `{ login }`, the same view | The login is approved. It carries no credential: the CLI receives that when it polls. |
+| `forbidden` (`scopes_fixed_at_start`) | The input names `scopes`. The scopes were fixed at start. |
+| `forbidden` (`confirmation_missing`) | `startedOnMyDevice` is anything but a literal `true`. Checked before the code is looked up. |
+| `session_expired`, `rate_limited`, `invalid_token` | As for lookup. |
+| `fresh_auth_required` | The session is not fresh under `session.freshAuthAge`. |
+| `second_factor_required`, `invalid_second_factor` | The two-factor plugin wants a factor and the request has no step-up in this session and no valid `secondFactor`. |
+| `two_factor_enrollment_required` | The user owes a factor: the session is confined to enrolling one, or is still inside its enrollment grace. |
+| `forbidden`, `rate_limited` | With the API key credential, the checks of `apiKeys.authorizeCreation` also apply: a scope the owner may not hold, `maxPerUser` reached, a disabled owner, `perUser` spent. |
+
+The hooks see the action `device_code_approve` with the session credential, and `api_key_create` with the API key credential, since those are the checks `authorizeCreation` runs.
+
+### Deny
+
+`deny({ session, userCode, meta })`, called by the signed-in browser. It answers `{ login }` and the CLI's next poll gets `access_denied`; the refusals are lookup's. A login decided once is never decided again.
+
+### Poll
+
+`poll({ clientId, deviceCode, meta })`, called by the CLI with the client id that started the login. It answers the credential, or an error that is sent as the `error` of the token response.
+
+| Answer | When |
+| --- | --- |
+| `{ ok: true, value }`: `{ kind: 'api-key', token, key }` or `{ kind: 'session', token, userId, expiresAt }` | The login is approved and this is the poll that takes it. The credential exists only here: hand it to the CLI, never log it. |
+| `authorization_pending` | Not decided yet. The answer carries `interval`, the seconds to wait. |
+| `slow_down` | The poll came inside the interval. The answer carries the new `interval`, 5 seconds longer for the rest of the login. |
+| `access_denied` | The user denied it, the CLI polled early again after the third `slow_down` (`polling_too_fast`), or the credential could not be minted (below). |
+| `expired_token` | The code is unknown, malformed, expired, already spent, or another client's. |
+
+`reason` is for your audit and metrics and never goes to the client. A poll that cannot mint answers `access_denied` with the reason: `approving_session_ended` (the session is gone), `owner_missing`, `grant_missing`, or the refusal of the key or session step, such as `second_factor_required:device-code`.
+
+<Aside type="caution" title="The two-factor plugin refuses a session that never stepped up">
+  The CLI's session is issued as a re-issue of the approving session, so the second-factor enforcement applies the rule it has for an app's own re-issue. A session that began before the user's factor was set up and holds no step-up is refused at the poll with `second_factor_required:device-code`. With the session credential, have the approval page ask the user to step up (`twoFactor.stepUp`) before they approve. The API key credential does not need this.
+</Aside>
+
+### The CLI's routes and CSRF
+
+Start and poll are unauthenticated JSON routes: the CLI sends no cookie and no `Origin`, and the routes read no session, so there is nothing for CSRF to protect and its check has to skip them. In NestJS, list them in `csrf.exempt` and mark them `@Public()`; in tRPC, build them on a bare procedure, not on `publicProcedure`, `authed` or another builder that runs the session and CSRF steps. What protects them instead is the start throttle, the per-client binding of the device code, the poll interval and the lifetime of the code.
+
+Lookup, approve and deny are the opposite: the browser is signed in and sends its cookie, so they sit behind the CSRF check like any state-changing route, and an approval is never accepted from a request that carries only a device code or an API key.
+
+### The approval page
+
+A page of yours, behind sign-in, in three steps:
+
+1. The user types the code. Call `lookup` and show what it answers: the client name, the device name labelled as the device's own claim, the scopes, where it started (`startedFrom`, with the rough location) and, when `sameAddress` is `false`, a plain sentence that the login did not start from this address.
+2. The user answers "I started this on my own device, just now" in a control of its own, unchecked by default. Only the answer `true` goes on to `approve`; a pre-filled code or an auto-submitted form defeats the check.
+3. If the user has a second factor and no step-up in this session, ask for a code and pass it as `secondFactor`, or send them through `twoFactor.stepUp` first. Then call `approve`, or `deny` for the other button, and tell the user to return to their device.
+
+## The CLI
+
+<Code code={cliTs} lang="ts" title="src/cli.ts" />
+
+The CLI starts a login, shows `verification_uri` and `user_code`, and polls at the interval the server gave. Three things it must do:
+
+- **Keep the device code secret.** Never print it, log it or send it anywhere but the token route. The user code is the one shown.
+- **Keep the interval.** Wait the seconds the start answer gave, and add what each `slow_down` says. A client that ignores it loses the login.
+- **Stop on anything else.** `authorization_pending` and `slow_down` mean keep polling; any other error means stop and tell the user.
+
+The example app has the same CLI with its waiting and fetching injectable, `examples/basic/src/device-cli.ts`, and a test that drives it against the example's routes.
+
+## What revocation ends
+
+The credential is minted only if the approving session is still live at the poll, so an approved login dies with the session that approved it. After the mint, a CLI session dies with every sign out of all the user's sessions, and a CLI key follows the API keys plugin's `revokeWithSessions`.
+
+<div class="nc-stack">
+
+| The owner does | A login approved, not yet polled | A session the CLI holds | A key the CLI holds |
+| --- | --- | --- | --- |
+| Signs out of the approving session (`logout`) | Mints nothing: the poll answers `access_denied` | Stays: it is a session of its own | Stays |
+| Resets the password (`password-reset`) | Mints nothing | Ends with every session | Ends: a default reason |
+| Reverts an email change (`email-reverted`) | Mints nothing | Ends with every session | Ends: a default reason |
+| Changes the password (`password-change`) | Mints nothing | Ends with every session | Stays, until `'password-change'` is in `revokeWithSessions` |
+| Signs out everywhere (`revoke-all`) | Mints nothing | Ends with every session | Stays, until `'revoke-all'` is in `revokeWithSessions` |
+
+</div>
+
+To end CLI keys on a password change or a sign out everywhere, add the reason to `revokeWithSessions` on the `apiKeys` plugin ([API keys](/auth/build/api-keys/#wiring-the-plugin)). The defaults are `email-reverted`, `password-reset` and `oauth-link-raced`.
+
+## Audit rows
+
+Every outcome writes an audit row:
+
+| Row | Written when | Data |
+| --- | --- | --- |
+| `device_code.started` | A login is opened. | `login` (the login's own id, never a credential), `client`, `scopes` |
+| `device_code.approved` | A user approves. | `userId`; `login`, `client`, `scopes`, `sameAddress` |
+| `device_code.denied` | A user denies. | `userId`; `login`, `client` |
+| `device_code.redeemed` | A poll takes the credential. | `userId`; `login`, `client`, `credential` (`session` or `api-key`) |
+| `device_code.refused` | A flow refuses. The reason names the check. | `userId` when known; for a poll that ended a login, `login` and `client` |
+
+The refusal reasons are `unknown_client`, `invalid_device_name`, `invalid_scopes`, `unknown_scope`, `session_not_active`, `user_code_invalid`, `scopes_fixed_at_start`, `confirmation_missing`, `polling_too_fast`, `approving_session_ended`, `owner_missing` and `grant_missing`, beside the refusals of the fresh authentication, second-factor and key checks. A spent throttle writes one `rate_limit.exceeded` row per window, with the reason `device-start-ip`, `device-approve-user` or `device-approve-ip`. No row, and no log line, carries a device code, a user code or a credential.
+
+## Check it works
+
+The plugin's own tests run in `packages/auth` (`tests/device-code/device-code.test.ts` and the attack tests `A400` to `A409`). The example app signs a scripted CLI in end to end against Postgres and Redis: set `DATABASE_URL` and `REDIS_URL` and run `bun run test:integration` in `examples/basic`.
+
+| Test | Passes when |
+| --- | --- |
+| `signs a scripted CLI in with an API key the browser approves, once` | The CLI starts, a signed-in browser looks the code up, an approval without the confirmation (400) or without the CSRF token (403) is refused, the approval goes through, the CLI receives a key that works on a Bearer route, the browser's answers hold no key, and a replayed device code answers `expired_token`. |
+| `tells the CLI access_denied when the user denies, and slow_down when it polls too fast` | A denial reaches the CLI as `access_denied`, and an early poll answers `slow_down` with a longer interval. |
