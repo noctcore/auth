@@ -50,3 +50,40 @@ model AuthMemberScope {
   scope   String @id
   version Int    @default(0)
 }
+
+// Copied from @noctcore/auth-prisma/prisma/auth.prisma: the Postgres session and
+// counter stores, used by tests/store-bench.ts (and by an app without Redis).
+model AuthSession {
+  id               String   @id
+  userId           String
+  epoch            Int
+  createdAt        Float
+  authenticatedAt  Float
+  lastActiveAt     Float
+  expiresAt        Float
+  idleTimeoutMs    Float
+  rememberMe       Boolean
+  persistentCookie Boolean
+  ip               String
+  userAgent        String
+  attributes       Json
+  validUntil       DateTime @db.Timestamptz(6)
+
+  @@index([userId, createdAt])
+  @@index([validUntil])
+}
+
+model AuthSessionEpoch {
+  userId String @id
+  // Bumped by every revoke-all; a session is written only on the current one.
+  epoch  Int    @default(0)
+}
+
+model AuthCounter {
+  key        String   @id
+  count      Int
+  // Every counter has an end; a row past it reads as missing.
+  validUntil DateTime @db.Timestamptz(6)
+
+  @@index([validUntil])
+}
