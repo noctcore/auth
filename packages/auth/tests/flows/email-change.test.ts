@@ -901,6 +901,8 @@ describe('revertEmailChange', () => {
       reason: 'user_missing',
     });
 
+    expect(reads).toBe(3);
+
     expect(t.audit.events.at(-1)).toMatchObject({
       type: 'email.change_revert_failed',
       userId: session.userId,
