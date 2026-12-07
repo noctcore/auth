@@ -1,0 +1,133 @@
+/**
+ * @noctcore/auth/api-keys: machine credentials for bots, scripts and CLIs,
+ * apart from user sessions: hashed, scoped, expiring, revocable and shown
+ * once.
+ *
+ * A key is `<prefix>_<key id>_<secret>`: the prefix names your app's keys
+ * so secret scanners find leaked ones, the id is public, the secret is 256
+ * random bits stored only as a SHA-256. Creating needs a live, freshly
+ * authenticated session and the second factor (through the
+ * `beforeSensitiveAction` hooks the two-factor plugin implements), so a key
+ * can never create a key. Scopes come from your allowlist, never grow after
+ * creation, and every use is capped by `permits` for the owner as they stand
+ * now. Keys are read only from the `Authorization` header.
+ *
+ * ```ts
+ * const auth = createAuth({
+ *   ...config,
+ *   plugins: [apiKeys({ store, prefix: 'acme', scopes: ['repo:read'], permits })],
+ * });
+ * const created = await auth.apiKeys.create({ session, name: 'CI', scopes: ['repo:read'], expiresIn: '90d', meta });
+ * const key = await auth.apiKeys.verify({ headers: req.headers, url: req.url, meta });
+ * if (key.ok) await auth.apiKeys.requireScope(key.value, 'repo:read');
+ * ```
+ *
+ * Guide: Learn, "API keys"; Build, "API keys".
+ */
+import { authorizeCreation, createApiKey, createFromGrant, type CreateApiKeyInput } from './create';
+import { keyPattern } from './format';
+import {
+  listApiKeys,
+  revokeAllApiKeys,
+  revokeAllForUser,
+  revokeApiKey,
+  revokeLeaked,
+  type RevokeApiKeyInput,
+} from './manage';
+import { resolveSettings, type ApiKeysOptions } from './options';
+import type { Context, Runtime } from './runtime';
+import { requireScope, verifyApiKey, type VerifiedApiKey, type VerifyApiKeyInput } from './verify';
+import { definePlugin } from '../../core/plugins';
+import type { StoredSession } from '../../ports/stores';
+import { AuthConfigError } from '../../shared/errors';
+import type { RequestMeta } from '../../shared/meta';
+
+export { CREATE_ACTION } from './create';
+export type { CreateApiKeyInput, CreatedApiKey, CreationGrant } from './create';
+export type { RevokeApiKeyInput } from './manage';
+export { NON_EXPIRING_OPT_IN } from './options';
+export type { ApiKeyPermission, ApiKeysOptions, AttemptRule } from './options';
+export type { ApiKeyView } from './runtime';
+export type { HeaderSource, VerifiedApiKey, VerifyApiKeyInput } from './verify';
+export type { ApiKeyStore, StoredApiKey } from '../../ports/api-keys';
+
+/**
+ * The API keys plugin. `A` is the app's session attribute type, so the
+ * sessions the flows take are typed like the core's.
+ */
+export function apiKeys<A = Record<string, never>>(options: ApiKeysOptions) {
+  const settings = resolveSettings(options);
+  let runtime: Runtime | null = null;
+
+  return definePlugin({
+    id: 'apiKeys',
+    hooks: {
+      // An allowlist of reasons: a reason the core or an app adds later
+      // revokes nothing until the app lists it.
+      onSessionsRevoked: async ({ userId, reason }: { userId: string; reason: string }) => {
+        if (runtime && settings.revokeWithSessions.has(reason))
+          await revokeAllForUser(runtime, { userId, reason: `sessions_${reason}` });
+      },
+    },
+    flows: (context) => {
+      if (runtime) throw new AuthConfigError('apiKeys: one plugin instance per createAuth');
+
+      const r: Runtime = {
+        core: context as Context,
+        store: options.store,
+        settings,
+        pattern: keyPattern(settings.prefix),
+        verified: new WeakSet(),
+      };
+
+      runtime = r;
+
+      if (settings.allowNonExpiring)
+        r.core.logger.warn(
+          'apiKeys: allowNonExpiring is on, so a key created without an expiry stays valid until revoked',
+          {},
+        );
+
+      return {
+        /**
+         * Creates a key for the session's owner and returns it once. Needs a
+         * fresh session and the second factor (a step-up, or `secondFactor`).
+         */
+        create: (input: CreateApiKeyInput<A>) => createApiKey(r, input),
+        /**
+         * The checks of `create`, answered with a one-time grant instead of
+         * the key: for a device-code login, approved in the browser now and
+         * redeemed by the polling CLI with `createFromGrant`.
+         */
+        authorizeCreation: (input: CreateApiKeyInput<A>) => authorizeCreation(r, input),
+        /** Creates the key a grant was issued for, once, and returns it. */
+        createFromGrant: (input: { grant: string; meta: RequestMeta }) => createFromGrant(r, input),
+        /** Checks the key in the `Authorization` header: the owner, the key id and its scopes. */
+        verify: (input: VerifyApiKeyInput) => verifyApiKey(r, input),
+        /** Refuses unless the verified key holds `scope` and `permits` allows its owner now. */
+        requireScope: (verified: VerifiedApiKey, scope: string, meta?: RequestMeta) =>
+          requireScope(r, verified, scope, meta),
+        /** The session owner's keys: prefix, name, scopes, created, last used, expiry. */
+        list: (input: { session: StoredSession<A>; meta: RequestMeta }) => listApiKeys(r, input),
+        /** Revokes one of the session owner's keys; the next request with it is refused. */
+        revoke: (input: RevokeApiKeyInput<A>) => revokeApiKey(r, input),
+        /** Revokes every key of the session's owner. */
+        revokeAll: (input: { session: StoredSession<A>; meta: RequestMeta }) =>
+          revokeAllApiKeys(r, input),
+        /**
+         * Revokes every key of a user, with no session: for an admin, a
+         * support tool or a user your app disables. Call it only after your
+         * own checks.
+         */
+        revokeAllForUser: (input: { userId: string; meta?: RequestMeta }) =>
+          revokeAllForUser(r, input),
+        /**
+         * Revokes a key a secret scanner reported as leaked, only if the
+         * whole key (id and secret) is a live key: for your scanner alert
+         * endpoint, after you checked the report's signature.
+         */
+        revokeLeaked: (input: { token: string; meta?: RequestMeta }) => revokeLeaked(r, input),
+      };
+    },
+  });
+}
