@@ -24,18 +24,21 @@ import type { RequestState } from './state';
 /** What `setSession` takes: any `IssuedSession` from a sign-in or a rotation. */
 export type SessionToWrite = Pick<IssuedSession<unknown>, 'cookie' | 'deviceCookie' | 'session'>;
 
-/** The cookie writers a guarded action or route gets. */
+/**
+ * The cookie writers a guarded action or route gets. Plain functions, safe
+ * to destructure: `async ({ setSession }) => ...`.
+ */
 export interface SessionWriter {
   /**
    * Sets an issued session's cookie and its trusted-device cookie, plus a
    * CSRF cookie bound to it, and returns that token.
    */
-  setSession(issued: SessionToWrite): { csrfToken: string };
+  readonly setSession: (issued: SessionToWrite) => { csrfToken: string };
   /**
    * Signs the request's session out through the core (`auth.logout`), clears
    * its cookie, and starts a fresh pre-session with a CSRF token bound to it.
    */
-  signOut(): Promise<{ csrfToken: string }>;
+  readonly signOut: () => Promise<{ csrfToken: string }>;
 }
 
 /** A cookie that clears the session cookie, for a token the core refused. */
@@ -53,7 +56,7 @@ export function sessionWriter(
   state: RequestState,
 ): SessionWriter {
   return {
-    setSession(issued) {
+    setSession: (issued) => {
       // The CSRF cookie goes wherever the session cookie goes.
       const csrf = bindCsrfToSession(options, issued.session, issued.cookie.attributes.sameSite);
 
@@ -64,7 +67,7 @@ export function sessionWriter(
       return { csrfToken: csrf.token };
     },
 
-    async signOut() {
+    signOut: async () => {
       const { cookie } = await options.auth.logout({ token: state.token, meta: state.meta });
       const fresh = startCsrfPreSession(options, sameSiteFor(scope, options));
 
