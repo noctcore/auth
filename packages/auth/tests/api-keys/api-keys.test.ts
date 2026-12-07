@@ -570,6 +570,73 @@ describe('api keys: revoked with sessions', () => {
 });
 
 describe('api keys: grants and session standing', () => {
+  /** Plain data nested deeper than a frozen view may copy. */
+  const deep = () => {
+    let value: Record<string, unknown> = {};
+
+    for (let i = 0; i < 80; i++) value = { inner: value };
+
+    return value;
+  };
+
+  it('hands the hooks frozen views, and refuses an owner or session no view can be made of', async () => {
+    const seen: { user: object; session: object }[] = [];
+
+    const t = apiKeyApp({
+      overrides: {
+        hooks: {
+          beforeSensitiveAction: [
+            ({ user, session }) => {
+              seen.push({ user, session });
+            },
+          ],
+        },
+      },
+    });
+
+    const owner = await t.user();
+
+    await t.key(owner);
+    expect(Object.isFrozen(seen[0]?.user)).toBe(true);
+    expect(Object.isFrozen(seen[0]?.session)).toBe(true);
+
+    const input = {
+      session: owner.session,
+      name: 'CI',
+      scopes: [],
+      expiresIn: '1d' as const,
+      meta: meta(),
+    };
+    const user = await t.auth.context.users.findById(owner.userId);
+    const findUser = vi.spyOn(t.auth.context.users, 'findById');
+
+    findUser.mockResolvedValueOnce({ ...user, extra: deep() } as never);
+
+    expect(await t.auth.apiKeys.create(input)).toEqual({
+      ok: false,
+      code: 'forbidden',
+      reason: 'user_too_deep',
+    });
+
+    const get = t.stores.sessions.get.bind(t.stores.sessions);
+
+    vi.spyOn(t.stores.sessions, 'get').mockImplementationOnce(async (id) => {
+      const stored = await get(id);
+
+      return stored && { ...stored, attributes: deep() as never };
+    });
+
+    expect(await t.auth.apiKeys.create(input)).toEqual({
+      ok: false,
+      code: 'forbidden',
+      reason: 'session_too_deep',
+    });
+
+    expect(t.lines.map((l) => l.message)).toContain(
+      'A user or session handed to the hooks could not be frozen; refused',
+    );
+  });
+
   it('creates a key that never expires from a grant, under the opt-in', async () => {
     const t = apiKeyApp({ plugin: { allowNonExpiring: NON_EXPIRING_OPT_IN } });
     const owner = await t.user();

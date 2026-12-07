@@ -279,10 +279,11 @@ export interface AuthHooks<U extends AuthUser, A> {
    * request here, as it does for a password change. `action` names the action
    * (`api_key_create`), for the audit rows. Your own second factor implements
    * it the same way; without one, fresh authentication alone passes.
+   * `user` and `session` are frozen views, as in `beforePasswordChange`.
    */
   beforeSensitiveAction: (context: {
     user: U;
-    session: StoredSession<A>;
+    readonly session: StoredSession<Readonly<A>>;
     action: string;
     secondFactor: string | undefined;
     meta: RequestMeta;
