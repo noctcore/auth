@@ -1,4 +1,4 @@
-// A302: signing in as someone through a named provider (Google, GitHub,
+// A144: signing in as someone through a named provider (Google, GitHub,
 // Discord) by sharing their address or their old display name instead of
 // their provider id.
 //
@@ -21,7 +21,7 @@ import { describe, expect, it } from 'vitest';
 
 import { NAMED, providersApp } from '../oauth/providers-setup';
 
-describe('A302: a named provider identity keyed on the address', () => {
+describe('A144: a named provider identity keyed on the address', () => {
   it.each(NAMED)(
     "%s: another provider account with the victim's address does not sign in as the victim",
     async (provider) => {
