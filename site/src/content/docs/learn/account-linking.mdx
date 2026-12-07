@@ -32,6 +32,7 @@ Signing in through Google, GitHub or a company's identity provider adds a second
 - **Moving by changing the address.** An attacker with a linked provider account changes its address at the provider to the victim's, hoping the next sign-in looks the account up by address.
 - **Login CSRF.** The attacker stops their own flow before the callback and makes the victim's browser load it: the victim is signed in to the attacker's account and saves their data there.
 - **A stolen code, a forged token, a wrong destination.** An authorization code leaks from a log, an ID token minted for another app is replayed, a `redirect_uri` built from a forged `Host` header sends the code elsewhere, or the return path after sign-in points at a look-alike site.
+- **A link that outlives the recovery.** An intruder who holds the account for a while links their own provider account from inside it. The owner takes the account back through a password reset or by reverting an email change, and the intruder signs in through the provider again.
 - **No way back in.** An account made through a provider has no password; unlinking its only provider locks it out for good.
 
 ## The rule
@@ -59,6 +60,10 @@ The plugin looks the provider and its subject up first. A linked subject signs i
 
 **One account per provider.** A user holds at most one account of each provider, and a subject belongs to at most one user, also under concurrent links.
 
+**A refused account gains nothing.** Before an auto-link writes anything, the plugin checks the permanent lock and runs the `beforeSessionCreate` hooks, so an account that could not sign in anyway gets no new way in.
+
+**The issuer belongs to the identity.** Each stored account keeps the issuer its provider was configured with. If that configuration changes (a provider id pointed at another issuer), the stored accounts no longer sign in or link: the same subject at another issuer is another person.
+
 ### Linking from inside a session
 
 `authorizeLink` needs a live session with fresh authentication, of an account whose own address is verified, and the callback must arrive in that same session, still fresh. The provider's address plays no part: the signed-in owner chose the provider account.
@@ -81,6 +86,10 @@ Every flow carries a state of 256 random bits, a PKCE verifier and a nonce, all 
 
 **Requests to the provider are bounded.** Discovery, the keys and the code exchange go through one client: HTTPS only, no redirects, a timeout and a cap on the response size.
 
+### Recovery takes every link back
+
+Every link to an existing account, from a session or by auto-link, mails the owner (`provider-linked`, with the IP and user agent of the request that linked it). An account recovery, a password reset or the revert of an email change, removes every provider link of the account, so a link an intruder added cannot outlive them ([A134](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A134-a-provider-link-outliving-account-recovery.test.ts)). The owner links their own providers again from a session. A sign-out, a password change or "sign out everywhere" from a session the user holds leaves the links: the user still controls the account, and an account without a password would be left with no way in.
+
 ### An account keeps a way in
 
 `unlink` needs fresh authentication. For an account without a password, the store removes a provider only while the account keeps another one, decided and written in one atomic step, so two unlinks at once cannot both pass ([A133](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A133-unlinking-the-last-sign-in-method.test.ts)).
@@ -95,9 +104,9 @@ The plugin's defaults written out. How to wire it, routes included: [Generic OID
 
 **Hide that an address has an account from its owner at the provider.** A sign-in with a verified address that belongs to an account the rules do not link answers `oauth_link_required`, where a free address would get a new account. The person asking controls a provider account the provider says holds that address, so they could learn the same through a password reset.
 
-**Undo a sign-up that lost a race.** If the subject is linked by a concurrent sign-in between the account's creation and its link, the new account stays behind without a way in; it holds no data and no session.
+**Remove an account whose link failed.** A sign-up creates the account, marks it verified and runs your `afterRegister` hooks before it writes the link. If the link then fails (the subject linked by a concurrent flow, a store error), an ordinary verified account without a password stays behind, and its owner gets in through a password reset. The user store has no delete, so the plugin does not remove it.
 
-**Keep provider tokens unless asked.** Access and refresh tokens are dropped by default. With `tokens: { cipher }` they are kept encrypted, bound to the user id only.
+**Keep provider tokens unless asked.** Access and refresh tokens are dropped by default. With `tokens: { cipher }` they are kept encrypted, bound to the user, the provider, the subject and the field, inside the plaintext as well as in the cipher's context, so a ciphertext moved to another row, field or table does not open, even with a cipher that binds only the user id.
 
 ## Attack tests
 
@@ -116,6 +125,7 @@ The plugin's defaults written out. How to wire it, routes included: [Generic OID
 | [A131](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A131-a-forged-or-replayed-id-token.test.ts) | A forged or replayed ID token | `plugins/oauth/jwt.ts`, `plugins/oauth/oidc.ts` |
 | [A132](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A132-open-redirect-through-the-oauth-return-path.test.ts) | An open redirect through the return path | `plugins/oauth/return-to.ts`, `plugins/oauth/authorize.ts` |
 | [A133](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A133-unlinking-the-last-sign-in-method.test.ts) | Unlinking the last sign-in method | `plugins/oauth/linking.ts`, `ports/provider-accounts.ts` |
+| [A134](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A134-a-provider-link-outliving-account-recovery.test.ts) | A provider link that outlives account recovery | `plugins/oauth/linking.ts`, `plugins/oauth/index.ts`, `ports/provider-accounts.ts` |
 
 </div>
 

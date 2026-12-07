@@ -14,14 +14,17 @@ The OAuth plugin, `@noctcore/auth/oauth`, signs users in through identity provid
 - **The flow is bound to the browser that started it.** `authorize` makes a 256-bit state, a PKCE verifier and a nonce and returns them in one `__Host-` cookie (`HttpOnly`, `SameSite=Lax`, ten minutes). The state is a single-use token in the token store: the callback spends the cookie's state first, then compares it with the query's in constant time. A callback in another browser, a replayed one, or a stolen code without the verifier gets `oauth_failed`.
 - **PKCE S256 on every flow, and one fixed `redirect_uri`.** The redirect URI is configuration, never built from the request's `Host`. The plugin checks the URL a provider builds before sending the browser there: https, the state, the redirect URI, `response_type=code` and the S256 challenge.
 - **ID tokens are verified, not decoded.** The signature against the provider's key set, then `iss`, `aud` (and `azp`, when there are several audiences or the token carries one), `exp`, `iat` and the nonce. `alg: none` and HMAC algorithms are never accepted; the default is `RS256` only. An `iss` parameter on the callback (RFC 9207) must match, and is required when discovery says the provider sends it.
-- **Discovery and keys are fetched carefully.** https only, the issuer in the document must equal yours exactly, every request has a timeout and a body size cap, and the document and key set are cached for a bounded time. An unknown `kid` refetches the key set at most once a minute.
-- **Accounts are keyed on the provider's subject, never on an address.** An address only matters for the first link, under the rules below.
+- **Discovery and keys are fetched carefully.** https only, the issuer in the document must equal yours exactly, every request has a timeout and a body size cap, and the document and key set are cached for a bounded time. Every endpoint the plugin calls comes from the discovery document at the issuer you configured, never from a request. Concurrent sign-ins share one discovery fetch, and a failed one is remembered for 30 seconds, so an unreachable provider is not asked again by every request. An unknown `kid` refetches the key set at most once a minute.
+- **Accounts are keyed on the provider's subject, never on an address.** An address only matters for the first link, under the rules below. Each account also stores its provider's issuer; if a provider id is later pointed at another issuer, its stored accounts are refused (`oauth_failed`, logged as an error) instead of signing in as whoever holds the same subject there.
+- **An account recovery takes every link back.** A password reset, or the revert of an email change, removes every provider link of the account, so a provider an intruder linked while holding the account does not outlive the recovery. Every link to an existing account mails the owner (`provider-linked`).
 - **No second factor is skipped.** A provider sign-in runs your `beforeSessionCreate` refusals and the `loginChallenge` hooks like a password sign-in, so an account with a factor gets a challenge, and the session is issued through the core's one seam with `via: 'oauth'`.
-- **Provider tokens are not kept unless you ask**, and then only encrypted with your `SecretCipher`, bound to the user id.
+- **Provider tokens are not kept unless you ask**, and then only encrypted with your `SecretCipher`, bound to the user, the provider, the subject and the field (in the cipher's context and inside the plaintext, so a ciphertext moved to another row, field or table never opens, even with a cipher that binds only the user id).
 
 ## What it does not do
 
 It does not ship named providers here: Google, GitHub and Discord build on the interface below. It does not do the implicit or hybrid flows, front-channel logout or provider-initiated sign-in. It does not refresh provider tokens for you: `providerTokens` returns what was stored. A temporary lockout does not stop a provider sign-in (no password is checked); a permanent lock does. And `returnTo` is an allowlist of app paths, not a way to send the browser to another origin.
+
+The HTTP timeout is an abort signal on each request, so it holds only if the `fetch` you pass (or the global one) honours the signal while it streams the body; Node's and Bun's do. The OAuth client library the plugin uses for URLs and token responses, [arctic](https://arcticjs.dev/), is bundled into the package, so it does not appear in your lockfile and your dependency audit cannot see it: its advisories are tracked here and fixed with a release of `@noctcore/auth`.
 
 ## The store
 
@@ -30,6 +33,10 @@ The plugin needs a `ProviderAccountStore`: `PrismaProviderAccountStore` from `@n
 Your own store must pass `providerAccountStoreConformance` (see [Writing a store adapter](/auth/build/store-adapter/)): `link` refuses a subject linked to anyone and a second account of one provider for one user, also under concurrency, and `unlink` with `requireAnother` decides and writes in one atomic step, so two concurrent unlinks cannot leave a passwordless user with no way in.
 
 A user signing up through a provider has no password: your `UserStore.create` must accept `passwordHash: null` (the Prisma store does, with a nullable column).
+
+The provider rows have no foreign key to your user table. When you delete a user, call `store.unlinkAll(userId)` on the same store you passed to the plugin (or add relations with `onDelete: Cascade` to your schema), so no provider account keeps pointing at a deleted id that a new user could one day receive.
+
+Every `authorize` writes the flow's state to the token store, also for visitors who never come back. The rows expire after ten minutes: on Redis the keys expire by themselves, and on Postgres the sweep [the Node server guide](/auth/build/node-server/) recommends, a `deleteMany` on `expiresAt`, removes them with the other expired tokens. The per-IP limit bounds how fast one client can add them.
 
 ## Wiring the plugin
 
@@ -76,17 +83,19 @@ A user signing up through a provider has no password: your `UserStore.create` mu
 
 Every way a callback can fail on the provider's side (a bad state, a provider error, a refused ID token) answers the same `oauth_failed`; the reason is in the audit trail, never in the answer. `oauth_link_required` means an account already holds the address and may not be linked automatically: tell the user to sign in their usual way and link the provider from their settings. It gives away that the address has an account, which the provider's own verification makes acceptable: only someone who controls that verified address at the provider sees it.
 
-Serve the callback route on the exact `redirectUri`, pass it the raw query, and set `clearStateCookie` on every answer. Send the challenge to your second-factor page the way your login route does ([Two-factor](/auth/build/two-factor/)).
+Serve the callback route on the exact `redirectUri`, pass it the raw query, and set `clearStateCookie` on every answer, including `oauth_failed` with the reason `internal_error`, which a store or hook that throws during the callback is answered with. A challenge goes to your second-factor page the way your login route sends one ([Two-factor](/auth/build/two-factor/)); carry `returnTo` along (it was checked against your allowlist when the flow started), and after `twoFactor.verifyChallenge` set the session cookies and redirect there. The session gets the `rememberMe` the flow started with.
 
 ## Linking from a session
 
 A signed-in user links a provider through `authorizeLink`, which needs fresh authentication and a verified address. The callback must arrive in the same session that started it, still fresh; the link then belongs to that account, or answers `oauth_account_in_use` when the provider account is linked to someone else. `unlink` also needs fresh authentication, and refuses to remove the last way in of an account with no password (`last_sign_in_method`). The [Account linking](/auth/learn/account-linking/) page has the whole rules table.
 
-Every outcome writes an audit row: `oauth.linked`, `oauth.unlinked`, `oauth.link_refused`, `oauth.failed` (with the reason), `login.success` with the provider, and `register.created` for an account made by a provider sign-in.
+Every outcome writes an audit row: `oauth.linked`, `oauth.unlinked` (with the revocation as the reason when a recovery removed it), `oauth.link_refused`, `oauth.failed` (with the reason), `login.success` with the provider, and `register.created` for an account made by a provider sign-in.
+
+The `provider-linked` mail goes to the account's address for every link to an existing account, from a session or by auto-link, with `provider`, `at` and the request's `meta`; a new account made by a provider sign-in gets none. Tell the owner to reset their password if it was not them: the reset removes the link ([Mail](/auth/build/mail/)).
 
 ## Writing a provider
 
-A provider is an object with an `id`, a `redirectUri`, `authorizationUrl` and `exchange`. The plugin calls `exchange` with the code, the PKCE verifier, the nonce and the callback's `iss`, and a context holding its bounded HTTP client and clock; use that client for every request, so the timeout and size cap apply. `exchangeCode` performs the token request, `verifyIdToken` checks an ID token, and `codeChallenge` builds the S256 challenge.
+A provider is an object with an `id`, a `redirectUri`, `authorizationUrl` and `exchange`, and an `issuer`: the OIDC issuer URL, or a fixed name for a provider without one (`https://github.com`). The issuer is stored with each account it links. The plugin calls `exchange` with the code, the PKCE verifier, the nonce and the callback's `iss`, and a context holding its bounded HTTP client and clock; use that client for every request, so the timeout and size cap apply. `exchangeCode` performs the token request, `verifyIdToken` checks an ID token, and `codeChallenge` builds the S256 challenge.
 
 `exchange` returns who signed in: `{ subject, email, emailVerified, tokens }`. The plugin trusts it only as far as these rules go:
 
