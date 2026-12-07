@@ -291,6 +291,20 @@ export interface AuthHooks<U extends AuthUser, A> {
     meta: RequestMeta;
   }) => MaybePromise<void>;
   /**
+   * The owner is taking the account back or locking it down: a password reset,
+   * the revert of an email change, a password change or signing out
+   * everywhere (`reason`). Remove here any way in that is neither the password
+   * nor a session (the OAuth plugin removes provider links). Runs twice inside
+   * the revocation: before the sessions are revoked, and again after, so a way
+   * in added between the two goes too; make it idempotent (the second run
+   * usually finds nothing left to remove). Awaited on the response path. An
+   * error in either run still lets the sessions be revoked and the other runs
+   * happen, then fails the flow (the revocation throws), even when the second
+   * run succeeds: a recovery never reports success while a way in may have
+   * remained. Steps a caller runs after the revocation belong in `finally`.
+   */
+  secureAccount: (context: { userId: string; reason: SecuringReason }) => MaybePromise<void>;
+  /**
    * Sessions ended: close their sockets, drop caches. Errors are logged, never
    * thrown into the flow. Reason `evicted`: a new session pushed these past
    * `session.maxPerUser`; it fires once per issued session that evicted any,
@@ -303,17 +317,6 @@ export interface AuthHooks<U extends AuthUser, A> {
    * Awaited on the response path (on sign-in when the cap evicts): keep it fast
    * and queue slow work.
    */
-  /**
-   * The owner is taking the account back or locking it down: a password reset,
-   * the revert of an email change, a password change or signing out
-   * everywhere (`reason`). Remove here any way in that is neither the password
-   * nor a session (the OAuth plugin removes provider links). Runs twice inside
-   * the revocation: before the sessions are revoked, and again after, so a way
-   * in added between the two goes too. Awaited on the response path. An error
-   * still lets the sessions be revoked, then fails the flow (the call throws),
-   * so a recovery never reports success while a way in may remain.
-   */
-  secureAccount: (context: { userId: string; reason: SecuringReason }) => MaybePromise<void>;
   onSessionsRevoked: (context: {
     userId: string;
     /** The internal store keys of the ended sessions. Server-side only: never send them to a client. */

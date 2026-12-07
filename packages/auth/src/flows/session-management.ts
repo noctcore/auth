@@ -154,7 +154,13 @@ export async function revokeOtherSessions<U extends AuthUser, A>(
   });
 }
 
-/** Signs out everywhere, this device included. */
+/**
+ * Signs out everywhere, this device included. Throws when a `secureAccount`
+ * hook fails, after every session is revoked and the tokens are voided; the
+ * answer then carries no blank cookie, but the cookie names a session that is
+ * already gone: the next request validates it as ended, and the adapters
+ * clear it then.
+ */
 export async function revokeAllSessions<U extends AuthUser, A>(
   core: AuthCore<U, A>,
   input: { session: StoredSession<A>; meta: RequestMeta },
