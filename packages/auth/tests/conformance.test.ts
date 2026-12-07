@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  apiKeyStoreConformance,
   counterStoreConformance,
   manualClock,
+  MemoryApiKeyStore,
   invitationStoreConformance,
   memoryStores,
   MemoryInvitationStore,
@@ -60,6 +62,8 @@ runConformance(
   providerAccountStoreConformance(new MemoryProviderAccountStore()),
   api,
 );
+
+runConformance('memory api key store', apiKeyStoreConformance(new MemoryApiKeyStore()), api);
 
 describe('session store conformance for a delete that reports nothing', () => {
   // A store on the older contract: delete removes but answers nothing.

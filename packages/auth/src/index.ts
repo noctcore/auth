@@ -143,6 +143,7 @@ export type {
   TwoFactorStore,
 } from './ports/two-factor';
 export type { MembershipStore, MemberWrite, StoredMember } from './ports/membership';
+export type { ApiKeyStore, StoredApiKey } from './ports/api-keys';
 export type { InvitationStore, StoredInvitation } from './ports/invitations';
 export type {
   ProviderAccountStore,
