@@ -1,16 +1,17 @@
 ---
 /**
  * Device codes: what an approval crosses, in the order approve.ts checks it,
- * and the one check the poll adds. The user must say the login is theirs
- * (`startedOnMyDevice`); the session must be live in the store; the lookup
- * must fit the per-user and per-address budget, which is counted before the
- * code is compared; the user code must match (a wrong, expired or decided
- * code answer alike); fresh authentication and the second factor must hold;
- * and at the poll the approving session must still be live before anything
- * is minted. A user's own login gets through; a login an attacker started
- * and sent over is refused without the confirmation; a hand-built session,
- * bulk guesses, a wrong code, a missing factor and an ended session are
- * refused. Values from snippets/learn/device-code.ts.
+ * and the one check the poll adds. The session must be live in the store;
+ * the lookup must fit the per-user, per-address and site-wide budgets, which
+ * are counted before the code is compared; the user code must match (a
+ * wrong, expired or decided code answer alike); the user must say the login
+ * is theirs (`startedOnMyDevice`); fresh authentication and the second
+ * factor must hold; and at the poll the approving session must still be
+ * live before anything is minted. A user's own login gets through; a
+ * hand-built session, bulk guesses and a wrong code are refused; a login an
+ * attacker started and sent over is refused without the confirmation; a
+ * missing factor and an ended session are refused. Values from
+ * snippets/learn/device-code.ts.
  */
 import { deviceCodeLimits } from '../../../../snippets/learn/device-code';
 import DiagramFrame from '../DiagramFrame.astro';
@@ -30,10 +31,10 @@ interface Gate {
 }
 
 const gates: readonly Gate[] = [
-  { name: 'Confirm', narrowName: 'Claim', note: 'true', code: true },
   { name: 'Session', note: 'live', code: false },
   { name: 'Budget', note: 'counted', code: false },
   { name: 'Code', note: 'HMAC', code: false },
+  { name: 'Confirm', narrowName: 'Claim', note: 'true', code: true },
   { name: 'Factor', note: 'fresh', code: false },
   { name: 'Mint', note: 'at poll', code: false },
 ];
@@ -48,10 +49,10 @@ interface Lane {
 
 const lanes: readonly Lane[] = [
   { title: 'Your own login', note: 'the CLI gets the credential', at: gates.length, outcome: 'passes' },
-  { title: 'A code an attacker sent', note: 'refused unless confirmed', at: 0, outcome: 'refused' },
-  { title: 'A hand-built session', note: 'refused, read from the store', at: 1, outcome: 'refused' },
-  { title: 'Bulk guesses', note: `refused past ${perUser} in ${perUserWindow}`, at: 2, outcome: 'refused' },
-  { title: 'A wrong or old code', note: 'refused: invalid_token', at: 3, outcome: 'refused' },
+  { title: 'A hand-built session', note: 'refused, read from the store', at: 0, outcome: 'refused' },
+  { title: 'Bulk guesses', note: `refused past ${perUser} in ${perUserWindow}`, at: 1, outcome: 'refused' },
+  { title: 'A wrong or old code', note: 'refused: invalid_token', at: 2, outcome: 'refused' },
+  { title: 'A code an attacker sent', note: 'refused unless confirmed', at: 3, outcome: 'refused' },
   { title: 'No fresh sign-in or factor', note: 'refused at the approval', at: 4, outcome: 'refused' },
   { title: 'The session ended since', note: 'refused: access_denied', at: 5, outcome: 'refused' },
 ];
@@ -97,14 +98,14 @@ const layouts: readonly Layout[] = [
 
 const title = 'What approving a device login has to get past';
 const description =
-  'An approval crosses six checks in order. The user must confirm the login is theirs, started on their own ' +
-  'device: a login an attacker started and sent over, with a code and a pretext, is refused until the user ' +
-  'says so, and the approval screen shows the client, the device name it gave, and where the login started ' +
-  'so the user can tell. The session must be live in the store, so a hand-built one is refused. The lookup ' +
-  `must fit the budget, counted before the code is compared: past ${perUser} in ${perUserWindow} for one ` +
-  'user, or the address budget, it is refused even with the right code. The code must match, and a wrong, ' +
-  'expired or already decided code gets the same answer. Fresh authentication and the second factor must ' +
-  'hold. Then at the poll the approving session must still be live before the credential is minted, so a ' +
+  'An approval crosses six checks in order. The session must be live in the store, so a hand-built one is ' +
+  'refused. The lookup must fit the budget, counted before the code is compared: past ' +
+  `${perUser} in ${perUserWindow} for one user, or the address or site-wide budget, it is refused even with ` +
+  'the right code. The code must match, and a wrong, expired or already decided code gets the same answer. ' +
+  'The user must then confirm the login is theirs, started on their own device: a login an attacker started ' +
+  'and sent over, with a code and a pretext, is refused until the user says so, and the approval screen ' +
+  'shows the client, the device name it gave, and where the login started so the user can tell. Fresh ' +
+  'authentication and the second factor must hold. Then at the poll the approving session must still be live before the credential is minted, so a ' +
   'login whose session ended since the approval gets nothing. Your own login gets past all six, and the ' +
   'credential goes to the CLI only.';
 ---
@@ -192,7 +193,7 @@ const description =
   }
 
   <Fragment slot="caption">
-    <strong>An approval needs the user to say the login is theirs</strong>, a live session and a
-    code counted before it is compared, and a login whose session has ended since mints nothing.
+    <strong>An approval needs a live session, a code counted before it is compared, and the user
+    saying the login is theirs</strong>, and a login whose session has ended since mints nothing.
   </Fragment>
 </DiagramFrame>
