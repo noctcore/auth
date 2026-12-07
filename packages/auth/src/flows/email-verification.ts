@@ -207,7 +207,22 @@ async function finish<U extends AuthUser, A>(
     return fail('invalid_token', `verification_${redemption.status}`);
   }
 
-  const user = await core.users.findById(redemption.userId);
+  const found = await core.users.findById(redemption.userId);
+
+  // The frozen view, taken before anything reads the store's object: a field
+  // that throws refuses here, before the write and the revocation.
+  const view = found ? core.readOnlyUser(found, 'email-verification') : null;
+
+  if (view && !view.ok) {
+    await core.emit(
+      { type: 'email.verification_failed', userId: redemption.userId, reason: view.reason },
+      meta,
+    );
+
+    return fail('invalid_token', `verification_${view.reason}`);
+  }
+
+  const user = view?.value ?? null;
   const sentTo = core.normalizeEmail(redemption.data['email']);
 
   // The address changed since the mail was sent: the proof is for an old address.
