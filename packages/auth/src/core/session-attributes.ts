@@ -33,12 +33,10 @@ export async function resolveSessionAttributes<U extends AuthUser, A>(
     merged = { ...merged, ...added };
   }
 
-  try {
-    const parsed = sources.schema ? sources.schema.parse(merged) : (merged as A);
+  let parsed: A;
 
-    // A copy no hook holds a reference to: a `sessionAttributes` hook that
-    // kept what it returned cannot change the session after the checks.
-    return ok(structuredClone(parsed));
+  try {
+    parsed = sources.schema ? sources.schema.parse(merged) : (merged as A);
   } catch (error) {
     // A hook produced attributes the schema refuses: a bug in the app, never
     // something to mint a half-stamped session for.
@@ -48,5 +46,20 @@ export async function resolveSessionAttributes<U extends AuthUser, A>(
     });
 
     return fail('forbidden', 'invalid_session_attributes');
+  }
+
+  try {
+    // A copy no hook holds a reference to: a `sessionAttributes` hook that
+    // kept what it returned cannot change the session after the checks.
+    return ok(structuredClone(parsed));
+  } catch (error) {
+    // A function, a symbol or another value the structured clone refuses:
+    // no store could keep it either.
+    sources.logger.error('Session attributes could not be copied at issue time', {
+      userId: user.id,
+      error: describeError(error),
+    });
+
+    return fail('forbidden', 'session_attributes_not_cloneable');
   }
 }

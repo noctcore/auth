@@ -18,7 +18,9 @@
 //   from a proof of the factor: `provedFactor`), core/auth-core.ts (`issueSession` is the
 //   only mint and always runs the hook; an app via's `inherit` must be live for the user, and
 //   reaches the hooks as `reissueOf`, a frozen copy, so an earlier hook cannot backdate it
-//   past `provedFactor` nor widen what the new session carries over),
+//   past `provedFactor` nor widen what the new session carries over; the hooks get a
+//   frozen view of the user, so no pair of hooks points the factor check at another
+//   user id than the one the session is minted for),
 //   plugins/two-factor/challenge.ts (a required user
 //   without a factor gets an enrollment challenge, not a session).
 // Learn: Second factors (/auth/learn/second-factors/)
@@ -514,5 +516,51 @@ describe('A048: getting a session past the second factor through another flow', 
     );
 
     expect(outcome).toBe('TypeError');
+  });
+
+  it('refuses a session for a user with a factor whose id the hooks swap around the check', async () => {
+    const link = magicLink();
+    const swap: { to?: string; back?: string } = {};
+
+    // A plugin ahead of the two-factor plugin points the user at a factorless
+    // account; an app hook after it points the user back.
+    const early = definePlugin({
+      id: 'early',
+      hooks: {
+        beforeSessionCreate: ({ user }) => {
+          if (swap.to) (user as { id: string }).id = swap.to;
+        },
+      },
+    });
+
+    const t = twoFactorApp(
+      {},
+      {
+        plugins: [link.plugin],
+        hooks: {
+          beforeSessionCreate: ({ user }) => {
+            if (swap.back) (user as { id: string }).id = swap.back;
+          },
+        },
+      },
+      [early],
+    );
+
+    const { userId } = await t.enrolled();
+    const plain = await t.signedIn('grace@example.com');
+    const user = await t.stores.users.findById(userId);
+
+    if (!user) throw new Error('user');
+
+    swap.to = plain.session.userId;
+    swap.back = userId;
+
+    const outcome = await link.signIn(user)?.then(
+      (issued) => (issued.ok ? `issued for ${issued.value.session.userId}` : issued.reason),
+      (error: unknown) => (error instanceof Error ? error.name : 'threw'),
+    );
+
+    expect(outcome).toBe('TypeError');
+    expect(user.id).toBe(userId);
   });
 });

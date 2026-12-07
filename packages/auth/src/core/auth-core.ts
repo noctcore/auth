@@ -31,7 +31,7 @@ import type { MintInput, MintResult } from '../session/session-types';
 import { describeError } from '../shared/describe-error';
 import type { NormalizedEmail } from '../shared/email';
 import { fail, ok, type AuthFailure, type AuthResult } from '../shared/errors';
-import { frozenCopy } from '../shared/frozen';
+import { frozenCopy, frozenView } from '../shared/frozen';
 import type { RequestMeta } from '../shared/meta';
 import { accountKey } from '../throttle/counter-keys';
 import { createDeviceToken, verifyDeviceToken } from '../throttle/device-token';
@@ -418,10 +418,19 @@ export class AuthCore<U extends AuthUser, A> implements PluginContext<U, A> {
 
     if (!resolved.ok) return resolved;
 
+    const reissueOf = this.#reissueView(user, stage.reissueOf);
+
+    if (!reissueOf.ok) {
+      await this.#loginFailure(user, reissueOf.reason, options);
+
+      return reissueOf;
+    }
+
     // Every hook sees one frozen context, with frozen copies of the
-    // attributes and the replaced session: a hook can neither swap `issue`
-    // nor write a value after another hook checked it, and the session is
-    // minted from `resolved`, which no hook was handed.
+    // attributes and the replaced session (`user` and `meta` are frozen
+    // views already, see `#readOnly`): a hook can neither swap `issue` nor
+    // write a value after another hook checked it, and the session is minted
+    // from `resolved`, which no hook was handed.
     const refusal = await firstRefusal(
       this.hooks.beforeSessionCreate,
       Object.freeze({
@@ -430,7 +439,7 @@ export class AuthCore<U extends AuthUser, A> implements PluginContext<U, A> {
         attributes: frozenCopy(resolved.value),
         meta: options.meta,
         issue,
-        ...(stage.reissueOf ? { reissueOf: frozenCopy(stage.reissueOf) } : {}),
+        ...(reissueOf.value ? { reissueOf: reissueOf.value } : {}),
         ...(stage.beforeChallenge ? { beforeChallenge: true as const } : {}),
       }),
     );
@@ -443,6 +452,43 @@ export class AuthCore<U extends AuthUser, A> implements PluginContext<U, A> {
   }
 
   /**
+   * A frozen copy of the session a re-issue replaces, for the hooks. A
+   * session a custom store handed over that cannot be copied (a function in
+   * it, say) is refused, not thrown.
+   */
+  #reissueView(
+    user: U,
+    session: StoredSession<A> | undefined,
+  ): AuthResult<StoredSession<A> | undefined> {
+    if (!session) return ok(undefined);
+
+    try {
+      return ok(frozenCopy(session));
+    } catch (error) {
+      this.logger.error('The session a re-issue replaces could not be copied for the hooks', {
+        userId: user.id,
+        error: describeError(error),
+      });
+
+      return fail('forbidden', 'reissued_session_not_cloneable');
+    }
+  }
+
+  /**
+   * What every hook of an issue and the mint read: a frozen view of the user
+   * (its own fields, its prototype kept) and of the request meta, so a hook
+   * cannot change the user id or the meta that a later hook checks or the
+   * session is minted for, and a write to the caller's objects during the
+   * issue does not reach it either.
+   */
+  #readOnly(user: U, options: IssueOptions<A>): { user: U; options: IssueOptions<A> } {
+    return {
+      user: frozenView(user),
+      options: { ...options, meta: Object.freeze({ ...options.meta }) },
+    };
+  }
+
+  /**
    * After a correct password, before any challenge hook runs: the
    * `beforeSessionCreate` hooks for the password sign-in, with
    * `beforeChallenge: true`, so an account a hook refuses never learns that
@@ -450,7 +496,8 @@ export class AuthCore<U extends AuthUser, A> implements PluginContext<U, A> {
    * every hook lets it through.
    */
   async refuseBeforeChallenge(user: U, options: IssueOptions<A>): Promise<AuthFailure | null> {
-    const admitted = await this.#admit(user, options, { beforeChallenge: true });
+    const view = this.#readOnly(user, options);
+    const admitted = await this.#admit(view.user, view.options, { beforeChallenge: true });
 
     return admitted.ok ? null : admitted;
   }
@@ -484,10 +531,16 @@ export class AuthCore<U extends AuthUser, A> implements PluginContext<U, A> {
   }
 
   async #issue(
-    user: U,
-    options: IssueOptions<A>,
+    caller: U,
+    callerOptions: IssueOptions<A>,
     onAdmitted: (() => Promise<void>) | undefined,
   ): Promise<AuthResult<IssuedSession<A>>> {
+    // From here on, the user and the meta are read-only views: the hooks see
+    // them, and the session is minted for the same user id they checked.
+    const view = this.#readOnly(caller, callerOptions);
+    const user = view.user;
+    let options = view.options;
+
     // A re-issue names the session it replaces, read live from the store for
     // this user: hooks (a second factor's enforcement, say) let re-issues
     // through on the strength of that, so a call that only claims the label,

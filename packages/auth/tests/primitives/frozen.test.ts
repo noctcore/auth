@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { deepFreeze, frozenCopy } from '../../src/shared/frozen';
+import { deepFreeze, frozenCopy, frozenView } from '../../src/shared/frozen';
 
 describe('frozenCopy', () => {
   it('freezes every nested object and array of a copy, and leaves the original writable', () => {
@@ -33,5 +33,43 @@ describe('frozenCopy', () => {
     expect(Object.isFrozen(frozen)).toBe(true);
     expect(frozen.self).toBe(frozen);
     expect(Object.isFrozen(frozen.bytes)).toBe(false);
+  });
+});
+
+describe('frozenView', () => {
+  it('keeps the prototype and own fields of a class instance, frozen, and leaves the original alone', () => {
+    class Member {
+      #secret = 'kept out';
+      constructor(
+        public id: string,
+        public email: string,
+      ) {}
+
+      label() {
+        return `${this.id} <${this.email}>`;
+      }
+
+      secret() {
+        return this.#secret;
+      }
+    }
+
+    const member = new Member('u1', 'ada@example.com');
+    const view = frozenView(member);
+
+    expect(view).toBeInstanceOf(Member);
+    expect(view).not.toBe(member);
+    expect(view.label()).toBe('u1 <ada@example.com>');
+    expect(Object.isFrozen(view)).toBe(true);
+
+    expect(() => {
+      view.id = 'u2';
+    }).toThrow(TypeError);
+
+    // Private fields are not copied.
+    expect(() => view.secret()).toThrow(TypeError);
+
+    member.id = 'u3';
+    expect(view.id).toBe('u1');
   });
 });
