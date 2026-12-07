@@ -3,7 +3,16 @@
 // reads a user. No database: building a store sends no statement.
 import type { sql } from 'drizzle-orm';
 import { isNull } from 'drizzle-orm';
-import { boolean, pgTable, text, timestamp } from 'drizzle-orm/pg-core';
+import {
+  boolean,
+  index,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+  unique,
+  uniqueIndex,
+} from 'drizzle-orm/pg-core';
 import { describe, expect, it } from 'vitest';
 import { authUserColumns, DrizzleUserStore, type AuthDrizzleDatabase } from '../src';
 import { accounts, users } from './support/schema';
@@ -43,7 +52,7 @@ describe('the user store column map', () => {
 
     const noSoftDelete = pgTable('plain', {
       id: text('id').primaryKey(),
-      email: text('email').notNull(),
+      email: text('email').notNull().unique(),
       emailVerified: boolean('email_verified').notNull(),
       passwordHash: text('password_hash'),
     });
@@ -103,6 +112,41 @@ describe('the user store column map', () => {
     expect(
       () => new DrizzleUserStore({ db, table: doubled, select: { alias: doubled.alias } }),
     ).toThrow(/select\.alias is the password hash column/u);
+  });
+
+  it('refuses an email column with no unique index, unless the index is only in the database', () => {
+    const columns = () => ({
+      id: text('id').notNull(),
+      email: text('email').notNull(),
+      emailVerified: boolean('email_verified').notNull(),
+      passwordHash: text('password_hash'),
+      deletedAt: timestamp('deleted_at'),
+      tenant: text('tenant').notNull(),
+    });
+
+    const loose = pgTable('loose', columns(), (t) => [
+      index('loose_email_idx').on(t.email),
+      unique('loose_tenant_email_key').on(t.tenant, t.email),
+      uniqueIndex('loose_email_tenant_idx').on(t.email, t.tenant),
+    ]);
+
+    expect(() => new DrizzleUserStore({ db, table: loose })).toThrow(
+      /the email column "email" has no unique index/u,
+    );
+
+    expect(
+      () => new DrizzleUserStore({ db, table: loose, emailUniqueInDatabase: true }),
+    ).not.toThrow();
+
+    const tables = [
+      pgTable('by_column', { ...columns(), email: text('email').notNull().unique() }),
+      pgTable('by_constraint', columns(), (t) => [unique('by_constraint_email').on(t.email)]),
+      pgTable('by_index', columns(), (t) => [uniqueIndex('by_index_email').on(t.email)]),
+      pgTable('by_key', { ...columns(), email: text('email').primaryKey() }),
+      pgTable('by_composite_key', columns(), (t) => [primaryKey({ columns: [t.email] })]),
+    ];
+
+    for (const table of tables) expect(() => new DrizzleUserStore({ db, table })).not.toThrow();
   });
 
   it('refuses a writeWhere that is not a Drizzle condition', () => {
