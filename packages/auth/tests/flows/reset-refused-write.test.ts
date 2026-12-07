@@ -113,4 +113,33 @@ describe('a reset whose write the store refuses', () => {
       await t.auth.resetPassword({ token: link, password: NEW_PASSWORD, meta: meta() }),
     ).toMatchObject({ ok: false, code: 'invalid_token' });
   });
+
+  it('applies a reset over a hash a sign-in rehashed between its read and its write', async () => {
+    const t = queued();
+    const { session } = await t.signedInUser(EMAIL);
+    const link = await linkFor(t);
+    const tokens = t.auth.context.tokens;
+    const redeem = tokens.redeemLink.bind(tokens);
+    const before = (await t.stores.users.findCredentialById(session.userId))?.passwordHash ?? '';
+
+    // A sign-in rehashes the same password (same address, a new hash) after
+    // the reset read the account.
+    vi.spyOn(tokens, 'redeemLink').mockImplementationOnce(async (...args) => {
+      const redeemed = await redeem(...args);
+
+      await t.stores.users.setPasswordHash(session.userId, `${before}-rehashed`, {
+        expected: before,
+      });
+
+      return redeemed;
+    });
+
+    expect(
+      await t.auth.resetPassword({ token: link, password: NEW_PASSWORD, meta: meta() }),
+    ).toEqual({ ok: true, value: undefined });
+
+    expect(
+      await t.auth.login({ email: EMAIL, password: NEW_PASSWORD, meta: meta() }),
+    ).toMatchObject({ ok: true });
+  });
 });
