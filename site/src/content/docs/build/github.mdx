@@ -1,0 +1,42 @@
+---
+title: GitHub
+description: Sign-in with GitHub through the OAuth plugin, keyed on the numeric user id, with PKCE S256 and an address taken only from the verified primary entry of the emails API.
+---
+
+import { Code } from '@astrojs/starlight/components';
+import providersTs from '../../../../snippets/build/oidc/providers.ts?raw';
+
+`github()` from `@noctcore/auth/oauth` signs users in with GitHub. GitHub speaks OAuth 2 without OpenID Connect, so there is no ID token: the provider reads who signed in from GitHub's API with the access token. The state, PKCE, the `redirect_uri` and the linking rules are the plugin's own, the same as for [any provider](/auth/build/oidc/).
+
+## Register the app
+
+1. On GitHub, open **Settings**, then **Developer settings**, then **OAuth Apps**, and choose **New OAuth App** (a GitHub App works too; give it read access to the **Email addresses** account permission).
+2. Set the **Authorization callback URL** to the exact URL of your callback route, for example `https://app.example/auth/github/callback`. Plain http works only for `localhost`, for development. Pass the same string as `redirectUri`.
+3. Generate a client secret and copy it, with the client ID, into your secret store.
+
+## Wire it
+
+<Code code={providersTs} lang="ts" title="src/oauth.ts" />
+
+| Option | Default | |
+| --- | --- | --- |
+| `id` | `'github'` | The provider id in your routes. |
+| `clientId` | required | |
+| `clientSecret` | required | Sent as HTTP Basic credentials to GitHub's token endpoint. |
+| `redirectUri` | required | The authorization callback URL, exactly. |
+| `scopes` | `['read:user', 'user:email']` | Must include `user:email` (or `user`, which contains it): the address comes from the emails API. |
+
+## What GitHub vouches for
+
+- **The identity is the numeric user id** from `GET /user`, as a string. Never the login: a login can be renamed, and someone else can then take the old one.
+- **The address comes only from `GET /user/emails`**: the one entry marked `primary`, and it counts as vouched only when that entry is also `verified`. The profile address on `/user` is never read, since it is whatever public address the person typed. A verified address that is not the primary one is not used either. With no verified primary, the address is unvouched: it neither links to an existing account nor creates one ([the linking rules](/auth/learn/account-linking/#the-linking-rules)). Such a person can still link GitHub from inside a signed-in session.
+- **PKCE S256 on every flow.** GitHub supports S256 only, and checks the verifier at its token endpoint.
+- **No `iss` on the callback.** GitHub does not send one; if a callback carries one, it must be `https://github.com` (mix-up defence, RFC 9207). Accounts store `https://github.com` as their issuer.
+
+Every API request goes through the plugin's HTTP client: https only, no redirects, the timeout and the response size cap. If the emails API refuses (a token without `user:email`), the sign-in fails with `oauth_failed` rather than going on without an address.
+
+## What it does not do
+
+- **GitHub Enterprise Server or GHE.com.** Only github.com is supported; another host is another issuer.
+- **Read organisation or team membership.** Restricting sign-in to members of an organisation needs a check of your own after sign-in, with a token you keep (`tokens: { cipher }`) and the `read:org` scope.
+- **Refresh tokens.** A GitHub App with expiring tokens returns a refresh token, which the plugin keeps when asked but never uses.

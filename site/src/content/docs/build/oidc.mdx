@@ -7,7 +7,7 @@ import { Code } from '@astrojs/starlight/components';
 import authTs from '../../../../snippets/build/oidc/auth.ts?raw';
 import routesTs from '../../../../snippets/build/oidc/routes.ts?raw';
 
-The OAuth plugin, `@noctcore/auth/oauth`, signs users in through identity providers and links providers to existing accounts. `oidc()` connects any OpenID Connect provider from its issuer URL; named providers implement the same `OAuthProvider` interface ([Writing a provider](#writing-a-provider)). Like the core, the plugin has no HTTP endpoints: its flows live under `auth.oauth`, and your routes call them. Why each rule is there: [Account linking](/auth/learn/account-linking/) in Learn. This guide builds on [A Node server with Redis and Prisma](/auth/build/node-server/); `examples/basic` in the repository runs the whole flow against a local provider.
+The OAuth plugin, `@noctcore/auth/oauth`, signs users in through identity providers and links providers to existing accounts. `oidc()` connects any OpenID Connect provider from its issuer URL. `google()`, `github()` and `discord()` are named providers on the same `OAuthProvider` interface ([Named providers](#named-providers), [Writing a provider](#writing-a-provider)). Like the core, the plugin has no HTTP endpoints: its flows live under `auth.oauth`, and your routes call them. Why each rule is there: [Account linking](/auth/learn/account-linking/) in Learn. This guide builds on [A Node server with Redis and Prisma](/auth/build/node-server/); `examples/basic` in the repository runs the whole flow against a local provider.
 
 ## What it guarantees
 
@@ -23,7 +23,7 @@ The OAuth plugin, `@noctcore/auth/oauth`, signs users in through identity provid
 
 ## What it does not do
 
-It does not ship named providers here: Google, GitHub and Discord build on the interface below. It does not do the implicit or hybrid flows, front-channel logout or provider-initiated sign-in. It does not refresh provider tokens for you: `providerTokens` returns what was stored. A temporary lockout does not stop a provider sign-in (no password is checked); a permanent lock does. And `returnTo` is an allowlist of app paths, not a way to send the browser to another origin.
+It does not do the implicit or hybrid flows, front-channel logout or provider-initiated sign-in. It does not refresh provider tokens for you: `providerTokens` returns what was stored. A temporary lockout does not stop a provider sign-in (no password is checked); a permanent lock does. And `returnTo` is an allowlist of app paths, not a way to send the browser to another origin.
 
 The HTTP timeout is an abort signal on each request, so it holds only if the `fetch` you pass (or the global one) honours the signal while it streams the body; Node's and Bun's do. The OAuth client library the plugin uses for URLs and token responses, [arctic](https://arcticjs.dev/), is bundled into the package, so it does not appear in your lockfile and your dependency audit cannot see it: its advisories are tracked here and fixed with a release of `@noctcore/auth`.
 
@@ -59,7 +59,7 @@ Every `authorize` writes the flow's state to the token store, also for visitors 
 | Option | Default | |
 | --- | --- | --- |
 | `store` | required | |
-| `providers` | required | `oidc({ ... })`, or your own `OAuthProvider`. Ids must be unique. |
+| `providers` | required | `oidc({ ... })`, `google({ ... })`, `github({ ... })`, `discord({ ... })`, or your own `OAuthProvider`. Ids must be unique. |
 | `returnTo` | `{ fallback: '/' }` | `allowed` lists app paths: exact paths, or prefixes ending in `/` (so `/` lets every path through). Anything else becomes `fallback`, which is never a prefix. |
 | `autoLink` | `true` | Link a provider sign-in to an existing account with the same address, under the [linking rules](/auth/learn/account-linking/#the-rule). `false`: existing accounts link only from inside their own session. |
 | `tokens` | `false` | `{ cipher }` keeps the provider's access and refresh tokens, encrypted. |
@@ -81,6 +81,18 @@ Every `authorize` writes the flow's state to the token store, also for visitors 
 | `scopes` | `['openid', 'email']` | Must include `openid`. |
 | `algorithms` | `['RS256']` | Add `ES256`, `PS256` or `EdDSA` only when your provider signs with them. |
 | `cacheTtl` | `'1h'` | How long the discovery document and key set are kept, at most a day. |
+
+## Named providers
+
+Google, GitHub and Discord each have a setup page: how to register the app, the scopes, the redirect URI, and what the provider vouches for.
+
+| Provider | Kind | The subject | The address links when | Page |
+| --- | --- | --- | --- | --- |
+| `google()` | OpenID Connect | the ID token's `sub` | `email_verified` is `true` | [Google](/auth/build/google/) |
+| `github()` | OAuth 2 | the numeric user id | the primary entry of the emails API is `verified` | [GitHub](/auth/build/github/) |
+| `discord()` | OAuth 2 | the user id | `verified` is `true` | [Discord](/auth/build/discord/) |
+
+Each one supplies only its endpoints and the identity; the state, PKCE S256, the `redirect_uri`, the `iss` check and the linking rules are the plugin's, unchanged. The default provider id is the provider's name (`google`, `github`, `discord`), which your routes pass as `provider`; set `id` to run two clients of one provider.
 
 ## The routes
 
@@ -109,7 +121,7 @@ The `provider-linked` mail goes to the account's address for a link that adds a 
 
 ## Writing a provider
 
-A provider is an object with an `id`, a `redirectUri`, `authorizationUrl` and `exchange`, and an `issuer`: the OIDC issuer URL, or a fixed name for a provider without one (`https://github.com`). The issuer is stored with each account it links. The plugin calls `exchange` with the code, the PKCE verifier, the nonce and the callback's `iss`, and a context holding its bounded HTTP client and clock; use that client for every request, so the timeout and size cap apply. `exchangeCode` performs the token request, `verifyIdToken` checks an ID token, and `codeChallenge` builds the S256 challenge.
+A provider is an object with an `id`, a `redirectUri`, `authorizationUrl` and `exchange`, and an `issuer`: the OIDC issuer URL, or a fixed name for a provider without one (`https://github.com`). The issuer is stored with each account it links. The plugin calls `exchange` with the code, the PKCE verifier, the nonce and the callback's `iss`, and a context holding its bounded HTTP client and clock; use that client for every request, so the timeout and size cap apply. `exchangeCode` performs the token request, `verifyIdToken` checks an ID token, and `codeChallenge` builds the S256 challenge. The client's `getJson` reads a JSON object and `getJsonList` a JSON array (an API that answers with a list, like GitHub's addresses).
 
 `exchange` returns who signed in: `{ subject, email, emailVerified, tokens }`. The plugin trusts it only as far as these rules go:
 

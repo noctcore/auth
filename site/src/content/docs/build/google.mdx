@@ -1,0 +1,42 @@
+---
+title: Google
+description: Sign-in with Google through the OAuth plugin, as an OpenID Connect provider with a verified ID token, PKCE S256 and an address that links only when Google marks it verified.
+---
+
+import { Code } from '@astrojs/starlight/components';
+import providersTs from '../../../../snippets/build/oidc/providers.ts?raw';
+
+`google()` from `@noctcore/auth/oauth` is the [generic OIDC provider](/auth/build/oidc/) pointed at Google's issuer, `https://accounts.google.com`. Discovery, the key set, the ID token checks, the state, PKCE and the linking rules are the same code, so everything on that page holds here. This page covers what is specific to Google.
+
+## Register the app
+
+1. In the Google Cloud console, open **APIs and services**, then **OAuth consent screen**, and set up the consent screen (app name, support address, the authorized domain of your app).
+2. Under **Credentials**, create an **OAuth client ID** of type **Web application**.
+3. Add one **Authorized redirect URI**: the exact URL of your callback route, for example `https://app.example/auth/google/callback`. Plain http works only for `localhost`, for development. Pass the same string as `redirectUri`; the plugin never builds it from a request.
+4. Copy the client ID and the client secret into your secret store, not into the code.
+
+## Wire it
+
+<Code code={providersTs} lang="ts" title="src/oauth.ts" />
+
+| Option | Default | |
+| --- | --- | --- |
+| `id` | `'google'` | The provider id in your routes. |
+| `clientId` | required | |
+| `clientSecret` | required | Sent as HTTP Basic credentials to Google's token endpoint. |
+| `redirectUri` | required | The authorized redirect URI, exactly. |
+| `scopes` | `['openid', 'email']` | Must include `openid`. Add `profile` if you want the name and picture claims in your own code; the plugin reads only `sub`, `email` and `email_verified`. |
+| `cacheTtl` | `'1h'` | How long Google's discovery document and key set are kept, at most a day. |
+
+## What Google vouches for
+
+- **The identity is the ID token's `sub`**, Google's stable id for the account, never the address. A changed address at Google signs in to the same account here.
+- **The address links only when `email_verified` is the boolean `true`.** Google sets it for a Gmail address and for any other address Google has confirmed. Anything else counts as unverified: such an address neither links to an existing account nor creates one ([the linking rules](/auth/learn/account-linking/#the-linking-rules)).
+- **The ID token is verified, not decoded**: the signature against Google's published keys (RS256 only), the issuer, the audience (your client ID), the expiry and the nonce. Google documents two spellings of its issuer in ID tokens, `https://accounts.google.com` and `accounts.google.com`; both are accepted, each exactly, and the account stores the https one.
+- **PKCE S256 on every flow.** Google's discovery document lists S256, and the plugin refuses a provider that lists PKCE methods without it.
+
+## What it does not do
+
+- **Restrict sign-in to one Google Workspace domain.** The `hd` claim is not checked, and the `hd` request parameter (which only preselects an account at Google) is not sent. An app that must admit only one organisation's accounts needs a check of its own after sign-in.
+- **Ask for offline access.** The plugin does not send `access_type=offline` or `prompt`, and it does not refresh tokens. With `tokens: { cipher }` it keeps what the code exchange returned.
+- **Use the One Tap or Sign in with Google button tokens.** Only the authorization code flow is supported.

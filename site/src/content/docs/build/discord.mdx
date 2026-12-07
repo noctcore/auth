@@ -1,0 +1,39 @@
+---
+title: Discord
+description: Sign-in with Discord through the OAuth plugin, keyed on the user id, with PKCE S256, a required issuer on every callback and an address that links only when Discord marks it verified.
+---
+
+import { Code } from '@astrojs/starlight/components';
+import providersTs from '../../../../snippets/build/oidc/providers.ts?raw';
+
+`discord()` from `@noctcore/auth/oauth` signs users in with Discord over OAuth 2. There is no ID token: the provider reads who signed in from Discord's API with the access token. The state, PKCE, the `redirect_uri` and the linking rules are the plugin's own, the same as for [any provider](/auth/build/oidc/).
+
+## Register the app
+
+1. In the Discord developer portal, create an application and open its **OAuth2** page.
+2. Add one **Redirect**: the exact URL of your callback route, for example `https://app.example/auth/discord/callback`. Plain http works only for `localhost`, for development. Pass the same string as `redirectUri`.
+3. Copy the client ID and reset the client secret to copy it, both into your secret store.
+
+## Wire it
+
+<Code code={providersTs} lang="ts" title="src/oauth.ts" />
+
+| Option | Default | |
+| --- | --- | --- |
+| `id` | `'discord'` | The provider id in your routes. |
+| `clientId` | required | |
+| `clientSecret` | required | Sent as HTTP Basic credentials to Discord's token endpoint. |
+| `redirectUri` | required | The registered redirect, exactly. |
+| `scopes` | `['identify', 'email']` | Must include `identify`, which `/users/@me` needs. Without `email` there is no address, so the account links and signs up only from inside a session. |
+
+## What Discord vouches for
+
+- **The identity is the user id** (a snowflake) from `GET /users/@me`. Never the username, which can change and be taken by someone else.
+- **The address links only when `verified` is the boolean `true`.** Anything else counts as unverified: such an address neither links to an existing account nor creates one ([the linking rules](/auth/learn/account-linking/#the-linking-rules)).
+- **PKCE S256 on every flow.**
+- **The issuer is required on the callback.** Discord puts `iss=https://discord.com` on every authorization response (RFC 9207), so a callback without it, or with another value, is refused: a code from another provider cannot be passed off as Discord's. Accounts store `https://discord.com` as their issuer.
+
+## What it does not do
+
+- **Bot or guild scopes.** The provider signs people in; adding a bot to a server or joining a guild is a separate flow.
+- **Refresh tokens.** Discord returns a refresh token, which the plugin keeps when asked (`tokens: { cipher }`) but never uses.
