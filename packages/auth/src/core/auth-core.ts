@@ -534,12 +534,14 @@ export class AuthCore<U extends AuthUser, A> implements PluginContext<U, A> {
 
     if (view.ok) return view;
 
+    const reason = `session_${view.reason}`;
+
     this.logger.error('A session handed to the hooks could not be frozen; refused', {
       context,
-      userId: session.userId,
+      reason,
     });
 
-    return fail('forbidden', 'session_too_deep');
+    return fail('forbidden', reason);
   }
 
   /**

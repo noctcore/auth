@@ -70,9 +70,19 @@ export interface FlowSettings {
   };
 }
 
-/** The user without its hash: what hooks and callers are given. */
+/**
+ * The user without its hash: what hooks and callers are given. The same
+ * fields a spread copies, but a getter is carried over, not called: one that
+ * throws is then refused by the frozen view the hooks get, not thrown here.
+ */
 export function publicUser<U extends AuthUser>(credential: WithPasswordHash<U>): U {
-  const { passwordHash: _hash, ...user } = credential;
+  const user = {};
 
-  return user as unknown as U;
+  for (const key of Reflect.ownKeys(credential)) {
+    const field = Object.getOwnPropertyDescriptor(credential, key);
+
+    if (key !== 'passwordHash' && field?.enumerable) Object.defineProperty(user, key, field);
+  }
+
+  return user as U;
 }

@@ -144,20 +144,29 @@ export function frozenView<T extends object>(
   return Object.freeze(view);
 }
 
+/** Views `frozenView` made: frozen and pinned already, so viewing one again returns it. */
+const views = new WeakSet<object>();
+
 /**
- * A frozen view of `value` (`frozenView`), or `too_deep` for plain data nested
- * deeper than `MAX_VIEW_DEPTH`.
+ * A frozen view of `value` (`frozenView`), or a refusal: `too_deep` for plain
+ * data nested deeper than `MAX_VIEW_DEPTH`, `not_readable` when reading a
+ * field throws (an own getter of a broken object). A view this module made is
+ * returned as it is.
  */
 export function tryFrozenView<T extends object>(
   value: T,
   pins?: Readonly<Record<string, unknown>>,
 ): AuthResult<T> {
-  try {
-    return ok(frozenView(value, pins));
-  } catch (error) {
-    if (error instanceof ViewTooDeepError) return fail('forbidden', 'too_deep');
+  if (views.has(value)) return ok(value);
 
-    throw error;
+  try {
+    const view = frozenView(value, pins);
+
+    views.add(view);
+
+    return ok(view);
+  } catch (error) {
+    return fail('forbidden', error instanceof ViewTooDeepError ? 'too_deep' : 'not_readable');
   }
 }
 
@@ -165,18 +174,27 @@ export function tryFrozenView<T extends object>(
  * The user as the hooks and the writes after them read it: `frozenView`, with
  * `id` and `email` read once from the caller's object (through a getter if it
  * has one) and pinned as data, so no hook can steer what a factor check, a
- * write, the mint or a lockout key read. A user whose id is not a string is
- * refused (`user_id_not_text`), and so is one nested too deep
- * (`user_too_deep`).
+ * write, the mint or a lockout key read. Refused: a user whose id is not a
+ * string (`user_id_not_text`), one nested too deep (`user_too_deep`), and one
+ * whose fields throw when read (`user_not_readable`).
  */
 export function frozenUser<U extends { readonly id: string; readonly email: string }>(
   user: U,
 ): AuthResult<U> {
-  const { id, email } = user;
+  if (views.has(user)) return ok(user);
+
+  let id: unknown;
+  let email: unknown;
+
+  try {
+    ({ id, email } = user);
+  } catch {
+    return fail('forbidden', 'user_not_readable');
+  }
 
   if (typeof id !== 'string') return fail('forbidden', 'user_id_not_text');
 
   const view = tryFrozenView(user, { id, email });
 
-  return view.ok ? view : fail('forbidden', 'user_too_deep');
+  return view.ok ? view : fail('forbidden', `user_${view.reason}`);
 }
