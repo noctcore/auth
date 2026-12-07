@@ -14,6 +14,10 @@
  *   the poll needs to mint the credential) or denied. Consuming it is the
  *   poll that receives the credential: of concurrent polls exactly one does.
  *
+ * No row holds a secret: the device code is kept as a hash, the user code as
+ * an HMAC, and an API key grant is pinned to the hash of a token derived from
+ * the device code, so only the CLI holding the code can redeem it.
+ *
  * Every row expires with the login. Nothing here checks a user, a session
  * or a throttle: the flows do, before they call in.
  *
@@ -44,6 +48,12 @@ export interface PendingLogin {
   /** ms since the epoch. */
   readonly expiresAt: number;
   readonly intervalMs: number;
+  /**
+   * The SHA-256 of the login's grant token, which is derived from the device
+   * code: an API key grant is issued to this hash, so redeeming it needs the
+   * device code.
+   */
+  readonly grantHash: string;
 }
 
 export type Decision =
@@ -52,8 +62,12 @@ export type Decision =
       readonly userId: string;
       /** The approving session's store key: it must still be live when the credential is minted. */
       readonly sessionId: string;
-      /** The API key creation grant, for the api-key credential. */
-      readonly grant: string | null;
+      /**
+       * The key id an API key creation grant pins, for the api-key
+       * credential. Not redeemable alone: the grant's token is derived from
+       * the device code.
+       */
+      readonly keyId: string | null;
     }
   | { readonly kind: 'denied'; readonly userId: string };
 
@@ -71,6 +85,7 @@ function encode(login: PendingLogin): Record<string, string> {
     ...(login.location === null ? {} : { location: login.location }),
     created: String(login.createdAt),
     interval: String(login.intervalMs),
+    grant: login.grantHash,
   };
 }
 
@@ -93,6 +108,7 @@ function decode(row: StoredToken): PendingLogin | null {
     createdAt,
     expiresAt: row.expiresAt,
     intervalMs,
+    grantHash: data['grant'] ?? '',
   };
 }
 
@@ -200,7 +216,7 @@ export class DeviceLogins {
             decision: 'approved',
             user: decision.userId,
             session: decision.sessionId,
-            ...(decision.grant === null ? {} : { grant: decision.grant }),
+            ...(decision.keyId === null ? {} : { key: decision.keyId }),
           }
         : { decision: 'denied', user: decision.userId };
 
@@ -241,7 +257,7 @@ export class DeviceLogins {
 
     if (data['decision'] !== 'approved' || !data['session']) return null;
 
-    return { kind: 'approved', userId, sessionId: data['session'], grant: data['grant'] ?? null };
+    return { kind: 'approved', userId, sessionId: data['session'], keyId: data['key'] ?? null };
   }
 
   /** Ends a login whatever its state: every row of it is removed. */

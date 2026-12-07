@@ -19,7 +19,7 @@
  *   grant (`createFromGrant`, which checks the session, the owner, the scopes
  *   and the cap again). A refused mint answers `access_denied`.
  */
-import { deviceHash, isDeviceCode } from './codes';
+import { deviceHash, grantToken, isDeviceCode } from './codes';
 import { MAX_SLOW_DOWNS, SLOW_DOWN_STEP_MS } from './options';
 import type { Runtime } from './runtime';
 import type { Decision, PendingLogin } from '../../ports/device-logins';
@@ -110,7 +110,7 @@ export async function pollDeviceLogin(
 
   if (decision.kind === 'denied') return answer('access_denied', 'denied');
 
-  return mint(r, login, decision, meta);
+  return mint(r, login, deviceCode, decision, meta);
 }
 
 /** A poll inside the interval: `slow_down` with a longer one, or the end of the login. */
@@ -152,10 +152,13 @@ async function slowDown(
 async function mint(
   r: Runtime,
   login: PendingLogin,
+  deviceCode: string,
   decision: Extract<Decision, { kind: 'approved' }>,
   meta: RequestMeta,
 ): Promise<DevicePollResult> {
-  const credential = r.grants ? await apiKey(r, decision, meta) : await session(r, decision, meta);
+  const credential = r.grants
+    ? await apiKey(r, login, deviceCode, decision, meta)
+    : await session(r, decision, meta);
 
   if (typeof credential === 'string') {
     await r.core.emit(
@@ -186,12 +189,17 @@ async function mint(
 /** The key the approval's grant was issued for, or why it was refused. */
 async function apiKey(
   r: Runtime,
+  login: PendingLogin,
+  deviceCode: string,
   decision: Extract<Decision, { kind: 'approved' }>,
   meta: RequestMeta,
 ): Promise<DeviceLoginCredential | string> {
-  if (!r.grants || decision.grant === null) return 'grant_missing';
+  if (!r.grants || decision.keyId === null) return 'grant_missing';
 
-  const created = await r.grants.createFromGrant({ grant: decision.grant, meta });
+  const created = await r.grants.createFromGrant({
+    grant: `${decision.keyId}.${grantToken(login.clientId, deviceCode)}`,
+    meta,
+  });
 
   return created.ok
     ? { kind: 'api-key', token: created.value.token, key: created.value.key }

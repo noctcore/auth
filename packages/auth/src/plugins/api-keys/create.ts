@@ -137,24 +137,41 @@ export async function createApiKey<A>(
 export async function authorizeCreation<A>(
   r: Runtime,
   input: CreateApiKeyInput<A>,
+  /**
+   * The SHA-256 of a grant token the caller derives from a secret it does
+   * not store (the device-code plugin, from the device code), instead of a
+   * token drawn here. The answer's `grant` is then the key id alone; the
+   * redeemer appends `.<token>`. No stored row holds a redeemable grant.
+   */
+  tokenHash?: string,
 ): Promise<AuthResult<CreationGrant>> {
   const prepared = await prepare(r, input);
 
   if (!prepared.ok) return prepared;
 
   const plan = prepared.value;
+  const purpose = `${GRANT_PURPOSE}:${plan.id}`;
 
-  const { token, expiresAt } = await r.core.tokens.issueLink(
-    `${GRANT_PURPOSE}:${plan.id}`,
-    plan.owner.id,
-    r.settings.grantTtlMs,
-    {
-      name: plan.name,
-      scopes: plan.scopes.join(' '),
-      ttl: plan.ttlMs === null ? 'never' : String(plan.ttlMs),
-      session: plan.sessionId,
-    },
-  );
+  const data = {
+    name: plan.name,
+    scopes: plan.scopes.join(' '),
+    ttl: plan.ttlMs === null ? 'never' : String(plan.ttlMs),
+    session: plan.sessionId,
+  };
+
+  const { token, expiresAt } =
+    tokenHash === undefined
+      ? await r.core.tokens.issueLink(purpose, plan.owner.id, r.settings.grantTtlMs, data)
+      : {
+          token: null,
+          ...(await r.core.tokens.issueLinkToHash(
+            purpose,
+            plan.owner.id,
+            r.settings.grantTtlMs,
+            tokenHash,
+            data,
+          )),
+        };
 
   await r.core.emit(
     {
@@ -166,7 +183,7 @@ export async function authorizeCreation<A>(
   );
 
   return ok({
-    grant: `${plan.id}.${token}`,
+    grant: token === null ? plan.id : `${plan.id}.${token}`,
     expiresAt,
     key: { id: plan.id, name: plan.name, scopes: [...plan.scopes] },
   });

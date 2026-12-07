@@ -5,7 +5,15 @@
  * only check is a per-address throttle and the closed lists: a known client,
  * scopes from the allowlist.
  */
-import { deviceHash, formatUserCode, newDeviceCode, newUserCode, USER_CODE_PURPOSE } from './codes';
+import {
+  deviceHash,
+  formatUserCode,
+  grantToken,
+  newDeviceCode,
+  newUserCode,
+  USER_CODE_PURPOSE,
+} from './codes';
+import { sha256Hex } from '../../crypto/hash';
 import { limit, refused, type Runtime } from './runtime';
 import type { PendingLogin } from '../../ports/device-logins';
 import { encodeHexLowerCase } from '@oslojs/encoding';
@@ -80,6 +88,7 @@ export async function startDeviceLogin(
     return refused(r, 'forbidden', 'unknown_scope', null, meta);
 
   const now = r.core.clock.now();
+  const deviceCode = newDeviceCode(r.core.random);
 
   const login: PendingLogin = {
     id: encodeHexLowerCase(randomBytes(16, r.core.random)),
@@ -92,9 +101,8 @@ export async function startDeviceLogin(
     createdAt: now,
     expiresAt: now + r.settings.ttlMs,
     intervalMs: r.settings.intervalMs,
+    grantHash: sha256Hex(grantToken(clientId, deviceCode)),
   };
-
-  const deviceCode = newDeviceCode(r.core.random);
 
   for (let attempt = 0; attempt < OPEN_TRIES; attempt++) {
     const userCode = newUserCode(r.core.random);
