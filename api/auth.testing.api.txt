@@ -4,6 +4,7 @@
 MemoryCounterStore
 MemoryInvitationStore
 MemoryMembershipStore
+MemoryProviderAccountStore
 MemorySessionStore
 MemoryTokenStore
 MemoryTwoFactorStore
@@ -14,6 +15,7 @@ manualClock
 membershipStoreConformance
 memoryStores
 plainHasher
+providerAccountStoreConformance
 recordingAudit
 recordingMailer
 runConformance
@@ -66,6 +68,15 @@ MemoryMembershipStore [class]
     private guard
     private readonly scopes
     removeMember(input: { scope: string; userId: string; from: string; adminRoles: readonly string[]; }): Promise<MemberWrite>
+MemoryProviderAccountStore [class]
+    (new) (): MemoryProviderAccountStore
+    find(provider: string, subject: string): Promise<StoredProviderAccount | null>
+    link(account: StoredProviderAccount): Promise<boolean>
+    listByUser(userId: string): Promise<StoredProviderAccount[]>
+    private ofUser
+    private readonly accounts
+    setTokens(provider: string, subject: string, tokens: StoredProviderTokens): Promise<void>
+    unlink(input: { userId: string; provider: string; requireAnother: boolean; }): Promise<UnlinkResult>
 MemorySessionStore [class]
     (new) (clock?: Clock): MemorySessionStore
     bumpEpoch(userId: string): Promise<number>
@@ -122,7 +133,7 @@ MemoryUserStore [class]
     (new) (clock?: Clock): MemoryUserStore
     changeEmail(id: string, change: { readonly from: NormalizedEmail; readonly to: NormalizedEmail; readonly clearPassword?: boolean; }): Promise<EmailChangeResult>
     clearPassword(id: string): Promise<void>
-    create(input: { email: NormalizedEmail; passwordHash: string; }): Promise<AuthUser | null>
+    create(input: { email: NormalizedEmail; passwordHash: string | null; }): Promise<AuthUser | null>
     findById(id: string): Promise<AuthUser | null>
     findCredentialByEmail(email: NormalizedEmail): Promise<WithPasswordHash<AuthUser> | null>
     findCredentialById(id: string): Promise<WithPasswordHash<AuthUser> | null>
@@ -136,6 +147,7 @@ MemoryUserStore [class]
     setPasswordHash(id: string, passwordHash: string, options?: { readonly expected?: string | null; }): Promise<boolean>
     softDelete(id: string): Promise<void>
 plainHasher [function]: (version?: number) => PasswordHasher
+providerAccountStoreConformance [function]: (store: ProviderAccountStore) => ConformanceCase[]
 recordingAudit [function]: () => RecordingAudit
 RecordingAudit [interface]
     emit(event: AuthEvent, meta: RequestMeta | undefined): Promise<void>
@@ -172,7 +184,7 @@ AuthEvent [interface]
     readonly reason?: string
     readonly type: AuthEventType
     readonly userId?: string
-AuthEventType [type] = 'register.created' | 'register.existing' | 'register.refused' | 'login.success' | 'login.failure' | 'login.challenge' | 'logout' | 'session.created' | 'session.revoked' | 'sessions.revoked' | 'email.verification_sent' | 'email.verified' | 'email.verification_failed' /** Email change: a request (uniform whether or not the new address is taken), a refusal, a confirmed change. */ | 'email.change_requested' | 'email.change_failed' | 'email.changed' /** A revert link restored the old address. Carries `review: true`: look at the account. */ | 'email.change_reverted' | 'email.change_revert_failed' /** Support ended an account's lockout after a revert that could not finish. Carries `review: true`. */ | 'email.revert_lockout_cleared' | 'password.reset_requested' | 'password.reset_request_ignored' /** A reset link or code was stored for the account, and its mail is handed over next; `data.kind` is `link` or `code`. */ | 'password.reset_issued' /** A reset page checked a live link or ticket without spending it (`inspectPasswordReset`). */ | 'password.reset_inspected' /** The link or ticket a reset page checked is unknown, expired or spent; nothing was spent. */ | 'password.reset_inspect_failed' /** `auth.revokePasswordResets` voided at least one live reset link, code or ticket of the account. */ | 'password.reset_revoked' | 'password.reset_code_verified' | 'password.reset_code_failed' | 'password.reset' | 'password.reset_failed' | 'password.changed' | 'password.change_failed' | 'password.rehashed' /** The breached-password check could not answer; the password was accepted unchecked. */ | 'password.breach_check_unavailable' | 'account.locked' /** The opt-in permanent tier locked the account; only an admin clears it. */ | 'account.locked_permanently' /** An admin cleared the account's lock (`auth.lockout.clear`). */ | 'account.lock_cleared' | 'rate_limit.exceeded' /** The two-factor plugin's events. */ | 'two_factor.enrollment_started' | 'two_factor.enabled' | 'two_factor.disabled' | 'two_factor.verified' | 'two_factor.failed' | 'two_factor.refused' | 'two_factor.step_up' | 'two_factor.recovery_code_used' | 'two_factor.recovery_codes_generated' | 'two_factor.trusted_device_added' | 'two_factor.trusted_devices_revoked' /** An admin reset the user's factor (`userId`: the user; `data.actor`: the admin, when named). */ | 'two_factor.reset' /** The membership plugin's events. `userId` is the acting admin, `data.target` the member. */ | 'membership.added' | 'membership.role_changed' | 'membership.removed' | 'membership.refused' | 'invitation.created' | 'invitation.deduplicated' | 'invitation.revoked' | 'invitation.accepted' | 'invitation.refused'
+AuthEventType [type] = 'register.created' | 'register.existing' | 'register.refused' | 'login.success' | 'login.failure' | 'login.challenge' | 'logout' | 'session.created' | 'session.revoked' | 'sessions.revoked' | 'email.verification_sent' | 'email.verified' | 'email.verification_failed' /** Email change: a request (uniform whether or not the new address is taken), a refusal, a confirmed change. */ | 'email.change_requested' | 'email.change_failed' | 'email.changed' /** A revert link restored the old address. Carries `review: true`: look at the account. */ | 'email.change_reverted' | 'email.change_revert_failed' /** Support ended an account's lockout after a revert that could not finish. Carries `review: true`. */ | 'email.revert_lockout_cleared' | 'password.reset_requested' | 'password.reset_request_ignored' /** A reset link or code was stored for the account, and its mail is handed over next; `data.kind` is `link` or `code`. */ | 'password.reset_issued' /** A reset page checked a live link or ticket without spending it (`inspectPasswordReset`). */ | 'password.reset_inspected' /** The link or ticket a reset page checked is unknown, expired or spent; nothing was spent. */ | 'password.reset_inspect_failed' /** `auth.revokePasswordResets` voided at least one live reset link, code or ticket of the account. */ | 'password.reset_revoked' | 'password.reset_code_verified' | 'password.reset_code_failed' | 'password.reset' | 'password.reset_failed' | 'password.changed' | 'password.change_failed' | 'password.rehashed' /** The breached-password check could not answer; the password was accepted unchecked. */ | 'password.breach_check_unavailable' | 'account.locked' /** The opt-in permanent tier locked the account; only an admin clears it. */ | 'account.locked_permanently' /** An admin cleared the account's lock (`auth.lockout.clear`). */ | 'account.lock_cleared' | 'rate_limit.exceeded' /** The two-factor plugin's events. */ | 'two_factor.enrollment_started' | 'two_factor.enabled' | 'two_factor.disabled' | 'two_factor.verified' | 'two_factor.failed' | 'two_factor.refused' | 'two_factor.step_up' | 'two_factor.recovery_code_used' | 'two_factor.recovery_codes_generated' | 'two_factor.trusted_device_added' | 'two_factor.trusted_devices_revoked' /** An admin reset the user's factor (`userId`: the user; `data.actor`: the admin, when named). */ | 'two_factor.reset' /** The membership plugin's events. `userId` is the acting admin, `data.target` the member. */ | 'membership.added' | 'membership.role_changed' | 'membership.removed' | 'membership.refused' | 'invitation.created' | 'invitation.deduplicated' | 'invitation.revoked' | 'invitation.accepted' | 'invitation.refused' /** The OAuth plugin's events: a refused authorization request or callback, a link refused by the linking rules, a link, an unlink. */ | 'oauth.failed' | 'oauth.link_refused' | 'oauth.linked' | 'oauth.unlinked'
 AuthMailEvent [type] = { readonly type: 'verify-email'; readonly to: string; readonly userId: string; /** Set for link verification. */ readonly url?: string; /** Set for code verification. */ readonly code?: string; readonly expiresAt: Date; readonly dedupeKey: string; } | { readonly type: 'password-reset'; readonly to: string; readonly userId: string; readonly url: string; readonly expiresAt: Date; readonly meta?: MailRequestMeta; readonly dedupeKey: string; } | { readonly type: 'password-reset-code'; readonly to: string; readonly userId: string; readonly code: string; readonly expiresAt: Date; readonly meta?: MailRequestMeta; readonly dedupeKey: string; } | { readonly type: 'password-changed'; readonly to: string; readonly userId: string; readonly at: Date; readonly meta?: MailRequestMeta; readonly dedupeKey: string; } /** * Registration of an address that already has an account: the uniform * answer's mail, to that account. `meta` is the sign-up request's, so the * holder sees where the attempt came from. */ | { readonly type: 'account-exists'; readonly to: string; readonly userId: string; readonly meta?: MailRequestMeta; readonly dedupeKey: string; } /** * A new lock on the account. With `permanent` (the opt-in permanent tier) * it holds until an admin clears it and `until` is only the far-future * expiry it is stored with: say so instead of printing the date. */ | { readonly type: 'lockout'; readonly to: string; readonly userId: string; readonly until: Date; readonly permanent?: true; readonly meta?: MailRequestMeta; readonly dedupeKey: string; } /** An email change: the code or link that proves the new address, sent to that address. */ | { readonly type: 'email-change-confirm'; readonly to: string; readonly userId: string; /** Set for link confirmation. */ readonly url?: string; /** Set for code confirmation. */ readonly code?: string; readonly expiresAt: Date; readonly dedupeKey: string; } /** * An email change to an address that already has an account: the uniform * answer's mail, sent to that address. `userId` is the account that holds the address. */ | { readonly type: 'email-change-in-use'; readonly to: string; readonly userId: string; readonly dedupeKey: string; } /** An email change was confirmed: sent to the address it replaced. `revertUrl` undoes it until `revertExpiresAt`. */ | { readonly type: 'email-changed'; readonly to: string; readonly userId: string; readonly newEmail: string; readonly at: Date; readonly revertUrl: string; readonly revertExpiresAt: Date; readonly meta?: MailRequestMeta; readonly dedupeKey: string; } /** A revert link was used: the address is back, every session ended and the password must be reset. */ | { readonly type: 'email-change-reverted'; readonly to: string; readonly userId: string; readonly at: Date; readonly meta?: MailRequestMeta; readonly dedupeKey: string; } /** The two-factor plugin: a second factor was turned on for the account. */ | { readonly type: 'two-factor-enabled'; readonly to: string; readonly userId: string; readonly at: Date; readonly meta?: MailRequestMeta; readonly dedupeKey: string; } /** * The two-factor plugin: the second factor was turned off. `reset` is set * when an admin reset it (`twoFactor.reset`), not the owner. */ | { readonly type: 'two-factor-disabled'; readonly to: string; readonly userId: string; readonly at: Date; readonly reset?: true; readonly meta?: MailRequestMeta; readonly dedupeKey: string; } /** * The two-factor plugin: a recovery code was spent; `remaining` codes are * left, or null when the count could not be read (the store failed after a * login with an imported code had already issued its session). */ | { readonly type: 'recovery-code-used'; readonly to: string; readonly userId: string; readonly remaining: number | null; readonly at: Date; readonly meta?: MailRequestMeta; readonly dedupeKey: string; } /** * The invitations plugin: an invitation to `scope`. No `userId`: the address * may have no account, and the mail is the same whether it has one or not. */ | { readonly type: 'invitation'; readonly to: string; readonly scope: string; readonly inviterId: string; readonly url: string; readonly expiresAt: Date; readonly dedupeKey: string; }
 AuthUser [interface]
     readonly email: string
@@ -214,6 +226,12 @@ PasswordHasher [interface]
     hash(password: string): Promise<string>
     needsRehash(hash: string): boolean
     verify(hash: string, password: string): Promise<boolean>
+ProviderAccountStore [interface]
+    find(provider: string, subject: string): Promise<StoredProviderAccount | null>
+    link(account: StoredProviderAccount): Promise<boolean>
+    listByUser(userId: string): Promise<StoredProviderAccount[]>
+    setTokens(provider: string, subject: string, tokens: StoredProviderTokens): Promise<void>
+    unlink(input: { readonly userId: string; readonly provider: string; readonly requireAnother: boolean; }): Promise<UnlinkResult>
 RequestMeta [interface]
     readonly ip: string
     readonly origin?: string | undefined
@@ -246,6 +264,15 @@ StoredMember [interface]
     readonly role: string
     readonly scope: string
     readonly userId: string
+StoredProviderAccount [interface]
+    readonly accessToken: string | null
+    readonly accessTokenExpiresAt: number | null
+    readonly createdAt: number
+    readonly provider: string
+    readonly refreshToken: string | null
+    readonly subject: string
+    readonly userId: string
+StoredProviderTokens [type] = Pick<StoredProviderAccount, 'accessToken' | 'refreshToken' | 'accessTokenExpiresAt'>
 StoredSession [interface]<A = unknown>
     readonly attributes: A
     readonly authenticatedAt: number
@@ -306,9 +333,10 @@ TwoFactorStore [interface]
     putPendingFactor(factor: { readonly userId: string; readonly secret: string; readonly createdAt: number; }): Promise<boolean>
     putStepUp(stepUp: StoredStepUp): Promise<void>
     replaceRecoveryCodes(userId: string, hashes: readonly string[]): Promise<void>
+UnlinkResult [type] = 'unlinked' | 'missing' | 'last'
 UserStore [interface]<U extends AuthUser = AuthUser>
     changeEmail?(id: string, change: { readonly from: NormalizedEmail; readonly to: NormalizedEmail; readonly clearPassword?: boolean; }): Promise<EmailChangeResult>
-    create(input: { email: NormalizedEmail; passwordHash: string; }): Promise<U | null>
+    create(input: { email: NormalizedEmail; passwordHash: string | null; }): Promise<U | null>
     findById(id: string): Promise<U | null>
     findCredentialByEmail(email: NormalizedEmail): Promise<WithPasswordHash<U> | null>
     findCredentialById(id: string): Promise<WithPasswordHash<U> | null>
