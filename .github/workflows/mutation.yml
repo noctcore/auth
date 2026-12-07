@@ -36,3 +36,15 @@ jobs:
       - name: Print the fast-check seed
         run: echo "fast-check seed for the property tests is $FC_SEED"
       - run: bun run test:mutation
+      # The HTML and JSON reports of both packages, to read which mutants
+      # survived without rerunning locally. Uploaded even when the score check
+      # fails the run, which is when they matter most.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: mutation-reports
+          path: |
+            packages/auth/reports/mutation/
+            packages/auth-nextjs/reports/mutation/
+          if-no-files-found: warn
+          retention-days: 30
