@@ -559,36 +559,67 @@ describe('SessionManager.endToken when the store cannot delete', () => {
     expect(await store.getEpoch('u1')).toBe(0);
   });
 
-  it('never fences for a stored row that can never validate again: expired, old epoch or corrupt', async () => {
+  it('skips the fence only for a row whose epoch differs: behind is dead, ahead is refused and unkillable', async () => {
     const { logger, lines } = recordingLogger();
     const m = new SessionManager<Attrs>(store, { attributes }, clock, cryptoRandom, logger);
-    const expired = await mintFor(m, 'u1', { rememberMe: true });
-    const old = await mintFor(m);
-    const corrupt = await mintFor(m);
+    const behind = await mintFor(m);
+    const ahead = await mintFor(m);
 
-    if (!expired.ok || !old.ok || !corrupt.ok) throw new Error('mint failed');
+    if (!behind.ok || !ahead.ok) throw new Error('mint failed');
 
-    // Rows the store still holds, none of which any instance would accept again.
-    await store.touch({ ...expired.session, expiresAt: clock.now() });
-    await store.touch({ ...old.session, epoch: 7 });
-    await store.touch({ ...corrupt.session, attributes: { role: 1 } });
+    await store.bumpEpoch('u1');
+    await store.bumpEpoch('u1');
+    // Behind the epoch: dead for good. Ahead of it: every instance refuses it
+    // now, and a bump could not end it (revokeAll keeps sessions at or above
+    // the new epoch the same way).
+    await store.touch({ ...behind.session, epoch: 1 });
+    await store.touch({ ...ahead.session, epoch: 7 });
 
     failingDeletes();
 
-    for (const token of [expired.token, old.token, corrupt.token])
-      expect(await m.endToken(token)).toBeNull();
-
-    expect(await store.getEpoch('u1')).toBe(0);
+    expect(await m.endToken(behind.token)).toBeNull();
+    expect(await m.endToken(ahead.token)).toBeNull();
+    expect(await store.getEpoch('u1')).toBe(2);
 
     expect(
       lines.filter((l) => l.message.startsWith('Sign-out could not delete a session')),
     ).toEqual(
-      Array.from({ length: 3 }, () => ({
+      Array.from({ length: 2 }, () => ({
         level: 'warn',
         message: 'Sign-out could not delete a session that had already ended',
         context: { userId: 'u1', error: 'Error 23503' },
       })),
     );
+  });
+
+  it('fences an expired row, since expiry is judged on each instance clock, and only once', async () => {
+    const m = manager();
+    const expired = await mintFor(m);
+
+    if (!expired.ok) throw new Error('mint failed');
+
+    await store.touch({ ...expired.session, expiresAt: clock.now() });
+    failingDeletes();
+
+    expect((await m.endToken(expired.token))?.fenced).toBe(true);
+    expect(await store.getEpoch('u1')).toBe(1);
+    // Now behind the epoch: replaying the sign-out bumps nothing.
+    expect(await m.endToken(expired.token)).toBeNull();
+    expect(await store.getEpoch('u1')).toBe(1);
+  });
+
+  it('fences a row with corrupt attributes, since validity is judged on each instance schema, and only once', async () => {
+    const m = manager();
+    const corrupt = await mintFor(m);
+
+    if (!corrupt.ok) throw new Error('mint failed');
+
+    await store.touch({ ...corrupt.session, attributes: { role: 1 } });
+    failingDeletes();
+
+    expect((await m.endToken(corrupt.token))?.fenced).toBe(true);
+    expect(await m.endToken(corrupt.token)).toBeNull();
+    expect(await store.getEpoch('u1')).toBe(1);
   });
 
   it('fences an idle row, since a touch can still move its last activity, and only once', async () => {
@@ -602,7 +633,7 @@ describe('SessionManager.endToken when the store cannot delete', () => {
 
     expect((await m.endToken(idle.token))?.fenced).toBe(true);
     expect(await store.getEpoch('u1')).toBe(1);
-    // Now on an old epoch: replaying the sign-out bumps nothing.
+    // Now behind the epoch: replaying the sign-out bumps nothing.
     expect(await m.endToken(idle.token)).toBeNull();
     expect(await store.getEpoch('u1')).toBe(1);
   });
