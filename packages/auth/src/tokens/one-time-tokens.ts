@@ -91,6 +91,11 @@ export class OneTimeTokens {
    * SHA-256 is given, and `redeemLink` takes the token as for any link. For
    * a token derived from a secret only a client keeps (a device-code login's
    * grant), so no stored row, here or elsewhere, holds a redeemable value.
+   *
+   * The token must be a high-entropy secret, at least 128 random bits (the
+   * 64-hex shape `redeemLink` accepts): it is hashed with plain SHA-256, no
+   * slow hash, so anyone who reads the row can test guesses at full speed.
+   * Never pass the hash of a password, a short code or anything guessable.
    */
   async issueLinkToHash(
     purpose: string,
