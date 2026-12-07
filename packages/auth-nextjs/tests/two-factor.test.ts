@@ -18,7 +18,7 @@ import {
 } from '@noctcore/auth/two-factor';
 import { describe, expect, it } from 'vitest';
 import { createNextAuth } from '../src';
-import { written } from './next-request';
+import { written, writtenByNext } from './next-request';
 import { AUTH_SECRET, Browser, CSRF_SECRET, EMAIL, META, ORIGIN, PASSWORD } from './support';
 
 const STEP = TOTP_PERIOD_SECONDS * 1000;
@@ -247,6 +247,11 @@ describe('the two-factor sign-in through actions', () => {
     const remembered = written().find((line) => line.startsWith('__Host-two-factor-device='));
 
     expect(remembered).toMatch(/; Path=\/; Max-Age=\d+; HttpOnly; Secure; SameSite=Lax$/u);
+
+    // And as Next.js serializes it: still a valid __Host- cookie.
+    expect(writtenByNext().find((line) => line.startsWith('__Host-two-factor-device='))).toMatch(
+      /; Path=\/; Expires=[^;]+; Max-Age=\d+; Secure; HttpOnly; SameSite=lax$/iu,
+    );
 
     const device = browser.cookie('two-factor-device');
 

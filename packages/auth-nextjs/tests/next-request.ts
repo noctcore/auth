@@ -3,6 +3,7 @@
 // `cookies().set` records what a Server Action wrote, with the attributes
 // Next.js would serialize. `setup.ts` mocks `next/headers` with this module.
 import { serializeCookie, type CookieSpec } from '@noctcore/auth';
+import { NextResponse } from 'next/server';
 
 export interface WrittenCookie {
   readonly name: string;
@@ -91,4 +92,18 @@ export function written(): string[] {
       attributes: options,
     } satisfies CookieSpec),
   );
+}
+
+/**
+ * The cookies the current request wrote, serialized by Next.js itself: each
+ * `cookies().set` call replayed on the real `ResponseCookies` that a Server
+ * Action's `cookies()` writes to, so the attributes are the ones a browser gets.
+ */
+export function writtenByNext(): string[] {
+  const response = new NextResponse(null);
+
+  for (const { name, value, options } of request().jar.written)
+    response.cookies.set(name, value, options);
+
+  return response.headers.getSetCookie();
 }
