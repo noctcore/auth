@@ -235,6 +235,45 @@ describe.each(['fetch', 'node'] as const)('tRPC on the %s adapter', (transport) 
     expect((await failure(browser.client.me.query())).message).toBe('session_expired');
   });
 
+  it('signs out when the store cannot delete the session: the core fences it', async () => {
+    const browser = await start();
+
+    await browser.signIn();
+
+    const token = browser.cookies.get('session') ?? '';
+    const failing = vi.spyOn(env.stores.sessions, 'delete').mockRejectedValue(new Error('down'));
+
+    await browser.client.logout.mutate();
+
+    expect(browser.cookies.has('session')).toBe(false);
+    expect((await env.auth.validateRequest({ token })).ok).toBe(false);
+
+    failing.mockRestore();
+    expect((await env.auth.validateRequest({ token })).ok).toBe(false);
+  });
+
+  it('clears the session and CSRF cookies even when the sign-out fails, then answers the error', async () => {
+    const browser = await start();
+
+    await browser.signIn();
+
+    const token = browser.cookies.get('session') ?? '';
+    const before = { presession: browser.cookies.get('presession'), csrf: browser.csrf };
+
+    vi.spyOn(env.stores.sessions, 'delete').mockRejectedValue(new Error('down'));
+    vi.spyOn(env.stores.sessions, 'bumpEpoch').mockRejectedValue(new Error('down'));
+
+    const error = await failure(browser.client.logout.mutate());
+
+    expect(error.data?.code).toBe('INTERNAL_SERVER_ERROR');
+    expect(browser.lastStatus).toBe(500);
+    expect(browser.cookies.has('session')).toBe(false);
+    expect(browser.cookies.get('presession')).not.toBe(before.presession);
+    expect(browser.csrf).not.toBe(before.csrf);
+    // Documented: with the fence failed too, the session itself stays valid.
+    expect((await env.auth.validateRequest({ token })).ok).toBe(true);
+  });
+
   it('asks for a fresh proof, and a role read on every call', async () => {
     const roles = new Map<string, readonly string[]>();
     const browser = await start(roles);

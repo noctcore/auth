@@ -158,6 +158,9 @@ export interface AuthWriter<U extends AuthUser = AuthUser, A = unknown> extends 
   /**
    * Signs the request's session out through the core (`auth.logout`), clears
    * its cookie and starts a fresh pre-session with a CSRF token bound to it.
+   * The cookies are cleared even when `auth.logout` throws (the core could
+   * neither delete the session nor fence it); the error is then rethrown, and
+   * tRPC answers it as `INTERNAL_SERVER_ERROR`.
    */
   signOut(): Promise<{ csrfToken: string }>;
   /**
@@ -406,15 +409,15 @@ async function resolveState(
   // Every cookie set here travels with the session cookie, so takes its SameSite.
   const sameSite = resolveSameSite(options.cookie, request.header('origin'));
 
+  const blankSessionCookie: CookieSpec = {
+    name: auth.cookieName,
+    value: '',
+    attributes: { httpOnly: true, secure: options.secure, sameSite, path: '/', maxAge: 0 },
+  };
+
   // A token the core refused for good is cleared, so the browser stops
   // sending it. One another request may still be adopting is kept.
-  if (validated !== null && clearsSessionCookie(validated)) {
-    write({
-      name: auth.cookieName,
-      value: '',
-      attributes: { httpOnly: true, secure: options.secure, sameSite, path: '/', maxAge: 0 },
-    });
-  }
+  if (validated !== null && clearsSessionCookie(validated)) write(blankSessionCookie);
 
   // Judged as the unsafe request a mutation always is, whatever method carried it.
   const csrfOk = csrfRequestAllowed(csrf, {
@@ -494,11 +497,24 @@ async function resolveState(
     signOut: async () => {
       once();
 
-      const { cookie } = await auth.logout({ token, meta });
+      // The cookies are cleared even when the core could neither delete nor
+      // fence the session; the error then goes on to tRPC.
+      let cookie = blankSessionCookie;
+      let failure: { readonly error: unknown } | null = null;
+
+      try {
+        ({ cookie } = await auth.logout({ token, meta }));
+      } catch (error) {
+        failure = { error };
+      }
 
       write(cookie);
 
-      return startPreSession();
+      const fresh = startPreSession();
+
+      if (failure) throw failure.error;
+
+      return fresh;
     },
     clearSession: (cookie) => {
       once();
