@@ -42,13 +42,13 @@ Your own store must pass `apiKeyStoreConformance` (see [Writing a store adapter]
 | `prefix` | required | Your name for your keys, `acme` gives `acme_<key id>_<secret>`. 2 to 12 lowercase letters and digits, starting with a letter. Pick one no other product uses, and register it ([Secret scanners](#secret-scanners)). |
 | `scopes` | required | The allowlist, at least one scope, each 1 to 64 characters of lowercase letters, digits and `: . _ -`. A scope you remove later stops working on every key that holds it. |
 | `permits` | required | `({ user, scope }) => boolean`, the owner read from the user store on this request. Only `true` allows; a throw refuses and is logged as `API key check failed`. |
-| `isActive` | every user the store finds | `(user) => boolean`, asked on every verification after the secret matched. Return `false` for a user your app disabled. A throw refuses. |
+| `isActive` | required | `(user) => boolean`, asked on every verification after the secret matched. Return `false` for a user your app disabled: pass the same check your own hooks use to refuse a disabled account, since the plugin cannot see those hooks. An app that never disables an account passes `'no-disabled-accounts'` (`NO_DISABLED_ACCOUNTS`) instead. A throw refuses. |
 | `maxTtl` | `'365d'` | The longest `expiresIn` allowed. |
 | `allowNonExpiring` | off | `'keys-never-expire'` allows `expiresIn: 'never'`. Any other value is refused at startup. |
 | `revokeWithSessions` | `['email-reverted']` | Revocation reasons that also revoke every key of the user. Add `'revoke-all'` for sign out everywhere, `'password-reset'` for a reset. A reason no built-in flow sends is logged as a warning at startup. If the key store fails during that revoke, it is tried again, then an `api_key.refused` row with the reason `revoke_with_sessions_failed` asks you to run `revokeAllForUser`. |
 | `lastUsedInterval` | `'5m'` | How stale `lastUsedAt` may get before a request writes it again. |
 | `perIp` | 20 per 5 minutes | Failed verifications per client IP. |
-| `perKey` | 10 per 15 minutes | Failed verifications per key id, known or not. A full window refuses wrong secrets only; the right one still verifies. |
+| `perKey` | 10 per 15 minutes | Failed verifications per key id, known or not. A full window refuses wrong secrets only; the right one still verifies. It shapes the answer, not the number of guesses that reach the compare: only `perIp` limits those. |
 | `perUser` | 10 per hour | Keys one user may create. |
 | `maxPerUser` | `50` | Keys one user may hold at once, expired ones included until revoked. |
 | `grantTtl` | `'10m'` | How long a creation grant can be redeemed; at most 15 minutes. |
@@ -70,9 +70,17 @@ One `apiKeys` plugin per `createAuth`: a second instance is refused at startup.
 | `revokeAllForUser({ userId, meta? })` | `{ revoked }` | none: your admin or support tool, after your own checks |
 | `revokeLeaked({ token, meta? })` | `{ revoked }` | none: your scanner alert endpoint ([Secret scanners](#secret-scanners)) |
 
-`headers` takes a Fetch `Headers` or, on Node, `req.headersDistinct`: `req.headers` keeps only the first of two `Authorization` headers, so the refusal of a doubled header cannot work from it. Pass `url`, the full request URL with its path and query string, or a key sent in the URL cannot be caught. A missing `Authorization` header answers `invalid_token` (`api_key_missing`) before any window is read or counted, even for an address whose window is full, so a route that serves both sessions and keys can try the session first.
+`headers` takes a Fetch `Headers` or, on Node, `req.headersDistinct`: `req.headers` keeps only the first of two `Authorization` headers, so the refusal of a doubled header cannot work from it. Pass `url`, the full request URL with its path and query string, or a key sent in the URL cannot be caught. A missing `Authorization` header answers `invalid_token` (`api_key_missing`) before any window is read or counted, even for an address whose window is full.
 
 `create` reads the session and `maxPerUser` again once the key is stored. A sign out everywhere that lands meanwhile answers `session_expired` and leaves no key, and a burst of parallel creates near the cap may refuse more of them than strictly needed, never fewer.
+
+### Key routes and the CSRF check
+
+The NestJS and tRPC adapters check CSRF on every unsafe request and refuse one with no `Origin`, which is what a script sends. So a key route has to skip that check: in NestJS, list it in `csrf.exempt` and mark it `@Public()` so the session guard does not run either; in tRPC, build key procedures on a bare procedure that runs `verify`, not on `publicProcedure`, `authed` or another builder that runs the session and CSRF steps.
+
+Exempt only routes that take a key and nothing else. Never fall back to the session cookie on an exempt route: with the CSRF check off, any page could make a signed-in browser send that cookie, and the route would act for the user. A route that serves both a browser and scripts needs two paths, a session route under the CSRF check and a key route that is exempt, sharing the handler.
+
+`verify` does not refuse a request that also carries the session cookie: a developer signed in to your app who calls the API with a key from the same browser carries one legitimately, and the key route never reads it.
 
 <Aside type="caution" title="Every key route calls requireScope">
 `verify` proves who sent the key, not what they may do. Call `requireScope` with the scope the route needs on every route a key can reach, as `withKey` does above.
