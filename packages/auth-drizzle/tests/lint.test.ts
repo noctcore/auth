@@ -22,7 +22,7 @@ const config: Linter.Config[] = [
 ];
 
 const MESSAGE =
-  'Bind values with the sql template (or sql.identifier for a name); sql.raw, unsafe and execute take only a sql template or a string literal.';
+  "Bind values with the sql template (or sql.identifier for a name); sql.raw, unsafe, execute and the client's query take only a sql template or a string literal, and a fragment is never built by hand.";
 
 function errors(code: string): string[] {
   return linter.verify(code, config, 'store.ts').map((m) => m.message);
@@ -41,6 +41,12 @@ describe('the raw SQL lint rule', () => {
     ['a prepared statement run with no argument', 'stmt.execute();'],
     ['an unrelated property', 'const r = response.rawBody;'],
     ['an object with a raw key', 'const o = { raw: 1 };'],
+    ['a type import of SQL', "import type { SQL } from 'drizzle-orm';"],
+    ['an aliased type import of SQL', "import { type SQL as Fragment } from 'drizzle-orm';"],
+    ['SQL imported under its own name', "import { SQL, sql } from 'drizzle-orm';"],
+    ['the client query with a literal', "await db.$client.query('select 1');"],
+    ['reflection on another key', "Reflect.get(sql, 'identifier');"],
+    ['an unrelated query call', 'await pool.query(text);'],
   ])('allows %s', (_, code) => {
     expect(errors(code)).toEqual([]);
   });
@@ -74,6 +80,23 @@ describe('the raw SQL lint rule', () => {
     ['execute with a call result', 'db.execute(build());'],
     ['execute through a computed key', "db['execute'](`select ${id}`);"],
     ['execute with a cast', 'db.execute(text as never);'],
+    ['a fragment built with new SQL', 'new SQL([new StringChunk(text)]);'],
+    ['a fragment built through a namespace', 'new orm.SQL([chunk]);'],
+    ['a string chunk built by hand', 'new StringChunk(text);'],
+    ['StringChunk imported', "import { StringChunk } from 'drizzle-orm';"],
+    ['StringChunk imported from a subpath', "import { StringChunk } from 'drizzle-orm/sql';"],
+    ['SQL imported under another name', "import { SQL as Fragment } from 'drizzle-orm';"],
+    ['raw read through Reflect.get', "Reflect.get(sql, 'raw')(text);"],
+    ['unsafe read through Reflect.get with a template key', 'Reflect.get(client, `unsafe`);'],
+    ['raw read through a property descriptor', "Object.getOwnPropertyDescriptor(sql, 'raw');"],
+    [
+      'unsafe read through Reflect.getOwnPropertyDescriptor',
+      "Reflect.getOwnPropertyDescriptor(client, 'unsafe');",
+    ],
+    ['the client query with a variable', 'await db.$client.query(text, params);'],
+    ['the client query with a template', 'await db.$client.query(`select ${id}`);'],
+    ['the client query with a config object', 'await db.$client.query({ text, values });'],
+    ['the client query through computed keys', "await db['$client']['query'](text);"],
   ])('refuses %s', (_, code) => {
     expect(errors(code)).toContain(MESSAGE);
   });
