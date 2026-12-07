@@ -90,6 +90,8 @@ Every outcome writes an audit row: `api_key.created` (`data.key`, `scopes`, `exp
 
 ## A device-code login
 
+The device-code plugin does this for you: it calls `authorizeCreation` at the approval and `createFromGrant` at the poll, and adds the codes, the approval screen data and the poll interval ([Device-code login](/auth/build/device-code/)). The rest of this section is for writing the flow yourself.
+
 A CLI that signs in through the browser (the device authorization flow) cannot be handed a key at the moment the user approves: it polls for it later, with no session. For that, the approving route calls `authorizeCreation` with the same input as `create`: it runs every check of `create`, including fresh authentication and the second factor, and answers with a one-time grant, `{ grant, expiresAt, key }`, valid for `grantTtl`. Keep the grant on the server with the device code; when the CLI polls and the code is approved, call `createFromGrant({ grant, meta })` and hand the CLI the `token` it answers.
 
 The grant works once, and is tied to the session that approved it: if that session has ended by the time the CLI polls (signed out, revoked, or swept by a sign out everywhere), redeeming answers `invalid_token` and makes no key. Redeeming also checks the owner, the scopes against the allowlist and `permits`, the expiry rules and `maxPerUser` again, so an owner demoted, disabled or out of room since the approval gets no key. An edited, unknown, spent or expired grant answers `invalid_token`. The approving browser never sees the secret.
