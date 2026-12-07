@@ -109,9 +109,7 @@ function assertEpochOutlivesTrustedDevices(
   const ttlMs = settings.trustedDevices?.ttlMs;
 
   if (
-    // Stryker disable next-line ConditionalExpression,LogicalOperator: an undefined operand makes the sum or the comparison NaN, which is never greater, so the two presence checks only document intent
     ttlMs !== undefined &&
-    // Stryker disable next-line ConditionalExpression: same as above
     epochTtlMs !== undefined &&
     ttlMs + DEVICE_CLOCK_SKEW_MS > epochTtlMs
   ) {

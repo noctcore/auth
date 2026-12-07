@@ -33,7 +33,6 @@ export function secretHash(secret: string): string {
 }
 
 /** Compared against when no key has the id, so an unknown id costs what a wrong secret does. */
-// Stryker disable next-line StringLiteral: equivalent, the stored-null guard in secretMatches decides, whatever the dummy digest is.
 const DUMMY_HASH = secretHash('');
 
 /**
