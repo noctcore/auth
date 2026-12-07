@@ -281,6 +281,12 @@ export const LINK_RACED_REVOCATION = 'oauth-link-raced';
  * epoch moves after the row is gone, so a sign-in through the link that read
  * its epoch before is fenced out of the mint (or its session ends here), and
  * one that read it after finds no link.
+ *
+ * Not atomic: if the unlink throws, the link stays; if the revocation throws,
+ * the row is gone but a session minted through it may stay. Either way the
+ * callback answers `oauth_failed`, and the owner recovers with a password
+ * reset, or a sign-out everywhere on an account with a password, which both
+ * drop the links and end every session (Learn: Account linking).
  */
 async function undoLink(
   r: Runtime,
@@ -665,9 +671,11 @@ export async function linkIdentity<A>(
   if (!(await link(r, provider, identity, user, meta)))
     return refused(r, 'oauth_account_in_use', 'link_conflict', meta, user.id, 'oauth.link_refused');
 
-  // The session was checked before the write: if the account was secured in
-  // between (its sessions revoked), the link goes again. A securing that
-  // revokes after this check drops the link itself.
+  // The session was checked before the write: if it ended in between, the
+  // link goes again. That is any end of it, not only a securing revocation: a
+  // sign-out in another tab, a cap eviction or expiry looks the same here, so
+  // each of them takes the link back and signs the account out everywhere. A
+  // securing that revokes after this check drops the link itself.
   if (!(await core.confirmLiveSession(live.value)))
     return undoLink(r, provider, identity.subject, user.id, meta);
 
