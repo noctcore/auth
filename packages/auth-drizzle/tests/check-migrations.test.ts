@@ -134,21 +134,115 @@ describe('the migration check', () => {
     ).toEqual(['drops the column auth_token.user_id']);
   });
 
-  it('removes closed block comments and keeps what an unclosed one would hide', () => {
-    expect(reasons('/* ALTER TABLE auth_token DROP COLUMN hash; */ SELECT 1;')).toEqual([]);
-
-    expect(reasons('SELECT 1; /*\nDROP TABLE auth_token;')).toEqual(['drops the table auth_token']);
+  it.each([
+    ['a /* inside a -- comment', '-- note: /*\nDROP TABLE auth_token;\n-- */'],
+    ['a -- inside a string', "SELECT '--'; DROP TABLE auth_token;"],
+    ['a ; inside a string', "SELECT ';'; ALTER TABLE auth_token DROP COLUMN hash;"],
+    ['an escaped quote in an E string', "SELECT E'\\'; DROP TABLE x;'; DROP TABLE auth_token;"],
+    ['a doubled quote', "SELECT 'it''s'; DROP TABLE auth_token;"],
+    ['a quoted name holding ; and --', 'SELECT 1 AS "a;--b"; DROP TABLE "auth_token";'],
+    ['a nested block comment', '/* outer /* inner */ still a comment */ DROP TABLE auth_token;'],
+    ['a dollar body holding ; and --', 'SELECT $x$ ; -- $x$; DROP TABLE auth_token;'],
+  ])('reads past %s and still sees the DROP after it', (_, text) => {
+    expect(reasons(text)).toContain(
+      text.includes('DROP COLUMN')
+        ? 'drops the column auth_token.hash'
+        : 'drops the table auth_token',
+    );
   });
 
   it.each([
-    ['many unclosed comment openers', `/*${'a/*'.repeat(200_000)}`],
-    ['many line comment markers', `--${'--'.repeat(200_000)}`],
-    ['an ALTER TABLE of many commas', `ALTER TABLE auth_token ${','.repeat(200_000)}(`],
-    ['a TRUNCATE of many options', `TRUNCATE x${' cascade'.repeat(50_000)}a`],
-  ])('reads %s in linear time', (_, text) => {
+    ['a closed block comment', '/* ALTER TABLE auth_token DROP COLUMN hash; */ SELECT 1;'],
+    ['a line comment', '-- DROP TABLE auth_token;\nSELECT 1;'],
+    ['a string', "INSERT INTO notes VALUES ('DROP TABLE auth_token');"],
+    ['a nested comment', '/* a /* DROP TABLE auth_token; */ b */ SELECT 1;'],
+  ])('ignores a DROP inside %s', (_, text) => {
+    expect(reasons(text)).toEqual([]);
+  });
+
+  it('reads a DO block and a function body as SQL', () => {
+    expect(reasons('DO $$ BEGIN DROP TABLE auth_token; END $$;')).toEqual([
+      'drops the table auth_token',
+    ]);
+
+    expect(
+      reasons(
+        'CREATE FUNCTION f() RETURNS void AS $body$\nBEGIN\n  IF true THEN ALTER TABLE auth_counter ALTER COLUMN valid_until DROP NOT NULL; END IF;\nEND $body$ LANGUAGE plpgsql;',
+      ),
+    ).toEqual(['drops NOT NULL from auth_counter.valid_until']);
+
+    expect(reasons('SELECT $1, a$b$c FROM t;')).toEqual([]);
+  });
+
+  it.each([
+    ['a block comment', 'SELECT 1; /*\nDROP TABLE auth_token;'],
+    ['a string', "SELECT 'oops; DROP TABLE auth_token;"],
+    ['a quoted name', 'SELECT "oops; DROP TABLE auth_token;'],
+    ['a dollar-quoted body', 'DO $$ BEGIN DROP TABLE auth_token; END;'],
+  ])('refuses a file with %s that never closes', (kind, text) => {
+    expect(reasons(text)).toContain(
+      `has ${kind} that never closes, so the rest cannot be checked (PostgreSQL refuses it too)`,
+    );
+  });
+
+  it('refuses dropping a unique key or index of the library tables, and the user table email key', () => {
+    expect(reasons('DROP INDEX auth_token_purpose_hash_key;')).toEqual([
+      'drops the key auth_token_purpose_hash_key of auth_token',
+    ]);
+
+    expect(reasons('DROP INDEX CONCURRENTLY IF EXISTS auth_session_pkey CASCADE;')).toEqual([
+      'drops the key auth_session_pkey of auth_session',
+    ]);
+
+    expect(reasons('DROP INDEX auth_session_valid_until_idx;')).toEqual([]);
+
+    expect(reasons('ALTER TABLE users DROP CONSTRAINT users_email_unique;')).toEqual([
+      'drops the key users_email_unique of users',
+    ]);
+
+    expect(reasons('ALTER TABLE users DROP CONSTRAINT users_email_key;')).toEqual([
+      'drops the key users_email_key of users',
+    ]);
+
+    expect(reasons('DROP INDEX users_email_unique;')).toEqual([
+      'drops the key users_email_unique of users',
+    ]);
+
+    expect(reasons('ALTER TABLE users DROP CONSTRAINT users_pkey;')).toEqual([
+      'drops the key users_pkey of users',
+    ]);
+
+    expect(reasons('ALTER TABLE users ALTER COLUMN email DROP NOT NULL;')).toEqual([
+      'drops NOT NULL from users.email',
+    ]);
+
+    expect(reasons('ALTER TABLE users ALTER COLUMN deleted_at DROP NOT NULL;')).toEqual([]);
+    expect(reasons('ALTER TABLE users DROP CONSTRAINT users_nickname_key;')).toEqual([]);
+
+    expect(
+      checkMigrationSql('DROP INDEX accounts_mail_lower_idx;', {
+        userTable: {
+          name: 'accounts',
+          columns: ['account_id', 'mail'],
+          constraints: ['accounts_mail_lower_idx'],
+        },
+      }).map((p) => p.reason),
+    ).toEqual(['drops the key accounts_mail_lower_idx of accounts']);
+  });
+
+  it.each([
+    ['many unclosed comment openers', `/*${'a/*'.repeat(200_000)}`, 1],
+    ['many line comment markers', `--${'--'.repeat(200_000)}`, 0],
+    ['an ALTER TABLE of many commas', `ALTER TABLE auth_token ${','.repeat(200_000)}(`, 0],
+    ['a TRUNCATE of many options', `TRUNCATE x${' cascade'.repeat(50_000)}a`, 0],
+    ['many unclosed strings', `${"'a".repeat(200_000)}`, 0],
+    ['many dollar openers', `${'$a$ '.repeat(100_000)}`, 0],
+    ['many quoted names', `${'"a" '.repeat(100_000)}`, 0],
+    ['many statements', `${'SELECT 1; '.repeat(50_000)}`, 0],
+  ])('reads %s in linear time', (_, text, problems) => {
     const started = performance.now();
 
-    expect(reasons(text)).toEqual([]);
+    expect(reasons(text).length).toBeLessThanOrEqual(problems);
     expect(performance.now() - started).toBeLessThan(2_000);
   });
 });
@@ -175,6 +269,17 @@ describe('auth-drizzle-check-migrations', () => {
     expect(parseArguments(['--user-table', 'people', '--user-columns', 'pk,mail']).options).toEqual(
       { userTable: { name: 'people', columns: ['pk', 'mail'] } },
     );
+
+    expect(
+      parseArguments(['--user-table', 'people', '--user-keys', 'people_mail_idx,people_pk', 'a'])
+        .options,
+    ).toEqual({
+      userTable: {
+        name: 'people',
+        columns: user.userTable.columns,
+        constraints: ['people_mail_idx', 'people_pk'],
+      },
+    });
 
     expect(parseArguments(['a']).options).toEqual({});
 
