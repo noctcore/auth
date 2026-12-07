@@ -7,14 +7,23 @@
  * a live session read from the store (a key has none, so a key can never
  * create a key), fresh authentication, the second factor through the
  * `beforeSensitiveAction` hooks (the two-factor plugin demands its step-up
- * or a code there, as for a password change), no enrollment-only standing,
+ * or a code there, as for a password change), no two-factor standing (a
+ * user who owes a factor, even in the grace window, makes no key that would
+ * outlive the enforcement),
  * the owner live and active, the name, the scopes (each on the allowlist and
  * permitted to the owner now), the expiry (required, capped by `maxTtl`),
  * and room under `perUser` and `maxPerUser`.
  *
  * A grant is a one-time link token (`tokens.issueLink`): 256 random bits,
- * stored only as a SHA-256 with the checked request, consumed atomically by
- * `createFromGrant`, which checks the owner, the scopes and the cap again.
+ * stored only as a SHA-256 with the checked request and the approving
+ * session, consumed atomically by `createFromGrant`, which needs that session
+ * still live and checks the owner, the scopes and the cap again. A grant
+ * approved from a session that was then revoked (sign out, an email revert)
+ * mints nothing.
+ *
+ * After the key is stored, the session (when there is one) and the cap are
+ * read again: a revoke-all or a parallel create that raced the checks above
+ * leaves no key behind.
  * It carries no right of its own beyond the key it was checked for, so the
  * redeeming side (a CLI poll, with no session) never needs a bypass.
  *
@@ -104,6 +113,8 @@ interface Plan {
   readonly scopes: readonly string[];
   /** Null for a key that never expires. */
   readonly ttlMs: number | null;
+  /** The approving session's store key: it must still be live when the key is stored. */
+  readonly sessionId: string;
 }
 
 /** Creates a key now and returns its secret, once. */
@@ -139,6 +150,7 @@ export async function authorizeCreation<A>(
       name: plan.name,
       scopes: plan.scopes.join(' '),
       ttl: plan.ttlMs === null ? 'never' : String(plan.ttlMs),
+      session: plan.sessionId,
     },
   );
 
@@ -160,8 +172,9 @@ export async function authorizeCreation<A>(
 
 /**
  * Creates the key a grant was issued for, once. The grant is spent first;
- * then the owner, the scopes and the cap are checked again, so an owner
- * disabled, demoted or out of room since the approval gets no key.
+ * then the approving session must still be live, and the owner, the scopes
+ * and the cap are checked again, so a session revoked, or an owner disabled,
+ * demoted or out of room since the approval gets no key.
  */
 export async function createFromGrant(
   r: Runtime,
@@ -187,6 +200,11 @@ export async function createFromGrant(
     );
 
   const { userId, data } = redeemed;
+  const sessionId = data['session'] ?? '';
+
+  if (!(await sessionLive(r, sessionId, userId)))
+    return refused(r, 'invalid_token', 'grant_session_ended', userId, meta);
+
   const owner = await activeOwner(r, userId, meta);
 
   if (!owner.ok) return owner;
@@ -209,7 +227,11 @@ export async function createFromGrant(
 
   if (full) return full;
 
-  return mint(r, { owner: owner.value, id, name: data['name'] as string, scopes, ttlMs }, meta);
+  return mint(
+    r,
+    { owner: owner.value, id, name: data['name'] as string, scopes, ttlMs, sessionId },
+    meta,
+  );
 }
 
 /** Every check before a key may be created. */
@@ -242,8 +264,16 @@ async function prepare<A>(r: Runtime, input: CreateApiKeyInput<A>): Promise<Auth
 
   if (refusal) return refused(r, refusal.code, refusal.reason, user.id, meta);
 
-  if (await enrollmentOnly(r, live, meta))
-    return refused(r, 'two_factor_enrollment_required', 'enrollment_only', user.id, meta);
+  const owed = await factorOwed(r, live, meta);
+
+  if (owed)
+    return refused(
+      r,
+      'two_factor_enrollment_required',
+      owed === 'grace' ? 'enrollment_pending' : 'enrollment_only',
+      user.id,
+      meta,
+    );
 
   const request = await checkRequest(r, user, input);
 
@@ -253,7 +283,7 @@ async function prepare<A>(r: Runtime, input: CreateApiKeyInput<A>): Promise<Auth
 
   if (full) return full;
 
-  return ok({ owner: user, id: newKeyId(r.core.random), ...request.value });
+  return ok({ owner: user, id: newKeyId(r.core.random), sessionId: live.id, ...request.value });
 }
 
 /** The name, the scopes and the expiry asked for, checked. */
@@ -326,16 +356,33 @@ async function activeOwner(
   return ok(user);
 }
 
-/** Whether a `sessionStanding` hook confines this session to enrollment (the two-factor plugin's enforcement). */
-async function enrollmentOnly<A>(
+/**
+ * The two-factor standing of this session, when a `sessionStanding` hook
+ * says its user owes a factor (the two-factor plugin's enforcement): in the
+ * grace window or already confined to enrollment. Null when none does.
+ */
+async function factorOwed<A>(
   r: Runtime,
   session: StoredSession<A>,
   meta: RequestMeta,
-): Promise<boolean> {
-  for (const hook of r.core.hooks.sessionStanding)
-    if ((await hook({ session, meta }))?.twoFactor?.state === 'enrollment-only') return true;
+): Promise<'grace' | 'enrollment-only' | null> {
+  let owed: 'grace' | 'enrollment-only' | null = null;
 
-  return false;
+  for (const hook of r.core.hooks.sessionStanding) {
+    const state = (await hook({ session, meta }))?.twoFactor?.state;
+
+    if (state === 'enrollment-only') return state;
+    if (state === 'grace') owed = state;
+  }
+
+  return owed;
+}
+
+/** Whether the session with this store key is live and still this user's. */
+async function sessionLive(r: Runtime, sessionId: string, userId: string): Promise<boolean> {
+  const live = sessionId ? await r.core.sessions.findActive(sessionId) : null;
+
+  return live !== null && live.userId === userId;
 }
 
 /** A refusal when the user already holds `maxPerUser` keys. */
@@ -348,6 +395,21 @@ async function atCapacity(
 
   return held.length >= r.settings.maxPerUser
     ? refused(r, 'forbidden', 'too_many_keys', userId, meta)
+    : null;
+}
+
+/** Why a key just stored must go again: its session ended or the owner is over the cap. */
+async function settled(
+  r: Runtime,
+  plan: Plan,
+): Promise<{ readonly code: 'session_expired' | 'forbidden'; readonly reason: string } | null> {
+  if (!(await sessionLive(r, plan.sessionId, plan.owner.id)))
+    return { code: 'session_expired', reason: 'session_not_active' };
+
+  const held = await r.store.listByUser(plan.owner.id);
+
+  return held.length > r.settings.maxPerUser
+    ? { code: 'forbidden', reason: 'too_many_keys' }
     : null;
 }
 
@@ -371,6 +433,16 @@ async function mint(r: Runtime, plan: Plan, meta: RequestMeta): Promise<AuthResu
   // a taken id is a collision or a replay, never a reason to mint anyway.
   if (!(await r.store.create(key)))
     return refused(r, 'invalid_token', 'key_id_taken', plan.owner.id, meta);
+
+  // Read again now that the key exists: a revoke-all that ran during the
+  // checks, or parallel creates past the cap, must not leave it behind.
+  const after = await settled(r, plan);
+
+  if (after) {
+    await r.store.revoke(plan.owner.id, key.id);
+
+    return refused(r, after.code, after.reason, plan.owner.id, meta);
+  }
 
   await r.core.emit(
     {
