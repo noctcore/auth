@@ -1,4 +1,4 @@
-// A408: a device login's credential reaching the approving browser.
+// A173: a device login's credential reaching the approving browser.
 //
 // The browser that approves is not the device that logs in. If the approval
 // answer carried the key or the session token (or the grant that mints it),
@@ -16,7 +16,7 @@
 import { describe, expect, it } from 'vitest';
 import { deviceApp, meta } from '../device-code/setup';
 
-describe('A408: credential visible in the approving browser', () => {
+describe('A173: credential visible in the approving browser', () => {
   for (const credential of ['api-key', 'session'] as const)
     it(`keeps the ${credential} out of every browser answer, audit row and log line`, async () => {
       const t = deviceApp({ credential });

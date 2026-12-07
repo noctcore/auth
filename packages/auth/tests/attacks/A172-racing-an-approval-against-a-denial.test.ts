@@ -1,4 +1,4 @@
-// A407: racing an approval against a denial of one device login.
+// A172: racing an approval against a denial of one device login.
 //
 // The owner sees a login they did not start and denies it while the code
 // is also being approved (by a second tab, by a phished account that knows
@@ -17,7 +17,7 @@ import { describe, expect, it } from 'vitest';
 import { grantToken } from '../../src/plugins/device-code/codes';
 import { CLIENT, cliMeta, deviceApp, meta } from '../device-code/setup';
 
-describe('A407: concurrent approve and deny', () => {
+describe('A172: concurrent approve and deny', () => {
   for (const credential of ['api-key', 'session'] as const)
     it(`decides once, and the poll answers the winner (${credential})`, async () => {
       for (let round = 0; round < 5; round++) {

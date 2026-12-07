@@ -1,4 +1,4 @@
-// A403: approving an expired device code.
+// A168: approving an expired device code.
 //
 // A code left on a screen, in a chat or in a phishing mail outlives the
 // moment its owner meant it for. If an expired code could still be approved,
@@ -15,7 +15,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { deviceApp, meta } from '../device-code/setup';
 
-describe('A403: approving an expired device code', () => {
+describe('A168: approving an expired device code', () => {
   it('refuses lookup, approve and deny once the ttl is over, like a wrong code', async () => {
     const t = deviceApp();
     const owner = await t.user();

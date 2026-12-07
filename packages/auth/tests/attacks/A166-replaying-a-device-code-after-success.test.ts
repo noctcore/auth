@@ -1,4 +1,4 @@
-// A401: replaying a device code after it succeeded.
+// A166: replaying a device code after it succeeded.
 //
 // The device code is a bearer secret in a CLI's memory, a log or a shell
 // history. If a poll after the success worked again, anyone who copied the
@@ -16,7 +16,7 @@
 import { describe, expect, it } from 'vitest';
 import { deviceApp } from '../device-code/setup';
 
-describe('A401: replaying a device code after success', () => {
+describe('A166: replaying a device code after success', () => {
   for (const credential of ['api-key', 'session'] as const)
     it(`hands the ${credential} to exactly one of many racing polls, and nothing after`, async () => {
       const t = deviceApp({ credential });

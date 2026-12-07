@@ -1,4 +1,4 @@
-// A400: guessing a device login's user code.
+// A165: guessing a device login's user code.
 //
 // The user code is short on purpose: a person types it. Someone signed in
 // who guesses a live code approves a stranger's CLI into their own account
@@ -23,7 +23,7 @@ const rowsOf = (t: ReturnType<typeof deviceApp>) => [
   ).tokens.values(),
 ];
 
-describe('A400: guessing a device user code', () => {
+describe('A165: guessing a device user code', () => {
   it('has over 40 bits, and stores only an HMAC: a table read gives no code to approve', async () => {
     expect(USER_CODE_LENGTH * Math.log2(USER_CODE_ALPHABET.length)).toBeGreaterThan(40);
 

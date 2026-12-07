@@ -1,4 +1,4 @@
-// A404: approving a device code without a signed-in session.
+// A169: approving a device code without a signed-in session.
 //
 // The approval is what turns a code into a credential. An approval route
 // that trusted a session object from the request, a revoked or expired
@@ -18,7 +18,7 @@ import { deviceApp, meta } from '../device-code/setup';
 
 type Session = StoredSession<Record<string, never>>;
 
-describe('A404: approving without a signed-in session', () => {
+describe('A169: approving without a signed-in session', () => {
   for (const credential of ['api-key', 'session'] as const)
     it(`refuses a hand-built, revoked, expired or relabelled session (${credential})`, async () => {
       const t = deviceApp({ credential });

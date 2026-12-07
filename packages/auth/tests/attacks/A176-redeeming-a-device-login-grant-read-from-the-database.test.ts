@@ -1,4 +1,4 @@
-// A411: redeeming a device login's API key grant read from the database.
+// A176: redeeming a device login's API key grant read from the database.
 //
 // Between the approval and the poll, the approved login waits in the token
 // store. If its row held the creation grant itself, anyone who reads the
@@ -36,7 +36,7 @@ function recordRows(stores: readonly TokenStore[]): StoredToken[] {
   return rows;
 }
 
-describe('A411: a device login grant read from the database', () => {
+describe('A176: a device login grant read from the database', () => {
   it('keeps no redeemable grant in any stored row', async () => {
     const t = deviceApp();
     const owner = await t.user();

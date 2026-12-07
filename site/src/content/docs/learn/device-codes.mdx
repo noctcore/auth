@@ -60,7 +60,7 @@ The **user code** is what a person types: 9 characters from 31 letters and digit
 
 **A person has to type it, so it is protected twice over.** It is stored only as an HMAC under the server secret, looked up under each key of a rotation so a rotation strands no pending login, and every lookup is throttled before it is compared (next section).
 
-Both codes live as long as the login: 10 minutes by default, at most 15, so a code sent in a message goes stale quickly ([A403](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A403-approving-an-expired-device-code.test.ts)).
+Both codes live as long as the login: 10 minutes by default, at most 15, so a code sent in a message goes stale quickly ([A168](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A168-approving-an-expired-device-code.test.ts)).
 
 ### Every guess is counted before it is compared
 
@@ -68,7 +68,7 @@ Lookup, approve and deny each count against `approvalsPerUser` (10 per 15 minute
 
 **Lookups are also counted across the whole site**, `approvalsSiteWide` (3000 per 15 minutes), because the per-user and per-address windows grow with every account and address a guesser controls. Every window is one atomic increment before the code is compared, so a burst of concurrent guesses gets no more comparisons than the window holds. That is at most 288,000 codes a day, real approvals included: with 1,000 logins live at every moment, about 1 in 92,000 that a day of guessing with the whole window finds one, and about 1 in 250 if that is kept up all year. An app with many more logins live at once should tighten `approvalsSiteWide`: the odds grow with the number of live logins. A full window refuses every lookup until it resets, so a guesser can pause approvals for that long, and its first refusal writes one `rate_limit.exceeded` row (`device-approve-site`) to alert on.
 
-**A wrong code, an expired one and one already decided all answer `invalid_token`.** A guesser learns nothing about which codes exist, and the unreadable entry costs the same lookup as a real one ([A400](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A400-guessing-a-device-user-code.test.ts)).
+**A wrong code, an expired one and one already decided all answer `invalid_token`.** A guesser learns nothing about which codes exist, and the unreadable entry costs the same lookup as a real one ([A165](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A165-guessing-a-device-user-code.test.ts)).
 
 ### The approval screen says who is asking
 
@@ -80,7 +80,7 @@ Lookup, approve and deny each count against `approvalsPerUser` (10 per 15 minute
 - **Where it started.** The address, its user agent and a rough location from your `locate`, if you give one.
 - **Whether that is this address.** `sameAddress` is `false` when the login started somewhere other than the request the user is on.
 
-None of it is proof: the device name and the user agent are what the starter sent. It is there for the user's eyes. `sameAddress` being `false` is common (a CLI on a remote server) and is also exactly what a login an attacker started and sent you looks like, so say so on the screen, in words, above the button ([A405](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A405-approving-a-device-login-an-attacker-started.test.ts)).
+None of it is proof: the device name and the user agent are what the starter sent. It is there for the user's eyes. `sameAddress` being `false` is common (a CLI on a remote server) and is also exactly what a login an attacker started and sent you looks like, so say so on the screen, in words, above the button ([A170](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A170-approving-a-device-login-an-attacker-started.test.ts)).
 
 ### The user says the login is theirs
 
@@ -94,17 +94,17 @@ None of it is proof: the device name and the user agent are what the starter sen
 
 ### Only a fresh, signed-in user approves
 
-Every browser step needs a live session read from the session store: a hand-built, revoked, expired or relabelled session never approves ([A404](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A404-approving-a-device-code-without-a-signed-in-session.test.ts)). Approving also needs:
+Every browser step needs a live session read from the session store: a hand-built, revoked, expired or relabelled session never approves ([A169](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A169-approving-a-device-code-without-a-signed-in-session.test.ts)). Approving also needs:
 
 - **fresh authentication**, under the same `session.freshAuthAge` as a password change;
 - **the second factor**, through the `beforeSensitiveAction` hooks (action `device_code_approve`); with an API key credential the checks are the ones `apiKeys.authorizeCreation` runs;
 - **an owner who owes no factor**: a session confined to enrolling one is refused.
 
-**The scopes are fixed when the login starts.** A start may ask only for scopes on the plugin's own list, which is empty unless you fill it, and each must also be on the API keys allowlist. An approval that names scopes is refused (`scopes_fixed_at_start`), so no caller can believe it narrowed or widened what the user saw. A session credential carries every right of its owner, so it allows no scopes at all ([A406](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A406-widening-device-login-scopes-at-approval.test.ts)).
+**The scopes are fixed when the login starts.** A start may ask only for scopes on the plugin's own list, which is empty unless you fill it, and each must also be on the API keys allowlist. An approval that names scopes is refused (`scopes_fixed_at_start`), so no caller can believe it narrowed or widened what the user saw. A session credential carries every right of its owner, so it allows no scopes at all ([A171](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A171-widening-device-login-scopes-at-approval.test.ts)).
 
 ### One decision, made once
 
-Consuming the user code is the decision. Of an approve and a deny racing for one login, exactly one consumes it and only that one writes the outcome, so a decision is never flipped ([A407](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A407-racing-an-approval-against-a-denial.test.ts)). An approval landing as the code expires decides nothing.
+Consuming the user code is the decision. Of an approve and a deny racing for one login, exactly one consumes it and only that one writes the outcome, so a decision is never flipped ([A172](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A172-racing-an-approval-against-a-denial.test.ts)). An approval landing as the code expires decides nothing.
 
 ### The poll keeps the interval
 
@@ -119,16 +119,16 @@ The start answer tells the CLI how long to wait between polls: 5 seconds by defa
 | Approved | the credential, once |
 | An unknown, expired or spent code, or another client's | `expired_token` |
 
-Of many polls racing, one passes the interval ([A402](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A402-polling-a-device-code-faster-than-the-interval.test.ts)).
+Of many polls racing, one passes the interval ([A167](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A167-polling-a-device-code-faster-than-the-interval.test.ts)).
 
 ### The credential goes to the CLI, once
 
-The poll that receives the approval consumes it atomically, and the device code goes with it: a second poll, polls racing for one approval, or another client presenting the code answer `expired_token` ([A401](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A401-replaying-a-device-code-after-success.test.ts)).
+The poll that receives the approval consumes it atomically, and the device code goes with it: a second poll, polls racing for one approval, or another client presenting the code answer `expired_token` ([A166](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A166-replaying-a-device-code-after-success.test.ts)).
 
-**The credential is minted at that poll, never at the approval.** The approving browser gets a confirmation and nothing it could keep, and audit rows and logs never carry the credential ([A408](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A408-a-device-login-credential-in-the-approving-browser.test.ts)).
+**The credential is minted at that poll, never at the approval.** The approving browser gets a confirmation and nothing it could keep, and audit rows and logs never carry the credential ([A173](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A173-a-device-login-credential-in-the-approving-browser.test.ts)).
 
-- **A session** is issued as a re-issue of the approving session, so its epoch fences it and a sign out everywhere ends it. It keeps the approving session's sign-in time: the CLI never authenticated, so it counts as freshly authenticated only for what is left of the approver's window (`session.freshAuthAge`, counted from the approver's last sign-in or password re-entry, never from the poll), and after that cannot approve another login or pass another fresh-auth gate. A step-up proof is never inherited: the two-factor plugin keeps it per session id, and the CLI's session has its own ([A410](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A410-a-device-code-session-passing-for-fresh-authentication.test.ts)).
-- **An API key** is made from the grant the approval obtained, by `createFromGrant`, which checks the session, the owner, the scopes and the cap again. The grant's token is derived from the device code and only its hash is stored, so a read of the database or a backup cannot redeem it before the CLI does ([A411](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A411-redeeming-a-device-login-grant-read-from-the-database.test.ts)).
+- **A session** is issued as a re-issue of the approving session, so its epoch fences it and a sign out everywhere ends it. It keeps the approving session's sign-in time: the CLI never authenticated, so it counts as freshly authenticated only for what is left of the approver's window (`session.freshAuthAge`, counted from the approver's last sign-in or password re-entry, never from the poll), and after that cannot approve another login or pass another fresh-auth gate. A step-up proof is never inherited: the two-factor plugin keeps it per session id, and the CLI's session has its own ([A175](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A175-a-device-code-session-passing-for-fresh-authentication.test.ts)).
+- **An API key** is made from the grant the approval obtained, by `createFromGrant`, which checks the session, the owner, the scopes and the cap again. The grant's token is derived from the device code and only its hash is stored, so a read of the database or a backup cannot redeem it before the CLI does ([A176](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A176-redeeming-a-device-login-grant-read-from-the-database.test.ts)).
 
 <Aside type="caution" title="With the two-factor plugin, the approving session may need a step-up">
   The two-factor plugin applies its rule for an app's own re-issue to the CLI's session: a session that began before the user's factor was set up and holds no step-up is refused at the poll. For the session credential, have the approval page ask the user to step up (`twoFactor.stepUp`) first.
@@ -136,7 +136,7 @@ The poll that receives the approval consumes it atomically, and the device code 
 
 ### A login ends when the owner takes the account back
 
-The credential is minted only while the approving session is still live. A login approved before a password reset, an email revert, a password change, a sign out everywhere or a sign out of the approving session mints nothing: the poll answers `access_denied`. After the mint, a CLI session dies with every `revokeAllSessions`, and a CLI key follows the API keys plugin's `revokeWithSessions` list ([A409](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A409-a-device-login-outliving-the-owner-taking-the-account-back.test.ts)). What each reason ends is a table in [Device-code login](/auth/build/device-code/#what-revocation-ends) in Build.
+The credential is minted only while the approving session is still live. A login approved before a password reset, an email revert, a password change, a sign out everywhere or a sign out of the approving session mints nothing: the poll answers `access_denied`. After the mint, a CLI session dies with every `revokeAllSessions`, and a CLI key follows the API keys plugin's `revokeWithSessions` list ([A174](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A174-a-device-login-outliving-the-owner-taking-the-account-back.test.ts)). What each reason ends is a table in [Device-code login](/auth/build/device-code/#what-revocation-ends) in Build.
 
 ## In code
 
@@ -170,18 +170,18 @@ RFC 8628 is the guide. The package follows its names and its flow, and is strict
 
 | Test | Attack | Stopped by |
 | ---- | ------ | ---------- |
-| [A400](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A400-guessing-a-device-user-code.test.ts) | Guessing a device login's user code, in bulk, past the cap, or reading one out of the token table | `plugins/device-code/approve.ts`, `plugins/device-code/codes.ts` |
-| [A401](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A401-replaying-a-device-code-after-success.test.ts) | Replaying a device code after it succeeded, racing polls, or polling as another client | `ports/device-logins.ts`, `plugins/device-code/codes.ts`, `plugins/api-keys/create.ts` |
-| [A402](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A402-polling-a-device-code-faster-than-the-interval.test.ts) | Polling a device code faster than the interval | `plugins/device-code/poll.ts`, `ports/device-logins.ts` |
-| [A403](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A403-approving-an-expired-device-code.test.ts) | Approving an expired device code, or an approval landing as the code expires | `ports/device-logins.ts`, `plugins/device-code/options.ts` |
-| [A404](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A404-approving-a-device-code-without-a-signed-in-session.test.ts) | Approving without a signed-in session: hand-built, revoked, expired, relabelled or not fresh | `plugins/device-code/runtime.ts`, `plugins/device-code/approve.ts` |
-| [A405](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A405-approving-a-device-login-an-attacker-started.test.ts) | Approving a device login an attacker started (consent phishing) | `plugins/device-code/approve.ts`, `plugins/device-code/start.ts` |
-| [A406](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A406-widening-device-login-scopes-at-approval.test.ts) | Widening a device login's scopes at approval, or asking at start for scopes the app never listed | `plugins/device-code/approve.ts`, `plugins/device-code/start.ts`, `plugins/api-keys/create.ts` |
-| [A407](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A407-racing-an-approval-against-a-denial.test.ts) | Racing an approval against a denial of one login | `ports/device-logins.ts` |
-| [A408](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A408-a-device-login-credential-in-the-approving-browser.test.ts) | A device login's credential reaching the approving browser, an audit row or a log line | `plugins/device-code/approve.ts`, `plugins/device-code/poll.ts` |
-| [A409](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A409-a-device-login-outliving-the-owner-taking-the-account-back.test.ts) | A device login, or the credential it produced, outliving the owner taking the account back | `plugins/device-code/poll.ts`, `plugins/api-keys/index.ts` |
-| [A410](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A410-a-device-code-session-passing-for-fresh-authentication.test.ts) | A device-code session passing for fresh authentication | `plugins/device-code/poll.ts` |
-| [A411](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A411-redeeming-a-device-login-grant-read-from-the-database.test.ts) | Redeeming a device login's API key grant read from the database | `plugins/device-code/codes.ts`, `plugins/api-keys/create.ts` |
+| [A165](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A165-guessing-a-device-user-code.test.ts) | Guessing a device login's user code, in bulk, past the cap, or reading one out of the token table | `plugins/device-code/approve.ts`, `plugins/device-code/codes.ts` |
+| [A166](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A166-replaying-a-device-code-after-success.test.ts) | Replaying a device code after it succeeded, racing polls, or polling as another client | `ports/device-logins.ts`, `plugins/device-code/codes.ts`, `plugins/api-keys/create.ts` |
+| [A167](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A167-polling-a-device-code-faster-than-the-interval.test.ts) | Polling a device code faster than the interval | `plugins/device-code/poll.ts`, `ports/device-logins.ts` |
+| [A168](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A168-approving-an-expired-device-code.test.ts) | Approving an expired device code, or an approval landing as the code expires | `ports/device-logins.ts`, `plugins/device-code/options.ts` |
+| [A169](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A169-approving-a-device-code-without-a-signed-in-session.test.ts) | Approving without a signed-in session: hand-built, revoked, expired, relabelled or not fresh | `plugins/device-code/runtime.ts`, `plugins/device-code/approve.ts` |
+| [A170](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A170-approving-a-device-login-an-attacker-started.test.ts) | Approving a device login an attacker started (consent phishing) | `plugins/device-code/approve.ts`, `plugins/device-code/start.ts` |
+| [A171](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A171-widening-device-login-scopes-at-approval.test.ts) | Widening a device login's scopes at approval, or asking at start for scopes the app never listed | `plugins/device-code/approve.ts`, `plugins/device-code/start.ts`, `plugins/api-keys/create.ts` |
+| [A172](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A172-racing-an-approval-against-a-denial.test.ts) | Racing an approval against a denial of one login | `ports/device-logins.ts` |
+| [A173](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A173-a-device-login-credential-in-the-approving-browser.test.ts) | A device login's credential reaching the approving browser, an audit row or a log line | `plugins/device-code/approve.ts`, `plugins/device-code/poll.ts` |
+| [A174](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A174-a-device-login-outliving-the-owner-taking-the-account-back.test.ts) | A device login, or the credential it produced, outliving the owner taking the account back | `plugins/device-code/poll.ts`, `plugins/api-keys/index.ts` |
+| [A175](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A175-a-device-code-session-passing-for-fresh-authentication.test.ts) | A device-code session passing for fresh authentication | `plugins/device-code/poll.ts` |
+| [A176](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A176-redeeming-a-device-login-grant-read-from-the-database.test.ts) | Redeeming a device login's API key grant read from the database | `plugins/device-code/codes.ts`, `plugins/api-keys/create.ts` |
 
 </div>
 

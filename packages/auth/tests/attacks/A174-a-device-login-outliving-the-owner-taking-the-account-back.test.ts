@@ -1,4 +1,4 @@
-// A409: a device login outliving the owner taking the account back.
+// A174: a device login outliving the owner taking the account back.
 //
 // A thief in a fresh session approves a login for their own CLI. The owner
 // notices and resets the password, reverts the email change or signs out
@@ -19,7 +19,7 @@ import { deviceApp, meta } from '../device-code/setup';
 
 const REASONS = ['password-reset', 'email-reverted', 'revoke-all', 'password-change'] as const;
 
-describe('A409: a device login outliving the owner taking the account back', () => {
+describe('A174: a device login outliving the owner taking the account back', () => {
   for (const credential of ['api-key', 'session'] as const)
     it(`mints nothing once the approving session ended (${credential})`, async () => {
       for (const reason of [...REASONS, 'logout'] as const) {
