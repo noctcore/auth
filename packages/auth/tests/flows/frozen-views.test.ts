@@ -500,3 +500,178 @@ describe('the two-factor policies', () => {
     expect(calls).toEqual([]);
   });
 });
+
+describe('store objects read before the view', () => {
+  it('pins what a credential getter answers, so a getter reading a hidden field still works', async () => {
+    const roles: unknown[] = [];
+
+    const env = setup({
+      hooks: {
+        sessionAttributes: ({ user }) => {
+          roles.push(Reflect.get(user, 'role'));
+
+          return {};
+        },
+      },
+    });
+
+    await env.signedInUser();
+
+    const findCredentialById = env.stores.users.findCredentialById.bind(env.stores.users);
+
+    env.stores.users.findCredentialById = async (id) => {
+      const found = await findCredentialById(id);
+
+      if (!found) return found;
+
+      Object.defineProperty(found, '_doc', { value: { role: 'admin' }, enumerable: false });
+
+      return Object.defineProperty(found, 'role', {
+        enumerable: true,
+        get(this: { _doc: { role: string } }) {
+          return this._doc.role;
+        },
+      });
+    };
+
+    roles.length = 0;
+
+    expect(await env.auth.login({ email: EMAIL, password: PASSWORD, meta: meta() })).toMatchObject({
+      ok: true,
+    });
+
+    expect(roles).toEqual(['admin']);
+  });
+
+  it('refuses an invitation sign-up whose created user has a getter that throws', async () => {
+    const t = invitationApp();
+    const inviter = await t.user({ canInvite: true });
+    const { token } = await t.invite(inviter, 'new@example.com');
+    const create = t.stores.users.create.bind(t.stores.users);
+
+    t.stores.users.create = async (input) => {
+      const created = await create(input);
+
+      return created && unreadable(created);
+    };
+
+    expect(
+      await t.auth.invitations.register({ token, password: PASSWORD, meta: meta() }),
+    ).toMatchObject({ ok: false, code: 'forbidden', reason: 'user_not_readable' });
+
+    expect(t.onAccept).not.toHaveBeenCalled();
+  });
+
+  it('refuses an email verification for a user with a getter that throws, before the write', async () => {
+    const env = setup();
+    const { session } = await env.signedInUser();
+    const code = env.mailer.last('verify-email')?.code ?? '';
+    const findById = env.stores.users.findById.bind(env.stores.users);
+
+    env.stores.users.findById = async (id) => {
+      const found = await findById(id);
+
+      return found && unreadable(found);
+    };
+
+    expect(await env.auth.verifyEmailCode({ session, code, meta: meta() })).toMatchObject({
+      ok: false,
+      reason: 'verification_user_not_readable',
+    });
+
+    expect(env.audit.events).toContainEqual(
+      expect.objectContaining({
+        type: 'email.verification_failed',
+        userId: session.userId,
+        reason: 'user_not_readable',
+      }),
+    );
+
+    env.stores.users.findById = findById;
+
+    expect((await findById(session.userId))?.emailVerified).toBe(false);
+    expect(await env.stores.sessions.get(session.id)).not.toBeNull();
+  });
+
+  it('names the account a refused sign-up left behind in the log and the audit row', async () => {
+    const { logger, lines } = recordingLogger();
+    const env = setup({ logger });
+    const create = env.stores.users.create.bind(env.stores.users);
+    let createdId = '';
+
+    env.stores.users.create = async (input) => {
+      const created = await create(input);
+
+      createdId = created?.id ?? '';
+
+      return created && unreadable(created);
+    };
+
+    await env.auth.register({ email: EMAIL, password: PASSWORD, meta: meta() });
+
+    expect(createdId).not.toBe('');
+
+    expect(env.audit.events).toContainEqual(
+      expect.objectContaining({ type: 'register.refused', userId: createdId }),
+    );
+
+    expect(lines.map((line) => line.context?.['userId'])).toContain(createdId);
+
+    await settled();
+  });
+});
+
+describe('plain data shared between a shallow and a deep path', () => {
+  /** `levels` nested plain objects. */
+  function chain(levels: number): Record<string, unknown> {
+    const root: Record<string, unknown> = {};
+    let level = root;
+
+    for (let depth = 1; depth < levels; depth++) {
+      const next: Record<string, unknown> = {};
+
+      level['next'] = next;
+      level = next;
+    }
+
+    return root;
+  }
+
+  it('refuses at issue a session whose shared object reaches too deep on its deep path', async () => {
+    const shared = chain(MAX_VIEW_DEPTH - 10);
+    const wrapped = chain(20);
+    let tail = wrapped;
+
+    while (tail['next']) tail = tail['next'] as Record<string, unknown>;
+
+    tail['shared'] = shared;
+
+    const env = setup({
+      hooks: { sessionAttributes: () => ({ a: shared, b: wrapped }) as never },
+    });
+
+    const registered = await env.auth.register({ email: EMAIL, password: PASSWORD, meta: meta() });
+
+    if (!registered.ok) throw new Error('register failed');
+
+    await settled();
+
+    expect(await env.auth.login({ email: EMAIL, password: PASSWORD, meta: meta() })).toMatchObject({
+      ok: false,
+      code: 'invalid_credentials',
+      reason: 'session_too_deep',
+    });
+  });
+
+  it('accepts a shared object whose every path stays within the limit', async () => {
+    const shared = chain(10);
+
+    const env = setup({
+      hooks: { sessionAttributes: () => ({ a: shared, b: { c: shared } }) as never },
+    });
+
+    const { token } = await env.signedInUser();
+
+    expect(await env.auth.validateRequest({ token, meta: meta() })).toMatchObject({ ok: true });
+  });
+});
