@@ -18,7 +18,8 @@
  *   plugins: [apiKeys({ store, prefix: 'acme', scopes: ['repo:read'], permits })],
  * });
  * const created = await auth.apiKeys.create({ session, name: 'CI', scopes: ['repo:read'], expiresIn: '90d', meta });
- * const key = await auth.apiKeys.verify({ headers: req.headers, url: req.url, meta });
+ * // Node: pass req.headersDistinct, so a header sent twice is seen as twice.
+ * const key = await auth.apiKeys.verify({ headers: req.headersDistinct, url: req.url, meta });
  * if (key.ok) await auth.apiKeys.requireScope(key.value, 'repo:read');
  * ```
  *
@@ -32,6 +33,7 @@ import {
   revokeAllForUser,
   revokeApiKey,
   revokeLeaked,
+  revokeWithSessions,
   type RevokeApiKeyInput,
 } from './manage';
 import { resolveSettings, type ApiKeysOptions } from './options';
@@ -66,7 +68,7 @@ export function apiKeys<A = Record<string, never>>(options: ApiKeysOptions) {
       // revokes nothing until the app lists it.
       onSessionsRevoked: async ({ userId, reason }: { userId: string; reason: string }) => {
         if (runtime && settings.revokeWithSessions.has(reason))
-          await revokeAllForUser(runtime, { userId, reason: `sessions_${reason}` });
+          await revokeWithSessions(runtime, userId, reason);
       },
     },
     flows: (context) => {
@@ -89,7 +91,7 @@ export function apiKeys<A = Record<string, never>>(options: ApiKeysOptions) {
         );
 
       if (settings.unknownReasons.length > 0)
-        r.core.logger.warn('apiKeys: revokeWithSessions names reasons the core never sends', {
+        r.core.logger.warn('apiKeys: revokeWithSessions names reasons no built-in flow sends', {
           reasons: settings.unknownReasons.join(', '),
         });
 

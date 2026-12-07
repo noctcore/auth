@@ -4,15 +4,17 @@
  * - Transport: the key is read from the `Authorization` header (`Bearer`
  *   scheme) and nowhere else. A key found anywhere in the URL (its path or
  *   its query string) or in a cookie refuses the request, valid header or
- *   not: it is already in access logs, browser history or a cookie jar. The
+ *   not: it is already in access logs, browser history or a cookie jar. That
+ *   refusal comes first and counts nothing, so a page that makes a browser
+ *   fetch a key-shaped URL cannot fill its address's window. The
  *   header sent twice is refused: pass Node's `req.headersDistinct`, since
  *   `req.headers` keeps only the first `Authorization`. Session cookies are never
  *   read, so a session never authenticates a key route, and a key never
  *   reaches `validateRequest` (its shape is not a session token's). CSRF
  *   does not apply: a browser never attaches an `Authorization` header on
  *   its own.
- * - Throttle: failures only, per client IP and per key id (known or not),
- *   each window read before the check and hit after a failure. A full IP
+ * - Throttle: failed checks only, per client IP and per key id (known or
+ *   not), each window read before the check and hit after a failure. A full IP
  *   window refuses even the right secret. The key window is read before the
  *   compare too, but only answers a mismatch: the key id is public, so a
  *   full key window must not lock the owner's right secret out. A counter
@@ -91,45 +93,62 @@ function readKey(
 }
 
 /**
- * One header's value: undefined when absent, null when it is not one string
- * (sent twice), otherwise the string.
+ * Every value of one header, in every spelling and every array entry. A
+ * value that is not a string is kept as null, so it can never pass for a
+ * single clean header.
  */
-function header(headers: HeaderSource, name: string): string | null | undefined {
+function values(headers: HeaderSource, name: string): readonly (string | null)[] {
   if (typeof headers.get === 'function') {
     const value = (headers as { get(name: string): string | null | undefined }).get(name);
 
-    return value === null || value === undefined ? undefined : value;
+    return value === null || value === undefined ? [] : [value];
   }
 
   const record = headers as Readonly<Record<string, unknown>>;
 
-  const keys = Object.keys(record).filter(
-    (k) => k.toLowerCase() === name && record[k] !== undefined,
-  );
+  return Object.keys(record)
+    .filter((k) => k.toLowerCase() === name)
+    .flatMap((k) => {
+      const value = record[k];
 
-  // Two spellings of one header (`Authorization` and `authorization`) are the header sent twice.
-  if (keys.length > 1) return null;
-
-  const value = keys[0] === undefined ? undefined : record[keys[0]];
-
-  if (value === undefined) return undefined;
-  if (Array.isArray(value))
-    return value.length === 1 ? header({ [name]: value[0] as unknown as string }, name) : null;
-
-  return typeof value === 'string' ? value : null;
+      return value === undefined ? [] : Array.isArray(value) ? (value as unknown[]) : [value];
+    })
+    .map((value) => (typeof value === 'string' ? value : null));
 }
 
-/** Where a key was found outside the `Authorization` header, if anywhere. */
-function strayKey(r: Runtime, input: VerifyApiKeyInput): 'query' | 'path' | 'cookie' | null {
-  const loose = new RegExp(`${r.settings.prefix}_[0-9a-f]{24}_`, 'u');
+/**
+ * One header's value: undefined when absent, null when it is not one string
+ * (sent twice, in two spellings or as two array entries), otherwise the string.
+ */
+function header(headers: HeaderSource, name: string): string | null | undefined {
+  const found = values(headers, name);
+
+  if (found.length === 0) return undefined;
+
+  return found.length === 1 ? (found[0] ?? null) : null;
+}
+
+/** Where a key was found outside the `Authorization` header, and its public id. */
+function strayKey(
+  r: Runtime,
+  input: VerifyApiKeyInput,
+): { readonly where: 'query' | 'path' | 'cookie'; readonly key: string } | null {
+  const loose = new RegExp(`${r.settings.prefix}_([0-9a-f]{24})_`, 'u');
   const [path = '', ...query] = (input.url ?? '').split('?');
 
-  if (loose.test(safeDecode(query.join('?')))) return 'query';
-  if (loose.test(safeDecode(path))) return 'path';
+  const places: readonly (readonly ['query' | 'path' | 'cookie', string | null])[] = [
+    ['query', safeDecode(query.join('?'))],
+    ['path', safeDecode(path)],
+    ...values(input.headers, 'cookie').map((cookie) => ['cookie', cookie] as const),
+  ];
 
-  const cookie = header(input.headers, 'cookie');
+  for (const [where, text] of places) {
+    const key = text === null ? undefined : loose.exec(text)?.[1];
 
-  return typeof cookie === 'string' && loose.test(cookie) ? 'cookie' : null;
+    if (key !== undefined) return { where, key };
+  }
+
+  return null;
 }
 
 function safeDecode(value: string): string {
@@ -180,25 +199,32 @@ export async function verifyApiKey(
   const stray = strayKey(r, input);
   const presented = readKey(r, input.headers);
 
-  // No key anywhere is not an attempt: nothing is counted, so a route that
+  // A key outside the header is refused before any window: nothing is
+  // compared, so there is nothing to throttle, and counting it would let any
+  // web page lock its visitor's address out with key-shaped image URLs.
+  if (stray) {
+    r.core.logger.warn('API key sent outside the Authorization header; request refused', {
+      where: stray.where,
+      key: stray.key,
+    });
+
+    await r.core.emit(
+      { type: 'api_key.refused', reason: `key_in_${stray.where}`, data: { key: stray.key } },
+      meta,
+    );
+
+    return fail('invalid_token', `key_in_${stray.where}`);
+  }
+
+  // No key at all is not an attempt: nothing is counted, so a route that
   // also takes sessions can try one, even for an address whose window is full.
-  if (!stray && presented === 'missing') return fail('invalid_token', 'api_key_missing');
+  if (presented === 'missing') return fail('invalid_token', 'api_key_missing');
 
   const ipFull = await full(r, 'ip', meta.ip, perIp);
 
   if (ipFull) return ipFull;
 
-  if (stray) {
-    r.core.logger.warn('API key sent outside the Authorization header; request refused', {
-      where: stray,
-    });
-
-    await countFailure(r, 'ip', meta.ip, perIp, meta);
-
-    return refused(r, 'invalid_token', `key_in_${stray}`, null, meta);
-  }
-
-  if (presented === 'missing' || presented === 'malformed') {
+  if (presented === 'malformed') {
     await countFailure(r, 'ip', meta.ip, perIp, meta);
 
     return refused(r, 'invalid_token', 'invalid_api_key', null, meta, 'api_key.verify_failed');
