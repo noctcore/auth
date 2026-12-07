@@ -12,9 +12,11 @@ describe('frozenCopy', () => {
     expect(Object.isFrozen(copy)).toBe(true);
     expect(Object.isFrozen(copy.scopes)).toBe(true);
     expect(Object.isFrozen(copy.nested)).toBe(true);
+
     expect(() => {
       (copy as { role: string }).role = 'admin';
     }).toThrow(TypeError);
+
     expect(() => copy.scopes.push('write')).toThrow(TypeError);
 
     original.role = 'admin';
