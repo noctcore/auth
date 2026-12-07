@@ -10,7 +10,7 @@
 //   is compared, right or wrong; a wrong, expired or decided code answers the
 //   same `invalid_token`), plugins/device-code/codes.ts (9 characters from 31,
 //   over 40 bits, stored only as an HMAC under the server secret),
-//   plugins/device-code/state.ts (the lookup is by that HMAC).
+//   ports/device-logins.ts (the lookup is by that HMAC).
 // Learn: Device codes (/auth/learn/device-codes/)
 import { describe, expect, it } from 'vitest';
 import { USER_CODE_ALPHABET, USER_CODE_LENGTH } from '../../src/plugins/device-code';

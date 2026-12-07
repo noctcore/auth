@@ -6,7 +6,7 @@
 // keys would exist for one approval; and a code copied into another client
 // would poll the first client's login.
 //
-// Stopped by: plugins/device-code/state.ts (`take` consumes the decision
+// Stopped by: ports/device-logins.ts (`take` consumes the decision
 //   atomically, so exactly one poll gets it, and the device code goes with
 //   it), plugins/device-code/codes.ts (the code is stored as a hash bound to
 //   its client id, so another client finds nothing),
