@@ -9,6 +9,7 @@ Each guide builds on [Getting started](/auth/start/getting-started/), and its co
 - [Running without Redis](/auth/build/without-redis/): sessions, revocation epochs and rate-limit counters on PostgreSQL, the cleanup job and its index, and what you give up against Redis.
 - [Mail into your templates and queue](/auth/build/mail/): one template per mail event, a queue in front of SMTP, and password reset jobs on your own worker.
 - [Use with NestJS](/auth/build/nestjs/): the module, the guard order, CSRF before any guard, the trust-proxy rule and a compile test that pins the open routes.
+- [Use with Next.js](/auth/build/nextjs/): the session in Server Components, Server Actions and Route Handlers wrapped so the CSRF check and the session guard run first, a proxy that only redirects, client IPs through `trustedHops`, caching, and a Playwright suite against a production build.
 - [Use with tRPC](/auth/build/trpc/): the session context on the Node and fetch adapters, guarded procedures, CSRF on mutations, cookies on rotation, safe error mapping and the checks to run in a test.
 - [Writing a store adapter](/auth/build/store-adapter/): what each store must guarantee, and how to run the conformance suite from `@noctcore/auth/testing` against yours.
 - [Two-factor](/auth/build/two-factor/): TOTP with recovery codes and trusted devices, a cipher for the secrets, the login challenge, step-up for your own sensitive actions, and moving existing TOTP users over.

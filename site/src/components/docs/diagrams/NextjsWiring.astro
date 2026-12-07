@@ -1,0 +1,321 @@
+---
+/**
+ * Next.js guide: how the files connect. The top panel is what lib/auth.ts
+ * hands out: createNextAuth, and the four helpers the other files call
+ * (presenceProxy in proxy.ts, requireSession on a page, action() in
+ * actions.ts, route() in route.ts). The lower lane is one request to a
+ * wrapped entry, in the order action.ts runs its checks: the proxy (a
+ * presence check that refuses nothing), csrfAllowed, validateRequest, then
+ * the guards of state.ts. A dashed request that skipped the proxy is refused
+ * at the session check all the same. The sign-in path is read from the proxy
+ * sample, and build-guides.test.ts checks the steps, their order and the
+ * codes against the samples and the package source.
+ */
+import proxyTs from '../../../../snippets/build/nextjs/proxy.ts?raw';
+import DiagramFrame from '../DiagramFrame.astro';
+import Stop from './Stop.astro';
+
+const signIn = /signIn: '([^']+)'/u.exec(proxyTs)?.[1] ?? '';
+
+interface Step {
+  /** The call, as action.ts and state.ts name it. */
+  code: string;
+  /** Notes in ink: what the step does without refusing. */
+  notes: readonly string[];
+  /** The public codes a refusal here carries, in salmon. */
+  refusals: readonly string[];
+}
+
+const STEPS: readonly Step[] = [
+  { code: 'presenceProxy', notes: [`no cookie: to ${signIn}`, 'reads no store'], refusals: [] },
+  { code: 'csrfAllowed', notes: ['unsafe only'], refusals: ['forbidden'] },
+  { code: 'validateRequest', notes: [], refusals: ['session_expired'] },
+  {
+    code: 'guard',
+    notes: [],
+    refusals: ['two_factor_enrollment_required', 'forbidden', 'fresh_auth_required'],
+  },
+];
+
+/** The step a request that skipped the proxy is refused at. */
+const BYPASS_STOP = 2;
+const BYPASS_NOTE = 'a request that skipped the proxy';
+const BYPASS_REFUSAL = 'refused: session_expired';
+
+interface Helper {
+  file: string;
+  code: string;
+  note: string;
+}
+
+const helpers: readonly Helper[] = [
+  { file: 'proxy.ts', code: 'presenceProxy', note: 'a redirect only' },
+  { file: 'page.tsx', code: 'requireSession()', note: 'you redirect()' },
+  { file: 'actions.ts', code: 'action(body)', note: 'Server Actions' },
+  { file: 'route.ts', code: 'route(handler)', note: 'Route Handlers' },
+];
+
+const KICKER_HELPERS = 'THE HELPERS, FROM lib/auth.ts';
+const KICKER_REQUEST = 'ONE REQUEST TO A WRAPPED ENTRY';
+const KEY_CODE = 'createNextAuth({ auth, trustedHops, csrf })';
+const KEY_NOTE = 'checked once at startup; every helper shares it';
+const END = 'your body runs';
+
+const wide = {
+  w: 680,
+  h: 470,
+  key: { x: 24, y: 44, w: 632, h: 50 },
+  bus: 112,
+  box: { y: 130, h: 66, w: 146, x: [24, 186, 348, 510] },
+  divider: 222,
+  bypass: 296,
+  lane: 352,
+  start: 40,
+  end: 652,
+  stepX: [110, 230, 340, 455],
+};
+
+const narrow = {
+  w: 360,
+  h: 744,
+  key: { x: 16, y: 42, w: 328, h: 66 },
+  box: { x: [16, 188], y: [128, 208], w: 156, h: 64 },
+  divider: 296,
+  bypassNote: 346,
+  bypassX: 22,
+  bypassTop: 360,
+  lane: 56,
+  start: 372,
+  stepY: [400, 462, 524, 586],
+  end: 676,
+  text: 96,
+};
+
+const title = 'How the Next.js guide connects its files';
+const description =
+  'lib/auth.ts creates the adapter once with createNextAuth, from the auth instance, trustedHops and ' +
+  'the CSRF options, checked at startup. The other files call its helpers: proxy.ts calls ' +
+  'presenceProxy, a redirect only; a page calls requireSession and redirects itself on a refusal; ' +
+  'actions.ts wraps each Server Action with action; route.ts wraps each Route Handler with route. ' +
+  'One request to a wrapped entry first meets the proxy, which sends a browser with no session ' +
+  `cookie to ${signIn} and reads no store, so it refuses nothing. Then csrfAllowed checks unsafe ` +
+  'requests and refuses with forbidden; validateRequest checks the session through the core and ' +
+  'refuses with session_expired; the guards refuse with two_factor_enrollment_required, forbidden ' +
+  'or fresh_auth_required. Only then does your body run. A request that skipped the proxy is ' +
+  'refused at the session check all the same, with session_expired.';
+---
+
+<DiagramFrame id="nextjs-wiring" title={title} description={description}>
+  <svg
+    class="nc-d nc-d--wide"
+    viewBox={`0 0 ${wide.w} ${wide.h}`}
+    width={wide.w}
+    height={wide.h}
+    aria-hidden="true"
+    focusable="false"
+  >
+    <text class="nc-d-kicker" x="24" y="30">{KICKER_HELPERS}</text>
+
+    <rect
+      class="nc-d-box nc-d-box--key"
+      x={wide.key.x}
+      y={wide.key.y}
+      width={wide.key.w}
+      height={wide.key.h}
+      rx="4"
+    />
+    <text class="nc-d-code" x={wide.key.x + 16} y={wide.key.y + 21}>{KEY_CODE}</text>
+    <text class="nc-d-note" x={wide.key.x + 16} y={wide.key.y + 39}>{KEY_NOTE}</text>
+
+    <!-- One bus from the adapter to the files that call it. -->
+    <path class="nc-d-wire" d={`M${wide.w / 2} ${wide.key.y + wide.key.h}V${wide.bus}`}></path>
+    <path
+      class="nc-d-wire"
+      d={`M${(wide.box.x[0] ?? 0) + wide.box.w / 2} ${wide.bus}H${(wide.box.x[3] ?? 0) + wide.box.w / 2}`}
+    ></path>
+    {
+      helpers.map((helper, i) => {
+        const x = wide.box.x[i] ?? 0;
+        const cx = x + wide.box.w / 2;
+        const { y, h, w } = wide.box;
+
+        return (
+          <g>
+            <path class="nc-d-wire" d={`M${cx} ${wide.bus}V${y}`} />
+            <rect class="nc-d-box" x={x} y={y} width={w} height={h} rx="4" />
+            <text class="nc-d-label" x={cx} y={y + 22} text-anchor="middle">
+              {helper.file}
+            </text>
+            <text class="nc-d-code" x={cx} y={y + 40} text-anchor="middle">
+              {helper.code}
+            </text>
+            <text class="nc-d-note" x={cx} y={y + 56} text-anchor="middle">
+              {helper.note}
+            </text>
+          </g>
+        );
+      })
+    }
+
+    <path class="nc-d-rule" d={`M16 ${wide.divider}H${wide.w - 16}`}></path>
+    <text class="nc-d-kicker" x="24" y={wide.divider + 28}>{KICKER_REQUEST}</text>
+
+    <!-- A request that skipped the proxy, refused at the session check. -->
+    <text class="nc-d-note" x={wide.start + 16} y={wide.bypass - 12}>{BYPASS_NOTE}</text>
+    <circle class="nc-d-attack-node" cx={wide.start} cy={wide.bypass} r="5"></circle>
+    <path
+      class="nc-d-attack"
+      d={`M${wide.start} ${wide.bypass}H${(wide.stepX[BYPASS_STOP] ?? 0) - 6}`}
+    ></path>
+    <Stop x={wide.stepX[BYPASS_STOP] ?? 0} y={wide.bypass} across="horizontal" />
+    <text class="nc-d-stop-text" x={(wide.stepX[BYPASS_STOP] ?? 0) + 16} y={wide.bypass + 4}>
+      {BYPASS_REFUSAL}
+    </text>
+
+    <!-- The request lane, in the order action.ts checks. -->
+    <path class="nc-d-route" d={`M${wide.start} ${wide.lane}H${wide.end - 7}`}></path>
+    <circle class="nc-d-node" cx={wide.start} cy={wide.lane} r="5"></circle>
+    <circle class="nc-d-node-open" cx={wide.end} cy={wide.lane} r="7"></circle>
+    <text class="nc-d-label" x={wide.w - 12} y={wide.lane - 22} text-anchor="end">{END}</text>
+    {
+      STEPS.map((step, i) => {
+        const x = wide.stepX[i] ?? 0;
+        const last = i === STEPS.length - 1;
+        const below = last ? { x: x - 10, anchor: 'start' } : { x, anchor: 'middle' };
+
+        return (
+          <g>
+            <text class="nc-d-code" x={x} y={wide.lane - 22} text-anchor="middle">
+              {step.code}
+            </text>
+            <path class="nc-d-post" d={`M${x} ${wide.lane - 10}V${wide.lane + 10}`} />
+            <circle class="nc-d-node" cx={x} cy={wide.lane} r="4" />
+            {[...step.refusals, ...step.notes].map((line, j) => (
+              <text
+                class={j < step.refusals.length ? 'nc-d-stop-text' : 'nc-d-note'}
+                x={below.x}
+                y={wide.lane + 30 + j * 15}
+                text-anchor={below.anchor}
+              >
+                {line}
+              </text>
+            ))}
+          </g>
+        );
+      })
+    }
+
+    <text class="nc-d-note" x="24" y={wide.h - 18}>
+      salmon: where the adapter refuses, with the code a Server Action returns
+    </text>
+  </svg>
+
+  <svg
+    class="nc-d nc-d--narrow"
+    viewBox={`0 0 ${narrow.w} ${narrow.h}`}
+    width={narrow.w}
+    height={narrow.h}
+    aria-hidden="true"
+    focusable="false"
+  >
+    <text class="nc-d-kicker" x="16" y="28">{KICKER_HELPERS}</text>
+
+    <rect
+      class="nc-d-box nc-d-box--key"
+      x={narrow.key.x}
+      y={narrow.key.y}
+      width={narrow.key.w}
+      height={narrow.key.h}
+      rx="4"
+    />
+    <text class="nc-d-code" x={narrow.key.x + 14} y={narrow.key.y + 22}>createNextAuth(...)</text>
+    <text class="nc-d-note" x={narrow.key.x + 14} y={narrow.key.y + 40}>auth, trustedHops, csrf,</text>
+    <text class="nc-d-note" x={narrow.key.x + 14} y={narrow.key.y + 55}>checked once at startup</text>
+
+    <path
+      class="nc-d-wire"
+      d={`M${narrow.w / 2} ${narrow.key.y + narrow.key.h}V${(narrow.box.y[1] ?? 0) + narrow.box.h / 2}`}
+    ></path>
+    {
+      helpers.map((helper, i) => {
+        const col = i % 2;
+        const row = Math.floor(i / 2);
+        const x = narrow.box.x[col] ?? 0;
+        const y = narrow.box.y[row] ?? 0;
+        const { w, h } = narrow.box;
+        const cx = x + w / 2;
+        const mid = y + h / 2;
+
+        return (
+          <g>
+            <path
+              class="nc-d-wire"
+              d={col === 0 ? `M${x + w} ${mid}H${narrow.w / 2}` : `M${narrow.w / 2} ${mid}H${x}`}
+            />
+            <rect class="nc-d-box" x={x} y={y} width={w} height={h} rx="4" />
+            <text class="nc-d-label" x={cx} y={y + 21} text-anchor="middle">
+              {helper.file}
+            </text>
+            <text class="nc-d-code" x={cx} y={y + 39} text-anchor="middle">
+              {helper.code}
+            </text>
+            <text class="nc-d-note" x={cx} y={y + 55} text-anchor="middle">
+              {helper.note}
+            </text>
+          </g>
+        );
+      })
+    }
+
+    <path class="nc-d-rule" d={`M16 ${narrow.divider}H${narrow.w - 16}`}></path>
+    <text class="nc-d-kicker" x="16" y={narrow.divider + 26}>{KICKER_REQUEST}</text>
+
+    <!-- A request that skipped the proxy, down the left edge to the session check. -->
+    <text class="nc-d-note" x="16" y={narrow.bypassNote}>dashed: {BYPASS_NOTE}</text>
+    <circle class="nc-d-attack-node" cx={narrow.bypassX} cy={narrow.bypassTop} r="5"></circle>
+    <path
+      class="nc-d-attack"
+      d={`M${narrow.bypassX} ${narrow.bypassTop}V${(narrow.stepY[BYPASS_STOP] ?? 0) - 6}`}
+    ></path>
+    <Stop x={narrow.bypassX} y={narrow.stepY[BYPASS_STOP] ?? 0} across="vertical" />
+
+    <path class="nc-d-route" d={`M${narrow.lane} ${narrow.start}V${narrow.end - 7}`}></path>
+    <circle class="nc-d-node" cx={narrow.lane} cy={narrow.start} r="5"></circle>
+    <text class="nc-d-label" x={narrow.text} y={narrow.start + 5}>request</text>
+    <circle class="nc-d-node-open" cx={narrow.lane} cy={narrow.end} r="7"></circle>
+    <text class="nc-d-label" x={narrow.text} y={narrow.end + 5}>{END}</text>
+    {
+      STEPS.map((step, i) => {
+        const y = narrow.stepY[i] ?? 0;
+
+        return (
+          <g>
+            <path class="nc-d-post" d={`M${narrow.lane - 10} ${y}H${narrow.lane + 10}`} />
+            <circle class="nc-d-node" cx={narrow.lane} cy={y} r="4" />
+            <text class="nc-d-code" x={narrow.text} y={y - 2}>
+              {step.code}
+            </text>
+            {[...step.refusals, ...step.notes].map((line, j) => (
+              <text
+                class={j < step.refusals.length ? 'nc-d-stop-text' : 'nc-d-note'}
+                x={narrow.text}
+                y={y + 14 + j * 14}
+              >
+                {line}
+              </text>
+            ))}
+          </g>
+        );
+      })
+    }
+
+    <text class="nc-d-note" x="16" y={narrow.h - 32}>salmon: where the adapter refuses,</text>
+    <text class="nc-d-note" x="16" y={narrow.h - 17}>with the code an action returns</text>
+  </svg>
+
+  <Fragment slot="caption">
+    <strong>The proxy only redirects; every page, action and route checks the session itself</strong>,
+    after the CSRF check and before your code runs. A request that never met the proxy is refused at
+    the same check as one that did.
+  </Fragment>
+</DiagramFrame>
