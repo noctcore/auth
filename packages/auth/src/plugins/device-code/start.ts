@@ -50,7 +50,7 @@ const MAX_LOCATION_LENGTH = 100;
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u001f\u007f]/u;
 
-/** Draws another user code when one is taken by a live login; three collisions in a row is a broken store. */
+/** Draws another user code when one is claimed or taken by a live login; three collisions in a row is a broken store. */
 const OPEN_TRIES = 3;
 
 export async function startDeviceLogin(
@@ -109,6 +109,17 @@ export async function startDeviceLogin(
   for (let attempt = 0; attempt < OPEN_TRIES; attempt++) {
     const userCode = newUserCode(r.core.random);
     const stored = r.core.keyedHash(USER_CODE_PURPOSE, userCode);
+
+    // The token store has no insert-if-absent, and two starts that drew one
+    // code could both find it free and then overwrite each other. The
+    // counter is atomic: of the starts that drew it within a login's
+    // lifetime, only the first gets to open it.
+    const claim = await r.core.throttle.hit(`device-user-code:${stored}`, {
+      limit: 1,
+      window: `${r.settings.ttlMs}ms`,
+    });
+
+    if (!claim.allowed) continue;
 
     if (await r.logins.open(login, deviceHash(clientId, deviceCode), stored)) {
       await r.core.emit(
