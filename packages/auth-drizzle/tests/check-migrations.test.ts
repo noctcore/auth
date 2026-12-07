@@ -9,12 +9,24 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { checkMigrationSql, LIBRARY_TABLES } from '../src';
-import { LIBRARY_MIGRATION } from '../src/library-migration';
+import { LIBRARY_MIGRATIONS } from '../src/library-migration';
 import { parseArguments, run } from '../src/migration-cli';
 
 const MIGRATIONS = new URL('../migrations/', import.meta.url);
 const up = readFileSync(new URL('0000_auth_tables.sql', MIGRATIONS), 'utf8');
 const down = readFileSync(new URL('down/0000_auth_tables.down.sql', MIGRATIONS), 'utf8');
+const upAccounts = readFileSync(new URL('0001_provider_accounts.sql', MIGRATIONS), 'utf8');
+
+const downAccounts = readFileSync(
+  new URL('down/0001_provider_accounts.down.sql', MIGRATIONS),
+  'utf8',
+);
+
+// What drizzle-kit 0.31.4 writes from `authTables` into an app's first migration.
+const KIT_OUTPUT = readFileSync(
+  new URL('fixtures/drizzle-kit-0.31.4.sql', import.meta.url),
+  'utf8',
+);
 
 const user = {
   userTable: {
@@ -42,7 +54,7 @@ const SEARCH_PATH =
   'changes the search_path of a role, a database or the server, which can put other tables in front of the protected ones';
 
 const redefines = (table: string) =>
-  `creates ${table} otherwise than the package's migration (migrations/0000_auth_tables.sql) defines it`;
+  `creates ${table} otherwise than the package's migrations (migrations/*.sql) define it`;
 
 const libraryView = (table: string) =>
   `builds a view on ${table}, a library table: its rows could be changed through the view`;
@@ -51,7 +63,7 @@ const writableView = (table: string) =>
   `builds a view on ${table} that could be written through; make it a materialized view, join it to another table, or review it and use --allow`;
 
 const noCascade = (table: string) =>
-  `refers to ${table} without ON DELETE CASCADE or ON DELETE SET NULL: the library deletes its rows (a sign-out, a used token, the cleanup), and the foreign key would make those deletes fail`;
+  `refers to ${table} without ON DELETE CASCADE or ON DELETE SET NULL: the library deletes its rows (a sign-out, a used token, the cleanup, an unlink), and the foreign key would make those deletes fail`;
 
 const NO_UPDATE_CASCADE =
   'refers to auth_token (purpose, hash) without ON UPDATE CASCADE or ON UPDATE SET NULL: a new token for the same user and purpose replaces the hash, and the foreign key would make that fail';
@@ -103,6 +115,13 @@ describe('the migration check', () => {
       'auth_session',
       'auth_session_epoch',
       'auth_counter',
+      'auth_provider_account',
+      'auth_provider_account_owner',
+    ]);
+
+    expect(LIBRARY_TABLES[4]?.constraints).toEqual([
+      'auth_provider_account_pkey',
+      'auth_provider_account_user_id_provider_key',
     ]);
 
     const token = LIBRARY_TABLES[0];
@@ -117,12 +136,25 @@ describe('the migration check', () => {
   it('keeps the rollback out of the migrations folder, so a runner of every .sql there never applies it', () => {
     const top = readdirSync(MIGRATIONS, { withFileTypes: true });
 
-    expect(top.filter((e) => e.isFile()).map((e) => e.name)).toEqual(['0000_auth_tables.sql']);
-    expect(readdirSync(new URL('down/', MIGRATIONS))).toEqual(['0000_auth_tables.down.sql']);
+    expect(top.filter((e) => e.isFile()).map((e) => e.name)).toEqual([
+      '0000_auth_tables.sql',
+      '0001_provider_accounts.sql',
+    ]);
+
+    expect(readdirSync(new URL('down/', MIGRATIONS))).toEqual([
+      '0000_auth_tables.down.sql',
+      '0001_provider_accounts.down.sql',
+    ]);
   });
 
-  it("passes the package's own migration, and refuses its rollback", () => {
+  it("passes the package's own migrations, and refuses their rollbacks", () => {
     expect(checkMigrationSql(up)).toEqual([]);
+    expect(checkMigrationSql(upAccounts)).toEqual([]);
+
+    expect(checkMigrationSql(downAccounts).map((p) => p.reason)).toEqual([
+      touches('auth_provider_account_owner'),
+      touches('auth_provider_account'),
+    ]);
 
     expect(checkMigrationSql(down).map((p) => p.reason)).toEqual([
       touches('auth_counter'),
@@ -130,6 +162,10 @@ describe('the migration check', () => {
       touches('auth_session'),
       touches('auth_token'),
     ]);
+  });
+
+  it('passes the migration drizzle-kit writes from the exported tables', () => {
+    expect(checkMigrationSql(KIT_OUTPUT, user)).toEqual([]);
   });
 
   it('passes a realistic drizzle-kit migration of an app table that refers to the protected ones', () => {
@@ -406,6 +442,16 @@ describe('the migration check', () => {
       'CREATE TABLE r (p text, h text, FOREIGN KEY (p, h) REFERENCES auth_token (purpose, hash) ON DELETE CASCADE);',
       [NO_UPDATE_CASCADE],
     ],
+    [
+      'CREATE TABLE grants (p text, s text, FOREIGN KEY (p, s) REFERENCES auth_provider_account (provider, subject));',
+      [noCascade('auth_provider_account')],
+    ],
+    ['DELETE FROM auth_provider_account;', [touches('auth_provider_account')]],
+    [
+      'ALTER TABLE auth_provider_account DROP CONSTRAINT auth_provider_account_user_id_provider_key;',
+      [touches('auth_provider_account')],
+    ],
+    ['DROP INDEX auth_provider_account_pkey;', [touches('auth_provider_account_pkey')]],
     // CREATE TABLE of a library table, otherwise than the package defines it.
     ['CREATE TABLE auth_token (purpose text, user_id text, hash text);', [redefines('auth_token')]],
     [
@@ -525,8 +571,15 @@ describe('the migration check', () => {
     ]);
   });
 
-  it("keeps its copy of the package's migration equal to the file an app applies", () => {
-    expect(LIBRARY_MIGRATION).toBe(up.replaceAll('\r\n', '\n'));
+  it("keeps its copy of the package's migrations equal to the files an app applies", () => {
+    const files = readdirSync(MIGRATIONS).filter((name) => name.endsWith('.sql'));
+
+    expect(Object.keys(LIBRARY_MIGRATIONS)).toEqual(files);
+
+    for (const name of files)
+      expect(LIBRARY_MIGRATIONS[name], name).toBe(
+        readFileSync(new URL(name, MIGRATIONS), 'utf8').replaceAll('\r\n', '\n'),
+      );
   });
 
   it.each([

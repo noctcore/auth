@@ -1,7 +1,7 @@
 // Recreates the test schema once per integration run: the package's own
-// migration (the file an app applies), then the test user tables. Runs only
+// migrations (the files an app applies), then the test user tables. Runs only
 // when DATABASE_URL is provided.
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { Client } from 'pg';
 import type { TestProject } from 'vitest/node';
 import { USER_TABLES_SQL } from './schema';
@@ -9,15 +9,21 @@ import { USER_TABLES_SQL } from './schema';
 /** The schema the suites' tables live in, apart from the Prisma suite's `public`. */
 export const SCHEMA = 'auth_drizzle_test';
 
-export const MIGRATION_UP = readFileSync(
-  new URL('../../migrations/0000_auth_tables.sql', import.meta.url),
-  'utf8',
-);
+const MIGRATIONS = new URL('../../migrations/', import.meta.url);
 
-export const MIGRATION_DOWN = readFileSync(
-  new URL('../../migrations/down/0000_auth_tables.down.sql', import.meta.url),
-  'utf8',
-);
+/** The package's migrations, in the order an app applies them, as one text. */
+export const MIGRATION_UP = readdirSync(MIGRATIONS)
+  .filter((name) => name.endsWith('.sql'))
+  .sort()
+  .map((name) => readFileSync(new URL(name, MIGRATIONS), 'utf8'))
+  .join('\n');
+
+/** Their rollbacks, newest first, as one text. */
+export const MIGRATION_DOWN = readdirSync(new URL('down/', MIGRATIONS))
+  .sort()
+  .reverse()
+  .map((name) => readFileSync(new URL(`down/${name}`, MIGRATIONS), 'utf8'))
+  .join('\n');
 
 export default async function setup(project: TestProject): Promise<void> {
   const url = project.getProvidedContext().databaseUrl;

@@ -1,11 +1,13 @@
-// The package's migration against a real PostgreSQL: it builds exactly the
+// The package's migrations against a real PostgreSQL: they build exactly the
 // tables the Drizzle definitions describe (columns, types, NOT NULL, keys and
-// indexes), its rollback removes them, and applying it again restores them.
+// indexes), their rollbacks remove them, and applying them again restores them.
 import { sql } from 'drizzle-orm';
 import { getTableConfig } from 'drizzle-orm/pg-core';
 import { afterAll, describe, expect, it } from 'vitest';
 import {
   authCounters,
+  authProviderAccountOwners,
+  authProviderAccounts,
   authSessionEpochs,
   authSessions,
   authTokens,
@@ -14,7 +16,14 @@ import {
 import { databaseUrl, nodePostgres, rowsOf, runSqlFile, SCHEMA } from './support/database';
 import { MIGRATION_DOWN, MIGRATION_UP } from './support/global-setup';
 
-const TABLES = [authTokens, authSessions, authSessionEpochs, authCounters];
+const TABLES = [
+  authTokens,
+  authSessions,
+  authSessionEpochs,
+  authCounters,
+  authProviderAccounts,
+  authProviderAccountOwners,
+];
 
 /** A type as drizzle names it and as format_type prints it, spelled alike. */
 const typeName = (type: string) => type.replace(/\s+\(/gu, '(').toLowerCase();
@@ -89,6 +98,8 @@ describe.skipIf(!databaseUrl)('the auth-drizzle migration on postgres', () => {
 
     expect(await tablesPresent()).toEqual([
       'auth_counter',
+      'auth_provider_account',
+      'auth_provider_account_owner',
       'auth_session',
       'auth_session_epoch',
       'auth_token',
@@ -101,7 +112,7 @@ describe.skipIf(!databaseUrl)('the auth-drizzle migration on postgres', () => {
     // Every statement is IF NOT EXISTS: applying it over itself changes nothing.
     await runSqlFile(MIGRATION_UP);
 
-    expect(await tablesPresent()).toHaveLength(4);
+    expect(await tablesPresent()).toHaveLength(6);
 
     expect((await columnsOf('auth_counter')).map((c) => c.name)).toEqual([
       'key',
