@@ -1,4 +1,4 @@
-// A180: reaching protected Next.js data by skipping the proxy (middleware).
+// A123: reaching protected Next.js data by skipping the proxy (middleware).
 //
 // The proxy runs in front of routing and can be skipped: a matcher that
 // misses a path (a Route Handler under `/api`, a `_next/data` route), a
@@ -22,7 +22,7 @@ const BYPASS = {
   'x-middleware-subrequest': 'middleware:middleware:middleware:middleware:middleware',
 };
 
-describe('A180: skipping the Next.js proxy', () => {
+describe('A123: skipping the Next.js proxy', () => {
   it('refuses a protected Route Handler called with no proxy in front, or a forged bypass header', async () => {
     const { next } = setup();
     let ran = 0;

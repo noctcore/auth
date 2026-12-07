@@ -1,4 +1,4 @@
-// A181: calling a Next.js Server Action from another origin.
+// A124: calling a Next.js Server Action from another origin.
 //
 // A Server Action is a public POST endpoint: its id is in the page's
 // JavaScript, and any page can post to it with the user's cookies when the
@@ -41,7 +41,7 @@ async function victim() {
   return { ...ctx, browser };
 }
 
-describe('A181: a cross-origin Server Action', () => {
+describe('A124: a cross-origin Server Action', () => {
   it.each(Object.entries(FOREIGN))(
     'refuses %s, even with the right token',
     async (_name, headers) => {
