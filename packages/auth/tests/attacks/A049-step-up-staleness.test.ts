@@ -9,11 +9,37 @@
 //   server clock, 10 minutes by default; checked together with fresh authentication read
 //   from the live session in the store, core/auth-core.ts `requireFreshLiveSession`; a
 //   re-issued session starts without one), plugins/two-factor/challenge.ts (a trusted
-//   device records none).
+//   device records none), flows/password-change.ts (the hooks and the write read frozen
+//   views of the user and the session, so two hooks cannot point the check elsewhere).
 // Learn: Second factors (/auth/learn/second-factors/)
 import { describe, expect, it } from 'vitest';
 
+import { definePlugin } from '../../src';
+
 import { meta, PASSWORD, twoFactorApp } from '../two-factor/setup';
+
+/**
+ * Two hooks around the two-factor plugin: one registered ahead of it points
+ * the user at another account, the app's own (after it) points it back.
+ */
+function swappingHooks(name: string) {
+  const swap: { to?: string; back?: string } = {};
+
+  const write = (to: string | undefined) => (context: { user: unknown }) => {
+    if (to === undefined) return;
+
+    (context.user as { id: string }).id = to;
+  };
+
+  const early = definePlugin({
+    id: 'early',
+    hooks: { [name]: (context: { user: unknown }) => write(swap.to)(context) } as never,
+  });
+
+  const late = { [name]: (context: { user: unknown }) => write(swap.back)(context) } as never;
+
+  return { swap, early, late };
+}
 
 describe('A049: acting on a stale or borrowed second-factor proof', () => {
   it('lapses after the step-up window, on the server clock', async () => {
@@ -122,5 +148,33 @@ describe('A049: acting on a stale or borrowed second-factor proof', () => {
     });
 
     expect(changed).toMatchObject({ ok: false, code: 'second_factor_required' });
+  });
+
+  it('refuses a password change whose user id two hooks swap around the factor check', async () => {
+    const { swap, early, late } = swappingHooks('beforePasswordChange');
+    const t = twoFactorApp({}, { hooks: late }, [early]);
+    const { secret, userId } = await t.enrolled();
+    const plain = await t.signedIn('grace@example.com');
+    const session = (await t.passed(secret)).session;
+
+    // The step-up from the challenge lapses; the session is still fresh enough to change the password.
+    t.clock.advance(10 * 60_000);
+
+    swap.to = plain.session.userId;
+    swap.back = userId;
+
+    const changed = await t.auth
+      .changePassword({
+        session,
+        currentPassword: PASSWORD,
+        newPassword: 'another long passphrase',
+        meta: meta(),
+      })
+      .then(
+        (result) => (result.ok ? 'changed' : result.reason),
+        (error: unknown) => (error instanceof Error ? error.name : 'threw'),
+      );
+
+    expect(changed).toBe('TypeError');
   });
 });

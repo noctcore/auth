@@ -27,6 +27,7 @@ import type { StoredInvitation } from '../../ports/invitations';
 import type { AuthUser, StoredSession } from '../../ports/stores';
 import { describeError } from '../../shared/describe-error';
 import type { NormalizedEmail } from '../../shared/email';
+import { frozenUser } from '../../shared/frozen';
 import { ok, type AuthResult } from '../../shared/errors';
 import type { RequestMeta } from '../../shared/meta';
 import {
@@ -147,7 +148,20 @@ export async function registerByInvitation<A>(
   // account exists, so the membership and the session must still follow.
   const verified = await markVerified(r, created.id, email);
 
-  const user: AuthUser = { ...created, emailVerified: verified };
+  // A frozen view, id and email pinned: no hook can point the membership or
+  // the session at another account.
+  const frozen = frozenUser({ ...created, emailVerified: verified });
+
+  if (!frozen.ok) {
+    r.core.logger.error('A user handed to the hooks could not be frozen; refused', {
+      context: 'invitation',
+      reason: frozen.reason,
+    });
+
+    return refused(r, 'forbidden', frozen.reason, null, meta);
+  }
+
+  const user: AuthUser = frozen.value;
 
   for (const hook of r.core.hooks.afterRegister) await hook({ user, meta });
 

@@ -64,7 +64,9 @@ export interface TwoFactorOptions {
    * `beforeSessionCreate`): its plain fields are copied and frozen, but class
    * instances among them (a Date, a Map, a library's object) are shared and
    * an earlier hook can change them, so read anything such a field holds
-   * that decides the answer from your own store.
+   * that decides the answer from your own store. Treat a missing value as
+   * required: a field the view cannot carry (a private class field) then
+   * fails closed.
    */
   readonly required?: (context: { readonly user: AuthUser }) => boolean | Promise<boolean>;
   /**

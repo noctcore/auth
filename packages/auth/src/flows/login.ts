@@ -35,7 +35,6 @@ import type { AuthCore } from '../core/auth-core';
 import type { IssuedSession } from '../core/plugin-context';
 import { NO_SUCH_USER_ID, type AuthUser } from '../ports/stores';
 import { fail, ok, type AuthFailure, type AuthResult } from '../shared/errors';
-import { frozenUser } from '../shared/frozen';
 import type { RequestMeta } from '../shared/meta';
 import { accountKey } from '../throttle/counter-keys';
 import type { LoginGate, NewLock } from '../throttle/rules';
@@ -124,17 +123,23 @@ export async function login<U extends AuthUser, A>(
 
   // A frozen view, id and email pinned: a `loginChallenge` hook can change
   // neither for the hooks after it, nor for the session issued below.
-  const user = frozenUser(publicUser(credential));
+  const view = core.readOnlyUser(publicUser(credential), 'login');
 
-  if (!user)
+  if (!view.ok) {
+    // No user id on the row: the store's id may not be text.
+    await emitFailure(core, null, view.reason, meta);
+
     return refusedAsWrong(
       core,
       credential,
       account,
       gate,
-      fail('invalid_credentials', 'user_id_not_text'),
+      fail('invalid_credentials', view.reason),
       meta,
     );
+  }
+
+  const user = view.value;
 
   const issue = { via: 'password', meta, rememberMe, epoch } as const;
 

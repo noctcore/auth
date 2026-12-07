@@ -132,20 +132,30 @@ export async function register<U extends AuthUser, A>(
     return ok({ session: null });
   }
 
-  for (const hook of core.hooks.afterRegister) await hook({ user, meta });
+  // A frozen view, id and email pinned: no hook can point the verification
+  // mail or the session at another address or account.
+  const view = core.readOnlyUser(user, 'register');
+
+  if (!view.ok) return refused(core, view, meta);
+
+  for (const hook of core.hooks.afterRegister) await hook({ user: view.value, meta });
 
   // The audit row and the mail are separate tasks: a slow or hung audit sink
   // cannot hold back the mail, and `maxPending` can drop the mail but never
   // the audit row.
-  core.auditInBackground({ type: 'register.created', userId: user.id }, meta);
+  const created = view.value;
 
-  core.background('verification mail', () => sendVerification(core, settings, user, meta, true), {
-    userId: user.id,
-  });
+  core.auditInBackground({ type: 'register.created', userId: created.id }, meta);
+
+  core.background(
+    'verification mail',
+    () => sendVerification(core, settings, created, meta, true),
+    { userId: created.id },
+  );
 
   if (!settings.autoLogin) return ok({ session: null });
 
-  const issued = await core.issueSession(user, { via: 'register', meta });
+  const issued = await core.issueSession(created, { via: 'register', meta });
 
   return issued.ok ? ok({ session: issued.value }) : issued;
 }

@@ -265,3 +265,56 @@ describe('createAuth configuration', () => {
     expect(() => createAuth({ ...ok, emailVerification: { digits: 12 } })).toThrow(AuthConfigError);
   });
 });
+
+describe('hooks get frozen views of the user and the session', () => {
+  it('lets no afterRegister hook point the sign-up session at another account', async () => {
+    const target: { id?: string } = {};
+
+    const env = setup({
+      registration: { revealExisting: true, autoLogin: true },
+      hooks: {
+        afterRegister: ({ user }) => {
+          if (target.id) (user as { id: string }).id = target.id;
+        },
+      },
+    });
+
+    const victim = await env.signedInUser();
+
+    target.id = victim.session.userId;
+
+    await expect(
+      env.auth.register({ email: 'eve@example.com', password: PASSWORD, meta: meta() }),
+    ).rejects.toThrow(TypeError);
+  });
+
+  it('lets no beforePasswordResetRequest hook point the reset mail at another address', async () => {
+    const env = setup({
+      hooks: {
+        beforePasswordResetRequest: ({ user }) => {
+          (user as { email: string }).email = 'eve@example.com';
+        },
+      },
+    });
+
+    await env.signedInUser();
+    await env.auth.requestPasswordReset({ email: 'ada@example.com', meta: meta() });
+    await env.auth.flush();
+
+    expect(env.mailer.sent.filter((mail) => mail.to === 'eve@example.com')).toEqual([]);
+  });
+
+  it('lets no onSessionValidate hook change the session validateRequest answers with', async () => {
+    const env = setup({
+      hooks: {
+        onSessionValidate: ({ session }) => {
+          (session as { userId: string }).userId = 'someone-else';
+        },
+      },
+    });
+
+    const { token } = await env.signedInUser();
+
+    await expect(env.auth.validateRequest({ token, meta: meta() })).rejects.toThrow(TypeError);
+  });
+});

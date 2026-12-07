@@ -98,7 +98,17 @@ export async function changePassword<U extends AuthUser, A>(
 
   if (!proved.ok) return proved;
 
-  const user = proved.value;
+  // Frozen views, id and email pinned: no hook can steer a later hook's
+  // check (a step-up on the session, a factor of the user) or the write
+  // after the hooks at another account or session.
+  const userView = core.readOnlyUser(proved.value, 'password-change');
+
+  if (!userView.ok) return fail('forbidden', userView.reason);
+
+  const user = userView.value;
+  const sessionView = core.readOnlySession(session, 'password-change');
+
+  if (!sessionView.ok) return sessionView;
 
   // The new password is checked before the hooks, so one the policy refuses
   // does not spend what a hook asked for (a second factor's code, say).
@@ -115,7 +125,7 @@ export async function changePassword<U extends AuthUser, A>(
 
   const refusal = await firstRefusal(core.hooks.beforePasswordChange, {
     user,
-    session,
+    session: sessionView.value,
     secondFactor: input.secondFactor,
     meta,
   });

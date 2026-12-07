@@ -31,7 +31,7 @@ import type { MintInput, MintResult } from '../session/session-types';
 import { describeError } from '../shared/describe-error';
 import type { NormalizedEmail } from '../shared/email';
 import { fail, ok, type AuthFailure, type AuthResult } from '../shared/errors';
-import { frozenCopy, frozenUser } from '../shared/frozen';
+import { frozenCopy, frozenUser, tryFrozenView } from '../shared/frozen';
 import type { RequestMeta } from '../shared/meta';
 import { accountKey } from '../throttle/counter-keys';
 import { createDeviceToken, verifyDeviceToken } from '../throttle/device-token';
@@ -480,20 +480,66 @@ export class AuthCore<U extends AuthUser, A> implements PluginContext<U, A> {
    * meta, so a hook cannot change the user id, the email or the meta that a
    * later hook checks, the lockout key is read from, or the session is
    * minted for, and a write to the caller's objects during the issue does
-   * not reach it either. A user whose id is not a string is refused.
+   * not reach it either. A user `readOnlyUser` refuses is refused, with a
+   * `login.failure` row.
    */
-  #readOnly(user: U, options: IssueOptions<A>): AuthResult<{ user: U; options: IssueOptions<A> }> {
-    const view = frozenUser(user);
+  async #readOnly(
+    user: U,
+    options: IssueOptions<A>,
+  ): Promise<AuthResult<{ user: U; options: IssueOptions<A> }>> {
+    const view = this.readOnlyUser(user, `issue:${options.via}`);
 
-    if (!view) {
-      this.logger.error('A session was asked for a user whose id is not a string; refused', {
-        via: options.via,
-      });
+    if (!view.ok) {
+      await this.emit(
+        { type: 'login.failure', reason: view.reason, data: { via: options.via } },
+        options.meta,
+      );
 
-      return fail('forbidden', 'user_id_not_text');
+      return view;
     }
 
-    return ok({ user: view, options: { ...options, meta: Object.freeze({ ...options.meta }) } });
+    return ok({
+      user: view.value,
+      options: { ...options, meta: Object.freeze({ ...options.meta }) },
+    });
+  }
+
+  /**
+   * A frozen view of `user` for hooks (`frozenUser`): its id and email read
+   * once and pinned, so no hook can steer a later hook's check or a write
+   * after the hooks at another account. A flow that hands a user to hooks
+   * reads it from here and uses the view for everything after. A user whose
+   * id is not a string, or nested too deep, is refused and logged with
+   * `context`.
+   */
+  readOnlyUser(user: U, context: string): AuthResult<U> {
+    const view = frozenUser(user);
+
+    if (!view.ok)
+      this.logger.error('A user handed to the hooks could not be frozen; refused', {
+        context,
+        reason: view.reason,
+      });
+
+    return view;
+  }
+
+  /**
+   * A frozen view of `session` for hooks (`frozenView`), so no hook can change
+   * what a later hook reads (its id, its user) or what the flow uses after
+   * them. A session nested too deep is refused and logged with `context`.
+   */
+  readOnlySession(session: StoredSession<A>, context: string): AuthResult<StoredSession<A>> {
+    const view = tryFrozenView(session);
+
+    if (view.ok) return view;
+
+    this.logger.error('A session handed to the hooks could not be frozen; refused', {
+      context,
+      userId: session.userId,
+    });
+
+    return fail('forbidden', 'session_too_deep');
   }
 
   /**
@@ -504,7 +550,7 @@ export class AuthCore<U extends AuthUser, A> implements PluginContext<U, A> {
    * every hook lets it through.
    */
   async refuseBeforeChallenge(user: U, options: IssueOptions<A>): Promise<AuthFailure | null> {
-    const view = this.#readOnly(user, options);
+    const view = await this.#readOnly(user, options);
 
     if (!view.ok) return view;
 
@@ -550,7 +596,7 @@ export class AuthCore<U extends AuthUser, A> implements PluginContext<U, A> {
   ): Promise<AuthResult<IssuedSession<A>>> {
     // From here on, the user and the meta are read-only views: the hooks see
     // them, and the session is minted for the same user id they checked.
-    const view = this.#readOnly(caller, callerOptions);
+    const view = await this.#readOnly(caller, callerOptions);
 
     if (!view.ok) return view;
 

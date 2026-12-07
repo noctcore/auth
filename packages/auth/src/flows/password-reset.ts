@@ -134,9 +134,16 @@ export async function inspectPasswordReset<U extends AuthUser, A>(
       meta,
     );
 
-  const user = await core.users.findById(peek.userId);
+  const found = await core.users.findById(peek.userId);
 
-  if (!user) return inspectFailed(core, peek.userId, 'user_missing', meta);
+  if (!found) return inspectFailed(core, peek.userId, 'user_missing', meta);
+
+  // A frozen view, id and email pinned: what every hook reads and the answer uses.
+  const view = core.readOnlyUser(found, 'password-reset-inspect');
+
+  if (!view.ok) return inspectFailed(core, peek.userId, view.reason, meta);
+
+  const user = view.value;
 
   let secondFactorRequired = false;
 
@@ -205,9 +212,17 @@ export async function resetPassword<U extends AuthUser, A>(
       meta,
     );
 
-  const user = await core.users.findById(peek.userId);
+  const found = await core.users.findById(peek.userId);
 
-  if (!user) return failed(core, peek.userId, 'user_missing', meta);
+  if (!found) return failed(core, peek.userId, 'user_missing', meta);
+
+  // A frozen view, id and email pinned: no hook can steer the factor check
+  // of a later hook, or the write after the hooks, at another account.
+  const view = core.readOnlyUser(found, 'password-reset');
+
+  if (!view.ok) return failed(core, peek.userId, view.reason, meta);
+
+  const user = view.value;
 
   // The new password is checked before the hooks, so one the policy refuses
   // does not spend what a hook asked for (a second factor's code, say), and

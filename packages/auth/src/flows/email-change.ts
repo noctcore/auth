@@ -119,9 +119,22 @@ export async function requestEmailChange<U extends AuthUser, A>(
 
   const newEmail = parsed.value;
 
-  const user = await core.users.findById(session.userId);
+  const found = await core.users.findById(session.userId);
 
-  if (!user) return fail('session_expired', 'user_missing');
+  if (!found) return fail('session_expired', 'user_missing');
+
+  // Frozen views, id and email pinned: no hook can steer a later hook's check
+  // (a step-up on the session, a factor of the user) or what is written and
+  // mailed after the hooks at another account or session.
+  const userView = core.readOnlyUser(found, 'email-change');
+
+  if (!userView.ok) return changeFailed(core, session.userId, userView, meta);
+
+  const user = userView.value;
+  const sessionView = core.readOnlySession(session, 'email-change');
+
+  if (!sessionView.ok) return changeFailed(core, session.userId, sessionView, meta);
+
   if (user.email === newEmail)
     return changeFailed(core, user.id, fail('invalid_email', 'email_unchanged'), meta);
   if (await pendingRevert(core, user))
@@ -138,7 +151,7 @@ export async function requestEmailChange<U extends AuthUser, A>(
 
   const refusal = await firstRefusal(core.hooks.beforeEmailChange, {
     user,
-    session,
+    session: sessionView.value,
     newEmail,
     secondFactor: input.secondFactor,
     meta,

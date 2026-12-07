@@ -89,7 +89,17 @@ export async function processPasswordReset<U extends AuthUser, A>(
     return;
   }
 
-  const user = publicUser(credential);
+  // A frozen view, id and email pinned: no hook can point the reset mail at
+  // another address or account.
+  const view = core.readOnlyUser(publicUser(credential), 'password-reset-request');
+
+  if (!view.ok) {
+    await ignored(core, undefined, view.reason, meta);
+
+    return;
+  }
+
+  const user = view.value;
 
   for (const hook of core.hooks.beforePasswordResetRequest) {
     const refusal = await hook({ user });
