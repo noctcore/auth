@@ -1,0 +1,198 @@
+---
+/**
+ * Device codes: what an approval crosses, in the order approve.ts checks it,
+ * and the one check the poll adds. The user must say the login is theirs
+ * (`startedOnMyDevice`); the session must be live in the store; the lookup
+ * must fit the per-user and per-address budget, which is counted before the
+ * code is compared; the user code must match (a wrong, expired or decided
+ * code answer alike); fresh authentication and the second factor must hold;
+ * and at the poll the approving session must still be live before anything
+ * is minted. A user's own login gets through; a login an attacker started
+ * and sent over is refused without the confirmation; a hand-built session,
+ * bulk guesses, a wrong code, a missing factor and an ended session are
+ * refused. Values from snippets/learn/device-code.ts.
+ */
+import { deviceCodeLimits } from '../../../../snippets/learn/device-code';
+import DiagramFrame from '../DiagramFrame.astro';
+import Stop from './Stop.astro';
+import { shortDuration, toMs } from './duration';
+
+const perUser = deviceCodeLimits.approvalsPerUser.limit;
+const perUserWindow = shortDuration(toMs(deviceCodeLimits.approvalsPerUser.window));
+
+interface Gate {
+  readonly name: string;
+  /** The phone drawing has about 57 units a gate, so a long name gets a shorter one. */
+  readonly narrowName?: string;
+  readonly note: string;
+  /** The note is a config key or a function, not prose. */
+  readonly code: boolean;
+}
+
+const gates: readonly Gate[] = [
+  { name: 'Confirm', narrowName: 'Claim', note: 'true', code: true },
+  { name: 'Session', note: 'live', code: false },
+  { name: 'Budget', note: 'counted', code: false },
+  { name: 'Code', note: 'HMAC', code: false },
+  { name: 'Factor', note: 'fresh', code: false },
+  { name: 'Mint', note: 'at poll', code: false },
+];
+
+interface Lane {
+  readonly title: string;
+  readonly note: string;
+  /** The gate it stops at; past the last gate for the user's own login. */
+  readonly at: number;
+  readonly outcome: 'passes' | 'refused';
+}
+
+const lanes: readonly Lane[] = [
+  { title: 'Your own login', note: 'the CLI gets the credential', at: gates.length, outcome: 'passes' },
+  { title: 'A code an attacker sent', note: 'refused unless confirmed', at: 0, outcome: 'refused' },
+  { title: 'A hand-built session', note: 'refused, read from the store', at: 1, outcome: 'refused' },
+  { title: 'Bulk guesses', note: `refused past ${perUser} in ${perUserWindow}`, at: 2, outcome: 'refused' },
+  { title: 'A wrong or old code', note: 'refused: invalid_token', at: 3, outcome: 'refused' },
+  { title: 'No fresh sign-in or factor', note: 'refused at the approval', at: 4, outcome: 'refused' },
+  { title: 'The session ended since', note: 'refused: access_denied', at: 5, outcome: 'refused' },
+];
+
+interface Layout {
+  readonly kind: 'wide' | 'narrow';
+  readonly w: number;
+  readonly h: number;
+  readonly x0: number;
+  readonly x1: number;
+  readonly gateX: readonly number[];
+  readonly headY: number;
+  /** Each lane: its text lines and its route. */
+  readonly lanes: readonly { readonly title: number; readonly route: number }[];
+  /** Posts run the full height (titles in a column beside) or are ticks per lane. */
+  readonly fullPosts: boolean;
+}
+
+const layouts: readonly Layout[] = [
+  {
+    kind: 'wide',
+    w: 680,
+    h: 540,
+    x0: 268,
+    x1: 662,
+    gateX: [314, 374, 434, 494, 554, 614],
+    headY: 76,
+    lanes: [118, 182, 246, 310, 374, 438, 502].map((y) => ({ title: y - 4, route: y })),
+    fullPosts: true,
+  },
+  {
+    kind: 'narrow',
+    w: 360,
+    h: 690,
+    x0: 24,
+    x1: 350,
+    gateX: [42, 99, 156, 213, 270, 327],
+    headY: 72,
+    lanes: [112, 196, 280, 364, 448, 532, 616].map((y) => ({ title: y, route: y + 38 })),
+    fullPosts: false,
+  },
+];
+
+const title = 'What approving a device login has to get past';
+const description =
+  'An approval crosses six checks in order. The user must confirm the login is theirs, started on their own ' +
+  'device: a login an attacker started and sent over, with a code and a pretext, is refused until the user ' +
+  'says so, and the approval screen shows the client, the device name it gave, and where the login started ' +
+  'so the user can tell. The session must be live in the store, so a hand-built one is refused. The lookup ' +
+  `must fit the budget, counted before the code is compared: past ${perUser} in ${perUserWindow} for one ` +
+  'user, or the address budget, it is refused even with the right code. The code must match, and a wrong, ' +
+  'expired or already decided code gets the same answer. Fresh authentication and the second factor must ' +
+  'hold. Then at the poll the approving session must still be live before the credential is minted, so a ' +
+  'login whose session ended since the approval gets nothing. Your own login gets past all six, and the ' +
+  'credential goes to the CLI only.';
+---
+
+<DiagramFrame id="device-code-flow" title={title} description={description}>
+  {
+    layouts.map((L) => {
+      const last = L.lanes.at(-1) ?? { title: 0, route: 0 };
+      const postTop = L.headY + 14;
+      const postBottom = last.route + 16;
+      const reach = (lane: Lane) => (lane.at >= gates.length ? L.x1 : (L.gateX[lane.at] ?? 0));
+
+      return (
+        <svg
+          class={`nc-d nc-d--${L.kind}`}
+          viewBox={`0 0 ${L.w} ${L.h}`}
+          width={L.w}
+          height={L.h}
+          aria-hidden="true"
+          focusable="false"
+        >
+          <text class="nc-d-kicker" x="24" y="30">
+            APPROVING A DEVICE LOGIN
+          </text>
+
+          {gates.map((gate, i) => {
+            const x = L.gateX[i] ?? 0;
+
+            return (
+              <g>
+                <text class="nc-d-label" x={x} y={L.headY - 18} text-anchor="middle">
+                  {L.kind === 'narrow' ? (gate.narrowName ?? gate.name) : gate.name}
+                </text>
+                <text class={gate.code ? 'nc-d-code' : 'nc-d-note'} x={x} y={L.headY} text-anchor="middle">
+                  {gate.note}
+                </text>
+                {L.fullPosts ? (
+                  <path class="nc-d-post" d={`M${x} ${postTop}V${postBottom}`} />
+                ) : (
+                  L.lanes.map((y) => <path class="nc-d-post" d={`M${x} ${y.route - 12}V${y.route + 12}`} />)
+                )}
+              </g>
+            );
+          })}
+
+          {lanes.map((lane, i) => {
+            const y = L.lanes[i] ?? last;
+            const end = reach(lane);
+            const textX = 24;
+
+            return (
+              <g>
+                <text class="nc-d-label" x={textX} y={y.title}>
+                  {lane.title}
+                </text>
+                <text
+                  class={lane.outcome === 'refused' ? 'nc-d-stop-text' : 'nc-d-note'}
+                  x={textX}
+                  y={y.title + 18}
+                >
+                  {lane.note}
+                </text>
+                {lane.outcome === 'refused' ? (
+                  <>
+                    <circle class="nc-d-attack-node" cx={L.x0} cy={y.route} r="5" />
+                    {end - 8 > L.x0 + 8 && <path class="nc-d-attack" d={`M${L.x0 + 8} ${y.route}H${end - 8}`} />}
+                    <Stop x={end} y={y.route} across="horizontal" />
+                  </>
+                ) : (
+                  <>
+                    <circle class="nc-d-node" cx={L.x0} cy={y.route} r="5" />
+                    <path class="nc-d-route" d={`M${L.x0} ${y.route}H${end - 7}`} />
+                    {L.gateX.map((x) => (
+                      <circle class="nc-d-node" cx={x} cy={y.route} r="4" />
+                    ))}
+                    <circle class="nc-d-node-open" cx={end} cy={y.route} r="7" />
+                  </>
+                )}
+              </g>
+            );
+          })}
+        </svg>
+      );
+    })
+  }
+
+  <Fragment slot="caption">
+    <strong>An approval needs the user to say the login is theirs</strong>, a live session and a
+    code counted before it is compared, and a login whose session has ended since mints nothing.
+  </Fragment>
+</DiagramFrame>
