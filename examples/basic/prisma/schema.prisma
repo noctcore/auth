@@ -87,3 +87,22 @@ model AuthCounter {
 
   @@index([validUntil])
 }
+
+// Copied from @noctcore/auth-prisma/prisma/auth.prisma: the OAuth plugin's tables.
+model AuthProviderAccount {
+  provider             String
+  subject              String
+  userId               String
+  createdAt            DateTime
+  accessToken          String?
+  refreshToken         String?
+  accessTokenExpiresAt DateTime?
+
+  @@id([provider, subject])
+  @@unique([userId, provider])
+}
+
+model AuthProviderAccountOwner {
+  userId  String @id
+  version Int    @default(0)
+}
