@@ -85,7 +85,7 @@ describe('A006: replaying a revoked session', () => {
     await m.revokeAll('u1'); // a password change commits while the login verifies the old hash
     const minted = await mintFor(m, 'u1', { epoch: epochBeforeCredentialRead });
 
-    expect(minted).toEqual({ ok: false, reason: 'epoch_fence' });
+    expect(minted).toEqual({ ok: false, reason: 'epoch_fence', evicted: [] });
     expect(await store.listByUser('u1')).toEqual([]);
   });
 

@@ -179,7 +179,7 @@ MintInput [interface]<A>
     readonly persistentCookie: boolean
     readonly rememberMe: boolean
     readonly userId: string
-MintResult [type]<A> = { readonly ok: true; readonly token: string; readonly session: StoredSession<A>; /** * Store keys of the user's older sessions this mint deleted to stay * within `maxPerUser`, oldest first. Server-side only: the core maps them * to public handles (`IssuedSession.evictedHandles`). */ readonly evicted: readonly string[]; } | { readonly ok: false; readonly reason: 'epoch_fence'; }
+MintResult [type]<A> = { readonly ok: true; readonly token: string; readonly session: StoredSession<A>; /** * Store keys of the user's older sessions this mint deleted to stay * within `maxPerUser`, oldest first. Server-side only: the core maps them * to public handles (`IssuedSession.evictedHandles`). */ readonly evicted: readonly string[]; } | { readonly ok: false; readonly reason: 'epoch_fence'; /** * Sessions a store that caps in its own write deleted before the fence * refused this login: still evictions, reported once like any other. * Usually empty. */ readonly evicted: readonly string[]; }
 NewLock [interface]
     readonly permanent?: true
     readonly until: number
@@ -274,6 +274,7 @@ SessionCreateOptions [interface]
     readonly maxPerUser: number | null
 SessionCreateResult [interface]
     readonly evicted: readonly string[]
+    readonly fenced?: boolean
 SessionManager [class]<A>
     (new) <A>(store: SessionStore, options: SessionOptions<A>, clock: Clock, random: RandomSource, logger: Logger): SessionManager<A>
     findActive(id: string): Promise<StoredSession<A> | null>
@@ -282,6 +283,7 @@ SessionManager [class]<A>
     private deleteAndReport
     private evictOverCap
     private idleTimeoutMs
+    private lostFence
     private parse
     private readonly clock
     private readonly logger
