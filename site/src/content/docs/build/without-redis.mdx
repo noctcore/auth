@@ -17,7 +17,7 @@ What you give up with Postgres:
 
 - **Latency.** Every request validates its session: two indexed reads (the session and the user's epoch) instead of two Redis reads. Every sign-in attempt increments counters: a write, not an in-memory increment. See the [benchmark note](#benchmark-note) below.
 - **Write load.** Each counter hit and each session touch (at most once per `session.touchInterval`, a minute by default) is an `UPDATE`, so it writes WAL and leaves a dead row for autovacuum. A guessing burst against one account turns into many updates of one row, serialized on its row lock.
-- **Connections.** Session reads and counter writes share your pool with the rest of the app. Size the pool for both, and bound it (below) so an outage fails fast instead of queueing.
+- **Connections.** Session reads and counter writes share your pool with the rest of the app. Size the pool for both, and bound it (below) so an outage fails fast instead of queueing. A login waits on its user's epoch row while another login or a revoke-all of that user holds it, and keeps its connection while it waits: on the Drizzle store up to about twice its lock limit (10 seconds on the defaults, since a create whose lock wait timed out is tried once more; see [Drizzle stores](/auth/build/drizzle/#how-the-guarantees-hold)).
 - **Space reclaimed by a job, not by TTL.** Redis drops a key when its TTL ends. Postgres keeps an expired row (never read as live) until the cleanup job you schedule deletes it.
 
 What you keep: every guarantee the core asks of a session and counter store, and a few the Redis store does not give in one write (the cap and the epoch fence, below).
