@@ -2,7 +2,9 @@
 // through createAuthContext on the Node adapter. auth-nestjs runs the same
 // rows through CsrfMiddleware, so the two adapters cannot give different
 // answers for the same cookies. An unsafe row is answered end to end: a
-// mutation behind the `csrf` middleware runs or is refused.
+// mutation behind the `csrf` middleware runs or is refused. The token-free
+// rows (ORIGIN_CASES) also run through the WebSocket upgrade, under both
+// missing-Origin policies, so the socket and the HTTP path share one rule.
 import { isSafeMethod } from '@noctcore/auth';
 import { initTRPC, TRPCError } from '@trpc/server';
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -10,6 +12,9 @@ import {
   buildRequest,
   casesFor,
   expectedOutcome,
+  ORIGIN_CASES,
+  originExpected,
+  originHeaders,
   outcome,
   PARITY_CONFIGS,
   type Observed,
@@ -88,5 +93,56 @@ describe('the CSRF table, through createAuthContext', () => {
       : { allowed: await mutationRuns(state) };
 
     expect(outcome(request, seen)).toEqual(expectedOutcome(row));
+  });
+});
+
+describe('the origin table, through createAuthContext(...).ws', () => {
+  const { auth } = makeAuth();
+
+  /** True when the upgrade opens a connection, false when it is refused with FORBIDDEN. */
+  async function upgradeOpens(
+    config: ParityConfig,
+    allowMissingOrigin: boolean,
+    headers: Record<string, string>,
+  ): Promise<boolean> {
+    const context = createAuthContext({
+      auth,
+      trustedHops: 0,
+      csrf: PARITY_CONFIGS[config],
+      webSocket: { allowMissingOrigin },
+    });
+
+    try {
+      await context.ws({ req: { method: 'GET', headers: { upgrade: 'websocket', ...headers } } });
+
+      return true;
+    } catch (error) {
+      if (error instanceof TRPCError && error.code === 'FORBIDDEN') return false;
+
+      throw error;
+    }
+  }
+
+  const rows = ORIGIN_CASES.flatMap((row) =>
+    [false, true].map(
+      (allowMissingOrigin) =>
+        [
+          `${row.name} (${allowMissingOrigin ? 'allowMissingOrigin' : 'missing Origin refused'})`,
+          row,
+          allowMissingOrigin,
+        ] as const,
+    ),
+  );
+
+  it.each(rows)('%s', async (_name, row, allowMissingOrigin) => {
+    const { origin, secFetchSite } = originHeaders(row);
+    const headers: Record<string, string> = {};
+
+    if (origin !== undefined) headers['origin'] = origin;
+    if (secFetchSite !== undefined) headers['sec-fetch-site'] = secFetchSite;
+
+    expect(await upgradeOpens(row.config ?? 'default', allowMissingOrigin, headers)).toBe(
+      originExpected(row, allowMissingOrigin),
+    );
   });
 });
