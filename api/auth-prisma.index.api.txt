@@ -19,6 +19,7 @@
 PrismaCounterStore
 PrismaInvitationStore
 PrismaMembershipStore
+PrismaProviderAccountStore
 PrismaSessionStore
 PrismaTokenStore
 PrismaTwoFactorStore
@@ -81,6 +82,21 @@ PrismaMembershipStore [class]
     private readonly delegates
     private versionOf
     removeMember(input: { readonly scope: string; readonly userId: string; readonly from: string; readonly adminRoles: readonly string[]; }): Promise<MemberWrite>
+PrismaProviderAccountDelegates [interface]
+    readonly account: { findUnique(args: any): PromiseLike<any>; findMany(args: any): PromiseLike<any[]>; count(args: any): PromiseLike<number>; create(args: any): PromiseLike<any>; delete(args: any): PromiseLike<any>; deleteMany(args: any): PromiseLike<{ count: number; }>; updateMany(args: any): PromiseLike<{ count: number; }>; }
+    readonly client: { $transaction(operations: any[]): PromiseLike<unknown>; }
+    readonly owner: { findUnique(args: any): PromiseLike<any>; create(args: any): PromiseLike<any>; update(args: any): PromiseLike<any>; }
+PrismaProviderAccountStore [class]
+    (new) (delegates: PrismaProviderAccountDelegates): PrismaProviderAccountStore
+    find(provider: string, subject: string): Promise<StoredProviderAccount | null>
+    link(account: StoredProviderAccount): Promise<boolean>
+    listByUser(userId: string): Promise<StoredProviderAccount[]>
+    private commit
+    private readonly delegates
+    private versionOf
+    setTokens(provider: string, subject: string, tokens: StoredProviderTokens): Promise<void>
+    unlink(input: { readonly userId: string; readonly provider: string; readonly requireAnother: boolean; }): Promise<UnlinkResult>
+    unlinkAll(userId: string): Promise<string[]>
 PrismaRawClient [interface]
     $executeRaw(query: TemplateStringsArray, ...values: any[]): PromiseLike<number>
     $queryRaw<T = unknown>(query: TemplateStringsArray, ...values: any[]): PromiseLike<T>
@@ -147,7 +163,7 @@ PrismaUserDelegate [interface]
 PrismaUserStore [class]<U extends AuthUser = AuthUser>
     (new) <U extends AuthUser = AuthUser>(options: PrismaUserStoreOptions<U>): PrismaUserStore<U>
     changeEmail(id: string, change: { readonly from: NormalizedEmail; readonly to: NormalizedEmail; readonly clearPassword?: boolean; }): Promise<EmailChangeResult>
-    create(input: { email: NormalizedEmail; passwordHash: string; }): Promise<U | null>
+    create(input: { email: NormalizedEmail; passwordHash: string | null; }): Promise<U | null>
     findById(id: string): Promise<U | null>
     findCredentialByEmail(email: NormalizedEmail): Promise<WithPasswordHash<U> | null>
     findCredentialById(id: string): Promise<WithPasswordHash<U> | null>
