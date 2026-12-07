@@ -3,7 +3,7 @@ name: mutation
 # Mutation testing for the core (packages/auth/stryker.config.mjs) and the
 # Next.js adapter (packages/auth-nextjs/stryker.config.mjs). The core alone has
 # about 5700 mutants, which a 4 vCPU runner works through at roughly 4 a second,
-# so it runs as three shards in parallel (one job each) next to the adapter.
+# so it runs as four shards in parallel (one job each) next to the adapter.
 # Too long for every push, so it runs weekly and on demand.
 #
 # A shard sees only part of the mutants, so its own score means little: the
@@ -30,7 +30,10 @@ jobs:
       matrix:
         include:
           # Shard sizes (mutants): two-factor, invitations and membership 1948;
-          # oauth 1636; everything else in the core 2127; the adapter about 500.
+          # oauth 1636; throttle 492; the rest of the core 1635; the adapter
+          # 503. Together the core shards must cover the `mutate` list in
+          # packages/auth/stryker.config.mjs: add a new directory to a shard
+          # when it is added there.
           - name: core, two-factor and teams
             id: core-a
             package: auth
@@ -39,10 +42,14 @@ jobs:
             id: core-b
             package: auth
             mutate: 'src/plugins/oauth/**/*.ts'
-          - name: core, crypto, tokens, session, throttle, http
+          - name: core, throttle
             id: core-c
             package: auth
-            mutate: 'src/crypto/**/*.ts,src/tokens/**/*.ts,src/session/**/*.ts,src/throttle/**/*.ts,src/http/csrf.ts,src/http/ip.ts,src/flows/email-change.ts,src/core/background.ts'
+            mutate: 'src/throttle/**/*.ts'
+          - name: core, crypto, tokens, session, http, flows
+            id: core-d
+            package: auth
+            mutate: 'src/crypto/**/*.ts,src/tokens/**/*.ts,src/session/**/*.ts,src/http/csrf.ts,src/http/ip.ts,src/flows/email-change.ts,src/core/background.ts'
           - name: adapter, auth-nextjs
             id: nextjs
             package: auth-nextjs
@@ -114,7 +121,7 @@ jobs:
           import { resolve } from 'node:path';
 
           const packages = {
-            auth: ['core-a', 'core-b', 'core-c'],
+            auth: ['core-a', 'core-b', 'core-c', 'core-d'],
             'auth-nextjs': ['nextjs'],
           };
           let failed = false;
