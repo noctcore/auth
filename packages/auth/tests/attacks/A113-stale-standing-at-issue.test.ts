@@ -8,16 +8,19 @@
 // a factor of them, an admin who reset their factor, a sign-in that read the
 // policy just before a refresh, a session minted under another configuration
 // or kept through a rollback to 'live', a re-issue that copied the stamp
-// along, or a stamp an app hook or a legacy store supplied.
+// along, or a stamp an app hook or a legacy store supplied (through
+// `sessionAttributes`, or written onto the `beforeSessionCreate` context).
 //
 // Stopped by: plugins/two-factor/enforcement.ts (the stamp is a keyed hash of
 //   the user, the version, the epoch read before the answer and the issue
 //   time, verified on read and checked live after `maxAge`; `refreshStanding`
 //   ends the user's sessions in either mode; `stampIsOurs` refuses a stamp
 //   the plugin did not compute for the issue when it arrives through
-//   `sessionAttributes` (the shared `beforeSessionCreate` context is an open
-//   gap); the stamp is recomputed on every issue),
-//   plugins/two-factor/management.ts (`reset` ends the sessions with
+//   `sessionAttributes`; the stamp is recomputed on every issue),
+//   core/auth-core.ts (`beforeSessionCreate` gets a frozen context with
+//   frozen copies of the attributes, so no hook swaps `issue` or writes a
+//   stamp after the check, and the session is minted from a copy no hook was
+//   handed), plugins/two-factor/management.ts (`reset` ends the sessions with
 //   `enforcement`), session/session-manager.ts (the epoch fence on the mint).
 // Learn: Second factors (/auth/learn/second-factors/)
 import { describe, expect, it } from 'vitest';
@@ -523,6 +526,10 @@ function gatedApp(appHooks: (kept: () => unknown) => Record<string, unknown>) {
     release: () => undefined as void,
     reached: Promise.resolve(),
     kept: undefined as unknown,
+    /** The issue object of the issue it last refused. */
+    keptIssue: undefined as object | undefined,
+    /** Hands the plugin the issue it last refused, in place of the next one's own. */
+    swapNext: false,
   };
 
   let reached: () => void = () => undefined;
@@ -530,10 +537,21 @@ function gatedApp(appHooks: (kept: () => unknown) => Record<string, unknown>) {
   const appSessions = definePlugin({
     id: 'appSessions',
     hooks: {
-      beforeSessionCreate: async ({ attributes }: { attributes: Record<string, unknown> }) => {
+      beforeSessionCreate: async (context: {
+        attributes: Record<string, unknown>;
+        issue: object;
+      }) => {
+        const { attributes } = context;
+
+        if (gate.swapNext) {
+          gate.swapNext = false;
+          context.issue = gate.keptIssue ?? context.issue;
+        }
+
         if (gate.refuseNext) {
           gate.refuseNext = false;
           gate.kept = attributes['twoFactorStanding'];
+          gate.keptIssue = context.issue;
 
           return refuse('app_refused', 'forbidden');
         }
@@ -686,5 +704,96 @@ describe('A113: a stamp of another issue', () => {
 
     expect(second.ok ? 'issued' : second.reason).toBe('two_factor_standing_replaced');
     expect(firstIssued.ok ? 'issued' : firstIssued.reason).toBe('issued');
+  });
+});
+
+/**
+ * What came of an issue: the standing its session validates with, the
+ * refusal, or the name of the error it threw.
+ */
+async function outcomeOf(
+  t: ReturnType<typeof gatedApp>,
+  pending: ReturnType<Awaited<ReturnType<ReturnType<typeof gatedApp>['start']>>['issue']>,
+) {
+  try {
+    const issued = await pending;
+
+    return issued.ok ? await t.standingOf(issued.value.token) : issued.reason;
+  } catch (error) {
+    return error instanceof Error ? error.name : 'threw';
+  }
+}
+
+/** A refused issue whose stamp and issue object the gate kept, then a user who needs a factor. */
+async function afterARefusedIssue(t: ReturnType<typeof gatedApp>) {
+  const { issue } = await t.start();
+
+  t.gate.refuseNext = true;
+  expect((await issue()).ok).toBe(false);
+  expect(t.gate.kept).toMatch(/^\d+\.[0-9a-f]{64}$/u);
+
+  // The user now needs a factor; nobody refreshed, so the epoch is the same.
+  t.policy.current = { required: true };
+  t.clock.advance(1);
+
+  return issue;
+}
+
+describe('A113: a hook writing the beforeSessionCreate context', () => {
+  it('refuses a stamp a hook after the plugin writes onto the attributes', async () => {
+    let write = false;
+
+    const t = gatedApp((kept) => ({
+      beforeSessionCreate: ({ attributes }: { attributes: Record<string, unknown> }) => {
+        if (write) attributes['twoFactorStanding'] = kept();
+      },
+    }));
+
+    const issue = await afterARefusedIssue(t);
+
+    write = true;
+
+    expect(await outcomeOf(t, issue())).toBe('TypeError');
+  });
+
+  it('mints what the hooks checked, not a later write through a reference a hook kept', async () => {
+    let write = false;
+
+    const t = gatedApp((kept) => ({
+      beforeSessionCreate: ({ attributes }: { attributes: Record<string, unknown> }) => {
+        if (!write) return;
+
+        // Lands after every hook returned, before the mint; the error is swallowed.
+        void Promise.resolve().then(() => {
+          try {
+            attributes['twoFactorStanding'] = kept();
+          } catch {
+            // Frozen.
+          }
+        });
+      },
+    }));
+
+    const issue = await afterARefusedIssue(t);
+
+    write = true;
+
+    expect(await outcomeOf(t, issue())).toEqual({ state: 'enrollment-only' });
+  });
+
+  it('refuses a stamp of another issue when a hook before the plugin swaps the issue', async () => {
+    let replay = false;
+
+    const t = gatedApp((kept) => ({
+      sessionAttributes: () => (replay ? { twoFactorStanding: kept() } : {}),
+    }));
+
+    const issue = await afterARefusedIssue(t);
+
+    // The refused issue's stamp through `sessionAttributes`, and its issue object for the check.
+    replay = true;
+    t.gate.swapNext = true;
+
+    expect(await outcomeOf(t, issue())).toBe('TypeError');
   });
 });

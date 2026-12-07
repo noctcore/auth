@@ -17,7 +17,9 @@
 //   a session the user already holds, or an app's re-issue of a live session that descends
 //   from a proof of the factor: `provedFactor`), core/auth-core.ts (`issueSession` is the
 //   only mint and always runs the hook; an app via's `inherit` must be live for the user, and
-//   reaches the hooks as `reissueOf`), plugins/two-factor/challenge.ts (a required user
+//   reaches the hooks as `reissueOf`, a frozen copy, so an earlier hook cannot backdate it
+//   past `provedFactor` nor widen what the new session carries over),
+//   plugins/two-factor/challenge.ts (a required user
 //   without a factor gets an enrollment challenge, not a session).
 // Learn: Second factors (/auth/learn/second-factors/)
 import { describe, expect, it } from 'vitest';
@@ -449,5 +451,69 @@ describe('A048: getting a session past the second factor through another flow', 
       ok: false,
       reason: 'epoch_fence',
     });
+  });
+  it("refuses an app's re-issue of an unproved session whose createdAt an earlier hook rewrote", async () => {
+    const app = appReissue();
+    const rewrite = { on: false };
+
+    // A plugin registered before the two-factor plugin, writing to the session the core read.
+    const early = definePlugin({
+      id: 'early',
+      hooks: {
+        beforeSessionCreate: ({ reissueOf }) => {
+          if (rewrite.on && reissueOf)
+            (reissueOf as { createdAt: number }).createdAt = Number.MAX_SAFE_INTEGER;
+        },
+      },
+    });
+
+    const t = twoFactorApp({}, { plugins: [app.plugin] }, [early]);
+    const { session, userId } = await t.enrolled();
+    const user = await t.stores.users.findById(userId);
+
+    if (!user) throw new Error('user');
+
+    const fresh = await app.reissue(user, session);
+
+    if (!fresh.ok) throw new Error(fresh.reason);
+
+    // Began inside the enrollment window, no step-up of its own: refused unless the hook's write counts.
+    rewrite.on = true;
+
+    await expect(app.reissue(user, fresh.value.session as Session)).rejects.toThrow(TypeError);
+  });
+
+  it('carries the remember-me of the session the core read, not one a hook wrote onto it', async () => {
+    const app = appReissue();
+    const rewrite = { on: false };
+
+    const t = twoFactorApp(
+      {},
+      {
+        plugins: [app.plugin],
+        hooks: {
+          beforeSessionCreate: ({ reissueOf }) => {
+            if (rewrite.on && reissueOf) {
+              (reissueOf as { rememberMe: boolean }).rememberMe = true;
+              (reissueOf as { persistentCookie: boolean }).persistentCookie = true;
+            }
+          },
+        },
+      },
+    );
+
+    const { session } = await t.signedIn();
+    const user = await t.stores.users.findById(session.userId);
+
+    if (!user) throw new Error('user');
+
+    rewrite.on = true;
+
+    const outcome = await app.reissue(user, session).then(
+      (issued) => (issued.ok ? { rememberMe: issued.value.session.rememberMe } : issued.reason),
+      (error: unknown) => (error instanceof Error ? error.name : 'threw'),
+    );
+
+    expect(outcome).toBe('TypeError');
   });
 });

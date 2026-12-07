@@ -31,6 +31,7 @@ import type { MintInput, MintResult } from '../session/session-types';
 import { describeError } from '../shared/describe-error';
 import type { NormalizedEmail } from '../shared/email';
 import { fail, ok, type AuthFailure, type AuthResult } from '../shared/errors';
+import { frozenCopy } from '../shared/frozen';
 import type { RequestMeta } from '../shared/meta';
 import { accountKey } from '../throttle/counter-keys';
 import { createDeviceToken, verifyDeviceToken } from '../throttle/device-token';
@@ -417,14 +418,22 @@ export class AuthCore<U extends AuthUser, A> implements PluginContext<U, A> {
 
     if (!resolved.ok) return resolved;
 
-    const refusal = await firstRefusal(this.hooks.beforeSessionCreate, {
-      user,
-      via: options.via,
-      attributes: resolved.value,
-      meta: options.meta,
-      issue,
-      ...stage,
-    });
+    // Every hook sees one frozen context, with frozen copies of the
+    // attributes and the replaced session: a hook can neither swap `issue`
+    // nor write a value after another hook checked it, and the session is
+    // minted from `resolved`, which no hook was handed.
+    const refusal = await firstRefusal(
+      this.hooks.beforeSessionCreate,
+      Object.freeze({
+        user,
+        via: options.via,
+        attributes: frozenCopy(resolved.value),
+        meta: options.meta,
+        issue,
+        ...(stage.reissueOf ? { reissueOf: frozenCopy(stage.reissueOf) } : {}),
+        ...(stage.beforeChallenge ? { beforeChallenge: true as const } : {}),
+      }),
+    );
 
     if (!refusal) return resolved;
 
