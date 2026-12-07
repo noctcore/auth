@@ -92,6 +92,17 @@ export function csrfPassed(req: RawRequest): boolean {
 }
 
 /**
+ * True for a request judged under an unsafe method (the full check passed)
+ * that a later middleware, a method override, rewrote to a safe one. Nothing
+ * was handed to it: a token is for a safe verdict, and this request got none.
+ */
+export function csrfRewrittenToSafe(req: RawRequest): boolean {
+  const judged = csrfJudged.get(req);
+
+  return judged !== undefined && !isSafeMethod(judged) && isSafeMethod(req.method ?? 'GET');
+}
+
+/**
  * Recorded by CsrfMiddleware on a safe request: the CSRF token the response
  * sets or keeps as the `csrf` cookie, bound to the request's session or
  * pre-session.
