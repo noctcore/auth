@@ -20,6 +20,7 @@ import {
   buildRequest,
   CSRF_CASES,
   CURRENT_SECRET,
+  DESKTOP_ORIGIN,
   expectedOutcome,
   ORIGIN_CASES,
   originExpected,
@@ -318,14 +319,33 @@ describe('csrfOriginAllowed', () => {
     ).toBe(false);
   });
 
-  it('reads only the origin settings, so a bare allowlist works', () => {
-    const csrf = { allowedOrigins: [PARITY_ORIGIN], crossSiteOrigins: [], allowSameSite: false };
+  it('passes a crossSiteOrigins entry because the resolved settings list it as allowed', () => {
+    const csrf = resolveCsrfSettings(PARITY_CONFIGS.desktop, false);
+    const shell = { origin: DESKTOP_ORIGIN, secFetchSite: 'cross-site' };
 
-    expect(csrfOriginAllowed(csrf, { origin: PARITY_ORIGIN, secFetchSite: 'same-origin' })).toBe(
-      true,
+    // resolveCsrfSettings adds crossSiteOrigins to allowedOrigins; the check relies on it.
+    expect(csrf.allowedOrigins).toContain(DESKTOP_ORIGIN);
+    expect(csrfOriginAllowed(csrf, shell)).toBe(true);
+  });
+
+  it('treats a null policy from a JS caller as no policy', () => {
+    const csrf = resolveCsrfSettings(PARITY_CONFIGS.default, false);
+    const policy = null as unknown as undefined;
+
+    expect(csrfOriginAllowed(csrf, { origin: undefined, secFetchSite: undefined }, policy)).toBe(
+      false,
     );
 
-    expect(csrfOriginAllowed(csrf, { origin: undefined, secFetchSite: 'same-origin' })).toBe(false);
+    expect(
+      csrfOriginAllowed(csrf, { origin: PARITY_ORIGIN, secFetchSite: 'same-origin' }, policy),
+    ).toBe(true);
+  });
+
+  it('sets allowedWithMissingOrigin only on rows with a missing Origin', () => {
+    const withPolicy = ORIGIN_CASES.filter((row) => row.allowedWithMissingOrigin !== undefined);
+
+    expect(withPolicy.length).toBeGreaterThan(0);
+    expect(withPolicy.map((row) => row.origin)).toEqual(withPolicy.map(() => null));
   });
 });
 
