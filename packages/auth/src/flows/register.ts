@@ -136,7 +136,17 @@ export async function register<U extends AuthUser, A>(
   // mail or the session at another address or account.
   const view = core.readOnlyUser(user, 'register');
 
-  if (!view.ok) return refused(core, view, meta);
+  if (!view.ok) {
+    // The store has written the account and handed back an object the core
+    // cannot read (an own getter that throws, say). The port has no delete,
+    // so the account stays, inert: its sign-in is refused the same way until
+    // the store is fixed. Nothing else runs for it.
+    core.logger.error('A sign-up created an account the hooks cannot be handed; it stopped there', {
+      reason: view.reason,
+    });
+
+    return refused(core, view, meta);
+  }
 
   for (const hook of core.hooks.afterRegister) await hook({ user: view.value, meta });
 
