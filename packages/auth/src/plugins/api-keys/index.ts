@@ -175,7 +175,7 @@ export function apiKeys<A = Record<string, never>>(options: ApiKeysOptions) {
     return r
       ? {
           context: r.core,
-          authorizeCreation: (input) => authorizeCreation(r, input),
+          authorizeCreation: (input, tokenHash) => authorizeCreation(r, input, tokenHash),
           createFromGrant: (input) => createFromGrant(r, input),
         }
       : null;

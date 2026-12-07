@@ -86,6 +86,28 @@ export class OneTimeTokens {
     return { token, expiresAt };
   }
 
+  /**
+   * Stores a link whose token this server does not hold: only the token's
+   * SHA-256 is given, and `redeemLink` takes the token as for any link. For
+   * a token derived from a secret only a client keeps (a device-code login's
+   * grant), so no stored row, here or elsewhere, holds a redeemable value.
+   */
+  async issueLinkToHash(
+    purpose: string,
+    userId: string,
+    ttlMs: number,
+    hash: string,
+    data: Record<string, string> = {},
+  ): Promise<{ expiresAt: number }> {
+    if (!isTokenShape(hash)) throw new Error('issueLinkToHash: the hash must be a SHA-256 in hex');
+
+    const expiresAt = this.clock.now() + ttlMs;
+
+    await this.store.put({ purpose, userId, hash, expiresAt, attempts: 0, data });
+
+    return { expiresAt };
+  }
+
   /** Looks a link up without consuming it (cheap checks before expensive work). */
   async peekLink(purpose: string, token: unknown): Promise<TokenRedemption> {
     if (!isTokenShape(token)) return { status: 'unknown' };

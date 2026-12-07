@@ -143,11 +143,11 @@ export async function approveDeviceLogin<A>(
     kind: 'approved',
     userId: live.userId,
     sessionId: live.id,
-    grant: checked.value,
+    keyId: checked.value,
   });
 
   // Another decision, or the expiry, got there first. A grant made above is
-  // left to expire unredeemed: only this login held it.
+  // left to expire unredeemed: only this login's device code can redeem it.
   if (!decided) return invalid(r, live.userId, meta);
 
   const view = loginView(r, login, meta);
@@ -198,7 +198,11 @@ export async function denyDeviceLogin<A>(
   return ok({ login: loginView(r, login, input.meta) });
 }
 
-/** The api-key credential: every check of `authorizeCreation`, answered with its grant. */
+/**
+ * The api-key credential: every check of `authorizeCreation`, answered with
+ * the key id of a grant issued to the login's grant hash (redeemable only
+ * with the device code).
+ */
 async function grantFor<A>(
   r: Runtime,
   live: StoredSession<A>,
@@ -212,14 +216,17 @@ async function grantFor<A>(
 
   const client = r.settings.clients.get(login.clientId) ?? login.clientId;
 
-  const grant = await grants.authorizeCreation({
-    session: live,
-    name: `${client} on ${login.deviceName}`.slice(0, 100),
-    scopes: login.scopes,
-    expiresIn: credential.expiresIn,
-    ...(input.secondFactor === undefined ? {} : { secondFactor: input.secondFactor }),
-    meta: input.meta,
-  });
+  const grant = await grants.authorizeCreation(
+    {
+      session: live,
+      name: `${client} on ${login.deviceName}`.slice(0, 100),
+      scopes: login.scopes,
+      expiresIn: credential.expiresIn,
+      ...(input.secondFactor === undefined ? {} : { secondFactor: input.secondFactor }),
+      meta: input.meta,
+    },
+    login.grantHash,
+  );
 
   return grant.ok ? ok(grant.value.grant) : grant;
 }

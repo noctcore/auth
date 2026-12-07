@@ -8,7 +8,7 @@
 // logs.
 //
 // Stopped by: plugins/device-code/approve.ts (the approval answers only the
-//   login view; the grant stays in the decision row), plugins/device-code/poll.ts
+//   login view; the grant stays server-side), plugins/device-code/poll.ts
 //   (the credential is minted when the CLI polls with its device code and
 //   handed to that poll only), plugins/device-code/runtime.ts (the view
 //   holds no secret; refusals and audit rows carry ids only).

@@ -77,6 +77,14 @@ export function isDeviceCode(value: unknown): value is string {
   return isTokenShape(value);
 }
 
+/**
+ * The token of a login's API key grant, derived from the device code: never
+ * stored, so only the CLI holding the device code can redeem the grant.
+ */
+export function grantToken(clientId: string, deviceCode: string): string {
+  return sha256Hex(`device-grant:${clientId}:${deviceCode}`);
+}
+
 /** The store key of a device code: bound to the client that started the login. */
 export function deviceHash(clientId: string, deviceCode: string): string {
   return sha256Hex(`device-code:${clientId}:${deviceCode}`);

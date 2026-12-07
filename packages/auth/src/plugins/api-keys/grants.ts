@@ -19,7 +19,11 @@ export const GRANT_FLOWS: unique symbol = Symbol.for(
 export interface GrantFlows {
   /** The context the plugin was started with, to check both plugins share one `createAuth`. */
   readonly context: Context;
-  authorizeCreation(input: CreateApiKeyInput<unknown>): Promise<AuthResult<CreationGrant>>;
+  /** `authorizeCreation` for a grant token only the caller can derive: the answer's `grant` is the key id. */
+  authorizeCreation(
+    input: CreateApiKeyInput<unknown>,
+    tokenHash: string,
+  ): Promise<AuthResult<CreationGrant>>;
   createFromGrant(input: {
     readonly grant: string;
     readonly meta: RequestMeta;

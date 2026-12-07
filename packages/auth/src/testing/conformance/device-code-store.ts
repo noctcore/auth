@@ -34,6 +34,7 @@ function sampleLogin(overrides: Partial<PendingLogin> = {}): PendingLogin {
     createdAt: now,
     expiresAt: now + 60_000,
     intervalMs: 5_000,
+    grantHash: 'a'.repeat(64),
     ...overrides,
   };
 }
@@ -53,7 +54,7 @@ const approval = (userId: string): Decision => ({
   kind: 'approved',
   userId,
   sessionId: uniqueId('session'),
-  grant: null,
+  keyId: null,
 });
 
 export function deviceCodeStoreConformance(store: TokenStore): ConformanceCase[] {
