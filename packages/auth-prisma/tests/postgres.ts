@@ -1,12 +1,28 @@
 // Shared setup of the Postgres session and counter store tests: clients on
 // separate connection pools (so a race really crosses connections) and the
-// skip rule the integration suites follow.
+// skip rule the integration suites follow. The environment is read once, by
+// the integration config (`vitest.integration.config.ts`), and handed over
+// with Vitest's `provide`; the unit config provides nothing, so these suites
+// skip there.
+import { inject } from 'vitest';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from './generated/prisma/client';
 
-export const databaseUrl = process.env['DATABASE_URL'];
+declare module 'vitest' {
+  export interface ProvidedContext {
+    /** DATABASE_URL, or empty when it is not set. */
+    readonly databaseUrl: string;
+    /** AUTH_REQUIRE_SERVICES=1: a missing backend fails the run. */
+    readonly requireServices: boolean;
+  }
+}
 
-if (!databaseUrl && process.env['AUTH_REQUIRE_SERVICES'] === '1')
+// Undefined under the unit config, which provides nothing.
+const provided = inject('databaseUrl') as string | undefined;
+
+export const databaseUrl: string | undefined = provided === '' ? undefined : provided;
+
+if (!databaseUrl && (inject('requireServices') as boolean | undefined) === true)
   throw new Error('DATABASE_URL is required when AUTH_REQUIRE_SERVICES=1');
 
 /**

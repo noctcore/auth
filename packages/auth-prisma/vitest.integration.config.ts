@@ -15,6 +15,12 @@ const requireServices = process.env['AUTH_REQUIRE_SERVICES'] === '1';
 export default defineConfig({
   test: {
     include: ['tests/**/*.test.ts'],
+    // Read by the Postgres store tests' shared setup (tests/postgres.ts), which
+    // takes the environment from here instead of reading it itself.
+    provide: {
+      databaseUrl: process.env['DATABASE_URL'] ?? '',
+      requireServices,
+    },
     fileParallelism: false,
     testTimeout: 30_000,
     hookTimeout: 60_000,
