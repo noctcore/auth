@@ -1,10 +1,14 @@
 # @noctcore/auth /oauth
 
 ## runtime exports
+GOOGLE_ISSUER
 ID_TOKEN_ALGORITHMS
 OAuthError
 codeChallenge
+discord
 exchangeCode
+github
+google
 oauth
 oidc
 verifyIdToken
@@ -41,6 +45,8 @@ CallbackInput [interface]<A>
 CallbackParams [type] = URLSearchParams | Readonly<Record<string, unknown>>
 CallbackResult [type]<A> = AuthResult<OAuthOutcome<A>> & { readonly clearStateCookie: CookieSpec; }
 codeChallenge [function]: (codeVerifier: string) => string
+discord [function]: (options: DiscordProviderOptions) => OAuthProvider
+DiscordProviderOptions [type] = OAuth2ProviderOptions
 exchangeCode [function]: (http: OAuthHttp, input: ExchangeCodeInput) => Promise<ExchangedTokens>
 ExchangeCodeInput [interface]
     readonly clientId: string
@@ -58,6 +64,17 @@ ExchangeInput [interface]
     readonly codeVerifier: string
     readonly issuer: string | null
     readonly nonce: string
+github [function]: (options: GitHubProviderOptions) => OAuthProvider
+GitHubProviderOptions [type] = OAuth2ProviderOptions
+google [function]: (options: GoogleProviderOptions) => OAuthProvider
+GOOGLE_ISSUER [const]: "https://accounts.google.com"
+GoogleProviderOptions [interface]
+    readonly cacheTtl?: Duration
+    readonly clientId: string
+    readonly clientSecret: string
+    readonly id?: string
+    readonly redirectUri: string
+    readonly scopes?: readonly string[]
 ID_TOKEN_ALGORITHMS [const]: ReadonlyArray<IdTokenAlgorithm>
 IdTokenAlgorithm [type] = 'RS256' | 'RS384' | 'RS512' | 'PS256' | 'PS384' | 'PS512' | 'ES256' | 'ES384' | 'EdDSA'
 IdTokenClaims [interface]
@@ -76,6 +93,12 @@ LinkedAccount [interface]
     readonly createdAt: number
     readonly provider: string
 oauth [function]: <A = Record<string, never>>(options: OAuthOptions) => AuthPlugin<"oauth", { authorize: (input: AuthorizeInput) => Promise<AuthResult<AuthorizationRequest>>; authorizeLink: (input: AuthorizeLinkInput<A>) => Promise<AuthResult<AuthorizationRequest>>; callback: (input: CallbackInput<A>) => Promise<CallbackResult<A>>; unlink: (input: UnlinkInput<A>) => Promise<AuthResult<void>>; accounts: (session: StoredSession<A>) => Promise<AuthResult<LinkedAccount[]>>; providerTokens: (input: ProviderTokensInput<A>) => Promise<AuthResult<ProviderTokens | null>>; stateCookieName: () => string; }>
+OAuth2ProviderOptions [interface]
+    readonly clientId: string
+    readonly clientSecret: string
+    readonly id?: string
+    readonly redirectUri: string
+    readonly scopes?: readonly string[]
 OAuthError [class]
     (new) (reason: string): OAuthError
     cause?: unknown
@@ -88,6 +111,7 @@ OAuthError [class]
     static stackTraceLimit: number
 OAuthHttp [interface]
     getJson(url: string, headers?: Readonly<Record<string, string>>): Promise<Record<string, unknown>>
+    getJsonList(url: string, headers?: Readonly<Record<string, string>>): Promise<unknown[]>
     postForm(url: string, form: URLSearchParams, headers?: Readonly<Record<string, string>>): Promise<Record<string, unknown>>
 OAuthOptions [interface]
     readonly autoLink?: boolean
@@ -158,6 +182,7 @@ VerifyIdTokenInput [interface]
     readonly algorithms: readonly IdTokenAlgorithm[]
     readonly clientId: string
     readonly issuer: string
+    readonly issuerAliases?: readonly string[]
     readonly keys: (refresh: boolean) => Promise<readonly Jwk[]>
     readonly nonce: string
     readonly now: number
