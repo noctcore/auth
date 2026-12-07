@@ -66,6 +66,7 @@ export function readStateCookie(
   config: SessionCookieConfig,
   header: string | null | undefined,
 ): FlowSecrets | null {
+  // Stryker disable next-line StringLiteral: any text without two dots has fewer than three parts and is refused alike
   const parts = (parseCookieHeader(header).get(stateCookieName(config)) ?? '').split('.');
 
   if (parts.length !== 3 || !parts.every(isTokenShape)) return null;

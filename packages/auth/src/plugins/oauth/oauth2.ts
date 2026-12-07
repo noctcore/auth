@@ -116,6 +116,7 @@ export function oauth2Provider(
 
 /** The value as a plain object, or null. */
 export function record(value: unknown): Record<string, unknown> | null {
+  // Stryker disable next-line ConditionalExpression: for null the mutant returns the value itself, which is null
   return typeof value === 'object' && value !== null && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : null;

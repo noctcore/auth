@@ -38,6 +38,7 @@ async function identify(accessToken: string, context: ProviderContext): Promise<
   const user = await context.http.getJson(`${API}/user`, headers);
   const id = user['id'];
 
+  // Stryker disable next-line ConditionalExpression: Number.isSafeInteger is false for a non-number, so the typeof check adds nothing
   if (typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0)
     throw new OAuthError('github_user_id');
 
@@ -50,6 +51,7 @@ async function identify(accessToken: string, context: ProviderContext): Promise<
   return {
     subject: String(id),
     email,
+    // Stryker disable next-line OptionalChaining: an address exists only when a primary entry does, so primary is never null here
     emailVerified: email !== null && primary?.['verified'] === true,
   };
 }
