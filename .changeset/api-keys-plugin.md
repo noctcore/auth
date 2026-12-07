@@ -5,6 +5,8 @@
 
 API keys for bots, scripts and CLIs: the `apiKeys` plugin from `@noctcore/auth/api-keys`, with `PrismaApiKeyStore` in `@noctcore/auth-prisma`.
 
+Behaviour change: a password reset, an email revert and a provider link taken back after a race (`revokeWithSessions` defaults to `['email-reverted', 'password-reset', 'oauth-link-raced']`) revoke every API key of the user, so a forgotten-password reset ends CI keys too; pass the list without `'password-reset'` to keep them.
+
 Docs: /learn/api-keys/
 
 A key reads `<prefix>_<key id>_<secret>`. The prefix is your own name for your keys, so secret scanners can find a leaked one. The id is public, and the secret is 256 random bits stored only as its SHA-256 and shown once, in the answer to `create`.
