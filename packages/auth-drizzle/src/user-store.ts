@@ -244,11 +244,12 @@ export class DrizzleUserStore<U extends AuthUser = AuthUser> implements UserStor
   async setPasswordHash(
     id: string,
     passwordHash: string,
-    options: { readonly expected?: string | null } = {},
+    options: { readonly expected?: string | null; readonly email?: NormalizedEmail } = {},
   ): Promise<boolean> {
-    const { expected } = options;
+    const { expected, email } = options;
 
-    // With `expected`, the hash check is part of the same UPDATE: a compare-and-set.
+    // With `expected` (and `email`), the hash (and address) checks are part
+    // of the same UPDATE: a compare-and-set.
     const guard =
       expected === undefined
         ? undefined
@@ -256,10 +257,12 @@ export class DrizzleUserStore<U extends AuthUser = AuthUser> implements UserStor
           ? isNull(this.c.passwordHash)
           : eq(this.c.passwordHash, expected);
 
+    const sameAddress = email === undefined ? undefined : eq(this.c.email, email);
+
     return this.update(
       'password hash write',
       { [this.key(this.c.passwordHash)]: passwordHash },
-      this.writable(eq(this.c.id, id), guard),
+      this.writable(eq(this.c.id, id), guard, sameAddress),
     );
   }
 
