@@ -13,7 +13,11 @@
  * - Bounded: the transaction sets its own `lock_timeout` and
  *   `statement_timeout` (`SET LOCAL`, through `set_config`), so a create
  *   stuck behind another holder of the user's epoch row fails in seconds
- *   instead of holding a pooled connection.
+ *   instead of holding a pooled connection. Both are per statement, not a
+ *   cap on the whole transaction. A stricter limit already in force (set on
+ *   the role, the database or the session) is kept, never raised. When the
+ *   store runs inside the app's own transaction (a savepoint), the limits it
+ *   set are put back after `create`, so they do not outlive it there.
  * - The epoch fence: `create` creates the user's epoch row if it is missing
  *   (INSERT ... ON CONFLICT DO NOTHING), locks it (`FOR UPDATE`) and writes
  *   the session only when it carries that epoch. `bumpEpoch` updates the same
@@ -29,7 +33,8 @@
  * - An epoch never lapses (its row is kept), so the store declares no
  *   `epochTtlMs` and no `maxSessionTtlMs`.
  */
-import { and, asc, desc, eq, inArray, ne, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, is, ne, sql, type SQL } from 'drizzle-orm';
+import { PgTransaction } from 'drizzle-orm/pg-core';
 import type {
   SessionCreateOptions,
   SessionCreateResult,
@@ -109,9 +114,11 @@ export interface DrizzleSessionStoreOptions {
   readonly db: AuthDrizzleDatabase;
   /**
    * Time limits of the one transaction (`create`), in ms, set with
-   * `SET LOCAL` so they end with it. `lockTimeoutMs` bounds the wait for the
-   * user's epoch row lock, `statementTimeoutMs` each statement. Default 2000
-   * and 5000.
+   * `SET LOCAL` so they end with it. `lockTimeoutMs` bounds each wait for a
+   * lock (the user's epoch row), `statementTimeoutMs` each statement; neither
+   * caps the transaction as a whole. Default 2000 and 5000. A stricter value
+   * already in force is kept. Inside your own transaction the previous values
+   * are put back after `create`.
    */
   readonly transaction?: {
     readonly lockTimeoutMs?: number;
@@ -132,13 +139,22 @@ function limitMs(value: number | undefined, fallback: number, name: string): num
 /** The `SessionStore` on PostgreSQL. */
 export class DrizzleSessionStore implements SessionStore {
   private readonly db: AuthDrizzleDatabase;
-  private readonly lockTimeout: string;
-  private readonly statementTimeout: string;
+  private readonly lockTimeoutMs: number;
+  private readonly statementTimeoutMs: number;
+  /** Set when `db` is the app's own transaction: `create` then runs in a savepoint. */
+  private readonly nested: boolean;
 
   constructor(options: DrizzleSessionStoreOptions) {
     this.db = options.db;
-    this.lockTimeout = `${limitMs(options.transaction?.lockTimeoutMs, 2_000, 'lockTimeoutMs')}ms`;
-    this.statementTimeout = `${limitMs(options.transaction?.statementTimeoutMs, 5_000, 'statementTimeoutMs')}ms`;
+    this.lockTimeoutMs = limitMs(options.transaction?.lockTimeoutMs, 2_000, 'lockTimeoutMs');
+
+    this.statementTimeoutMs = limitMs(
+      options.transaction?.statementTimeoutMs,
+      5_000,
+      'statementTimeoutMs',
+    );
+
+    this.nested = is(options.db, PgTransaction);
   }
 
   async create(
@@ -157,24 +173,17 @@ export class DrizzleSessionStore implements SessionStore {
     return guarded(STORE, 'create', () =>
       this.db.transaction(
         async (tx) => {
-          // Local to this transaction: they end with it.
-          await tx.execute(
-            sql`SELECT set_config('lock_timeout', ${this.lockTimeout}, true), set_config('statement_timeout', ${this.statementTimeout}, true)`,
-          );
+          const before = await setLimits(tx, this.lockTimeoutMs, this.statementTimeoutMs);
+          const result = await createIn(tx, session, ttlMs, cap);
 
-          if (!(await lockCurrentEpoch(tx, session))) return { evicted: [], fenced: true };
+          // In a savepoint the limits would outlive it in the app's
+          // transaction; a failed savepoint rolls them back on its own.
+          if (this.nested && before)
+            await tx.execute(
+              sql`SELECT set_config('lock_timeout', ${before.lock}, true), set_config('statement_timeout', ${before.statement}, true)`,
+            );
 
-          await tx.insert(s).values({
-            id: session.id,
-            userId: session.userId,
-            epoch: session.epoch,
-            ...dataOf(session),
-            validUntil: endAfter(ttlMs),
-          });
-
-          if (cap === null) return { evicted: [] };
-
-          return { evicted: await evictBeyondCap(tx, session, cap) };
+          return result;
         },
         { isolationLevel: 'read committed' },
       ),
@@ -336,4 +345,56 @@ async function evictBeyondCap(
     .returning({ id: s.id, createdAt: s.createdAt });
 
   return rows.sort(olderFirst).map((row) => row.id);
+}
+
+/** The writes of `create`, under the epoch row lock. */
+async function createIn(
+  tx: AuthDrizzleDatabase,
+  session: StoredSession,
+  ttlMs: number,
+  cap: number | null,
+): Promise<SessionCreateResult> {
+  if (!(await lockCurrentEpoch(tx, session))) return { evicted: [], fenced: true };
+
+  await tx.insert(s).values({
+    id: session.id,
+    userId: session.userId,
+    epoch: session.epoch,
+    ...dataOf(session),
+    validUntil: endAfter(ttlMs),
+  });
+
+  if (cap === null) return { evicted: [] };
+
+  return { evicted: await evictBeyondCap(tx, session, cap) };
+}
+
+/** `limit` unless `current` (ms, 0 for none) is already stricter, as text for `set_config`. */
+function tighter(current: SQL, limit: number): SQL {
+  return sql`(CASE WHEN ${current} = 0 OR ${current} > ${limit}::int THEN ${limit}::int ELSE ${current} END)::text`;
+}
+
+/**
+ * Sets the transaction's lock and statement timeouts (`SET LOCAL`, through
+ * `set_config`), keeping a stricter value already in force, and answers the
+ * values in force before, in ms.
+ */
+async function setLimits(
+  tx: AuthDrizzleDatabase,
+  lockMs: number,
+  statementMs: number,
+): Promise<{ lock: string; statement: string } | undefined> {
+  const result: unknown = await tx.execute(sql`
+    SELECT before.lock::text AS "lock", before.statement::text AS "statement",
+      set_config('lock_timeout', ${tighter(sql`before.lock`, lockMs)}, true),
+      set_config('statement_timeout', ${tighter(sql`before.statement`, statementMs)}, true)
+    FROM (SELECT
+      (SELECT setting::int FROM pg_settings WHERE name = 'lock_timeout') AS lock,
+      (SELECT setting::int FROM pg_settings WHERE name = 'statement_timeout') AS statement
+    ) AS before`);
+
+  // node-postgres answers { rows }, postgres.js the rows themselves.
+  const rows = Array.isArray(result) ? result : (result as { rows: unknown[] }).rows;
+
+  return rows[0] as { lock: string; statement: string } | undefined;
 }

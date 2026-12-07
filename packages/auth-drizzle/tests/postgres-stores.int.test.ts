@@ -97,6 +97,63 @@ describe.skipIf(!databaseUrl)('postgres session and counter stores', () => {
         expect(after?.lock).toBe('0');
       });
 
+      /** The lock and statement timeouts in force, as PostgreSQL prints them. */
+      const limitsIn = async (db: AuthDrizzleDatabase) =>
+        (
+          await rowsOf<{ lock: string; statement: string }>(
+            db.execute(
+              sql`SELECT current_setting('lock_timeout') AS "lock", current_setting('statement_timeout') AS "statement"`,
+            ),
+          )
+        )[0];
+
+      it("puts the app transaction's limits back after a create in its savepoint", async () => {
+        const after = await open.db.transaction(async (tx) => {
+          await tx.execute(sql`SET LOCAL lock_timeout = '10s'`);
+
+          const inner = new DrizzleSessionStore({ db: tx });
+
+          await inner.create(session(), 60_000);
+
+          return limitsIn(tx);
+        });
+
+        expect(after).toEqual({ lock: '10s', statement: '0' });
+      });
+
+      it('keeps a stricter lock timeout already in force', async () => {
+        const holder = driver.open();
+        const s = session();
+
+        await sessions.create(session({ userId: s.userId }), 60_000);
+
+        let started = 0;
+
+        const outcome = await holder.db.transaction(async (lock) => {
+          await lock.execute(
+            sql`SELECT 1 FROM auth_session_epoch WHERE user_id = ${s.userId} FOR UPDATE`,
+          );
+
+          return open.db
+            .transaction(async (tx) => {
+              // Stricter than the store's 2000 ms default: it stays.
+              await tx.execute(sql`SET LOCAL lock_timeout = '200ms'`);
+              started = performance.now();
+
+              return new DrizzleSessionStore({ db: tx }).create(s, 60_000);
+            })
+            .then(
+              () => 'created',
+              (error: unknown) => (error as { code?: string }).code,
+            );
+        });
+
+        await holder.close();
+
+        expect(outcome).toBe('55P03');
+        expect(performance.now() - started).toBeLessThan(1_500);
+      });
+
       it('refuses a transaction limit that is not a positive integer', () => {
         for (const value of [0, -1, 1.5, Number.NaN])
           expect(
