@@ -1,11 +1,15 @@
 // Pins the limits of the OAuth plugin's options and of its HTTP client: the
 // edges of each accepted range and the exact headers it sends.
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MemoryProviderAccountStore } from '../../src/testing';
 import { oauth, OAuthError, type OAuthProvider } from '../../src/plugins/oauth';
 import { createHttp, isHttpsUrl } from '../../src/plugins/oauth/http';
 import { resolveSettings } from '../../src/plugins/oauth/options';
 import { STATE_PURPOSE } from '../../src/plugins/oauth/runtime';
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 const REDIRECT = 'https://app.example/auth/callback/p';
 
@@ -119,8 +123,6 @@ describe('oauth options: http settings', () => {
 
     await settings({ http: { fetch, timeout: '2s' } }).http.getJson('https://idp.example/x');
     expect(timeout).toHaveBeenLastCalledWith(2000);
-
-    timeout.mockRestore();
   });
 
   it('caps a response at 64 KiB unless told otherwise', async () => {

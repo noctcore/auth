@@ -1,10 +1,14 @@
 // Recovery codes under an imported scheme, corner by corner: when the app's hash is
 // asked at all, what it may answer, and that a normal code spends nothing imported.
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { Logger } from '../../src';
 import { RECOVERY_CODE_PURPOSE } from '../../src/plugins/two-factor/recovery-codes';
 import { meta, twoFactorApp, type TwoFactorApp } from './setup';
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 async function tryCode(t: TwoFactorApp, code: string) {
   return t.auth.twoFactor.verifyChallenge({
@@ -79,5 +83,26 @@ describe('a normal code beside an imported hash', () => {
 
     expect(passed.ok).toBe(true);
     expect(await t.store.countRecoveryCodes(userId)).toBe(1);
+  });
+
+  it('makes no extra consumeRecoveryCode call for a wrong non-imported code', async () => {
+    const t = twoFactorApp();
+    const { recoveryCodes } = await t.enrolled();
+    const real = recoveryCodes[0] ?? '';
+    const wrong = `${real.slice(0, -1)}${real.endsWith('0') ? '1' : '0'}`;
+    const consume = vi.spyOn(t.store, 'consumeRecoveryCode');
+
+    const refused = await tryCode(t, wrong);
+
+    expect(!refused.ok && refused.reason).toBe('wrong_recovery_code');
+
+    const wrongCalls = consume.mock.calls.length;
+
+    consume.mockClear();
+
+    const passed = await tryCode(t, real);
+
+    expect(passed.ok).toBe(true);
+    expect(wrongCalls).toBe(consume.mock.calls.length);
   });
 });

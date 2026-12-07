@@ -152,7 +152,8 @@ describe("'at-issue': stamps that must not be trusted", () => {
 
   it('reads any stamp live when the version is not well-formed text', async () => {
     const t = await stampedApp({ mode: 'at-issue', version: 'v\uD800' });
-    const token = await t.carrying(`${t.clock.now()}.${'a'.repeat(64)}`);
+    const [forged] = t.auth.context.keyedHashes('two-factor-standing', 'null');
+    const token = await t.carrying(`${t.clock.now()}.${forged}`);
 
     expect((await t.validate(token)).reads).toEqual(LIVE);
   });
