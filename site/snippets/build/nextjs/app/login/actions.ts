@@ -7,12 +7,12 @@ import { auth, nextAuth } from '../../lib/auth';
 // CSRF check runs on every call (login CSRF included), and `optional` lets a
 // caller with no session through.
 export const login = nextAuth.action(
-  async ({ setSession, deviceToken, meta }, _previous: unknown, form: FormData) => {
+  async ({ setSession, readDeviceToken, meta }, _previous: unknown, form: FormData) => {
     const result = await auth.login({
       email: String(form.get('email') ?? ''),
       password: String(form.get('password') ?? ''),
       rememberMe: form.get('rememberMe') === 'on',
-      deviceToken,
+      deviceToken: readDeviceToken(),
       meta,
     });
 

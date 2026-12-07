@@ -13,8 +13,9 @@
 //   `session.id` is not enumerable, so React's serializer, like
 //   `JSON.stringify`, never writes it), src/action.ts and src/route.ts (the
 //   context gives a body the meta and the writers, never the session token;
-//   its `deviceToken`, the trusted-device credential from an HttpOnly
-//   cookie, is not enumerable either; a refusal carries only its code),
+//   the trusted-device credential from an HttpOnly cookie is on no property
+//   of it, hidden or not, only behind `readDeviceToken()`, which reads a
+//   WeakMap keyed on the context; a refusal carries only its code),
 //   src/create.ts (`csrfToken` hands out the token the browser already
 //   holds, never a secret). The example app's end to end suite renders real
 //   pages and greps the real RSC payload.
@@ -40,11 +41,39 @@ async function secretsOf() {
     AUTH_SECRET,
   ];
 
-  return { ...ctx, browser, secrets };
+  // The credentials: none may sit on any property, hidden or not. The store
+  // key is left out of this list only because the core's flows read
+  // `session.id` from the session object, so it stays there, not enumerable.
+  const credentials = secrets.filter((secret) => secret !== issued.session.id);
+
+  return { ...ctx, browser, secrets, credentials };
 }
 
 /** What React writes for a value passed to a Client Component: own enumerable data only. */
 const serialized = (value: unknown): string => JSON.stringify(value) ?? '';
+
+/**
+ * Every string reachable through own properties, enumerable or not, symbols
+ * included: what a reflective walker or a deep-clone library could find.
+ */
+function reachable(value: unknown, seen = new Set<unknown>()): string[] {
+  if (typeof value === 'string') return [value];
+
+  if (
+    value === null ||
+    (typeof value !== 'object' && typeof value !== 'function') ||
+    seen.has(value)
+  )
+    return [];
+
+  seen.add(value);
+
+  return Reflect.ownKeys(value).flatMap((key) => {
+    const descriptor = Reflect.getOwnPropertyDescriptor(value, key);
+
+    return descriptor && 'value' in descriptor ? reachable(descriptor.value, seen) : [];
+  });
+}
 
 describe('A182: secrets in the RSC payload', () => {
   it('puts none in what getSession and requireSession return, passed along whole', async () => {
@@ -62,15 +91,17 @@ describe('A182: secrets in the RSC payload', () => {
   });
 
   it('puts none in the context of an action or a route returned whole, or in a refusal', async () => {
-    const { next, browser, secrets } = await secretsOf();
+    const { next, browser, secrets, credentials } = await secretsOf();
 
     await browser.fetch(next.route(() => new Response('page')));
 
     const leaky = next.action(async (ctx, _form: FormData) => ctx);
+    const walked = next.action(async (ctx, _form: FormData) => reachable(ctx).join(' '));
     const route = next.route((_request, ctx) => Response.json(ctx));
     const refused = next.action(async () => 'never', { role: 'admin', csrf: 'origin' });
 
     const returned = serialized(await browser.act(leaky, [browser.form()] as const));
+    const found = await browser.act(walked, [browser.form()] as const);
     const answered = await (await browser.fetch(route)).text();
     const refusal = serialized(await browser.act(refused, [] as const));
 
@@ -79,6 +110,9 @@ describe('A182: secrets in the RSC payload', () => {
       expect(answered).not.toContain(secret);
       expect(refusal).not.toContain(secret);
     }
+
+    // Not even a reflective walk over every own property finds a credential.
+    for (const credential of credentials) expect(found).not.toContain(credential);
   });
 
   it('hands a page the CSRF token the browser holds, never a secret', async () => {

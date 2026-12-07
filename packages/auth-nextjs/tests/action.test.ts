@@ -26,7 +26,7 @@ describe('action()', () => {
         const result = await auth.login({
           email: form.get('email') as string,
           password: form.get('password') as string,
-          deviceToken: ctx.deviceToken,
+          deviceToken: ctx.readDeviceToken(),
           meta: ctx.meta,
         });
 
@@ -145,6 +145,22 @@ describe('action()', () => {
     });
 
     expect(await browser.act(open, [browser.form()] as const)).toBeNull();
+  });
+
+  it('reads the trusted-device token through readDeviceToken, destructured or not, and null without the cookie', async () => {
+    const { auth, next } = setup();
+    const issued = await issue(auth);
+    const browser = await visited(next);
+
+    const read = next.action(async ({ readDeviceToken }, _form: FormData) => readDeviceToken(), {
+      session: 'optional',
+    });
+
+    expect(await browser.act(read, [browser.form()] as const)).toBeNull();
+
+    browser.cookies.set(issued.deviceCookie.name, issued.deviceCookie.value);
+
+    expect(await browser.act(read, [browser.form()] as const)).toBe(issued.deviceCookie.value);
   });
 
   it('runs the guards: a role, fresh auth', async () => {
