@@ -145,8 +145,8 @@ export const authProviderAccounts = pgTable(
 );
 
 /**
- * One row per user an unlink removed an account of: removals for one user take
- * its lock in turn. It stays after the user's last account goes.
+ * One row per user an unlink found an account of to remove: removals for one
+ * user take its lock in turn. It stays after the user's last account goes.
  */
 export const authProviderAccountOwners = pgTable('auth_provider_account_owner', {
   userId: text('user_id').primaryKey(),
