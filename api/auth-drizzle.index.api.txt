@@ -1,0 +1,139 @@
+# @noctcore/auth-drizzle (root)
+
+## package.json exports
+{
+  ".": {
+    "import": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "require": {
+      "types": "./dist/index.d.cts",
+      "default": "./dist/index.cjs"
+    }
+  },
+  "./package.json": "./package.json"
+}
+
+## runtime exports
+DrizzleCounterStore
+DrizzleSessionStore
+DrizzleTokenStore
+DrizzleUserStore
+LIBRARY_TABLES
+authCounters
+authSessionEpochs
+authSessions
+authTables
+authTokens
+authUserColumns
+checkMigrationSql
+deleteExpiredAuthRows
+drizzleStores
+
+## declarations
+authCounters [const]: drizzle_orm_pg_core.PgTableWithColumns<{ name: "auth_counter"; schema: undefined; columns: { key: drizzle_orm_pg_core.PgColumn<{ name: "key"; tableName: "auth_counter"; dataType: "string"; columnType: "PgText"; data: string; driverParam: string; notNull: true; hasDefault: false; isPrimaryKey: true; isAutoincrement: false; hasRuntimeDefault: false; enumValues: [string, ...string[]]; baseColumn: never; identity: undefined; generated: undefined; }, {}, {}>; count: drizzle_orm_pg_core.PgColumn<{ name: "count"; tableName: "auth_counter"; dataType: "number"; columnType: "PgInteger"; data: number; driverParam: string | number; notNull: true; hasDefault: false; isPrimaryKey: false; isAutoincrement: false; hasRuntimeDefault: false; enumValues: undefined; baseColumn: never; identity: undefined; generated: undefined; }, {}, {}>; validUntil: drizzle_orm_pg_core.PgColumn<{ name: "valid_until"; tableName: "auth_counter"; dataType: "date"; columnType: "PgTimestamp"; data: Date; driverParam: string; notNull: true; hasDefault: false; isPrimaryKey: false; isAutoincrement: false; hasRuntimeDefault: false; enumValues: undefined; baseColumn: never; identity: undefined; generated: undefined; }, {}, {}>; }; dialect: "pg"; }>
+AuthDrizzleDatabase [type] = PgDatabase<PgQueryResultHKT, any, any>
+authSessionEpochs [const]: drizzle_orm_pg_core.PgTableWithColumns<{ name: "auth_session_epoch"; schema: undefined; columns: { userId: drizzle_orm_pg_core.PgColumn<{ name: "user_id"; tableName: "auth_session_epoch"; dataType: "string"; columnType: "PgText"; data: string; driverParam: string; notNull: true; hasDefault: false; isPrimaryKey: true; isAutoincrement: false; hasRuntimeDefault: false; enumValues: [string, ...string[]]; baseColumn: never; identity: undefined; generated: undefined; }, {}, {}>; epoch: drizzle_orm_pg_core.PgColumn<{ name: "epoch"; tableName: "auth_session_epoch"; dataType: "number"; columnType: "PgInteger"; data: number; driverParam: string | number; notNull: true; hasDefault: true; isPrimaryKey: false; isAutoincrement: false; hasRuntimeDefault: false; enumValues: undefined; baseColumn: never; identity: undefined; generated: undefined; }, {}, {}>; }; dialect: "pg"; }>
+authSessions [const]: drizzle_orm_pg_core.PgTableWithColumns<{ name: "auth_session"; schema: undefined; columns: { id: drizzle_orm_pg_core.PgColumn<{ name: "id"; tableName: "auth_session"; dataType: "string"; columnType: "PgText"; data: string; driverParam: string; notNull: true; hasDefault: false; isPrimaryKey: true; isAutoincrement: false; hasRuntimeDefault: false; enumValues: [string, ...string[]]; baseColumn: never; identity: undefined; generated: undefined; }, {}, {}>; userId: drizzle_orm_pg_core.PgColumn<{ name: "user_id"; tableName: "auth_session"; dataType: "string"; columnType: "PgText"; data: string; driverParam: string; notNull: true; hasDefault: false; isPrimaryKey: false; isAutoincrement: false; hasRuntimeDefault: false; enumValues: [string, ...string[]]; baseColumn: never; identity: undefined; generated: undefined; }, {}, {}>; epoch: drizzle_orm_pg_core.PgColumn<{ name: "epoch"; tableName: "auth_session"; dataType: "number"; columnType: "PgInteger"; data: number; driverParam: string | number; notNull: true; hasDefault: false; isPrimaryKey: false; isAutoincrement: false; hasRuntimeDefault: false; enumValues: undefined; baseColumn: never; identity: undefined; generated: undefined; }, {}, {}>; createdAt: drizzle_orm_pg_core.PgColumn<{ name: "created_at"; tableName: "auth_session"; dataType: "number"; columnType: "PgDoublePrecision"; data: number; driverParam: string | number; notNull: true; hasDefault: false; isPrimaryKey: false; isAutoincrement: false; hasRuntimeDefault: false; enumValues: undefined; baseColumn: never; identity: undefined; generated: undefined; }, {}, {}>; authenticatedAt: drizzle_orm_pg_core.PgColumn<{ name: "authenticated_at"; tableName: "auth_session"; dataType: "number"; columnType: "PgDoublePrecision"; data: number; driverParam: string | number; notNull: true; hasDefault: false; isPrimaryKey: false; isAutoincrement: false; hasRuntimeDefault: false; enumValues: undefined; baseColumn: never; identity: undefined; generated: undefined; }, {}, {}>; lastActiveAt: drizzle_orm_pg_core.PgColumn<{ name: "last_active_at"; tableName: "auth_session"; dataType: "number"; columnType: "PgDoublePrecision"; data: number; driverParam: string | number; notNull: true; hasDefault: false; isPrimaryKey: false; isAutoincrement: false; hasRuntimeDefault: false; enumValues: undefined; baseColumn: never; identity: undefined; generated: undefined; }, {}, {}>; expiresAt: drizzle_orm_pg_core.PgColumn<{ name: "expires_at"; tableName: "auth_session"; dataType: "number"; columnType: "PgDoublePrecision"; data: number; driverParam: string | number; notNull: true; hasDefault: false; isPrimaryKey: false; isAutoincrement: false; hasRuntimeDefault: false; enumValues: undefined; baseColumn: never; identity: undefined; generated: undefined; }, {}, {}>; idleTimeoutMs: drizzle_orm_pg_core.PgColumn<{ name: "idle_timeout_ms"; tableName: "auth_session"; dataType: "number"; columnType: "PgDoublePrecision"; data: number; driverParam: string | number; notNull: true; hasDefault: false; isPrimaryKey: false; isAutoincrement: false; hasRuntimeDefault: false; enumValues: undefined; baseColumn: never; identity: undefined; generated: undefined; }, {}, {}>; rememberMe: drizzle_orm_pg_core.PgColumn<{ name: "remember_me"; tableName: "auth_session"; dataType: "boolean"; columnType: "PgBoolean"; data: boolean; driverParam: boolean; notNull: true; hasDefault: false; isPrimaryKey: false; isAutoincrement: false; hasRuntimeDefault: false; enumValues: undefined; baseColumn: never; identity: undefined; generated: undefined; }, {}, {}>; persistentCookie: drizzle_orm_pg_core.PgColumn<{ name: "persistent_cookie"; tableName: "auth_session"; dataType: "boolean"; columnType: "PgBoolean"; data: boolean; driverParam: boolean; notNull: true; hasDefault: false; isPrimaryKey: false; isAutoincrement: false; hasRuntimeDefault: false; enumValues: undefined; baseColumn: never; identity: undefined; generated: undefined; }, {}, {}>; ip: drizzle_orm_pg_core.PgColumn<{ name: "ip"; tableName: "auth_session"; dataType: "string"; columnType: "PgText"; data: string; driverParam: string; notNull: true; hasDefault: false; isPrimaryKey: false; isAutoincrement: false; hasRuntimeDefault: false; enumValues: [string, ...string[]]; baseColumn: never; identity: undefined; generated: undefined; }, {}, {}>; userAgent: drizzle_orm_pg_core.PgColumn<{ name: "user_agent"; tableName: "auth_session"; dataType: "string"; columnType: "PgText"; data: string; driverParam: string; notNull: true; hasDefault: false; isPrimaryKey: false; isAutoincrement: false; hasRuntimeDefault: false; enumValues: [string, ...string[]]; baseColumn: never; identity: undefined; generated: undefined; }, {}, {}>; attributes: drizzle_orm_pg_core.PgColumn<{ name: "attributes"; tableName: "auth_session"; dataType: "json"; columnType: "PgJsonb"; data: unknown; driverParam: unknown; notNull: false; hasDefault: false; isPrimaryKey: false; isAutoincrement: false; hasRuntimeDefault: false; enumValues: undefined; baseColumn: never; identity: undefined; generated: undefined; }, {}, { $type: unknown; }>; validUntil: drizzle_orm_pg_core.PgColumn<{ name: "valid_until"; tableName: "auth_session"; dataType: "date"; columnType: "PgTimestamp"; data: Date; driverParam: string; notNull: true; hasDefault: false; isPrimaryKey: false; isAutoincrement: false; hasRuntimeDefault: false; enumValues: undefined; baseColumn: never; identity: undefined; generated: undefined; }, {}, {}>; }; dialect: "pg"; }>
+authTables [const]: { readonly authTokens: drizzle_orm_pg_core.PgTableWithColumns<{ name: "auth_token"; schema: undefined; columns: { purpose: drizzle_orm_pg_core.PgColumn<{ name: "purpose"; tableName: "auth_token"; dataType: "string"; columnType: "PgText"; data: string; driverParam: string; notNull: true; hasDefault: false; isPrimaryKey: false; isAutoincrement: false; hasRuntimeDefault: false; enumValues: [string, ...string[]]; baseColumn: never; identity: undefined; generated: undefined; }, {}, {}>; userId: drizzle_orm_pg_core.PgColumn<{ name: "user_id"; tableName: "auth_token"; dataType: "string"; columnType: "PgText"; data: string; driverParam: string; notNull: true; hasDefault: false; isPrimaryKey: false; isAutoincrement: false; hasRuntimeDefault: false; enumValues: [string, ...string[]]; baseColumn: never; identity: undefined; generated: undefined; }, {}, {}>; hash: drizzle_orm_pg_core.PgColumn<{ name: "hash"; tableName: "auth_token"; dataType: "string"; columnType: "PgText"; data: string; driverParam: string; notNull: true; hasDefault: false; isPrimaryKey: false; isAutoincrement: false; hasRuntimeDefault: false; enumValues: [string, ...string[]]; baseColumn: never; identity: undefined; generated: undefined; }, {}, {}>; expiresAt: drizzle_orm_pg_core.PgColumn<{ name: "expires_at"; tableName: "auth_token"; dataType: "date"; columnType: "PgTimestamp"; data: Date; driverParam: string; notNull: true; hasDefault: false; isPrimaryKey: false; isAutoincrement: false; hasRuntimeDefault: false; enumValues: undefined; baseColumn: never; identity: undefined; generated: undefined; }, {}, {}>; attempts: drizzle_orm_pg_core.PgColumn<{ name: "attempts"; tableName: "auth_token"; dataType: "number"; columnType: "PgInteger"; data: number; driverParam: string | number; notNull: true; hasDefault: true; isPrimaryKey: false; isAutoincrement: false; hasRuntimeDefault: false; enumValues: undefined; baseColumn: never; identity: undefined; generated: undefined; }, {}, {}>; data: drizzle_orm_pg_core.PgColumn<{ name: "data"; tableName: "auth_token"; dataType: "json"; columnType: "PgJsonb"; data: Record<string, string>; driverParam: unknown; notNull: true; hasDefault: true; isPrimaryKey: false; isAutoincrement: false; hasRuntimeDefault: false; enumValues: undefined; baseColumn: never; identity: undefined; generated: undefined; }, {}, { $type: Record<string, string>; }>; createdAt: drizzle_orm_pg_core.PgColumn<{ name: "created_at"; tableName: "auth_token"; dataType: "date"; columnType: "PgTimestamp"; data: Date; driverParam: string; notNull: true; hasDefault: true; isPrimaryKey: false; isAutoincrement: false; hasRuntimeDefault: false; enumValues: undefined; baseColumn: never; identity: undefined; generated: undefined; }, {}, {}>; }; dialect: "pg"; }>; readonly authSessions: drizzle_orm_pg_core.PgTableWithColumns<{ name: "auth_session"; schema: undefined; columns: { id: drizzle_orm_pg_core.PgColumn<{ name: "id"; tableName: "auth_session"; dataType: "string"; columnType: "PgText"; data: string; driverParam: string; notNull: true; hasDefault: false; isPrimaryKey: true; isAutoincrement: false; hasRuntimeDefault: false; enumValues: [string, ...string[]]; baseColumn: never; identity: undefined; generated: undefined; }, {}, {}>; userId: drizzle_orm_pg_core.PgColumn<{ name: "user_id"; tableName: "auth_session"; dataType: "string"; columnType: "PgText"; data: string; driverParam: string; notNull: true; hasDefault: false; isPrimaryKey: false; isAutoincrement: false; hasRuntimeDefault: false; enumValues: [string, ...string[]]; baseColumn: never; identity: undefined; generated: undefined; }, {}, {}>; epoch: drizzle_orm_pg_core.PgColumn<{ name: "epoch"; tableName: "auth_session"; dataType: "number"; columnType: "PgInteger"; data: number; driverParam: string | number; notNull: true; hasDefault: false; isPrimaryKey: false; isAutoincrement: false; hasRuntimeDefault: false; enumValues: undefined; baseColumn: never; identity: undefined; generated: undefined; }, {}, {}>; createdAt: drizzle_orm_pg_core.PgColumn<{ name: "created_at"; tableName: "auth_session"; dataType: "number"; columnType: "PgDoublePrecision"; data: number; driverParam: string | number; notNull: true; hasDefault: false; isPrimaryKey: false; isAutoincrement: false; hasRuntimeDefault: false; enumValues: undefined; baseColumn: never; identity: undefined; generated: undefined; }, {}, {}>; authenticatedAt: drizzle_orm_pg_core.PgColumn<{ name: "authenticated_at"; tableName: "auth_session"; dataType: "number"; columnType: "PgDoublePrecision"; data: number; driverParam: string | number; notNull: true; hasDefault: false; isPrimaryKey: false; isAutoincrement: false; hasRuntimeDefault: false; enumValues: undefined; baseColumn: never; identity: undefined; generated: undefined; }, {}, {}>; lastActiveAt: drizzle_orm_pg_core.PgColumn<{ name: "last_active_at"; tableName: "auth_session"; dataType: "number"; columnType: "PgDoublePrecision"; data: number; driverParam: string | number; notNull: true; hasDefault: false; isPrimaryKey: false; isAutoincrement: false; hasRuntimeDefault: false; enumValues: undefined; baseColumn: never; identity: undefined; generated: undefined; }, {}, {}>; expiresAt: drizzle_orm_pg_core.PgColumn<{ name: "expires_at"; tableName: "auth_session"; dataType: "number"; columnType: "PgDoublePrecision"; data: number; driverParam: string | number; notNull: true; hasDefault: false; isPrimaryKey: false; isAutoincrement: false; hasRuntimeDefault: false; enumValues: undefined; baseColumn: never; identity: undefined; generated: undefined; }, {}, {}>; idleTimeoutMs: drizzle_orm_pg_core.PgColumn<{ name: "idle_timeout_ms"; tableName: "auth_session"; dataType: "number"; columnType: "PgDoublePrecision"; data: number; driverParam: string | number; notNull: true; hasDefault: false; isPrimaryKey: false; isAutoincrement: false; hasRuntimeDefault: false; enumValues: undefined; baseColumn: never; identity: undefined; generated: undefined; }, {}, {}>; rememberMe: drizzle_orm_pg_core.PgColumn<{ name: "remember_me"; tableName: "auth_session"; dataType: "boolean"; columnType: "PgBoolean"; data: boolean; driverParam: boolean; notNull: true; hasDefault: false; isPrimaryKey: false; isAutoincrement: false; hasRuntimeDefault: false; enumValues: undefined; baseColumn: never; identity: undefined; generated: undefined; }, {}, {}>; persistentCookie: drizzle_orm_pg_core.PgColumn<{ name: "persistent_cookie"; tableName: "auth_session"; dataType: "boolean"; columnType: "PgBoolean"; data: boolean; driverParam: boolean; notNull: true; hasDefault: false; isPrimaryKey: false; isAutoincrement: false; hasRuntimeDefault: false; enumValues: undefined; baseColumn: never; identity: undefined; generated: undefined; }, {}, {}>; ip: drizzle_orm_pg_core.PgColumn<{ name: "ip"; tableName: "auth_session"; dataType: "string"; columnType: "PgText"; data: string; driverParam: string; notNull: true; hasDefault: false; isPrimaryKey: false; isAutoincrement: false; hasRuntimeDefault: false; enumValues: [string, ...string[]]; baseColumn: never; identity: undefined; generated: undefined; }, {}, {}>; userAgent: drizzle_orm_pg_core.PgColumn<{ name: "user_agent"; tableName: "auth_session"; dataType: "string"; columnType: "PgText"; data: string; driverParam: string; notNull: true; hasDefault: false; isPrimaryKey: false; isAutoincrement: false; hasRuntimeDefault: false; enumValues: [string, ...string[]]; baseColumn: never; identity: undefined; generated: undefined; }, {}, {}>; attributes: drizzle_orm_pg_core.PgColumn<{ name: "attributes"; tableName: "auth_session"; dataType: "json"; columnType: "PgJsonb"; data: unknown; driverParam: unknown; notNull: false; hasDefault: false; isPrimaryKey: false; isAutoincrement: false; hasRuntimeDefault: false; enumValues: undefined; baseColumn: never; identity: undefined; generated: undefined; }, {}, { $type: unknown; }>; validUntil: drizzle_orm_pg_core.PgColumn<{ name: "valid_until"; tableName: "auth_session"; dataType: "date"; columnType: "PgTimestamp"; data: Date; driverParam: string; notNull: true; hasDefault: false; isPrimaryKey: false; isAutoincrement: false; hasRuntimeDefault: false; enumValues: undefined; baseColumn: never; identity: undefined; generated: undefined; }, {}, {}>; }; dialect: "pg"; }>; readonly authSessionEpochs: drizzle_orm_pg_core.PgTableWithColumns<{ name: "auth_session_epoch"; schema: undefined; columns: { userId: drizzle_orm_pg_core.PgColumn<{ name: "user_id"; tableName: "auth_session_epoch"; dataType: "string"; columnType: "PgText"; data: string; driverParam: string; notNull: true; hasDefault: false; isPrimaryKey: true; isAutoincrement: false; hasRuntimeDefault: false; enumValues: [string, ...string[]]; baseColumn: never; identity: undefined; generated: undefined; }, {}, {}>; epoch: drizzle_orm_pg_core.PgColumn<{ name: "epoch"; tableName: "auth_session_epoch"; dataType: "number"; columnType: "PgInteger"; data: number; driverParam: string | number; notNull: true; hasDefault: true; isPrimaryKey: false; isAutoincrement: false; hasRuntimeDefault: false; enumValues: undefined; baseColumn: never; identity: undefined; generated: undefined; }, {}, {}>; }; dialect: "pg"; }>; readonly authCounters: drizzle_orm_pg_core.PgTableWithColumns<{ name: "auth_counter"; schema: undefined; columns: { key: drizzle_orm_pg_core.PgColumn<{ name: "key"; tableName: "auth_counter"; dataType: "string"; columnType: "PgText"; data: string; driverParam: string; notNull: true; hasDefault: false; isPrimaryKey: true; isAutoincrement: false; hasRuntimeDefault: false; enumValues: [string, ...string[]]; baseColumn: never; identity: undefined; generated: undefined; }, {}, {}>; count: drizzle_orm_pg_core.PgColumn<{ name: "count"; tableName: "auth_counter"; dataType: "number"; columnType: "PgInteger"; data: number; driverParam: string | number; notNull: true; hasDefault: false; isPrimaryKey: false; isAutoincrement: false; hasRuntimeDefault: false; enumValues: undefined; baseColumn: never; identity: undefined; generated: undefined; }, {}, {}>; validUntil: drizzle_orm_pg_core.PgColumn<{ name: "valid_until"; tableName: "auth_counter"; dataType: "date"; columnType: "PgTimestamp"; data: Date; driverParam: string; notNull: true; hasDefault: false; isPrimaryKey: false; isAutoincrement: false; hasRuntimeDefault: false; enumValues: undefined; baseColumn: never; identity: undefined; generated: undefined; }, {}, {}>; }; dialect: "pg"; }>; }
+authTokens [const]: drizzle_orm_pg_core.PgTableWithColumns<{ name: "auth_token"; schema: undefined; columns: { purpose: drizzle_orm_pg_core.PgColumn<{ name: "purpose"; tableName: "auth_token"; dataType: "string"; columnType: "PgText"; data: string; driverParam: string; notNull: true; hasDefault: false; isPrimaryKey: false; isAutoincrement: false; hasRuntimeDefault: false; enumValues: [string, ...string[]]; baseColumn: never; identity: undefined; generated: undefined; }, {}, {}>; userId: drizzle_orm_pg_core.PgColumn<{ name: "user_id"; tableName: "auth_token"; dataType: "string"; columnType: "PgText"; data: string; driverParam: string; notNull: true; hasDefault: false; isPrimaryKey: false; isAutoincrement: false; hasRuntimeDefault: false; enumValues: [string, ...string[]]; baseColumn: never; identity: undefined; generated: undefined; }, {}, {}>; hash: drizzle_orm_pg_core.PgColumn<{ name: "hash"; tableName: "auth_token"; dataType: "string"; columnType: "PgText"; data: string; driverParam: string; notNull: true; hasDefault: false; isPrimaryKey: false; isAutoincrement: false; hasRuntimeDefault: false; enumValues: [string, ...string[]]; baseColumn: never; identity: undefined; generated: undefined; }, {}, {}>; expiresAt: drizzle_orm_pg_core.PgColumn<{ name: "expires_at"; tableName: "auth_token"; dataType: "date"; columnType: "PgTimestamp"; data: Date; driverParam: string; notNull: true; hasDefault: false; isPrimaryKey: false; isAutoincrement: false; hasRuntimeDefault: false; enumValues: undefined; baseColumn: never; identity: undefined; generated: undefined; }, {}, {}>; attempts: drizzle_orm_pg_core.PgColumn<{ name: "attempts"; tableName: "auth_token"; dataType: "number"; columnType: "PgInteger"; data: number; driverParam: string | number; notNull: true; hasDefault: true; isPrimaryKey: false; isAutoincrement: false; hasRuntimeDefault: false; enumValues: undefined; baseColumn: never; identity: undefined; generated: undefined; }, {}, {}>; data: drizzle_orm_pg_core.PgColumn<{ name: "data"; tableName: "auth_token"; dataType: "json"; columnType: "PgJsonb"; data: Record<string, string>; driverParam: unknown; notNull: true; hasDefault: true; isPrimaryKey: false; isAutoincrement: false; hasRuntimeDefault: false; enumValues: undefined; baseColumn: never; identity: undefined; generated: undefined; }, {}, { $type: Record<string, string>; }>; createdAt: drizzle_orm_pg_core.PgColumn<{ name: "created_at"; tableName: "auth_token"; dataType: "date"; columnType: "PgTimestamp"; data: Date; driverParam: string; notNull: true; hasDefault: true; isPrimaryKey: false; isAutoincrement: false; hasRuntimeDefault: false; enumValues: undefined; baseColumn: never; identity: undefined; generated: undefined; }, {}, {}>; }; dialect: "pg"; }>
+authUserColumns [function]: () => { id: drizzle_orm.HasRuntimeDefault<drizzle_orm.HasDefault<drizzle_orm.IsPrimaryKey<drizzle_orm.NotNull<drizzle_orm_pg_core.PgTextBuilderInitial<"id", [string, ...string[]]>>>>>; email: drizzle_orm.NotNull<drizzle_orm_pg_core.PgTextBuilderInitial<"email", [string, ...string[]]>>; emailVerified: drizzle_orm.HasDefault<drizzle_orm.NotNull<drizzle_orm_pg_core.PgBooleanBuilderInitial<"email_verified">>>; passwordHash: drizzle_orm_pg_core.PgTextBuilderInitial<"password_hash", [string, ...string[]]>; deletedAt: drizzle_orm_pg_core.PgTimestampBuilderInitial<"deleted_at">; }
+CheckMigrationOptions [interface]
+    readonly userTable?: { readonly name: string; readonly columns: readonly string[]; }
+checkMigrationSql [function]: (text: string, options?: CheckMigrationOptions) => MigrationProblem[]
+DeletedRows [interface]
+    readonly counters: number
+    readonly sessions: number
+deleteExpiredAuthRows [function]: (db: AuthDrizzleDatabase, options?: DeleteExpiredOptions) => Promise<DeletedRows>
+DeleteExpiredOptions [interface]
+    readonly batchSize?: number
+    readonly graceMs?: number
+    readonly tables?: readonly ('sessions' | 'counters')[]
+DrizzleCounterStore [class]
+    (new) (options: DrizzleCounterStoreOptions): DrizzleCounterStore
+    decrement(key: string): Promise<void>
+    get(key: string): Promise<CounterWindow | null>
+    increment(key: string, windowMs: number): Promise<CounterWindow>
+    private readonly clock
+    private readonly db
+    private toWindow
+    reset(key: string): Promise<void>
+    set(key: string, count: number, windowMs: number): Promise<void>
+DrizzleCounterStoreOptions [interface]
+    readonly clock?: Clock
+    readonly db: AuthDrizzleDatabase
+DrizzleSessionStore [class]
+    (new) (options: DrizzleSessionStoreOptions): DrizzleSessionStore
+    bumpEpoch(userId: string): Promise<number>
+    create(session: StoredSession, ttlMs: number, options?: SessionCreateOptions): Promise<SessionCreateResult>
+    delete(userId: string, ids: readonly string[]): Promise<string[]>
+    get(id: string): Promise<StoredSession | null>
+    getEpoch(userId: string): Promise<number>
+    listByUser(userId: string): Promise<StoredSession[]>
+    private readonly db
+    touch(session: StoredSession): Promise<boolean>
+DrizzleSessionStoreOptions [interface]
+    readonly db: AuthDrizzleDatabase
+drizzleStores [function]: <U extends AuthUser = AuthUser>(options: DrizzleUserStoreOptions<U>) => { users: DrizzleUserStore<U>; tokens: DrizzleTokenStore; }
+DrizzleTokenStore [class]
+    (new) (options: DrizzleTokenStoreOptions): DrizzleTokenStore
+    consume(purpose: string, hash: string): Promise<StoredToken | null>
+    deleteByUser(userId: string, purposes?: readonly string[]): Promise<void>
+    extendExpiry(purpose: string, hash: string, expiresAt: number, now: number): Promise<boolean>
+    find(purpose: string, hash: string): Promise<StoredToken | null>
+    findByUser(purpose: string, userId: string): Promise<StoredToken | null>
+    incrementAttempts(purpose: string, userId: string, max: number): Promise<number | null>
+    incrementAttemptsByHash(purpose: string, hash: string, max: number): Promise<number | null>
+    private readonly db
+    put(token: StoredToken): Promise<void>
+DrizzleTokenStoreOptions [interface]
+    readonly db: AuthDrizzleDatabase
+DrizzleUserColumns [interface]
+    readonly deletedAt: PgColumn | null
+    readonly email: PgColumn
+    readonly emailVerified: PgColumn
+    readonly id: PgColumn
+    readonly passwordHash: PgColumn
+DrizzleUserStore [class]<U extends AuthUser = AuthUser>
+    (new) <U extends AuthUser = AuthUser>(options: DrizzleUserStoreOptions<U>): DrizzleUserStore<U>
+    changeEmail(id: string, change: { readonly from: NormalizedEmail; readonly to: NormalizedEmail; readonly clearPassword?: boolean; }): Promise<EmailChangeResult>
+    create(input: { email: NormalizedEmail; passwordHash: string; }): Promise<U | null>
+    findById(id: string): Promise<U | null>
+    findCredentialByEmail(email: NormalizedEmail): Promise<WithPasswordHash<U> | null>
+    findCredentialById(id: string): Promise<WithPasswordHash<U> | null>
+    markEmailVerified(id: string, email: NormalizedEmail): Promise<boolean>
+    private findOne
+    private live
+    private readonly c
+    private readonly db
+    private readonly key
+    private readonly options
+    private readonly selectUser
+    private readonly selectWithHash
+    private readonly table
+    private readonly writeWhere
+    private toUser
+    private update
+    private withHash
+    private writable
+    setPasswordHash(id: string, passwordHash: string, options?: { readonly expected?: string | null; }): Promise<boolean>
+DrizzleUserStoreOptions [interface]<U extends AuthUser>
+    readonly columns?: Partial<DrizzleUserColumns>
+    readonly createData?: (input: { email: NormalizedEmail; }) => Record<string, unknown>
+    readonly db: AuthDrizzleDatabase
+    readonly select?: Readonly<Record<string, PgColumn>>
+    readonly table: PgTable
+    readonly toUser?: (row: Record<string, unknown>) => U
+    readonly writeWhere?: SQLWrapper
+LIBRARY_TABLES [const]: ReadonlyArray<ProtectedTable>
+MigrationProblem [interface]
+    readonly reason: string
+    readonly statement: string
+ProtectedTable [interface]
+    readonly columns: readonly string[]
+    readonly constraints?: readonly string[]
+    readonly name: string
+    readonly notNull?: readonly string[]
+
+## types reached through the exports (not exported by name)

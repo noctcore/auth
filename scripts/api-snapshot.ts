@@ -46,6 +46,7 @@ const ENTRIES: readonly Entry[] = [
   { pkg: 'auth', name: 'api-keys', base: 'packages/auth/dist/api-keys' },
   { pkg: 'auth-redis', name: 'index', base: 'packages/auth-redis/dist/index' },
   { pkg: 'auth-prisma', name: 'index', base: 'packages/auth-prisma/dist/index' },
+  { pkg: 'auth-drizzle', name: 'index', base: 'packages/auth-drizzle/dist/index' },
   { pkg: 'auth-nestjs', name: 'index', base: 'packages/auth-nestjs/dist/index' },
   { pkg: 'auth-trpc', name: 'index', base: 'packages/auth-trpc/dist/index' },
   { pkg: 'auth-nextjs', name: 'index', base: 'packages/auth-nextjs/dist/index' },
