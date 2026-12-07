@@ -25,6 +25,8 @@ export interface GitHubUser {
   /** The public profile address: whatever the person typed, verified or not. */
   readonly email?: string | null;
   readonly emails?: readonly GitHubEmail[];
+  /** The status `/user/emails` answers with instead of the list (a missing scope, an outage). */
+  readonly emailsStatus?: number;
 }
 
 export interface DiscordUser {
@@ -52,6 +54,7 @@ interface PlainServerSpec<U> {
   /** The `iss` the provider puts on its authorization response, or null. */
   readonly issuer: string | null;
   /** The answer of a user API path for the person behind the access token, or null for not found. */
+  /** The JSON body, a whole `Response`, or null for not found. */
   readonly api: (path: string, user: U) => unknown;
   readonly apiOrigin: string;
 }
@@ -97,6 +100,8 @@ function plainServer<U>(spec: PlainServerSpec<U>) {
     if (!user) return json({ message: 'Bad credentials' }, 401);
 
     const body = spec.api(new URL(request.url).pathname, user);
+
+    if (body instanceof Response) return body;
 
     return body === null ? json({ message: 'Not Found' }, 404) : json(body);
   }
@@ -163,7 +168,9 @@ export function fakeGitHub() {
       if (path === '/user')
         return { id: user.id, login: user.login ?? 'octocat', email: user.email ?? null };
       if (path === '/user/emails')
-        return (user.emails ?? []).map((entry) => ({ ...entry, visibility: null }));
+        return user.emailsStatus === undefined
+          ? (user.emails ?? []).map((entry) => ({ ...entry, visibility: null }))
+          : json({ message: 'refused' }, user.emailsStatus);
 
       return null;
     },
