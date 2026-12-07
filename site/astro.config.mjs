@@ -11,6 +11,7 @@ const [authTypeDoc, authApiGroup] = createStarlightTypeDocPlugin();
 const [redisTypeDoc, redisApiGroup] = createStarlightTypeDocPlugin();
 const [prismaTypeDoc, prismaApiGroup] = createStarlightTypeDocPlugin();
 const [nestTypeDoc, nestApiGroup] = createStarlightTypeDocPlugin();
+const [nextTypeDoc, nextApiGroup] = createStarlightTypeDocPlugin();
 const [trpcTypeDoc, trpcApiGroup] = createStarlightTypeDocPlugin();
 const typeDocTsconfig = './typedoc/tsconfig.json';
 const typeDoc = (name) => ({
@@ -113,6 +114,13 @@ export default defineConfig({
           sidebar: { label: '@noctcore/auth-nestjs', collapsed: true },
           typeDoc: typeDoc('@noctcore/auth-nestjs'),
         }),
+        nextTypeDoc({
+          entryPoints: ['./typedoc/entries/auth-nextjs.ts'],
+          tsconfig: typeDocTsconfig,
+          output: 'reference/api/auth-nextjs',
+          sidebar: { label: '@noctcore/auth-nextjs', collapsed: true },
+          typeDoc: typeDoc('@noctcore/auth-nextjs'),
+        }),
         trpcTypeDoc({
           entryPoints: ['./typedoc/entries/auth-trpc.ts'],
           tsconfig: typeDocTsconfig,
@@ -175,6 +183,7 @@ export default defineConfig({
             redisApiGroup,
             prismaApiGroup,
             nestApiGroup,
+            nextApiGroup,
             trpcApiGroup,
           ],
         },
