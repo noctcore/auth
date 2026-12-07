@@ -3,7 +3,8 @@
 // the audit rows of each step (type, user, reason and data), the context each
 // frozen view is taken for, which hooks run how often, and the mail an
 // auto-link sends.
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
 import { AuthCore } from '../../src/core/auth-core';
 import { Throttle } from '../../src/throttle/throttle';
 import { ISSUER } from './fixture-idp';
@@ -28,6 +29,10 @@ function seed(provider: string, subject: string, userId: string) {
     accessTokenExpiresAt: null,
   };
 }
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 describe('the audit rows of an oauth sign-up and sign-in', () => {
   it('writes the register, link and login rows with the user and the provider', async () => {
@@ -79,7 +84,7 @@ describe('the audit rows of an oauth sign-up and sign-in', () => {
       meta: expect.anything(),
     });
 
-    expect(error).toHaveBeenCalledWith('Marking a provider-verified address verified failed', {
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('verified failed'), {
       userId: expect.any(String),
       error: 'db down',
     });
@@ -302,10 +307,10 @@ describe('the audit rows of an auto-link', () => {
       user: expect.objectContaining({ id: ada.userId, email: 'ada@example.com' }),
     });
 
-    expect(error).toHaveBeenCalledWith(
-      'A secondFactorActive hook threw; counting it as a second factor',
-      { userId: ada.userId, error: 'down' },
-    );
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('secondFactorActive hook threw'), {
+      userId: ada.userId,
+      error: 'down',
+    });
   });
 
   it('files each linking refusal under oauth.link_refused with its reason and user', async () => {

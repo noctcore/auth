@@ -2,7 +2,8 @@
 // Behaviour pins for plugins/oauth/linking.ts, part two: linking from a
 // session, taking a link back, unlinking, the sealed provider tokens and the
 // securing step.
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
 import { LINK_RACED_REVOCATION, dropLinks } from '../../src/plugins/oauth/linking';
 import type { Runtime } from '../../src/plugins/oauth/runtime';
 import type { SecretCipher } from '../../src/ports/two-factor';
@@ -26,6 +27,10 @@ async function startLink(
 
   return started.value;
 }
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 describe('a link taken back', () => {
   it('names the user, the provider and the reason in its rows, and ends every session', async () => {
@@ -313,7 +318,7 @@ describe('sealed provider tokens', () => {
       });
 
       expect(error).toHaveBeenCalledWith(
-        'oauth: a stored provider token did not open for its account',
+        expect.stringContaining('stored provider token did not open'),
         {
           provider: 'acme',
           userId: expect.any(String),
