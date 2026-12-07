@@ -4,6 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import type { NormalizedEmail } from '@noctcore/auth';
 import {
+  PrismaApiKeyStore,
   PrismaInvitationStore,
   PrismaMembershipStore,
   PrismaProviderAccountStore,
@@ -570,5 +571,40 @@ describe('PrismaProviderAccountStore errors', () => {
     expect(calls).toBe(50);
     await expect(losing.unlinkAll('u1')).rejects.toThrow('unlinkAll lost the race 50 times');
     expect(calls).toBe(100);
+  });
+});
+
+describe('PrismaApiKeyStore errors', () => {
+  const key = {
+    id: 'a'.repeat(24),
+    userId: 'u1',
+    name: 'CI',
+    hash: 'h'.repeat(64),
+    scopes: ['repo:read'],
+    createdAt: Date.UTC(2026, 0, 1),
+    expiresAt: null,
+    lastUsedAt: null,
+  };
+
+  it('answers false for a taken id and rethrows anything else', async () => {
+    const taken = new PrismaApiKeyStore(
+      delegate({
+        create: async () => {
+          throw prismaError('P2002');
+        },
+      }),
+    );
+
+    expect(await taken.create(key)).toBe(false);
+
+    const failing = new PrismaApiKeyStore(
+      delegate({
+        create: async () => {
+          throw outage;
+        },
+      }),
+    );
+
+    await expect(failing.create(key)).rejects.toBe(outage);
   });
 });

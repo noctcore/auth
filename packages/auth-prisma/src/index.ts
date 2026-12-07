@@ -1,6 +1,6 @@
 /**
- * @noctcore/auth-prisma: Prisma user, one-time token, two-factor, membership, invitation and provider account stores for @noctcore/auth,
- * and PostgreSQL session and counter stores for an app without Redis.
+ * @noctcore/auth-prisma: Prisma user, one-time token, two-factor, membership, invitation, provider account
+ * and API key stores for @noctcore/auth, and PostgreSQL session and counter stores for an app without Redis.
  *
  * The stores take your client's model delegates (`prisma.user`,
  * `prisma.authToken`), not a client type, because Prisma 7 generates the client
@@ -18,6 +18,7 @@ import { PrismaTokenStore } from './token-store';
 import { PrismaUserStore, type PrismaUserStoreOptions } from './user-store';
 
 export type {
+  PrismaApiKeyDelegate,
   PrismaAuthTokenDelegate,
   PrismaInvitationDelegates,
   PrismaMembershipDelegates,
@@ -28,6 +29,7 @@ export type {
   PrismaTwoFactorDelegates,
   PrismaUserDelegate,
 } from './delegates';
+export { PrismaApiKeyStore } from './api-key-store';
 export { deleteExpiredAuthRows, type DeletedRows, type DeleteExpiredOptions } from './cleanup';
 export { PrismaCounterStore, type PrismaCounterStoreOptions } from './counter-store';
 export { PrismaInvitationStore } from './invitation-store';

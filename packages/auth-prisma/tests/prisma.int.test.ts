@@ -8,6 +8,7 @@ import {
   type PasswordResetJob,
 } from '@noctcore/auth';
 import {
+  apiKeyStoreConformance,
   invitationStoreConformance,
   memoryStores,
   plainHasher,
@@ -22,6 +23,7 @@ import {
   userStoreConformance,
 } from '@noctcore/auth/testing';
 import {
+  PrismaApiKeyStore,
   PrismaInvitationStore,
   PrismaMembershipStore,
   PrismaProviderAccountStore,
@@ -171,6 +173,12 @@ describe.skipIf(!url)('prisma stores on postgres', () => {
 
     expect(await providerAccounts.listByUser(userId)).toEqual([b]);
   });
+
+  runConformance(
+    'prisma api key store',
+    apiKeyStoreConformance(new PrismaApiKeyStore(prisma.authApiKey)),
+    api,
+  );
 
   it('bumps the scope version with every guarded write, and decides again after a lost race', async () => {
     const scope = uniqueId('scope');
