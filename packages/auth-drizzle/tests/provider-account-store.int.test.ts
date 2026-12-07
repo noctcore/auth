@@ -62,7 +62,7 @@ describe.skipIf(!databaseUrl)('drizzle provider account store', () => {
 
         expect(await versionOf(userId)).toBe(1);
 
-        // Refused or missing: the row lock was taken, the version stays.
+        // Missing: nothing removed, the version stays.
         expect(
           await store.unlink({ userId, provider: b.provider, requireAnother: false, subject: 'x' }),
         ).toBe('missing');
@@ -76,6 +76,31 @@ describe.skipIf(!databaseUrl)('drizzle provider account store', () => {
         expect(await versionOf(userId)).toBe(2);
         expect(await store.unlinkAll(userId)).toEqual([]);
         expect(await versionOf(userId)).toBe(2);
+      });
+
+      it('writes no owner row for an unlink or unlinkAll that removes nothing', async () => {
+        const userId = uniqueId('user');
+        const only = account(userId);
+
+        // A user without accounts, as on the user-deletion path.
+        expect(await store.unlinkAll(userId)).toEqual([]);
+
+        expect(await store.unlink({ userId, provider: only.provider, requireAnother: false })).toBe(
+          'missing',
+        );
+
+        expect(await versionOf(userId)).toBeUndefined();
+
+        // The last account, refused: still nothing written.
+        await store.link(only);
+
+        expect(await store.unlink({ userId, provider: only.provider, requireAnother: true })).toBe(
+          'last',
+        );
+
+        expect(await versionOf(userId)).toBeUndefined();
+        expect(await store.unlinkAll(userId)).toEqual([only.provider]);
+        expect(await versionOf(userId)).toBe(1);
       });
 
       it('lets one of two unlinks of the last two accounts, on two pools, through', async () => {

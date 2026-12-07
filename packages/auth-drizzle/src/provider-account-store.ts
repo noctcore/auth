@@ -7,21 +7,32 @@
  *   key (provider, subject) and the unique (user, provider) key refuse a
  *   second link, also a concurrent one, which gets no row back and answers
  *   false. A unique violation is never thrown.
- * - `unlink` and `unlinkAll` run in one READ COMMITTED transaction that
- *   first takes the user's owner row lock (an upsert, so the first unlink of
- *   a user creates it). Unlinks of one user therefore run one at a time, and
- *   each reads the accounts after the one before it committed: of two
- *   concurrent unlinks of a user's last two accounts with `requireAnother`,
- *   the second sees one account left and answers `last`. The owner row's
- *   version is bumped by every unlink that removed an account.
+ * - `unlink` and `unlinkAll` run in one READ COMMITTED transaction. They
+ *   first read the user's accounts in one statement; when that read already
+ *   decides the answer (`missing`, `last`, or no account for `unlinkAll`),
+ *   they return it and write nothing, as the Prisma store does. Otherwise
+ *   they take the user's owner row lock (an upsert, so the first removal for
+ *   a user creates the row), read the accounts again under it and decide on
+ *   that read. Removals for one user therefore run one at a time, and each
+ *   decides on the accounts the one before it left: of two concurrent
+ *   unlinks of a user's last two accounts with `requireAnother`, the second
+ *   sees one account left and answers `last`. The owner row's version is
+ *   bumped by every unlink that removed an account. The row stays after the
+ *   user's last account goes (a user id and a number): delete it with the
+ *   user if you want none left.
  * - `unlinkAll` deletes every row of the user with `DELETE ... RETURNING`,
  *   so the providers it names are exactly the rows it removed, an account
  *   linked a moment earlier included.
  *
  * The rows have no foreign key to your user table: call `unlinkAll(userId)`
  * when you delete a user.
+ *
+ * Inside your own transaction (`db` is a Drizzle transaction) the store's
+ * transactions are savepoints and run at your transaction's isolation level:
+ * at REPEATABLE READ or SERIALIZABLE a link or unlink that races another
+ * can fail with a serialization error (40001) instead of conflicting.
  */
-import { and, eq, ne, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import type {
   ProviderAccountStore,
   StoredProviderAccount,
@@ -67,6 +78,19 @@ async function lockOwner(tx: Transaction, userId: string): Promise<void> {
     .insert(o)
     .values({ userId })
     .onConflictDoUpdate({ target: o.userId, set: { version: sql`${o.version}` } });
+}
+
+/** The answer the user's accounts give, or `remove` when the account goes. */
+function decide(
+  rows: readonly { provider: string; subject: string }[],
+  input: { readonly provider: string; readonly requireAnother: boolean; readonly subject?: string },
+): UnlinkResult | 'remove' {
+  const row = rows.find((one) => one.provider === input.provider);
+
+  if (!row || (input.subject !== undefined && row.subject !== input.subject)) return 'missing';
+  if (input.requireAnother && rows.length < 2) return 'last';
+
+  return 'remove';
 }
 
 async function bumpVersion(tx: Transaction, userId: string): Promise<void> {
@@ -143,30 +167,29 @@ export class DrizzleProviderAccountStore implements ProviderAccountStore {
     readonly subject?: string;
   }): Promise<UnlinkResult> {
     const { userId, provider } = input;
-    const mine = and(eq(a.userId, userId), eq(a.provider, provider));
 
     return guarded(STORE, 'unlink', () =>
       this.db.transaction(
         async (tx): Promise<UnlinkResult> => {
+          const accounts = () =>
+            tx
+              .select({ provider: a.provider, subject: a.subject })
+              .from(a)
+              .where(eq(a.userId, userId));
+
+          // One statement, one snapshot: an answer that removes nothing writes nothing.
+          const first = decide(await accounts(), input);
+
+          if (first !== 'remove') return first;
+
           await lockOwner(tx, userId);
 
-          // Read under the lock: every unlink of this user before it has committed.
-          const [row] = await tx.select({ subject: a.subject }).from(a).where(mine).limit(1);
+          // Read again under the lock: every removal for this user before it has committed.
+          const decided = decide(await accounts(), input);
 
-          if (!row || (input.subject !== undefined && row.subject !== input.subject))
-            return 'missing';
+          if (decided !== 'remove') return decided;
 
-          if (input.requireAnother) {
-            const [other] = await tx
-              .select({ provider: a.provider })
-              .from(a)
-              .where(and(eq(a.userId, userId), ne(a.provider, provider)))
-              .limit(1);
-
-            if (!other) return 'last';
-          }
-
-          await tx.delete(a).where(mine);
+          await tx.delete(a).where(and(eq(a.userId, userId), eq(a.provider, provider)));
           await bumpVersion(tx, userId);
 
           return 'unlinked';
@@ -180,6 +203,15 @@ export class DrizzleProviderAccountStore implements ProviderAccountStore {
     return guarded(STORE, 'unlink', () =>
       this.db.transaction(
         async (tx) => {
+          const [any] = await tx
+            .select({ provider: a.provider })
+            .from(a)
+            .where(eq(a.userId, userId))
+            .limit(1);
+
+          // No account: nothing to remove, nothing written.
+          if (!any) return [];
+
           await lockOwner(tx, userId);
 
           // Every row of the user, also one linked since: recovery leaves none behind.
