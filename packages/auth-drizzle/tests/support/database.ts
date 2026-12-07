@@ -42,6 +42,8 @@ export interface ConnectOptions {
   readonly settings?: Readonly<Record<string, string>>;
   /** Overrides the URL (an unreachable server, say). */
   readonly url?: string;
+  /** How long node-postgres waits for a free pooled connection, in ms (default 2000). */
+  readonly poolWaitMs?: number;
 }
 
 /** A Drizzle database on node-postgres, with its own pool. */
@@ -53,7 +55,7 @@ export function nodePostgres(options: ConnectOptions = {}): OpenDatabase {
     options: Object.entries(settings)
       .map(([key, value]) => `-c ${key}=${value}`)
       .join(' '),
-    connectionTimeoutMillis: 2_000,
+    connectionTimeoutMillis: options.poolWaitMs ?? 2_000,
     ...(options.applicationName ? { application_name: options.applicationName } : {}),
   });
 
