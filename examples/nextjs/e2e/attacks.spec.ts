@@ -101,17 +101,26 @@ test.describe('A181: a cross-origin Server Action', () => {
 });
 
 test.describe('A182: secrets in the RSC payload', () => {
-  test('neither the HTML nor the RSC payload carries the session token, its id, the hash or a secret', async ({
+  test('neither the HTML nor the RSC payload carries the session token, its id, the device token, the hash or a secret', async ({
     context,
     page,
   }) => {
     await newAccount(page, 'rsc');
 
     const token = await cookie(context, 'session');
+    const device = await cookie(context, 'device');
 
     expect(token).not.toBeNull();
+    // The trusted-device credential the sign-in set, HttpOnly like the session.
+    expect(device).not.toBeNull();
 
-    const forbidden = [token as string, sessionId(token as string), '$argon2', ...SECRETS];
+    const forbidden = [
+      token as string,
+      sessionId(token as string),
+      device as string,
+      '$argon2',
+      ...SECRETS,
+    ];
 
     for (const path of ['/', '/account']) {
       const html = await (await page.request.get(path)).text();

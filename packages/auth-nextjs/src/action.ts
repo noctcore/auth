@@ -59,7 +59,10 @@ export interface EntryContext<
   readonly signedIn: S extends 'optional' ? SignedIn<U, A> | null : SignedIn<U, A>;
   /** Client IP through the trusted hops, user agent and origin: pass it to the flows. */
   readonly meta: RequestMeta;
-  /** The trusted-device token from its cookie, for `auth.login({ deviceToken })`. */
+  /**
+   * The trusted-device token from its cookie, for `auth.login({ deviceToken })`.
+   * A credential, so not enumerable: it never serializes with the context.
+   */
   readonly deviceToken: string | null;
 }
 
@@ -118,6 +121,26 @@ export async function checkEntry<U extends AuthUser, A>(
 }
 
 /**
+ * The context a body gets. `deviceToken` is a credential the core keeps in
+ * an HttpOnly cookie, so it is not enumerable: a body that returns or
+ * serializes the whole context (`Response.json(ctx)`, `{ ...ctx }`) never
+ * writes it into a response or the RSC payload, as `session.id` is kept out.
+ */
+export function entryContext(
+  scope: RequestScope,
+  options: ResolvedOptions,
+  state: RequestState<AuthUser, unknown>,
+  signedIn: SignedIn<AuthUser, unknown> | null,
+): EntryContext<AuthUser, 'optional'> {
+  const context = { ...sessionWriter(scope, options, state), signedIn, meta: state.meta };
+
+  return Object.defineProperty(context, 'deviceToken', {
+    value: state.deviceToken,
+    enumerable: false,
+  }) as EntryContext<AuthUser, 'optional'>;
+}
+
+/**
  * The guard options, plus one combination that would run the body for the
  * least privileged caller: an `optional` session lets an anonymous caller
  * through, so a role or fresh-auth requirement on it would refuse only the
@@ -165,12 +188,11 @@ export function createAction<U extends AuthUser, A>(options: ResolvedOptions) {
 
       if (!checked.ok) return checked.refusal;
 
-      const context = {
-        ...sessionWriter(scope, options, checked.state),
-        signedIn: checked.signedIn,
-        meta: checked.state.meta,
-        deviceToken: checked.state.deviceToken,
-      } as EntryContext<U, SessionMode<O>, A>;
+      const context = entryContext(scope, options, checked.state, checked.signedIn) as EntryContext<
+        U,
+        SessionMode<O>,
+        A
+      >;
 
       return body(context, ...args);
     };
