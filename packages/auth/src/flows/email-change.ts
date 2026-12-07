@@ -501,7 +501,12 @@ export async function revertEmailChange<U extends AuthUser, A>(
   let outcome: AuthResult<Restored<U>>;
 
   try {
-    outcome = await restoreAddress(core, support, link.userId, { restore, from, retried });
+    outcome = await restoreAddress(core, support, link.userId, {
+      restore,
+      from,
+      retried,
+      token: input.token,
+    });
   } catch (error) {
     // A write that committed and then threw has moved the address back. A
     // retry's marker is already filed: re-filing it is a remove and a put,
@@ -710,72 +715,122 @@ interface Restored<U> {
  *
  * The lockout is written BEFORE that password-only write: the account keeps
  * the intruder's address, so the address guard of a reset's write cannot
- * help, and a reset link minted for that address after the token sweep could
- * otherwise set a password in the moment between the removal and the
- * lockout. With the lockout first, a reset that checks after it is refused
- * (`beforePasswordReset`), and one that read the account before the removal
- * fails its compare-and-set on the removed hash. If another password lands
- * in that same moment, such a reset's one retry (password-write.ts) can still
- * write over it; the lockout keeps either password from signing in, and a
- * finished revert removes it. A write that fails after the lockout leaves a locked account
- * with its password: it cannot sign in or reset, and the unspent link
- * repeats the removal.
+ * help. With the lockout first, a reset that checks after it is refused
+ * (`beforePasswordReset`). One that checked before it can still write a
+ * password around the removal (on an account with no password the removal
+ * changes nothing its compare-and-set can see, and its one retry writes over
+ * a password another write set in that moment). What holds then: the lockout
+ * refuses any sign-in and any session re-issue, a finished revert removes
+ * the password again, and support removes it before clearing a lockout by
+ * hand (clearEmailRevertLockout).
+ *
+ * A removal that throws or loses every race after the lockout leaves a locked
+ * account with its password; `holdLockedOut` then ends the sessions and
+ * stretches the owner's link to the lockout's expiry, so no intruder session
+ * stays live and the link, clicked again, repeats the removal.
  */
 async function restoreAddress<U extends AuthUser, A>(
   core: AuthCore<U, A>,
   support: ReturnType<typeof requireSupport>,
   userId: string,
-  change: { restore: NormalizedEmail; from: NormalizedEmail | null; retried: boolean },
+  change: {
+    restore: NormalizedEmail;
+    from: NormalizedEmail | null;
+    retried: boolean;
+    token: string;
+  },
 ): Promise<AuthResult<Restored<U>>> {
   const { restore } = change;
   let taken = false;
   let lockedUntil: number | null = null;
 
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const user = await core.users.findById(userId);
+  try {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const user = await core.users.findById(userId);
 
-    if (!user) return fail('invalid_token', 'user_missing');
+      if (!user) return fail('invalid_token', 'user_missing');
 
-    const current = user.email as NormalizedEmail;
-    // An earlier run with this unspent link moved the account back, then
-    // failed in a later step (a `secureAccount` hook) and filed the retry
-    // marker: this run does the securing steps again, removing the password
-    // once more, and spends the link only if they all pass. Without the
-    // marker (support moved the account back by hand) the link is refused.
-    const restoredEarlier = change.retried && change.from !== null && current === restore;
+      const current = user.email as NormalizedEmail;
+      // An earlier run with this unspent link moved the account back, then
+      // failed in a later step (a `secureAccount` hook) and filed the retry
+      // marker: this run does the securing steps again, removing the password
+      // once more, and spends the link only if they all pass. Without the
+      // marker (support moved the account back by hand) the link is refused.
+      const restoredEarlier = change.retried && change.from !== null && current === restore;
 
-    // The link undoes the move to the address it names. Once the account is
-    // somewhere else (support moved it), there is nothing left to undo: a
-    // revert would move it off an address someone settled it on. Only the
-    // first read decides; a retry after a lost race keeps going.
-    if (attempt === 0 && current !== change.from && !restoredEarlier)
-      return fail('invalid_token', 'email_revert_address_moved');
+      // The link undoes the move to the address it names. Once the account is
+      // somewhere else (support moved it), there is nothing left to undo: a
+      // revert would move it off an address someone settled it on. Only the
+      // first read decides; a retry after a lost race keeps going.
+      if (attempt === 0 && current !== change.from && !restoredEarlier)
+        return fail('invalid_token', 'email_revert_address_moved');
 
-    const lost = restoredEarlier ? (change.from as NormalizedEmail) : current;
+      const lost = restoredEarlier ? (change.from as NormalizedEmail) : current;
 
-    // The tokens die before the write that removes the password as well as
-    // after the revocation (defence in depth: a reset token for the address
-    // the account leaves is refused anyway). A sweep that throws stops the
-    // run before the write. Each attempt sweeps before it writes, so a run
-    // that loses every race (`email_revert_stale`) has still voided them:
-    // that fails closed, and the owner asks for a new reset link.
-    await core.tokens.revokeAll(user.id, VOIDED_BY_REVERT);
+      // The tokens die before the write that removes the password as well as
+      // after the revocation (defence in depth: a reset token for the address
+      // the account leaves is refused anyway). A sweep that throws stops the
+      // run before the write. Each attempt sweeps before it writes, so a run
+      // that loses every race (`email_revert_stale`) has still voided them:
+      // that fails closed, and the owner asks for a new reset link.
+      await core.tokens.revokeAll(user.id, VOIDED_BY_REVERT);
 
-    // The old address is taken: lock out before removing the password alone.
-    if (taken && lockedUntil === null) lockedUntil = await lockOut(core, user.id);
+      // The old address is taken: lock out before removing the password alone.
+      if (taken && lockedUntil === null) lockedUntil = await lockOut(core, user.id);
 
-    const written = await support.changeEmail(user.id, {
-      from: current,
-      to: taken ? current : restore,
-      clearPassword: true,
-    });
+      const written = await support.changeEmail(user.id, {
+        from: current,
+        to: taken ? current : restore,
+        clearPassword: true,
+      });
 
-    if (written === 'changed') return ok({ user, lost, restored: !taken, lockedUntil });
+      if (written === 'changed') return ok({ user, lost, restored: !taken, lockedUntil });
 
-    taken ||= written === 'taken';
+      taken ||= written === 'taken';
+    }
+  } catch (error) {
+    if (lockedUntil !== null) await holdLockedOut(core, userId, change.token, lockedUntil);
+
+    throw error;
   }
 
+  if (lockedUntil !== null) await holdLockedOut(core, userId, change.token, lockedUntil);
+
   return fail('invalid_token', 'email_revert_stale');
+}
+
+/**
+ * A refused revert that wrote its lockout but not the password removal (the
+ * write threw, or lost every race): the sessions end and the owner's link is
+ * stretched to the lockout's expiry here, as the finished path would have
+ * done, so the failure leaves no live session of the intruder and the owner
+ * can still finish (the link, clicked again, repeats the removal). Each step
+ * is tried and logged on failure: the run's own outcome is what the caller
+ * sees.
+ */
+async function holdLockedOut<U extends AuthUser, A>(
+  core: AuthCore<U, A>,
+  userId: string,
+  token: string,
+  lockedUntil: number,
+): Promise<void> {
+  try {
+    await core.revokeAllSessions(userId, 'email-reverted');
+  } catch (error) {
+    core.logger.error('Ending the sessions of a locked-out revert failed', {
+      userId,
+      error: describeError(error),
+    });
+  }
+
+  try {
+    await core.tokens.extendLink(PURPOSE.emailRevert, token, lockedUntil);
+  } catch (error) {
+    core.logger.error('Stretching the revert link of a locked-out revert failed', {
+      userId,
+      error: describeError(error),
+    });
+  }
 }
 
 /** The account a refused redemption names, for the audit row; an unknown token names none. */

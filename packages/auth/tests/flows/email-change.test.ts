@@ -785,6 +785,62 @@ describe('revertEmailChange', () => {
     expect((await t.stores.users.findById(session.userId))?.email).toBe('ada@example.com');
   });
 
+  /** A taken-address revert whose password-only write (after the lockout) does `second`. */
+  async function lockedButNotCleared(second: (write: () => Promise<unknown>) => Promise<never>) {
+    const t = setup({ logger: { warn: () => undefined, error: () => undefined } });
+    const { session } = await t.signedInUser();
+    const after = await changed(t, session, NEW);
+
+    await t.stores.users.create({ email: 'ada@example.com' as never, passwordHash: 'x' });
+
+    const users = t.stores.users;
+    const write = users.changeEmail.bind(users);
+
+    vi.spyOn(users, 'changeEmail')
+      .mockImplementationOnce(write)
+      .mockImplementation(async (...args) => second(() => write(...args)));
+
+    return { t, session, after };
+  }
+
+  /** The lockout holds, no session is left, and the owner's link lives as long as the lockout. */
+  async function expectHeld(t: ReturnType<typeof setup>, userId: string, revert: string) {
+    const lockout = await t.auth.context.tokens.findLive('email-revert-lockout', userId);
+
+    expect(lockout).not.toBeNull();
+    expect(await t.stores.sessions.listByUser(userId)).toEqual([]);
+
+    expect(await t.auth.context.tokens.peekLink('email-revert', revert)).toMatchObject({
+      status: 'valid',
+      expiresAt: lockout?.expiresAt,
+    });
+  }
+
+  it('ends the sessions and stretches the link when the removal throws after the lockout', async () => {
+    const { t, session, after } = await lockedButNotCleared(async () => {
+      throw new Error('store down');
+    });
+
+    expect(await t.stores.sessions.listByUser(session.userId)).not.toEqual([]);
+
+    await expect(t.auth.revertEmailChange({ token: after.revert, meta: meta() })).rejects.toThrow(
+      'store down',
+    );
+
+    await expectHeld(t, session.userId, after.revert);
+  });
+
+  it('ends the sessions and stretches the link when the removal loses every race after the lockout', async () => {
+    const { t, session, after } = await lockedButNotCleared(async () => 'stale' as never);
+
+    expect(await t.auth.revertEmailChange({ token: after.revert, meta: meta() })).toMatchObject({
+      ok: false,
+      reason: 'email_revert_stale',
+    });
+
+    await expectHeld(t, session.userId, after.revert);
+  });
+
   it('releases the hold on the restored address', async () => {
     const t = setup();
     const { session } = await t.signedInUser();
