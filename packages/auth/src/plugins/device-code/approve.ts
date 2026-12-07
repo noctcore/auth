@@ -5,9 +5,10 @@
  * Every step needs a live session read from the store, and every one counts
  * against `approvalsPerUser`, `approvalsPerIp` and `approvalsSiteWide`
  * BEFORE the code is looked up, right or wrong, so the short code cannot be
- * guessed in bulk. A wrong
- * code, an expired one and one already decided answer the same
- * (`invalid_token`).
+ * guessed in bulk. A wrong code, an expired one and one already decided
+ * answer the same (`invalid_token`). A login whose client the app has since
+ * removed from `clients` cannot be looked up or approved (`unknown_client`);
+ * it can still be denied.
  *
  * Approving needs more, in this order: the user's explicit statement that
  * they started this login on their own device (`startedOnMyDevice: true`;
@@ -110,6 +111,25 @@ async function find<A>(r: Runtime, input: DeviceCodeInput<A>): Promise<AuthResul
   return ok({ live, ...found });
 }
 
+/**
+ * The name of the login's client, if the app still lists it. A client
+ * removed from `clients` after the login started is refused like an unknown
+ * one at start (`unknown_client`), fail closed: the user is never told a
+ * disabled client was approved, and an instance still on the old config
+ * cannot mint for an approval made on the new one.
+ */
+async function configuredClient<A>(
+  r: Runtime,
+  found: Found<A>,
+  meta: RequestMeta,
+): Promise<AuthResult<string>> {
+  const name = r.settings.clients.get(found.login.clientId);
+
+  return name === undefined
+    ? refused(r, 'forbidden', 'unknown_client', found.live.userId, meta)
+    : ok(name);
+}
+
 /** What the code is asking for, for the approval screen. Decides nothing. */
 export async function lookupDeviceLogin<A>(
   r: Runtime,
@@ -117,7 +137,11 @@ export async function lookupDeviceLogin<A>(
 ): Promise<AuthResult<DeviceLoginView>> {
   const found = await find(r, input);
 
-  return found.ok ? ok(loginView(r, found.value.login, input.meta)) : found;
+  if (!found.ok) return found;
+
+  const client = await configuredClient(r, found.value, input.meta);
+
+  return client.ok ? ok(loginView(r, found.value.login, input.meta)) : client;
 }
 
 export async function approveDeviceLogin<A>(
@@ -133,6 +157,9 @@ export async function approveDeviceLogin<A>(
   if (!found.ok) return found;
 
   const { live, login, userCode, device } = found.value;
+  const client = await configuredClient(r, found.value, meta);
+
+  if (!client.ok) return client;
 
   // The scopes were fixed at start; an approval that names any is refused,
   // so a caller can never believe it narrowed or widened them.
@@ -142,7 +169,7 @@ export async function approveDeviceLogin<A>(
     return refused(r, 'forbidden', 'confirmation_missing', live.userId, meta);
 
   const checked = r.keys
-    ? await grantFor(r, r.keys, live, login, input)
+    ? await grantFor(r.keys, client.value, live, login, input)
     : await checkApprover(r, live, input);
 
   if (!checked.ok) return checked;
@@ -217,14 +244,12 @@ export async function denyDeviceLogin<A>(
  * with the device code).
  */
 async function grantFor<A>(
-  r: Runtime,
   keys: KeyCredential,
+  client: string,
   live: StoredSession<A>,
   login: PendingLogin,
   input: ApproveDeviceLoginInput<A>,
 ): Promise<AuthResult<string>> {
-  const client = r.settings.clients.get(login.clientId) ?? login.clientId;
-
   const grant = await keys.grants.authorizeCreation(
     {
       session: live,
