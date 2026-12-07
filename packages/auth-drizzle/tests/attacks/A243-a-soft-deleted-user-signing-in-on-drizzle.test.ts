@@ -56,14 +56,17 @@ describe.skipIf(!databaseUrl)('A243 a soft-deleted user signing in on drizzle', 
     expect(await app.memory.sessions.listByUser(id)).toEqual([]);
   });
 
-  /** The purposes of the user's stored tokens. */
-  async function purposes(id: string): Promise<string[]> {
+  /**
+   * The user's stored reset links. Only the reset purpose is counted, because
+   * registration may store its verification token at any moment.
+   */
+  async function resetTokens(id: string): Promise<number> {
     const rows = await open.db
       .select({ purpose: authTokens.purpose })
       .from(authTokens)
       .where(eq(authTokens.userId, id));
 
-    return rows.map((r) => r.purpose).sort();
+    return rows.filter((r) => r.purpose === 'password-reset').length;
   }
 
   it('mails no reset link and stores no token for a deleted account', async () => {
@@ -71,20 +74,16 @@ describe.skipIf(!databaseUrl)('A243 a soft-deleted user signing in on drizzle', 
 
     await softDelete(open.db, id);
 
-    // Registration stored its verification token; the reset request adds nothing.
-    const before = await purposes(id);
-
     expect(await app.resetLink(email)).toBe('');
-    expect(await purposes(id)).toEqual(before);
+    expect(await resetTokens(id)).toBe(0);
   });
 
   it('refuses a reset link minted before the deletion, and keeps the old hash', async () => {
     const { app, email, id } = await deletedAccount();
-    const before = await purposes(id);
     const link = await app.resetLink(email);
 
     expect(link).not.toBe('');
-    expect((await purposes(id)).length).toBe(before.length + 1);
+    expect(await resetTokens(id)).toBe(1);
 
     await softDelete(open.db, id);
 
