@@ -1,6 +1,6 @@
 # Vision
 
-@noctcore/auth is authentication for TypeScript servers in the spirit of Lucia: small modules you can read in an afternoon, each tied to the attack or mistake it exists for. A Bun workspace of five packages (`auth`, `auth-nestjs`, `auth-prisma`, `auth-redis`, `auth-trpc`), all sharing one version. It is early development (0.x previews, not for production yet).
+@noctcore/auth is authentication for TypeScript servers in the spirit of Lucia: small modules you can read in an afternoon, each tied to the attack or mistake it exists for. A Bun workspace of six packages (`auth`, `auth-drizzle`, `auth-nestjs`, `auth-prisma`, `auth-redis`, `auth-trpc`), all sharing one version. It is early development (0.x previews, not for production yet).
 
 ## Goals
 - Migrate Aldra's authentication onto this package (issues #23 and #25); the owner decides when.

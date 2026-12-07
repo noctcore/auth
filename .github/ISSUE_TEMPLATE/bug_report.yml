@@ -18,6 +18,7 @@ body:
         - '@noctcore/auth/testing'
         - '@noctcore/auth-redis'
         - '@noctcore/auth-prisma'
+        - '@noctcore/auth-drizzle'
         - The example app
         - Not sure
     validations:

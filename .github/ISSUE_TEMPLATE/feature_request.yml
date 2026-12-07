@@ -21,6 +21,7 @@ body:
         - '@noctcore/auth (core)'
         - '@noctcore/auth-redis'
         - '@noctcore/auth-prisma'
+        - '@noctcore/auth-drizzle'
         - A new adapter or plugin package
         - Not sure
     validations:
