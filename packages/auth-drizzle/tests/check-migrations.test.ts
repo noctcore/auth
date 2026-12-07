@@ -148,6 +148,7 @@ describe('the migration check', () => {
     ['an escaped quote in an E string', "SELECT E'\\'; DROP TABLE x;'; DROP TABLE auth_token;"],
     ['a doubled quote', "SELECT 'it''s'; DROP TABLE auth_token;"],
     ['a quoted name holding ; and --', 'SELECT 1 AS "a;--b"; DROP TABLE "auth_token";'],
+    ['a quoted name with a doubled quote', 'SELECT 1 AS "a"";b"; DROP TABLE "auth_token";'],
     ['a nested block comment', '/* outer /* inner */ still a comment */ DROP TABLE auth_token;'],
     ['a dollar body holding ; and --', 'SELECT $x$ ; -- $x$; DROP TABLE auth_token;'],
   ])('reads past %s and still sees the DROP after it', (_, text) => {
@@ -179,6 +180,22 @@ describe('the migration check', () => {
     ).toEqual(['drops NOT NULL from auth_counter.valid_until']);
 
     expect(reasons('SELECT $1, a$b$c FROM t;')).toEqual([]);
+  });
+
+  it('refuses bodies nested past what it reads, and a body that never closes inside', () => {
+    expect(reasons('DO $a$ $b$ $c$ $d$ DROP TABLE auth_token; $d$ $c$ $b$ $a$;')).toEqual([
+      'nests dollar-quoted bodies more than 3 deep, so the rest cannot be checked',
+    ]);
+
+    expect(reasons('DO $a$ $b$ $c$ SELECT 1; $c$ $b$ $a$;')).toEqual([]);
+
+    expect(reasons("DO $$ SELECT 'oops; $$; DROP TABLE auth_token;")).toEqual([
+      'has a string inside a dollar-quoted body that never closes, so the rest cannot be checked (PostgreSQL refuses it too)',
+    ]);
+
+    expect(reasons("SELECT e'\\''; DROP TABLE auth_token;")).toEqual([
+      'drops the table auth_token',
+    ]);
   });
 
   it.each([
@@ -293,6 +310,10 @@ describe('auth-drizzle-check-migrations', () => {
     // A flag at the end with no value: no table, and no columns.
     expect(parseArguments(['a', '--user-columns'])).toEqual({ paths: ['a'], options: {} });
     expect(parseArguments(['a', '--user-table'])).toEqual({ paths: ['a'], options: {} });
+
+    expect(parseArguments(['--user-table', 'people', '--user-keys']).options).toEqual({
+      userTable: { name: 'people', columns: user.userTable.columns },
+    });
   });
 
   it('checks a file given by name, a rollback included', () => {

@@ -65,7 +65,7 @@ function describe(table: PgTable): ProtectedTable {
   const constraints = [
     ...config.primaryKeys.map((key) => key.getName()),
     ...config.uniqueConstraints.flatMap((key) => key.getName() ?? []),
-    ...config.indexes.filter((index) => index.config.unique).map((index) => index.config.name),
+    ...config.indexes.flatMap((index) => (index.config.unique ? [index.config.name] : [])),
     ...config.columns.filter((column) => column.primary).map(() => `${config.name}_pkey`),
   ].filter((name): name is string => typeof name === 'string');
 
@@ -99,6 +99,7 @@ export function migrationStatements(text: string): {
   statements: string[];
   bodyStatements: string[];
   unclosed?: string;
+  tooDeep?: true;
 } {
   const read = readSql(text);
   const keep = (list: readonly string[]) => list.map(normalise).filter((s) => s !== '');
@@ -107,6 +108,7 @@ export function migrationStatements(text: string): {
     statements: keep(read.statements),
     bodyStatements: keep(read.bodyStatements),
     ...(read.unclosed === undefined ? {} : { unclosed: read.unclosed }),
+    ...(read.tooDeep ? { tooDeep: true as const } : {}),
   };
 }
 
@@ -265,6 +267,12 @@ export function checkMigrationSql(
       ),
     ),
   ];
+
+  if (read.tooDeep)
+    problems.push({
+      statement: '(the rest of the file)',
+      reason: 'nests dollar-quoted bodies more than 3 deep, so the rest cannot be checked',
+    });
 
   if (read.unclosed)
     problems.push({

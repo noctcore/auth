@@ -113,6 +113,18 @@ describe('the store error mapping', () => {
     expect(Object.getOwnPropertyNames(odd.cause)).not.toContain('code');
     expect(Object.getOwnPropertyNames(odd.cause)).not.toContain('syscall');
 
+    const noPort = withoutStatement(
+      Object.assign(new Error('x'), {
+        code: 'ENOTFOUND',
+        syscall: 'getaddrinfo',
+        address: 'db.internal',
+      }),
+      'token store',
+      'consume',
+    );
+
+    expect((noPort.cause as Error).message).toBe('getaddrinfo ENOTFOUND db.internal');
+
     expect(withoutStatement('not an error', 'token store', 'consume').name).toBe(
       'DrizzleAuthStoreError',
     );
