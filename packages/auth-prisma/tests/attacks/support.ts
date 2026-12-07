@@ -27,6 +27,30 @@ export function sampleSession(overrides: Partial<StoredSession> = {}): StoredSes
 }
 
 /**
+ * Resolves once another connection is waiting on a row lock in a statement
+ * that contains `statement`: the moment a race is set up, read from the
+ * server instead of guessed with a timer.
+ */
+export async function waitForLockWaiter(
+  observer: PrismaRawClient,
+  statement: string,
+): Promise<void> {
+  const pattern = `%${statement}%`;
+
+  for (let attempt = 0; attempt < 500; attempt++) {
+    const rows = await observer.$queryRaw<{ waiting: number }[]>`
+      SELECT count(*)::int AS "waiting" FROM pg_stat_activity
+      WHERE "wait_event_type" = 'Lock' AND "query" LIKE ${pattern}`;
+
+    if ((rows[0]?.waiting ?? 0) > 0) return;
+
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+
+  throw new Error(`no connection waited on a lock in: ${statement}`);
+}
+
+/**
  * A session client over a transaction's client, for the one-statement
  * methods (`get`, `touch`, `delete`): inside one transaction `now()` stands
  * still, which puts a row exactly at the expiry boundary.

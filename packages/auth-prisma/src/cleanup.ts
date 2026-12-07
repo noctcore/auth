@@ -10,6 +10,14 @@
  * minute by default) is a margin for a database clock that gets stepped back.
  * Deletes go in batches on the `validUntil` index, so no statement holds
  * many row locks or runs long.
+ *
+ * The test is on the DELETE itself as well as in its batch subquery. Under
+ * READ COMMITTED, a row that a concurrent statement changed while the DELETE
+ * waited for its lock is re-checked against the DELETE's own WHERE only. A
+ * counter increment restarts an ended window in place, on the same row, so
+ * without the outer test the cleanup would delete the counter that increment
+ * had just made live again (lifting a fresh lock). With it, the re-check sees
+ * the new `validUntil` and keeps the row.
  */
 import type { PrismaRawClient } from './delegates';
 
@@ -46,11 +54,13 @@ export async function deleteExpiredAuthRows(
     ? await inBatches(
         batchSize,
         () => client.$executeRaw`
-          DELETE FROM "AuthSession" WHERE "id" IN (
-            SELECT "id" FROM "AuthSession"
-            WHERE "validUntil" <= now() - ${graceMs}::float8 * interval '1 millisecond'
-            LIMIT ${batchSize}
-          )`,
+          DELETE FROM "AuthSession"
+          WHERE "validUntil" <= now() - ${graceMs}::float8 * interval '1 millisecond'
+            AND "id" IN (
+              SELECT "id" FROM "AuthSession"
+              WHERE "validUntil" <= now() - ${graceMs}::float8 * interval '1 millisecond'
+              LIMIT ${batchSize}
+            )`,
       )
     : 0;
 
@@ -58,11 +68,13 @@ export async function deleteExpiredAuthRows(
     ? await inBatches(
         batchSize,
         () => client.$executeRaw`
-          DELETE FROM "AuthCounter" WHERE "key" IN (
-            SELECT "key" FROM "AuthCounter"
-            WHERE "validUntil" <= now() - ${graceMs}::float8 * interval '1 millisecond'
-            LIMIT ${batchSize}
-          )`,
+          DELETE FROM "AuthCounter"
+          WHERE "validUntil" <= now() - ${graceMs}::float8 * interval '1 millisecond'
+            AND "key" IN (
+              SELECT "key" FROM "AuthCounter"
+              WHERE "validUntil" <= now() - ${graceMs}::float8 * interval '1 millisecond'
+              LIMIT ${batchSize}
+            )`,
       )
     : 0;
 

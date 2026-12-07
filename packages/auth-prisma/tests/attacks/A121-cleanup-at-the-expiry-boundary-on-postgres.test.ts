@@ -10,12 +10,19 @@
 // Stopped by: auth-prisma src/cleanup.ts (`deleteExpiredAuthRows` deletes
 //   only `validUntil <= now() - graceMs`, the exact complement of the
 //   readers' `validUntil > now()` on the same database clock, with a minute
-//   of grace by default).
+//   of grace by default, and tests it on the DELETE itself, so a counter an
+//   increment restarted while the cleanup waited for its row is kept).
 // Learn: Sessions and expiry (/auth/learn/sessions-and-expiry/)
 import { afterAll, describe, expect, it } from 'vitest';
 import { uniqueId } from '@noctcore/auth/testing';
 import { deleteExpiredAuthRows, PrismaCounterStore, PrismaSessionStore } from '../../src';
-import { databaseUrl, inTransaction, postgresClient, sampleSession } from './support';
+import {
+  databaseUrl,
+  inTransaction,
+  postgresClient,
+  sampleSession,
+  waitForLockWaiter,
+} from './support';
 
 describe.skipIf(!databaseUrl)('A121 cleanup at the expiry boundary on postgres', () => {
   const prisma = postgresClient();
@@ -89,6 +96,46 @@ describe.skipIf(!databaseUrl)('A121 cleanup at the expiry boundary on postgres',
 
     expect(seen.live).toEqual([false, false, true]);
     expect(seen.left).toEqual([keys[2]]);
+  });
+
+  it('keeps a counter an increment restarts while the cleanup waits for its row', async () => {
+    const key = uniqueId('counter');
+    const sweeper = postgresClient();
+    const observer = postgresClient();
+
+    try {
+      await counters.increment(key, 60_000);
+
+      await prisma.$executeRaw`
+        UPDATE "AuthCounter" SET "count" = 5, "validUntil" = now() - interval '2 minutes'
+        WHERE "key" = ${key}`;
+
+      let cleanup: Promise<unknown> = Promise.resolve();
+
+      await prisma.$transaction(async (tx) => {
+        // The increment restarts the ended window in place and holds the row lock.
+        const restarted = await new PrismaCounterStore({ client: tx }).increment(key, 60_000);
+
+        expect(restarted.count).toBe(1);
+
+        // The cleanup, on another connection, picked the row while it was
+        // still expired and now waits for this transaction's lock.
+        cleanup = deleteExpiredAuthRows(sweeper, { tables: ['counters'] });
+        cleanup.catch(() => undefined);
+        await waitForLockWaiter(observer, 'DELETE FROM "AuthCounter"');
+      });
+
+      await cleanup;
+
+      const left = await prisma.$queryRaw<{ count: number; live: boolean }[]>`
+        SELECT "count", "validUntil" > now() AS "live" FROM "AuthCounter" WHERE "key" = ${key}`;
+
+      expect(left).toEqual([{ count: 1, live: true }]);
+      expect((await counters.get(key))?.count).toBe(1);
+    } finally {
+      await sweeper.$disconnect();
+      await observer.$disconnect();
+    }
   });
 
   it('keeps an expired row for the grace by default', async () => {
