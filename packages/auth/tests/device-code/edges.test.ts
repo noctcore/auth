@@ -188,7 +188,7 @@ describe('device code: second-factor standing', () => {
 });
 
 describe('device code: a client removed while its login was live', () => {
-  it('shows the client id in place of the name, approves, and never pays out to that client', async () => {
+  it('can still be denied, the screen showing the client id, and never pays out', async () => {
     const store = new MemoryTokenStore();
     const before = deviceApp({ plugin: { store } });
     const started = await before.start({ clientId: 'other-cli' });
@@ -201,14 +201,15 @@ describe('device code: a client removed while its login was live', () => {
     const owner = await after.user();
 
     expect(
-      await after.auth.deviceCode.lookup({
+      await after.auth.deviceCode.deny({
         session: owner.session,
         userCode: started.userCode,
         meta: meta(),
       }),
-    ).toMatchObject({ ok: true, value: { client: { id: 'other-cli', name: 'other-cli' } } });
-
-    expect(await after.approve(owner, started.userCode)).toMatchObject({ ok: true });
+    ).toMatchObject({
+      ok: true,
+      value: { login: { client: { id: 'other-cli', name: 'other-cli' } } },
+    });
 
     const polled = await after.auth.deviceCode.poll({
       clientId: 'other-cli',
@@ -218,6 +219,11 @@ describe('device code: a client removed while its login was live', () => {
 
     // A client the app no longer lists can never poll, so nothing is minted.
     expect(polled).toMatchObject({ error: 'expired_token' });
+
+    for (const t of [before, after])
+      expect(t.audit.events.some((e) => e.type.startsWith('api_key.'))).toBe(false);
+
+    expect(await after.keyStore.listByUser(owner.userId)).toEqual([]);
   });
 });
 
