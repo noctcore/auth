@@ -72,7 +72,7 @@ Refusal [interface]
     readonly ok: false
 RefusalCode [type] = 'session_expired' | 'forbidden' | 'fresh_auth_required' | 'two_factor_enrollment_required' | 'internal'
 SessionExtras [interface]
-    readonly trustedDevice?: { readonly cookie: CookieSpec; } | null
+    readonly trustedDevice?: TrustedDevice | null
 SessionMode [type]<O extends EntryOptions | undefined> = O extends { readonly session: 'optional'; } ? 'optional' : 'required'
 SessionToWrite [type] = Pick<IssuedSession<unknown>, 'cookie' | 'deviceCookie' | 'session'>
 SessionWriter [interface]
