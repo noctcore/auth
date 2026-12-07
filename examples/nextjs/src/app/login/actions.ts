@@ -9,7 +9,7 @@ import { field } from '@/lib/form';
 // included), and `optional` lets a caller with no session through.
 export const login = nextAuth.action(
   async (
-    { setSession, deviceToken, meta },
+    { setSession, readDeviceToken, meta },
     _previous: ActionState,
     form: FormData,
   ): Promise<ActionState> => {
@@ -17,7 +17,7 @@ export const login = nextAuth.action(
       email: field(form, 'email'),
       password: field(form, 'password'),
       rememberMe: form.get('rememberMe') === 'on',
-      deviceToken,
+      deviceToken: readDeviceToken(),
       meta,
     });
 

@@ -60,10 +60,12 @@ export interface EntryContext<
   /** Client IP through the trusted hops, user agent and origin: pass it to the flows. */
   readonly meta: RequestMeta;
   /**
-   * The trusted-device token from its cookie, for `auth.login({ deviceToken })`.
-   * A credential, so not enumerable: it never serializes with the context.
+   * The trusted-device token from its cookie, for
+   * `auth.login({ deviceToken: readDeviceToken() })`, or null without one. A
+   * credential, so the context holds no property with it: it is kept outside
+   * the object, where neither a serializer nor reflection can reach it.
    */
-  readonly deviceToken: string | null;
+  readonly readDeviceToken: () => string | null;
 }
 
 export type SessionMode<O extends EntryOptions | undefined> = O extends {
@@ -120,11 +122,15 @@ export async function checkEntry<U extends AuthUser, A>(
   }
 }
 
+/** Each context's trusted-device token, held outside the object itself. */
+const deviceTokens = new WeakMap<object, string | null>();
+
 /**
- * The context a body gets. `deviceToken` is a credential the core keeps in
- * an HttpOnly cookie, so it is not enumerable: a body that returns or
- * serializes the whole context (`Response.json(ctx)`, `{ ...ctx }`) never
- * writes it into a response or the RSC payload, as `session.id` is kept out.
+ * The context a body gets. The trusted-device token is a credential the core
+ * keeps in an HttpOnly cookie, so the context carries no property with it,
+ * not even a hidden one: a body that returns, serializes, clones or walks the
+ * whole context (`Response.json(ctx)`, `{ ...ctx }`, `Reflect.ownKeys`) never
+ * finds it. `readDeviceToken()` reads it from a WeakMap keyed on the context.
  */
 export function entryContext(
   scope: RequestScope,
@@ -132,12 +138,16 @@ export function entryContext(
   state: RequestState<AuthUser, unknown>,
   signedIn: SignedIn<AuthUser, unknown> | null,
 ): EntryContext<AuthUser, 'optional'> {
-  const context = { ...sessionWriter(scope, options, state), signedIn, meta: state.meta };
+  const context: EntryContext<AuthUser, 'optional'> = {
+    ...sessionWriter(scope, options, state),
+    signedIn,
+    meta: state.meta,
+    readDeviceToken: () => deviceTokens.get(context) ?? null,
+  };
 
-  return Object.defineProperty(context, 'deviceToken', {
-    value: state.deviceToken,
-    enumerable: false,
-  }) as EntryContext<AuthUser, 'optional'>;
+  deviceTokens.set(context, state.deviceToken);
+
+  return context;
 }
 
 /**

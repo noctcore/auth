@@ -106,7 +106,7 @@ function twoFactorSetup(secure: boolean) {
       const result = await auth.login({
         email: form.get('email') as string,
         password: form.get('password') as string,
-        deviceToken: ctx.deviceToken,
+        deviceToken: ctx.readDeviceToken(),
         meta: ctx.meta,
       });
 

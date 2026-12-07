@@ -24,8 +24,8 @@ createNextAuth
 createNextAuth [function]: <U extends AuthUser = AuthUser, A = unknown>(input: NextAuthOptions<U, A>) => { getSession(): Promise<SignedIn<U, A> | null>; requireSession: (checks?: GuardOptions) => Promise<GuardResult<SignedIn<U, A>>>; requireRole(role: string | readonly string[], checks?: Omit<GuardOptions, "role">): Promise<GuardResult<SignedIn<U, A>>>; csrfToken(): Promise<string | null>; csrfFieldName: string; csrfHeaderName: string; action: <Args extends readonly unknown[], R, const O extends EntryOptions | undefined = undefined>(body: (context: EntryContext<U, SessionMode<O>, A>, ...args: Args) => R | Promise<R>, entry?: O | undefined) => (...args: Args) => Promise<Refusal | R>; route: <C, const O extends EntryOptions | undefined = undefined>(handler: (request: Request, context: EntryContext<U, SessionMode<O>, A>, segment: C) => Response | Promise<Response>, entry?: O | undefined) => (request: Request, segment: C) => Promise<Response>; presenceProxy: (config: PresenceProxyOptions) => PresenceProxy; }
 CsrfMode [type] = 'token' | 'origin'
 EntryContext [interface]<U extends AuthUser, S extends 'required' | 'optional', A = unknown>
-    readonly deviceToken: string | null
     readonly meta: RequestMeta
+    readonly readDeviceToken: () => string | null
     readonly setSession: (issued: SessionToWrite, extras?: SessionExtras) => { csrfToken: string; }
     readonly signOut: () => Promise<{ csrfToken: string; }>
     readonly signedIn: S extends 'optional' ? SignedIn<U, A> | null : SignedIn<U, A>
