@@ -23,8 +23,6 @@ const perUserWindow = shortDuration(toMs(deviceCodeLimits.approvalsPerUser.windo
 
 interface Gate {
   readonly name: string;
-  /** The phone drawing has about 57 units a gate, so a long name gets a shorter one. */
-  readonly narrowName?: string;
   readonly note: string;
   /** The note is a config key or a function, not prose. */
   readonly code: boolean;
@@ -34,7 +32,7 @@ const gates: readonly Gate[] = [
   { name: 'Session', note: 'live', code: false },
   { name: 'Budget', note: 'counted', code: false },
   { name: 'Code', note: 'HMAC', code: false },
-  { name: 'Confirm', narrowName: 'Claim', note: 'true', code: true },
+  { name: 'Confirm', note: 'true', code: true },
   { name: 'Factor', note: 'fresh', code: false },
   { name: 'Mint', note: 'at poll', code: false },
 ];
@@ -105,8 +103,8 @@ const description =
   'The user must then confirm the login is theirs, started on their own device: a login an attacker started ' +
   'and sent over, with a code and a pretext, is refused until the user says so, and the approval screen ' +
   'shows the client, the device name it gave, and where the login started so the user can tell. Fresh ' +
-  'authentication and the second factor must hold. Then at the poll the approving session must still be live before the credential is minted, so a ' +
-  'login whose session ended since the approval gets nothing. Your own login gets past all six, and the ' +
+  'authentication and the second factor must hold. Then at the poll the approving session must still be ' +
+  'live before the credential is minted, so a login whose session ended since the approval gets nothing. Your own login gets past all six, and the ' +
   'credential goes to the CLI only.';
 ---
 
@@ -137,7 +135,7 @@ const description =
             return (
               <g>
                 <text class="nc-d-label" x={x} y={L.headY - 18} text-anchor="middle">
-                  {L.kind === 'narrow' ? (gate.narrowName ?? gate.name) : gate.name}
+                  {gate.name}
                 </text>
                 <text class={gate.code ? 'nc-d-code' : 'nc-d-note'} x={x} y={L.headY} text-anchor="middle">
                   {gate.note}
