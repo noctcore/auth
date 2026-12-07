@@ -214,4 +214,29 @@ describe('A500: a reset link redeemed inside an email revert', () => {
     expect((await t.stores.users.findCredentialById(session.userId))?.passwordHash).toBeNull();
     expect(await login(t)).toMatchObject({ ok: false });
   });
+
+  it('refuses a reset that redeemed its link before the revert and writes after it', async () => {
+    const t = setup({ logger: quiet });
+    const { session } = await t.signedInUser();
+    const moved = await changed(t, session, 'mallory@evil.example');
+    const reset = await requestReset(t, 'mallory@evil.example');
+    const tokens = t.auth.context.tokens;
+    const spend = tokens.redeemLink.bind(tokens);
+    let reverted: unknown;
+
+    // The intruder's reset has read the account and redeemed its link; the
+    // whole revert runs before the reset writes its hash.
+    vi.spyOn(tokens, 'redeemLink').mockImplementationOnce(async (...args) => {
+      const redeemed = await spend(...args);
+
+      reverted = await t.auth.revertEmailChange({ token: moved.revert, meta: meta() });
+
+      return redeemed;
+    });
+
+    expect(await redeem(t, reset)).toMatchObject({ ok: false, code: 'invalid_token' });
+    expect(reverted).toMatchObject({ ok: true });
+    expect((await t.stores.users.findCredentialById(session.userId))?.passwordHash).toBeNull();
+    expect(await login(t)).toMatchObject({ ok: false });
+  });
 });

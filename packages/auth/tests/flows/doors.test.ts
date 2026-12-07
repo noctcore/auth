@@ -203,7 +203,7 @@ describe('races between the check and the write', () => {
       return tokenOf(mailer.last('password-reset')?.url);
     };
 
-    const realFindById = stores.users.findById.bind(stores.users);
+    const realFind = stores.users.findCredentialById.bind(stores.users);
     const refusedWrite = await linkFor();
 
     stores.users.setPasswordHash = async () => false;
@@ -216,7 +216,7 @@ describe('races between the check and the write', () => {
 
     const vanished = await linkFor();
 
-    stores.users.findById = async () => null;
+    stores.users.findCredentialById = async () => null;
 
     const gone = await auth.resetPassword({
       token: vanished,
@@ -224,7 +224,7 @@ describe('races between the check and the write', () => {
       meta: meta(),
     });
 
-    stores.users.findById = realFindById;
+    stores.users.findCredentialById = realFind;
 
     expect(write).toMatchObject({
       ok: false,
