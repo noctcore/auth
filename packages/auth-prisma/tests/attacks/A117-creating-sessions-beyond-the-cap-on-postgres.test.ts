@@ -13,10 +13,13 @@
 //   epoch row lock while it writes and evicts, so creates of one user run one
 //   after another; under READ COMMITTED each counts the sessions every earlier
 //   create committed, deletes the oldest beyond the cap, never its own, and
-//   returns what it deleted).
+//   returns what it deleted); auth src/session/legacy-sessions.ts (the
+//   `adoptLegacySessions` wrapper passes the cap and the answer through, so a
+//   wrapped store still caps in its write).
 // Learn: Sessions and expiry (/auth/learn/sessions-and-expiry/)
 import { afterAll, describe, expect, it } from 'vitest';
 import { uniqueId } from '@noctcore/auth/testing';
+import { adoptLegacySessions, type SessionStore } from '@noctcore/auth';
 import { PrismaSessionStore } from '../../src';
 import { databaseUrl, postgresClient, sampleSession } from './support';
 
@@ -27,10 +30,16 @@ describe.skipIf(!databaseUrl)('A117 creating sessions beyond the cap on postgres
     await Promise.all(clients.map((c) => c.$disconnect()));
   });
 
-  const stores = clients.map((client) => new PrismaSessionStore({ client }));
-  const store = (i: number) => stores[i % stores.length] as PrismaSessionStore;
+  const plain: SessionStore[] = clients.map((client) => new PrismaSessionStore({ client }));
 
-  it('leaves exactly the cap after a burst, and reports every eviction once', async () => {
+  // The same stores behind the legacy-session wrapper, as during a migration.
+  const wrapped = plain.map((store) =>
+    adoptLegacySessions(store, { take: () => Promise.resolve(null), maxTtl: '30d' }),
+  );
+
+  async function burstAtTheCap(stores: readonly SessionStore[]): Promise<void> {
+    const store = (i: number) => stores[i % stores.length] as SessionStore;
+
     for (let round = 0; round < 5; round++) {
       const userId = uniqueId('user');
       const base = Date.now();
@@ -44,7 +53,7 @@ describe.skipIf(!databaseUrl)('A117 creating sessions beyond the cap on postgres
       );
 
       const live = (await store(0).listByUser(userId)).map((s) => s.id);
-      const reported = results.flatMap((r) => r.evicted);
+      const reported = results.flatMap((r) => r?.evicted ?? []);
       const gone = burst.map((s) => s.id).filter((id) => !live.includes(id));
 
       expect(live, `round ${round}`).toHaveLength(10);
@@ -56,7 +65,15 @@ describe.skipIf(!databaseUrl)('A117 creating sessions beyond the cap on postgres
       expect([...reported].sort(), `round ${round}`).toEqual([...gone].sort());
 
       // No create evicted the session it wrote.
-      burst.forEach((s, i) => expect(results[i]?.evicted).not.toContain(s.id));
+      burst.forEach((s, i) => expect(results[i]?.evicted ?? []).not.toContain(s.id));
     }
+  }
+
+  it('leaves exactly the cap after a burst, and reports every eviction once', async () => {
+    await burstAtTheCap(plain);
+  });
+
+  it('still caps in the write behind the adoptLegacySessions wrapper', async () => {
+    await burstAtTheCap(wrapped);
   });
 });
