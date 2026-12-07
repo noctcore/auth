@@ -17,6 +17,12 @@ export const PURPOSE = {
   emailReserved: 'email-reserved',
   /** Not a secret: the lockout after a revert that could not restore the address (email-lockout.ts). */
   emailRevertLockout: 'email-revert-lockout',
+  /**
+   * Not a secret: filed under a revert link (found by the link) when a run
+   * failed after moving the address back, with a stamp of the password then,
+   * so a retry of the link runs again (email-change.ts).
+   */
+  emailRevertRetry: 'email-revert-retry',
   /** Not a secret: remembers, after a revert, the address the account may not change to for a while. */
   emailChangeBlock: 'email-change-block',
 } as const;
