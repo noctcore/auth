@@ -266,9 +266,11 @@ describe.skipIf(!databaseUrl)('drizzle postgres stores against the A116 to A122 
 
       await store.create(session, 60_000);
       expect(await store.delete(session.userId, [session.id])).toEqual([session.id]);
+
       expect(await second.touch({ ...session, lastActiveAt: session.lastActiveAt + 1 })).toBe(
         false,
       );
+
       expect(await store.get(session.id)).toBeNull();
     });
 
@@ -349,6 +351,7 @@ describe.skipIf(!databaseUrl)('drizzle postgres stores against the A116 to A122 
         const frozen = new DrizzleSessionStore({ db: tx });
         const frozenCounters = new DrizzleCounterStore({ db: tx });
         const live = await inTurn(rows, async (s) => (await frozen.get(s.id)) !== null);
+
         const liveCounters = await inTurn(
           keys,
           async (k) => (await frozenCounters.get(k)) !== null,
@@ -476,6 +479,7 @@ describe.skipIf(!databaseUrl)('drizzle postgres stores against the A116 to A122 
       const counterStore = new DrizzleCounterStore({
         db: (down[0] as { db: AuthDrizzleDatabase }).db,
       });
+
       const outage = createAuth({ ...base, stores: { ...stores, counters: counterStore } });
       const verify = vi.spyOn(hasher, 'verify');
 

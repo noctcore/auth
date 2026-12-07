@@ -59,6 +59,7 @@ describe.skipIf(!databaseUrl)('A240 spending one token twice on drizzle', () => 
         results.filter((r) => r !== null),
         `round ${round}`,
       ).toEqual([token]);
+
       expect(await stores[1]?.find(token.purpose, token.hash)).toBeNull();
     }
   });

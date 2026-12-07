@@ -137,6 +137,7 @@ describe.skipIf(!databaseUrl)('drizzle user store on postgres', () => {
       table: users,
       writeWhere: isNull(accounts.removedAt),
     });
+
     const address = email();
 
     const user = await new DrizzleUserStore({ db, table: users }).create({
@@ -173,6 +174,7 @@ describe.skipIf(!databaseUrl)('drizzle user store on postgres', () => {
 
     const address = email();
     const hash = `$argon2id$${uniqueId('secret')}`;
+
     const failure = await store
       .create({ email: address, passwordHash: hash })
       .catch((e: unknown) => e);
