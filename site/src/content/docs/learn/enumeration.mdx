@@ -129,6 +129,7 @@ The guide argues against hiding whether an account exists: full protection is ha
 | [A074](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A074-learning-accounts-through-invitations.test.ts) | Learning whether an address has an account through invitations | `plugins/invitations/manage.ts`, `plugins/invitations/accept.ts` |
 | [A085](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A085-learning-lock-state-from-the-locked-answer.test.ts) | Learning account state from the explicit locked answer | `throttle/rules.ts`, `flows/login.ts` |
 | [A089](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A089-another-spelling-under-a-configured-email-policy.test.ts) | Another spelling of the victim's address under a configured email policy | `shared/email.ts`, `create-auth.ts` |
+| [A242](https://github.com/noctcore/auth/blob/main/packages/auth-drizzle/tests/attacks/A242-registering-one-address-twice-at-once-on-drizzle.test.ts) | Registering one address twice at once on the Drizzle user store | `auth-drizzle/user-store.ts`, `auth-drizzle/tables.ts` |
 
 </div>
 
