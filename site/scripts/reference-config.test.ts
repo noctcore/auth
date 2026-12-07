@@ -150,6 +150,23 @@ const prismaFields = ['id', 'email', 'emailVerified', 'passwordHash']
 const touchDefault = (path: string) =>
   read(path, /if \(touch === undefined \|\| touch === true\) return \(\) => (true);/u);
 
+const KEYS = 'auth/src/plugins/api-keys/options.ts';
+const keyDefault = (name: string) => read(KEYS, new RegExp(`options\\.${name},\\s*'(\\w+)'`, 'u'));
+function keyRule(name: string): string {
+  const match = new RegExp(`options\\.${name} \\?\\? \\{ limit: (\\d+), window: '(\\w+)' \\}`, 'u').exec(
+    source(KEYS),
+  );
+
+  expect(match).not.toBeNull();
+
+  return rule(Number(match?.[1]), match?.[2] ?? '');
+}
+const keyPrefix = /const PREFIX = \/\^\[a-z\]\[a-z0-9\]\{(\d+),(\d+)\}\$\/u;/u.exec(source(KEYS));
+const keyScope = /const SCOPE = \/\^\[a-z0-9:\._-\]\{(\d+),(\d+)\}\$\/u;/u.exec(source(KEYS));
+const keyGrantMaxMinutes = Number(
+  read(KEYS, /MAX_GRANT_TTL_MS = (\d+) \* 60_000;/u),
+);
+
 // What create-auth.ts falls back to for each collaborator.
 const fallback = (name: string) => read(CREATE, new RegExp(`config\\.${name} \\?\\? (\\w+);`, 'u'));
 
@@ -283,6 +300,24 @@ const EXPECTED: Record<string, Record<string, string>> = {
         ? '`crypto.getRandomValues`'
         : '',
   },
+  apiKeysOptions: {
+    'apikeys-store': 'required',
+    'apikeys-prefix': 'required',
+    'apikeys-scopes': 'required',
+    'apikeys-permits': 'required',
+    'apikeys-isactive':
+      read(KEYS, /options\.isActive \?\? \(\(\) => (true)\)/u) === 'true' ? 'every user the store finds' : '',
+    'apikeys-maxttl': str(keyDefault('maxTtl')),
+    'apikeys-allownonexpiring':
+      read(KEYS, /allowNonExpiring: (allowNonExpiring === NON_EXPIRING_OPT_IN),/u) ? 'off' : '',
+    'apikeys-revokewithsessions': `\`['${read(KEYS, /options\.revokeWithSessions \?\? \['([\w-]+)'\]/u)}']\``,
+    'apikeys-lastusedinterval': str(keyDefault('lastUsedInterval')),
+    'apikeys-perip': keyRule('perIp'),
+    'apikeys-perkey': keyRule('perKey'),
+    'apikeys-peruser': keyRule('perUser'),
+    'apikeys-maxperuser': lit(num(KEYS, /options\.maxPerUser \?\? (\d+)/u)),
+    'apikeys-grantttl': str(keyDefault('grantTtl')),
+  },
   turnstileOptions: {
     'turnstile-secret': 'required',
     'turnstile-expectedhostnames': 'none',
@@ -382,6 +417,7 @@ const PREFIX: Record<string, string> = {
   nestjsAdapterOptions: 'nestjs-authmodule',
   trpcAdapterOptions: 'trpc-createauthcontext',
   csrfHandout: 'csrf-handout',
+  apiKeysOptions: 'apikeys',
   turnstileOptions: 'turnstile',
   oauthOptions: 'oauth',
   oidcOptions: 'oidc',
@@ -407,6 +443,9 @@ const DOES_FACTS: Record<string, readonly string[]> = {
   'throttle-lockout-baselock': [`multiplies it by ${lockFactor}`],
   'argon2id-timecost': [`OWASP's ${owaspTimeCost} at this memory`],
   'adoptlegacysessions-take': ['SHA-256'],
+  'apikeys-prefix': [`${Number(keyPrefix?.[1]) + 1} to ${Number(keyPrefix?.[2]) + 1} lowercase letters`],
+  'apikeys-scopes': [`each ${keyScope?.[1]} to ${keyScope?.[2]} characters`],
+  'apikeys-grantttl': [`at most ${keyGrantMaxMinutes} minutes`],
 };
 
 // The tests -------------------------------------------------------------------

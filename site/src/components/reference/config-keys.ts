@@ -775,6 +775,58 @@ export const argon2idOptions: readonly ConfigRow[] = [
   },
 ];
 
+export const apiKeysOptions: readonly ConfigRow[] = [
+  { key: 'store', type: 'ApiKeyStore', default: 'required', does: '`PrismaApiKeyStore` from `@noctcore/auth-prisma`, or your own that passes `apiKeyStoreConformance`.' },
+  {
+    key: 'prefix',
+    type: 'string',
+    default: 'required',
+    does: 'Your name for your keys (`acme` gives `acme_<key id>_<secret>`): 2 to 12 lowercase letters and digits, starting with a letter. Register it with secret scanners.',
+  },
+  {
+    key: 'scopes',
+    type: 'string[]',
+    default: 'required',
+    does: 'The allowlist, at least one scope, each 1 to 64 characters of lowercase letters, digits and `: . _ -`, none twice.',
+  },
+  {
+    key: 'permits',
+    type: '({ user, scope }) => boolean',
+    default: 'required',
+    does: 'Your permission check, asked for each scope at creation and on every `requireScope` with the owner as they stand now. A throw refuses.',
+  },
+  {
+    key: 'isActive',
+    type: '(user) => boolean',
+    default: 'every user the store finds',
+    does: 'Asked on every verification after the secret matched; `false` stops every key of a user your app disabled. A throw refuses.',
+  },
+  { key: 'maxTtl', type: 'Duration', default: "`'365d'`", does: 'The longest expiry a key may be given.' },
+  {
+    key: 'allowNonExpiring',
+    type: "'keys-never-expire'",
+    default: 'off',
+    does: "Allows `expiresIn: 'never'`. Any other value is refused; a warning is logged at startup while it is on.",
+  },
+  {
+    key: 'revokeWithSessions',
+    type: 'string[]',
+    default: "`['email-reverted']`",
+    does: "Revocation reasons that also revoke every key of the user. Add `'revoke-all'` for sign out everywhere.",
+  },
+  { key: 'lastUsedInterval', type: 'Duration', default: "`'5m'`", does: 'How stale `lastUsedAt` may get before a request writes it again.' },
+  { key: 'perIp', type: 'AttemptRule', default: "20 per `'5m'`", does: 'Failed verifications per client IP.' },
+  { key: 'perKey', type: 'AttemptRule', default: "10 per `'15m'`", does: 'Failed verifications per key id, known or not. A full window refuses the right secret too.' },
+  { key: 'perUser', type: 'AttemptRule', default: "10 per `'1h'`", does: 'Keys one user may create.' },
+  { key: 'maxPerUser', type: 'number', default: '`50`', does: 'Keys one user may hold at once, expired ones included until revoked.' },
+  {
+    key: 'grantTtl',
+    type: 'Duration',
+    default: "`'10m'`",
+    does: 'How long a creation grant (`authorizeCreation`) can be redeemed; at most 15 minutes.',
+  },
+];
+
 export const redisStoresOptions: readonly ConfigRow[] = [
   {
     key: 'prefix',
