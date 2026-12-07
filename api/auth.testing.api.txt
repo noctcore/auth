@@ -218,9 +218,13 @@ RequestMeta [interface]
     readonly ip: string
     readonly origin?: string | undefined
     readonly userAgent?: string | undefined
+SessionCreateOptions [interface]
+    readonly maxPerUser: number | null
+SessionCreateResult [interface]
+    readonly evicted: readonly string[]
 SessionStore [interface]
     bumpEpoch(userId: string): Promise<number>
-    create(session: StoredSession, ttlMs: number): Promise<void>
+    create(session: StoredSession, ttlMs: number, options?: SessionCreateOptions): Promise<void | SessionCreateResult>
     delete(userId: string, ids: readonly string[]): Promise<void | readonly string[]>
     get(id: string): Promise<StoredSession | null>
     getEpoch(userId: string): Promise<number>
