@@ -1,4 +1,4 @@
-// A155: a way in that outlives a retried email revert.
+// A158: a way in that outlives a retried email revert.
 //
 // An intruder holding the owner's session makes an API key (or links their
 // provider account), then moves the account to their address. The owner
@@ -25,7 +25,7 @@ import { oauthApp } from '../oauth/setup';
 
 const quiet = { warn: () => undefined, error: () => undefined };
 
-describe('A155: a way in that outlives a retried email revert', () => {
+describe('A158: a way in that outlives a retried email revert', () => {
   it("removes the intruder's key when the owner retries a revert that failed on the key store", async () => {
     const t = apiKeyApp({ overrides: { logger: quiet } });
     const owner = await t.user('member', 'ada@example.com');

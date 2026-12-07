@@ -1,4 +1,4 @@
-// A143: a key outranking its owner, after the owner was demoted.
+// A146: a key outranking its owner, after the owner was demoted.
 //
 // An admin makes a deploy key, then loses the admin role (or leaves the team).
 // If the key carries its scopes as a standing grant, the script keeps admin
@@ -17,7 +17,7 @@ import { apiKeys } from '../../src/plugins/api-keys';
 import { MemoryApiKeyStore } from '../../src/testing';
 import { apiKeyApp, PREFIX, SCOPES } from '../api-keys/setup';
 
-describe('A143: a key outranking its owner, after the owner was demoted', () => {
+describe('A146: a key outranking its owner, after the owner was demoted', () => {
   it('refuses to start without a permission check', () => {
     expect(() =>
       apiKeys({

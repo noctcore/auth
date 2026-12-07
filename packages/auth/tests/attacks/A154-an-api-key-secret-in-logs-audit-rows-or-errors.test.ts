@@ -1,4 +1,4 @@
-// A151: reading an API key secret out of logs, audit rows or error answers.
+// A154: reading an API key secret out of logs, audit rows or error answers.
 //
 // Logs and audit tables are read by more people, kept longer and shipped to
 // more places than the key table. A library that logs the header it refused,
@@ -16,7 +16,7 @@ import { describe, expect, it } from 'vitest';
 
 import { apiKeyApp, bearer, meta } from '../api-keys/setup';
 
-describe('A151: reading an API key secret out of logs, audit rows or error answers', () => {
+describe('A154: reading an API key secret out of logs, audit rows or error answers', () => {
   it('never puts the secret in a log line, an audit row, a stored row or a refusal', async () => {
     let failPermits = false;
     const t = apiKeyApp({ plugin: { perKey: { limit: 2, window: '1m' } } });

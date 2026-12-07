@@ -1,4 +1,4 @@
-// A144: using an API key past its expiry, or making one that never expires.
+// A147: using an API key past its expiry, or making one that never expires.
 //
 // Keys end up in CI settings, dotfiles and old laptops. One that never
 // expires stays a working credential long after anyone remembers it exists,
@@ -15,7 +15,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { apiKeyApp, meta } from '../api-keys/setup';
 
-describe('A144: using an API key past its expiry, or making one that never expires', () => {
+describe('A147: using an API key past its expiry, or making one that never expires', () => {
   it('refuses a key from the moment it expires, and writes no last use', async () => {
     const t = apiKeyApp();
     const owner = await t.user();

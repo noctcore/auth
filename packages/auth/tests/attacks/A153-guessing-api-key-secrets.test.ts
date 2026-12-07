@@ -1,4 +1,4 @@
-// A150: guessing API key secrets: brute force on one key id, or a spray of
+// A153: guessing API key secrets: brute force on one key id, or a spray of
 // ids from one address.
 //
 // A 256-bit secret cannot be guessed, but an endpoint that answers every guess
@@ -19,7 +19,7 @@ import { apiKeyApp } from '../api-keys/setup';
 
 const guess = (id: string, n: number) => `acme_${id}_${n.toString(16).padStart(64, '0')}`;
 
-describe('A150: guessing API key secrets', () => {
+describe('A153: guessing API key secrets', () => {
   it('answers misses on one key id with rate_limited once perKey is full, from any address', async () => {
     const t = apiKeyApp({ plugin: { perKey: { limit: 3, window: '15m' } } });
     const { key } = await t.key(await t.user());

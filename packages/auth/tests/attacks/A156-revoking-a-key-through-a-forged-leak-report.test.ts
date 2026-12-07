@@ -1,4 +1,4 @@
-// A153: revoking someone's API key through a forged leak report.
+// A156: revoking someone's API key through a forged leak report.
 //
 // A secret scanner reports keys it finds in public, and the app revokes them.
 // Key ids are public (they are in key lists, audit rows and the key's own
@@ -14,7 +14,7 @@ import { describe, expect, it } from 'vitest';
 
 import { apiKeyApp, meta, PREFIX } from '../api-keys/setup';
 
-describe("A153: revoking someone's API key through a forged leak report", () => {
+describe("A156: revoking someone's API key through a forged leak report", () => {
   it('revokes nothing for a known key id with a made-up secret', async () => {
     const t = apiKeyApp();
     const owner = await t.user();

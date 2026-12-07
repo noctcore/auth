@@ -1,5 +1,5 @@
 // Wall-clock timing benchmark for the doors an attacker can time (attacks A004
-// and A149).
+// and A152).
 //
 // The gated check is tests/attacks/A004-enumeration-by-timing.test.ts: it
 // counts store calls and password verifies, so it cannot flake. This script

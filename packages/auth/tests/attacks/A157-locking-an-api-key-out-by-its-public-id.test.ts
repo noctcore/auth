@@ -1,4 +1,4 @@
-// A154: locking someone's API key out with its public id.
+// A157: locking someone's API key out with its public id.
 //
 // A key id is public: it is in the key list, the audit trail and the key's own
 // start. If a full per-key failure window refused every request for that id,
@@ -16,7 +16,7 @@ import { apiKeyApp } from '../api-keys/setup';
 
 const guess = (id: string, n: number) => `acme_${id}_${n.toString(16).padStart(64, '0')}`;
 
-describe("A154: locking someone's API key out with its public id", () => {
+describe("A157: locking someone's API key out with its public id", () => {
   it('lets the right secret through a full key window', async () => {
     const t = apiKeyApp({ plugin: { perKey: { limit: 3, window: '15m' } } });
     const { token, key } = await t.key(await t.user());
