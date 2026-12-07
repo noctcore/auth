@@ -752,3 +752,109 @@ describe('device code: configuration', () => {
     );
   });
 });
+
+describe('device code: after the mint', () => {
+  it('leaves the CLI session alone when the approving session signs out after the poll', async () => {
+    const t = deviceApp({ credential: 'session' });
+    const owner = await t.user();
+    const { deviceCode: code, userCode } = await t.start();
+
+    await t.approve(owner, userCode);
+
+    const polled = await t.poll(code);
+
+    if (!polled.ok || polled.value.kind !== 'session') throw new Error('no session');
+
+    await t.auth.logout({ token: owner.token, meta: meta() });
+
+    expect(await t.sessionOf(owner.token)).toBeNull();
+    expect(await t.sessionOf(polled.value.token)).toMatchObject({ userId: owner.userId });
+  });
+
+  it('leaves the CLI key alone when the approving session signs out after the poll', async () => {
+    const t = deviceApp();
+    const owner = await t.user();
+    const { deviceCode: code, userCode } = await t.start();
+
+    await t.approve(owner, userCode);
+
+    const polled = await t.poll(code);
+
+    if (!polled.ok || polled.value.kind !== 'api-key') throw new Error('no key');
+
+    await t.auth.logout({ token: owner.token, meta: meta() });
+
+    expect(
+      await t.auth.apiKeys.verify({
+        headers: { authorization: `Bearer ${polled.value.token}` },
+        meta: cliMeta(),
+      }),
+    ).toMatchObject({ ok: true, value: { user: { id: owner.userId } } });
+  });
+});
+
+describe('device code: what is written down', () => {
+  it.each(['api-key', 'session'] as const)(
+    'puts no device code, user code or credential in an audit row or a log line (%s)',
+    async (credential) => {
+      const t = deviceApp({
+        credential,
+        plugin: { approvalsPerUser: { limit: 6, window: '15m' } },
+      });
+
+      const owner = await t.user();
+      const secrets: string[] = [];
+
+      const remember = (login: { deviceCode: string; userCode: string }) => {
+        secrets.push(login.deviceCode, login.userCode, login.userCode.replaceAll('-', ''));
+      };
+
+      // A login approved and redeemed, with early polls on the way and a replay after.
+      const first = await t.start();
+
+      remember(first);
+      await t.pollNow(first.deviceCode);
+      await t.pollNow(first.deviceCode);
+      await t.approve(owner, first.userCode);
+
+      const polled = await t.poll(first.deviceCode, 10_000);
+
+      if (!polled.ok) throw new Error(`no credential: ${polled.reason}`);
+
+      secrets.push(polled.value.token);
+      await t.poll(first.deviceCode, 10_000);
+
+      // A login denied, approved again too late, then polled by the wrong client.
+      const second = await t.start();
+
+      remember(second);
+
+      await t.auth.deviceCode.deny({
+        session: owner.session,
+        userCode: second.userCode,
+        meta: meta(),
+      });
+
+      await t.approve(owner, second.userCode);
+      await t.poll(second.deviceCode);
+      await t.poll(second.deviceCode, 5_000, 'other-cli');
+
+      // Wrong codes until the approval window is spent.
+      for (let i = 0; i < 4; i++) await t.approve(owner, 'ABC-DEF-GHJ');
+
+      expect(t.audit.events.map((e) => e.type)).toEqual(
+        expect.arrayContaining([
+          'device_code.started',
+          'device_code.approved',
+          'device_code.denied',
+          'device_code.redeemed',
+          'rate_limit.exceeded',
+        ]),
+      );
+
+      const written = JSON.stringify([t.audit.events, t.lines]).toUpperCase();
+
+      for (const secret of secrets) expect(written).not.toContain(secret.toUpperCase());
+    },
+  );
+});
