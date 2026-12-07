@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   apiKeyStoreConformance,
   counterStoreConformance,
+  deviceCodeStoreConformance,
   manualClock,
   MemoryApiKeyStore,
   invitationStoreConformance,
@@ -31,6 +32,7 @@ const api = { describe, it };
 
 runConformance('memory session store', sessionStoreConformance(stores.sessions, context), api);
 runConformance('memory token store', tokenStoreConformance(stores.tokens), api);
+runConformance('memory device-code store', deviceCodeStoreConformance(stores.tokens), api);
 runConformance('memory counter store', counterStoreConformance(stores.counters, context), api);
 
 runConformance(
