@@ -64,6 +64,7 @@ describe('secureAccount', () => {
     expect(
       await t.auth.requestEmailChange({ session, newEmail: 'grace@example.com', meta: meta() }),
     ).toMatchObject({ ok: true });
+
     expect(await t.stores.tokens.findByUser(PURPOSE.emailChange, session.userId)).not.toBeNull();
 
     await expect(t.auth.sessions.revokeAll({ session, meta: meta() })).rejects.toThrow(

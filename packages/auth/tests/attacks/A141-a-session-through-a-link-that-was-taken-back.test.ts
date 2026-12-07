@@ -155,6 +155,7 @@ describe('A141: a session through a provider link that was taken back', () => {
       expect(
         await app.auth.oauth.unlink({ session: fresh, provider: 'acme', meta: meta() }),
       ).toMatchObject({ ok: true });
+
       expect(await app.link(fresh, 'ada-own')).toMatchObject({ ok: true });
     });
 
