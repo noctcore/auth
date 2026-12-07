@@ -10,7 +10,8 @@
     "typecheck": "prisma generate && tsc --noEmit",
     "test": "vitest run --passWithNoTests",
     "test:integration": "prisma generate && prisma db push && vitest run --config vitest.integration.config.ts",
-    "bench:timing": "prisma generate && prisma db push && bun tests/timing.ts"
+    "bench:timing": "prisma generate && prisma db push && bun tests/timing.ts",
+    "bench:stores": "prisma generate && prisma db push && bun tests/store-bench.ts"
   },
   "dependencies": {
     "@noctcore/auth": "workspace:*",
