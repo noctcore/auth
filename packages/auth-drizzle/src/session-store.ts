@@ -197,7 +197,8 @@ export class DrizzleSessionStore implements SessionStore {
     const rows = await guarded(STORE, 'delete', () =>
       this.db
         .delete(s)
-        .where(and(eq(s.userId, userId), inArray(s.id, unique)))
+        // The ids go as one array parameter, however many there are.
+        .where(and(eq(s.userId, userId), sql`${s.id} = ANY(${sql.param(unique)}::text[])`))
         .returning({ id: s.id, live: sql<boolean>`${isLive(s.validUntil)}` }),
     );
 
