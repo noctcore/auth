@@ -27,6 +27,8 @@ export interface GitHubUser {
   readonly emails?: readonly GitHubEmail[];
   /** The status `/user/emails` answers with instead of the list (a missing scope, an outage). */
   readonly emailsStatus?: number;
+  /** The `/user/emails` body as it is, for a malformed answer. */
+  readonly emailsRaw?: unknown;
 }
 
 export interface DiscordUser {
@@ -167,12 +169,10 @@ export function fakeGitHub() {
     api: (path, user) => {
       if (path === '/user')
         return { id: user.id, login: user.login ?? 'octocat', email: user.email ?? null };
-      if (path === '/user/emails')
-        return user.emailsStatus === undefined
-          ? (user.emails ?? []).map((entry) => ({ ...entry, visibility: null }))
-          : json({ message: 'refused' }, user.emailsStatus);
+      if (path !== '/user/emails') return null;
+      if (user.emailsStatus !== undefined) return json({ message: 'refused' }, user.emailsStatus);
 
-      return null;
+      return user.emailsRaw ?? (user.emails ?? []).map((entry) => ({ ...entry, visibility: null }));
     },
   });
 }
