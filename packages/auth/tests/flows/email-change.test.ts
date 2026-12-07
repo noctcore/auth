@@ -912,9 +912,10 @@ describe('revertEmailChange', () => {
     });
   });
 
-  it('runs the securing steps again when the unspent link meets an account an earlier run moved back', async () => {
+  /** A revert whose `secureAccount` step fails once the address is back, until `failing` is cleared. */
+  async function failedRevert() {
     const calls: string[] = [];
-    let failing = true;
+    const state = { failing: true };
 
     const t = setup({
       logger: { warn: () => undefined, error: () => undefined },
@@ -922,7 +923,7 @@ describe('revertEmailChange', () => {
         secureAccount: ({ reason }: { reason: string }) => {
           calls.push(reason);
 
-          if (failing) throw new Error('store down');
+          if (state.failing) throw new Error('store down');
         },
       },
     });
@@ -937,29 +938,117 @@ describe('revertEmailChange', () => {
     // The first run moved the address back before the hook failed.
     expect((await t.stores.users.findById(session.userId))?.email).toBe('ada@example.com');
 
-    // The owner sets a password in between; the retry removes it again.
-    await t.stores.users.setPasswordHash(session.userId, 'plain:between');
-    failing = false;
+    state.failing = false;
     calls.length = 0;
 
-    expect(await t.auth.revertEmailChange({ token: after.revert, meta: meta() })).toEqual({
+    return { t, session, revert: after.revert, calls };
+  }
+
+  it('runs every securing step again when the link is retried after a run that failed', async () => {
+    const { t, session, revert, calls } = await failedRevert();
+
+    expect(await t.auth.revertEmailChange({ token: revert, meta: meta() })).toEqual({
       ok: true,
       value: undefined,
     });
 
     expect(calls).toEqual(['email-reverted', 'email-reverted']);
     expect((await t.stores.users.findCredentialById(session.userId))?.passwordHash).toBeNull();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(t.mailer.last('email-change-reverted')).toBeDefined();
 
     expect(
       await t.auth.context.tokens.findLive('email-change-block', session.userId),
-    ).toMatchObject({
-      data: { email: NEW },
-    });
+    ).toMatchObject({ data: { email: NEW } });
 
     // Spent once a run succeeds: single use as before.
-    expect(await t.auth.revertEmailChange({ token: after.revert, meta: meta() })).toMatchObject({
+    expect(await t.auth.revertEmailChange({ token: revert, meta: meta() })).toMatchObject({
       ok: false,
       reason: 'email_revert_unknown',
+    });
+  });
+
+  it('only finishes a retried revert when the owner set a new password since the failed run', async () => {
+    const { t, session, revert, calls } = await failedRevert();
+
+    // The owner recovered with a reset in between, which ran the securing steps itself.
+    await t.stores.users.setPasswordHash(session.userId, 'plain:recovered');
+    t.mailer.sent.length = 0;
+
+    expect(await t.auth.revertEmailChange({ token: revert, meta: meta() })).toEqual({
+      ok: true,
+      value: undefined,
+    });
+
+    expect(calls).toEqual([]);
+
+    expect((await t.stores.users.findCredentialById(session.userId))?.passwordHash).toBe(
+      'plain:recovered',
+    );
+
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(t.mailer.last('email-change-reverted')).toBeUndefined();
+
+    expect(t.audit.events.at(-1)).toMatchObject({
+      type: 'email.change_reverted',
+      data: { passwordCleared: false },
+    });
+
+    expect(await t.auth.context.tokens.findLive('email-reserved', session.userId)).toBeNull();
+
+    expect(await t.auth.revertEmailChange({ token: revert, meta: meta() })).toMatchObject({
+      ok: false,
+      reason: 'email_revert_unknown',
+    });
+  });
+
+  it('refuses the link on an account moved back by hand, without a failed run behind it', async () => {
+    const t = setup();
+    const { session } = await t.signedInUser();
+    const after = await changed(t, session, NEW);
+
+    await t.stores.users.setEmail(session.userId, 'ada@example.com' as never);
+
+    expect(await t.auth.revertEmailChange({ token: after.revert, meta: meta() })).toEqual({
+      ok: false,
+      code: 'invalid_token',
+      reason: 'email_revert_address_moved',
+    });
+
+    expect((await t.stores.users.findCredentialById(session.userId))?.passwordHash).not.toBeNull();
+  });
+
+  it('logs a retry marker that could not be written, and the retry meets the old refusal', async () => {
+    const lines: string[] = [];
+
+    const t = setup({
+      logger: { warn: () => undefined, error: (message: string) => void lines.push(message) },
+      hooks: {
+        secureAccount: () => {
+          throw new Error('store down');
+        },
+      },
+    });
+
+    const { session } = await t.signedInUser();
+    const after = await changed(t, session, NEW);
+    const put = t.auth.context.tokens.putKeyed.bind(t.auth.context.tokens);
+
+    t.auth.context.tokens.putKeyed = async (purpose, ...rest) => {
+      if (purpose === 'email-revert-retry') throw new Error('token store down');
+
+      return put(purpose, ...rest);
+    };
+
+    await expect(t.auth.revertEmailChange({ token: after.revert, meta: meta() })).rejects.toThrow(
+      'store down',
+    );
+
+    expect(lines).toContain('The email revert retry marker was not written');
+
+    expect(await t.auth.revertEmailChange({ token: after.revert, meta: meta() })).toMatchObject({
+      ok: false,
+      reason: 'email_revert_address_moved',
     });
   });
 
