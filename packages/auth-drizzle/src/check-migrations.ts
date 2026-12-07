@@ -113,6 +113,15 @@ export function migrationStatements(text: string): {
 const NAME = '([a-z_][a-z0-9_$]*)';
 const IF_EXISTS = '(?:if exists )?';
 
+// Built once: every statement and action is matched against the same patterns.
+const DROP_TABLE = new RegExp(`^drop table ${IF_EXISTS}`, 'u');
+const ALTER_TABLE = new RegExp(`^alter table ${IF_EXISTS}(?:only )?${NAME} (.+)$`, 'u');
+const DROP_COLUMN = new RegExp(`^drop (?:column )?${IF_EXISTS}${NAME}`, 'u');
+const RENAME_COLUMN = new RegExp(`^rename (?:column )?${NAME} to `, 'u');
+const RETYPE_COLUMN = new RegExp(`^alter (?:column )?${NAME} (?:set data )?type `, 'u');
+const DROP_NOT_NULL = new RegExp(`^alter (?:column )?${NAME} drop not null`, 'u');
+const DROP_CONSTRAINT = new RegExp(`^drop constraint ${IF_EXISTS}${NAME}`, 'u');
+
 /**
  * The table names of a DROP TABLE or TRUNCATE after its keywords, with the
  * trailing options taken off one by one (string checks, no backtracking).
@@ -173,7 +182,7 @@ function problemsIn(statement: string, tables: readonly ProtectedTable[]): strin
       if (owner) reasons.push(`drops the key ${name} of ${owner}`);
     }
 
-  const dropped = new RegExp(`^drop table ${IF_EXISTS}`, 'u').exec(statement);
+  const dropped = DROP_TABLE.exec(statement);
 
   if (dropped)
     for (const name of tableNames(statement.slice(dropped[0].length), [' cascade', ' restrict']))
@@ -190,9 +199,7 @@ function problemsIn(statement: string, tables: readonly ProtectedTable[]): strin
     ]))
       if (byName.has(name)) reasons.push(`empties the table ${name}`);
 
-  const altered = new RegExp(`^alter table ${IF_EXISTS}(?:only )?${NAME} (.+)$`, 'u').exec(
-    statement,
-  );
+  const altered = ALTER_TABLE.exec(statement);
 
   const table = altered ? byName.get(altered[1] ?? '') : undefined;
 
@@ -208,26 +215,24 @@ function problemsIn(statement: string, tables: readonly ProtectedTable[]): strin
   if (/^set schema /u.test(body)) reasons.push(`moves the table ${table.name} to another schema`);
 
   for (const action of actionsOf(body)) {
-    const column =
-      new RegExp(`^drop (?:column )?${IF_EXISTS}${NAME}`, 'u').exec(action) ??
-      new RegExp(`^rename (?:column )?${NAME} to `, 'u').exec(action);
+    const column = DROP_COLUMN.exec(action) ?? RENAME_COLUMN.exec(action);
 
     if (column && needed.has(column[1] ?? '') && !/^drop constraint /u.test(action))
       reasons.push(
         `${action.startsWith('drop') ? 'drops' : 'renames'} the column ${table.name}.${column[1]}`,
       );
 
-    const typed = new RegExp(`^alter (?:column )?${NAME} (?:set data )?type `, 'u').exec(action);
+    const typed = RETYPE_COLUMN.exec(action);
 
     if (typed && needed.has(typed[1] ?? ''))
       reasons.push(`changes the type of ${table.name}.${typed[1]}`);
 
-    const nullable = new RegExp(`^alter (?:column )?${NAME} drop not null`, 'u').exec(action);
+    const nullable = DROP_NOT_NULL.exec(action);
 
     if (nullable && notNull.has(nullable[1] ?? ''))
       reasons.push(`drops NOT NULL from ${table.name}.${nullable[1]}`);
 
-    const constraint = new RegExp(`^drop constraint ${IF_EXISTS}${NAME}`, 'u').exec(action);
+    const constraint = DROP_CONSTRAINT.exec(action);
 
     if (constraint && constraints.has(constraint[1] ?? ''))
       reasons.push(`drops the key ${constraint[1]} of ${table.name}`);
