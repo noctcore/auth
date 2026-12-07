@@ -106,8 +106,26 @@ function checkOptions(options: OidcProviderOptions): void {
     throw new AuthConfigError(`oidc ${options.id}: algorithms must name at least one algorithm`);
 }
 
+/**
+ * What a named provider built on this one adds, never an app option:
+ * other documented spellings of its issuer that an ID token's `iss` may
+ * carry (Google's `accounts.google.com`). The stored issuer stays the
+ * configured one.
+ */
+export interface OidcInternals {
+  readonly issuerAliases?: readonly string[];
+}
+
 /** A generic OpenID Connect provider, configured by its issuer. */
 export function oidc(options: OidcProviderOptions): OAuthProvider {
+  return oidcProvider(options, {});
+}
+
+/** The OIDC provider with what a named provider adds (see `OidcInternals`). */
+export function oidcProvider(
+  options: OidcProviderOptions,
+  internals: OidcInternals,
+): OAuthProvider {
   checkOptions(options);
 
   const cacheTtlMs = configMilliseconds(`oidc ${options.id}: cacheTtl`, options.cacheTtl, '1h');
@@ -121,6 +139,7 @@ export function oidc(options: OidcProviderOptions): OAuthProvider {
   const clientSecret = options.clientSecret ?? null;
   const scopes = [...(options.scopes ?? ['openid', 'email'])];
   const algorithms = [...(options.algorithms ?? ['RS256'])];
+  const issuerAliases = [...(internals.issuerAliases ?? [])];
   const client = new OAuth2Client(clientId, clientSecret, redirectUri);
 
   let discovery: Cached<Discovery> | null = null;
@@ -248,6 +267,7 @@ export function oidc(options: OidcProviderOptions): OAuthProvider {
         token: exchanged.idToken,
         keys: (refresh) => keySet(context, jwksUri, refresh),
         issuer,
+        issuerAliases,
         clientId,
         nonce: input.nonce,
         algorithms,
