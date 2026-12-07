@@ -35,6 +35,7 @@ const MODELS = [
   'AuthCounter',
   'AuthProviderAccount',
   'AuthProviderAccountOwner',
+  'AuthApiKey',
 ];
 
 describe('code sample schema', () => {

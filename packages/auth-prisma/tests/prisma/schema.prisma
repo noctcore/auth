@@ -197,3 +197,23 @@ model AuthProviderAccountOwner {
   // Bumped by every unlink of the user's accounts.
   version Int    @default(0)
 }
+
+// The API keys plugin (@noctcore/auth/api-keys). Only a SHA-256 of the
+// secret is stored, under the public key id. Revoking deletes the row; the
+// last use is written by an update guarded on its old value, so concurrent
+// requests write it at most once per interval and never recreate a revoked key.
+
+model AuthApiKey {
+  id         String    @id
+  userId     String
+  name       String
+  hash       String
+  // The granted scopes, a JSON array of strings.
+  scopes     Json
+  createdAt  DateTime
+  expiresAt  DateTime?
+  lastUsedAt DateTime?
+
+  @@index([userId])
+  @@index([expiresAt])
+}

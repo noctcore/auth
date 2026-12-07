@@ -139,3 +139,12 @@ export interface PrismaSessionClient extends PrismaRawClient {
     options?: PrismaTransactionOptions,
   ): PromiseLike<R>;
 }
+
+/** `prisma.authApiKey`: the delegate of the `AuthApiKey` table in `prisma/auth.prisma`. */
+export interface PrismaApiKeyDelegate {
+  findUnique(args: any): PromiseLike<any>;
+  findMany(args: any): PromiseLike<any[]>;
+  create(args: any): PromiseLike<any>;
+  updateMany(args: any): PromiseLike<{ count: number }>;
+  deleteMany(args: any): PromiseLike<{ count: number }>;
+}

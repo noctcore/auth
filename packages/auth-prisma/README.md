@@ -2,7 +2,7 @@
 
 # @noctcore/auth-prisma
 
-Prisma 7 user, one-time token, two-factor and membership stores for [`@noctcore/auth`](https://github.com/noctcore/auth), and PostgreSQL session and counter stores for apps without Redis.
+Prisma 7 user, one-time token, two-factor, membership, invitation and API key stores for [`@noctcore/auth`](https://github.com/noctcore/auth), and PostgreSQL session and counter stores for apps without Redis.
 
 1. Copy the `AuthToken` model from `node_modules/@noctcore/auth-prisma/prisma/auth.prisma` into your schema and migrate.
 2. Hand the stores your client's delegates:
@@ -95,5 +95,20 @@ const store = new PrismaInvitationStore({ client: prisma, invitation: prisma.aut
 - `consume` is one delete by the unique hash that returns the row, so of many concurrent accepts exactly one gets the invitation.
 - The unique (scope, email) index keeps one invitation per scope and address; an expired one is deleted and replaced in one `$transaction`.
 - Expired rows stay until they are replaced, accepted or revoked. Sweep them with `prisma.authInvitation.deleteMany({ where: { expiresAt: { lte: new Date() } } })` if the table grows.
+
+## API key store
+
+For the API keys plugin (`@noctcore/auth/api-keys`), copy the `AuthApiKey` model, migrate, and hand the store its delegate:
+
+```ts
+import { PrismaApiKeyStore } from '@noctcore/auth-prisma';
+
+const store = new PrismaApiKeyStore(prisma.authApiKey);
+```
+
+- The row holds the SHA-256 of the secret under the public key id, never the secret.
+- `revoke` is one delete guarded on the owner, so of many concurrent revokes exactly one reports the key.
+- The last-use write is one update guarded on the old value (null or older than the interval), so concurrent requests write it at most once and never recreate a revoked key.
+- Expired rows stay until they are revoked. Sweep them with `prisma.authApiKey.deleteMany({ where: { expiresAt: { lte: new Date() } } })` if the table grows.
 
 Every store passes the conformance suite from `@noctcore/auth/testing` on PostgreSQL in CI.
