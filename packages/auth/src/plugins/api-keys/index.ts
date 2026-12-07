@@ -74,7 +74,12 @@ export function apiKeys<A = Record<string, never>>(options: ApiKeysOptions) {
       // fails the flow. Every listed reason also revokes them once the
       // sessions are gone, so a plugin that reports a revocation itself
       // (notifyRevoked) is heard too; after `secureAccount` that run finds
-      // nothing and writes no audit row.
+      // nothing and writes no audit row. During a key store outage one
+      // securing revocation tries three times (before, the sessions report,
+      // after) and writes a refused row for each: the hooks cannot tell one
+      // revocation from the next without state that a crash or a concurrent
+      // revocation could leave out of step, and an extra row is safer than a
+      // skipped revoke.
       secureAccount: async ({ userId, reason }: { userId: string; reason: SecuringReason }) => {
         if (runtime && settings.revokeWithSessions.has(reason))
           await revokeWhileSecuring(runtime, userId, reason);
