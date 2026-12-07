@@ -229,7 +229,10 @@ export function adoptLegacySessions(
 
   const wrapped: AdoptingStore = {
     [LEGACY_LOOKUP]: lookup,
-    create: (session, ttlMs) => store.create(session, ttlMs),
+    // The options carry the cap, and the answer what the store evicted or
+    // fenced: both pass through, so a store that caps in its own write still
+    // does behind this wrapper.
+    create: (session, ttlMs, options) => store.create(session, ttlMs, options),
     get: async (id) => (await lookup(id)).session,
     touch: (session) => store.touch(session),
     delete: (userId, ids) => store.delete(userId, ids),
