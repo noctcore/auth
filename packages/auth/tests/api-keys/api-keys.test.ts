@@ -528,6 +528,26 @@ describe('api keys: revoked with sessions', () => {
     expect(JSON.stringify(t.lines)).not.toContain(token.split('_')[2]);
   });
 
+  it('retries only the store, so a failing audit write never hides a revoke', async () => {
+    const t = apiKeyApp();
+    const owner = await t.user();
+    const { token } = await t.key(owner);
+    const revokeAll = vi.spyOn(t.store, 'revokeAll');
+    const emit = t.auth.context.emit.bind(t.auth.context);
+
+    vi.spyOn(t.auth.context, 'emit').mockImplementation(async (event, meta) => {
+      if (event.type === 'api_key.revoked') throw new Error('audit down');
+
+      return emit(event, meta);
+    });
+
+    await t.auth.context.revokeAllSessions(owner.userId, 'email-reverted');
+
+    expect(revokeAll).toHaveBeenCalledTimes(1);
+    expect(await t.verify(token)).toMatchObject({ ok: false, reason: 'invalid_api_key' });
+    expect(t.audit.events.some((e) => e.reason === 'revoke_with_sessions_failed')).toBe(false);
+  });
+
   it('knows every revocation reason a built-in flow sends', () => {
     const files = readdirSync(SRC, { recursive: true, encoding: 'utf8' }).filter((f) =>
       f.endsWith('.ts'),
@@ -538,7 +558,7 @@ describe('api keys: revoked with sessions', () => {
     for (const file of files) {
       const text = readFileSync(join(SRC, file), 'utf8');
 
-      for (const m of text.matchAll(/revokeAllSessions\([^,]+,\s*'([a-z-]+)'/gu))
+      for (const m of text.matchAll(/(?:revokeAllSessions|notifyRevoked)\([^)]*?'([a-z-]+)'/gu))
         sent.add(m[1] ?? '');
 
       for (const m of text.matchAll(/_REVOCATION = '([a-z-]+)'/gu)) sent.add(m[1] ?? '');
