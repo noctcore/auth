@@ -58,6 +58,7 @@ describe.skipIf(!databaseUrl)('A116 a login racing revoke-all on postgres', () =
       const left = await revokes.listByUser(userId);
 
       expect(current, `round ${i}`).toBe(epoch + 1);
+
       expect(
         left.filter((s) => s.epoch !== current).map((s) => s.id),
         `round ${i}`,
