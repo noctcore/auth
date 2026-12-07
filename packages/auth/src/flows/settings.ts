@@ -72,8 +72,12 @@ export interface FlowSettings {
 
 /**
  * The user without its hash: what hooks and callers are given. The same
- * fields a spread copies, but a getter is carried over, not called: one that
- * throws is then refused by the frozen view the hooks get, not thrown here.
+ * fields a spread copies, each read once on the credential itself, so a
+ * getter that reads a hidden field, a private one or the hash still answers
+ * as it does on the store's object, and its answer is pinned as data. A
+ * getter that throws is carried over as one that throws the same error, so
+ * the frozen view the hooks get refuses the user (`user_not_readable`)
+ * instead of the flow throwing here.
  */
 export function publicUser<U extends AuthUser>(credential: WithPasswordHash<U>): U {
   const user = {};
@@ -81,8 +85,24 @@ export function publicUser<U extends AuthUser>(credential: WithPasswordHash<U>):
   for (const key of Reflect.ownKeys(credential)) {
     const field = Object.getOwnPropertyDescriptor(credential, key);
 
-    if (key !== 'passwordHash' && field?.enumerable) Object.defineProperty(user, key, field);
+    if (key === 'passwordHash' || !field?.enumerable) continue;
+
+    Object.defineProperty(user, key, { ...readOnce(credential, key), enumerable: true });
   }
 
   return user as U;
+}
+
+/** A field of `source` read once: its value as writable data, or a getter that throws what reading it threw. */
+function readOnce(source: object, key: PropertyKey): PropertyDescriptor {
+  try {
+    return { value: Reflect.get(source, key) as unknown, writable: true, configurable: true };
+  } catch (error) {
+    return {
+      get() {
+        throw error;
+      },
+      configurable: true,
+    };
+  }
 }
