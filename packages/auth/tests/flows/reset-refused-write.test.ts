@@ -79,4 +79,38 @@ describe('a reset whose write the store refuses', () => {
     expect(refused).toMatchObject({ ok: false, reason: 'reset_write_refused' });
     expect(await liveTokens(t, session.userId)).toEqual([]);
   });
+
+  it('refuses a reset whose password was removed between its read and its write', async () => {
+    const t = queued();
+    const { session } = await t.signedInUser(EMAIL);
+    const link = await linkFor(t);
+    const tokens = t.auth.context.tokens;
+    const redeem = tokens.redeemLink.bind(tokens);
+
+    // An email revert's write (the address kept, the password removed) lands
+    // after the reset read the account and redeemed its link.
+    vi.spyOn(tokens, 'redeemLink').mockImplementationOnce(async (...args) => {
+      const redeemed = await redeem(...args);
+
+      await t.stores.users.changeEmail(session.userId, {
+        from: EMAIL as never,
+        to: EMAIL as never,
+        clearPassword: true,
+      });
+
+      return redeemed;
+    });
+
+    expect(
+      await t.auth.resetPassword({ token: link, password: NEW_PASSWORD, meta: meta() }),
+    ).toEqual({ ok: false, code: 'invalid_token', reason: 'reset_write_refused' });
+
+    expect((await t.stores.users.findCredentialById(session.userId))?.passwordHash).toBeNull();
+    // The link is spent and every other password token voided, as on any refused write.
+    expect(await liveTokens(t, session.userId)).toEqual([]);
+
+    expect(
+      await t.auth.resetPassword({ token: link, password: NEW_PASSWORD, meta: meta() }),
+    ).toMatchObject({ ok: false, code: 'invalid_token' });
+  });
 });

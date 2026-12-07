@@ -30,7 +30,10 @@ import { describeError } from '../shared/describe-error';
 
 /**
  * Voids every password purpose, then writes the hash. False when the store
- * refused the write.
+ * refused the write. With `expected` the write is a compare-and-set on the
+ * hash read before (null for no password): a reset passes the hash it read
+ * before redeeming its link, so a password changed or removed meanwhile is
+ * not overwritten and the reset fails as a refused write.
  *
  * A write that throws may still have committed (the connection dropped after
  * the commit), so the password may have changed. The sessions are then ended
@@ -44,11 +47,14 @@ export async function writePasswordHash<U extends AuthUser, A>(
   userId: string,
   hash: string,
   reason: RevocationReason,
+  options?: { readonly expected: string | null },
 ): Promise<boolean> {
   await core.tokens.revokeAll(userId, PASSWORD_PURPOSES);
 
   try {
-    return await core.users.setPasswordHash(userId, hash);
+    return await (options
+      ? core.users.setPasswordHash(userId, hash, options)
+      : core.users.setPasswordHash(userId, hash));
   } catch (error) {
     const closed = await closeAfterWrite(core, userId, reason);
 

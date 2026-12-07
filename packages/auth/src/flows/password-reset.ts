@@ -29,6 +29,7 @@
 import { afterPasswordWrite, closeAfterWrite, writePasswordHash } from './password-write';
 import {
   PURPOSE,
+  publicUser,
   RESET_PURPOSES,
   resetAddress,
   resetAddressRefusal,
@@ -245,9 +246,14 @@ export async function resetPassword<U extends AuthUser, A>(
       meta,
     );
 
-  const found = await core.users.findById(peek.userId);
+  // The hash as it is now: the write is a compare-and-set on it, so a write
+  // that changed or removed the password since (an email revert, say) makes
+  // this reset fail instead of setting a password over it.
+  const credential = await core.users.findCredentialById(peek.userId);
 
-  if (!found) return failed(core, peek.userId, 'user_missing', meta);
+  if (!credential) return failed(core, peek.userId, 'user_missing', meta);
+
+  const found = publicUser(credential);
 
   // The link (or ticket) names the address it was mailed to: once the account
   // has left that address (an email change, a revert), it cannot set the
@@ -288,7 +294,9 @@ export async function resetPassword<U extends AuthUser, A>(
   let written: boolean;
 
   try {
-    written = await writePasswordHash(core, user.id, hashed, 'password-reset');
+    written = await writePasswordHash(core, user.id, hashed, 'password-reset', {
+      expected: credential.passwordHash,
+    });
   } catch (error) {
     // The sweep or the write threw: the link is spent, and the password may
     // or may not have changed (a write can commit and still throw; the
