@@ -284,10 +284,12 @@ describe('Learn page numbers', () => {
     ).toBe(signedIdBytes);
   });
 
-  it('reads the hop limit the same in both adapters', () => {
-    expect(
-      Number(read('auth-trpc/src/options.ts', /export const MAX_TRUSTED_HOPS = (\d+);/u)),
-    ).toBe(maxHops);
+  it('reads the hop limit the same in every adapter', () => {
+    for (const adapter of ['auth-trpc', 'auth-nextjs']) {
+      expect(
+        Number(read(`${adapter}/src/options.ts`, /export const MAX_TRUSTED_HOPS = (\d+);/u)),
+      ).toBe(maxHops);
+    }
   });
 
   it('ignores X-Forwarded-For with no trusted hop', () => {
@@ -340,13 +342,13 @@ describe('Learn page cookie facts', () => {
 
     expect(text).toContain(`\`__Host-${trusted}\``);
 
-    // Both adapters name their CSRF cookies through the core's resolveCsrfSettings.
+    // Every adapter names its CSRF cookies through the core's resolveCsrfSettings.
     const csrfSettings = source('auth/src/http/csrf-adapter.ts');
 
     expect(csrfSettings).toContain("secure ? '__Host-csrf' : 'csrf'");
     expect(csrfSettings).toContain("secure ? '__Host-presession' : 'presession'");
 
-    for (const adapter of ['auth-nestjs', 'auth-trpc']) {
+    for (const adapter of ['auth-nestjs', 'auth-trpc', 'auth-nextjs']) {
       expect(source(`${adapter}/src/options.ts`)).toContain('resolveCsrfSettings(csrf, secure)');
     }
 
