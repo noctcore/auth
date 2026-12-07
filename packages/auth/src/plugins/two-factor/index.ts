@@ -108,11 +108,13 @@ function assertEpochOutlivesTrustedDevices(
 ): void {
   const ttlMs = settings.trustedDevices?.ttlMs;
 
+  // Stryker disable ConditionalExpression,LogicalOperator: an undefined operand makes the sum or the comparison NaN, which is never greater, so the two presence checks only document intent
   if (
     ttlMs !== undefined &&
     epochTtlMs !== undefined &&
     ttlMs + DEVICE_CLOCK_SKEW_MS > epochTtlMs
   ) {
+    // Stryker restore ConditionalExpression,LogicalOperator
     throw new AuthConfigError(
       `twoFactor: the session store keeps a revocation epoch for ${epochTtlMs} ms, but trusted devices may last ${ttlMs} ms plus ${DEVICE_CLOCK_SKEW_MS} ms of clock skew: lower trustedDevices.ttl or raise the store's epochTtl`,
     );

@@ -97,6 +97,7 @@ async function readPolicy(
 function graceEnd(value: TwoFactorPolicy['graceEndsAt']): number | null {
   const ms = value instanceof Date ? value.getTime() : value;
 
+  // Stryker disable next-line ConditionalExpression: `Number.isFinite` is false for anything that is not a number
   return typeof ms === 'number' && Number.isFinite(ms) ? ms : null;
 }
 
@@ -104,6 +105,7 @@ function graceEnd(value: TwoFactorPolicy['graceEndsAt']): number | null {
 function standingFrom(policy: ReadPolicy, now: number): TwoFactorStanding | null {
   if (!policy.required) return null;
 
+  // Stryker disable next-line ConditionalExpression: `null > now` is false, so the null check changes nothing
   return policy.graceEndsAt !== null && policy.graceEndsAt > now
     ? { state: 'grace', graceEndsAt: policy.graceEndsAt }
     : { state: 'enrollment-only' };
@@ -176,6 +178,7 @@ function stampedUnrestricted(runtime: Runtime, session: StoredSession<unknown>):
   const { standing } = runtime.settings;
   const attributes = session.attributes;
 
+  // Stryker disable next-line ConditionalExpression: a non-object has no stamp attribute, so the shape check below refuses it the same
   if (standing === null || typeof attributes !== 'object' || attributes === null) return false;
 
   const value = (attributes as Record<string, unknown>)[STANDING_ATTRIBUTE];
@@ -190,6 +193,7 @@ function stampedUnrestricted(runtime: Runtime, session: StoredSession<unknown>):
 
   const message = stampMessage(session.userId, standing.version, session.epoch, issuedAt);
 
+  // Stryker disable next-line ConditionalExpression: a message that cannot be built is never stamped, so a stamp on such a session matches no hash anyway
   if (message === null) return false;
 
   return runtime.core
@@ -257,6 +261,7 @@ async function issuedUnrestricted(runtime: Runtime, user: AuthUser): Promise<boo
  */
 export function stampIsOurs(issue: object, attributes: unknown): boolean {
   const value =
+    // Stryker disable next-line ConditionalExpression: a non-object has no stamp attribute, so it reads as absent either way
     typeof attributes === 'object' && attributes !== null
       ? (attributes as Record<string, unknown>)[STANDING_ATTRIBUTE]
       : undefined;
@@ -355,6 +360,7 @@ export async function sweepUnenrolled(runtime: Runtime, input: SweepInput): Prom
 
     if (first.failed) failed += 1;
 
+    // Stryker disable next-line ConditionalExpression: the second read below answers null for the same user and continues
     if (first.user === null) continue;
 
     // No live session: nothing to end, and no audit row for nothing.
