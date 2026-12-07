@@ -64,11 +64,41 @@ export async function callback(
       ]);
     case 'challenge':
       // A second factor is due. The challenge rides in the fragment, so it never
-      // reaches a server log or a Referer header; the page posts it with the code.
-      return redirect(`/sign-in/second-factor#${outcome.challenge}`, [clear]);
+      // reaches a server log or a Referer header; the page posts it with the
+      // code and the return path (already checked against your allowlist).
+      return redirect(
+        `/sign-in/second-factor?returnTo=${encodeURIComponent(outcome.returnTo)}#${outcome.challenge}`,
+        [clear],
+      );
     case 'linked':
       return redirect(outcome.returnTo, [clear]);
   }
+}
+
+/** POST /sign-in/second-factor { challenge, code, returnTo }, from the page the callback sent the browser to. */
+export async function finishChallenge(
+  auth: AppAuth,
+  body: { challenge: string; code: string; returnTo: string },
+  meta: RequestMeta,
+): Promise<Redirect> {
+  const result = await auth.twoFactor.verifyChallenge({
+    challenge: body.challenge,
+    proof: { kind: 'totp', code: body.code },
+    meta,
+  });
+
+  if (!result.ok) return redirect(`/sign-in?error=${result.code}`);
+
+  // The session keeps the remember-me the provider sign-in started with. The
+  // return path came back from the browser, so check it again before using it.
+  const { cookie, deviceCookie } = result.value.session;
+
+  return redirect(safePath(body.returnTo), [cookie, deviceCookie]);
+}
+
+/** Your own allowlist again, the same one the plugin was given. */
+function safePath(path: string): string {
+  return path === '/settings' || path.startsWith('/app/') ? path : '/app/';
 }
 
 /** POST /account/providers/:provider/link, signed in with fresh authentication. */

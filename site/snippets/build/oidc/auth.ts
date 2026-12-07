@@ -1,12 +1,30 @@
 import { createAuth, type Mailer } from '@noctcore/auth';
 import { argon2id } from '@noctcore/auth/argon2';
 import { oauth, oidc } from '@noctcore/auth/oauth';
-import { PrismaProviderAccountStore, prismaStores } from '@noctcore/auth-prisma';
+import { twoFactor } from '@noctcore/auth/two-factor';
+import {
+  PrismaProviderAccountStore,
+  prismaStores,
+  PrismaTwoFactorStore,
+} from '@noctcore/auth-prisma';
 import { redisStores } from '@noctcore/auth-redis';
 import { Redis } from 'ioredis';
 import { prisma } from '../node-server/db';
+import { aesGcmCipher } from '../two-factor/cipher';
 
 const redis = new Redis(process.env.REDIS_URL ?? 'redis://localhost:6379');
+
+const cipher = aesGcmCipher(
+  new Map([['k1', Buffer.from(process.env.SECRET_KEY_K1 ?? '', 'base64')]]),
+  'k1',
+);
+
+/** The provider accounts: keep this instance to call `unlinkAll` when you delete a user. */
+export const providerAccounts = new PrismaProviderAccountStore({
+  client: prisma,
+  account: prisma.authProviderAccount,
+  owner: prisma.authProviderAccountOwner,
+});
 
 export function buildAuth(mailer: Mailer) {
   return createAuth({
@@ -19,12 +37,19 @@ export function buildAuth(mailer: Mailer) {
     urls: { resetPassword: (token) => `https://app.example/reset-password#${token}` },
     mailer,
     plugins: [
-      oauth({
-        store: new PrismaProviderAccountStore({
-          client: prisma,
-          account: prisma.authProviderAccount,
-          owner: prisma.authProviderAccountOwner,
+      // A provider sign-in asks for the second factor like a password sign-in.
+      twoFactor({
+        store: new PrismaTwoFactorStore({
+          factor: prisma.authTwoFactor,
+          recoveryCodes: prisma.authRecoveryCodes,
+          trustedDevice: prisma.authTrustedDevice,
+          stepUp: prisma.authStepUp,
         }),
+        cipher,
+        issuer: 'Acme',
+      }),
+      oauth({
+        store: providerAccounts,
         providers: [
           oidc({
             id: 'acme',

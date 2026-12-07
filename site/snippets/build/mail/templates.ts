@@ -100,6 +100,14 @@ export function renderAuthMail(event: AuthMailEvent): OutgoingMail {
         text: `A recovery code was used to sign in at ${event.at.toISOString()}. ${event.remaining === null ? '' : `${event.remaining} codes are left. `}If this was not you, reset your password now.`,
       };
 
+    // From the OAuth plugin (@noctcore/auth/oauth).
+    case 'provider-linked':
+      return {
+        to: event.to,
+        subject: 'A sign-in provider was linked',
+        text: `${event.provider} was linked to your account at ${event.at.toISOString()}. If this was not you, reset your password now: the reset removes the link.`,
+      };
+
     case 'invitation':
       // Never say whether the address has an account: the mail is the same either way.
       return {
