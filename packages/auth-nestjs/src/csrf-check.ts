@@ -3,13 +3,14 @@
  * `csrfGate` (in front of the body parsers) and `CsrfMiddleware` (after them)
  * sees the request first.
  *
- * For every unsafe method on a route that is not exempt, all three of the
- * core's checks must pass: the `Origin` is on the allowlist and
- * `Sec-Fetch-Site` says `same-origin` whenever the browser sends it, or
- * `cross-site` from an origin on `crossSiteOrigins` (`csrfOriginAllowed`, a
- * missing Origin refused), and the double-submit token matches its cookie
- * and is bound to this session or pre-session (`verifyCsrfToken`). The cookies set
- * here take the session cookie's `SameSite` for the request's `Origin`.
+ * For every unsafe method on a route that is not exempt, the core's verdict
+ * (`csrfRequestAllowed`) must pass, and it runs three checks: the `Origin`
+ * is on the allowlist and `Sec-Fetch-Site` says `same-origin` whenever the
+ * browser sends it, or `cross-site` from an origin on `crossSiteOrigins`
+ * (both in `csrfOriginAllowed`, a missing Origin refused), and the
+ * double-submit token matches its cookie and is bound to this session or
+ * pre-session (`verifyCsrfToken`). The cookies set here take the session
+ * cookie's `SameSite` for the request's `Origin`.
  *
  * A refusal is answered here, with 403 and one fixed body, instead of
  * `next(err)`: an error handed on could reach a filter that echoes its
