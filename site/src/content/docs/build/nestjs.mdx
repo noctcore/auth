@@ -88,7 +88,7 @@ The middleware stays on every route, so an app that never mounts the gate is che
 
 - **`@AuthMeta()`** is the request's `RequestMeta`: the client IP through the trusted hops, the user agent and the `Origin`. Pass it to every flow.
 - **`SessionCookies.set`** writes the session cookie, the trusted-device cookie and a CSRF cookie bound to the new session, and returns the token for the response body. Every flow that issues a session goes through it: sign-in, re-authentication, a password change, revoking the other sessions, a verified address. Each one rotates the session, so each one needs a new CSRF token.
-- **`SessionCookies.signOut`** revokes the session through `auth.logout`, clears its cookie and starts a fresh pre-session with its own token.
+- **`SessionCookies.signOut`** revokes the session through `auth.logout`, clears its cookie and starts a fresh pre-session with its own token. A store that cannot delete the session gets it fenced instead ([Signing out fails closed](/auth/learn/sessions-and-expiry/#signing-out-fails-closed)). When even that fails, the cookies are still cleared and the error is rethrown, so Nest answers it (a 500 by default) with the cleared cookies.
 - **`@CurrentUser()` and `@CurrentSession()`** read what the guard resolved from the stored session. On a public route they are `null` when nobody is signed in. Nothing in the module reads a user id from a header or the body.
 
 ### Verification links

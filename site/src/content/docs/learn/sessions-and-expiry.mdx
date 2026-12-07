@@ -73,6 +73,16 @@ An evicted session is gone like a revoked one, but whatever the app holds for it
 
 Each eviction is reported once: when two racing sign-ins both pick the same oldest session, or a sign-in evicts a session while it is being signed out, only the call whose delete removed it reports it, under its own reason. That needs a session store whose `delete` returns the ids it removed; the memory and Redis stores do. The hook is awaited on the sign-in that evicts, so hand slow cleanup to a queue.
 
+### Signing out fails closed
+
+A sign-out that cannot delete the session must not leave it usable. The store can refuse the delete (an outage, or a row another table still references), and if sign-out only deleted, the failed request would leave the cookie working for whoever holds it while the owner believes they are signed out ([A600](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A600-a-sign-out-that-silently-fails.test.ts)).
+
+**The epoch takes over.** When the delete throws, `logout` bumps the user's revocation epoch instead, the same fence a sign-out everywhere uses, so the token stops validating at once. The answer is the usual blank cookie. Validation refuses the token even while the store still cannot reap its row.
+
+**It costs the other devices.** The epoch is per user, so every other session of the user ends too. The `logout` audit event carries `fenced: true`, a `sessions.revoked` event follows, and `onSessionsRevoked` hears every session the fence ended, with reason `logout`.
+
+**Only a second failure throws.** When the epoch write fails as well, `logout` throws and the session stays valid; both failures are logged with the user id, never the token. The NestJS, tRPC and Next.js sign-out helpers clear the session and CSRF cookies even then, and answer the error.
+
 ## Session handles
 
 A "where you're signed in" page needs a name for each session, so the user can sign one out. The store key would do, but it is the storage identity of a bearer secret: anything that reads the page (a script injected into it, a browser extension, a shared screen, a client log) would learn the key of every session on the account, and could match those keys against a leaked session store.
@@ -128,6 +138,7 @@ The defaults written out, and the two routes behind a "where you're signed in" p
 | [A117](https://github.com/noctcore/auth/blob/main/packages/auth-prisma/tests/attacks/A117-creating-sessions-beyond-the-cap-on-postgres.test.ts) | Holding more sessions than the per-user cap on the Postgres store, by signing in many times at once | `auth-prisma/session-store.ts` |
 | [A118](https://github.com/noctcore/auth/blob/main/packages/auth-prisma/tests/attacks/A118-touching-an-expired-session-on-postgres.test.ts) | Bringing an expired session back to life through a touch on the Postgres store | `auth-prisma/session-store.ts` |
 | [A121](https://github.com/noctcore/auth/blob/main/packages/auth-prisma/tests/attacks/A121-cleanup-at-the-expiry-boundary-on-postgres.test.ts) | Signing a user out early through the expired-row cleanup on the Postgres stores | `auth-prisma/cleanup.ts` |
+| [A600](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A600-a-sign-out-that-silently-fails.test.ts) | Keeping a session usable through a sign-out that silently fails | `session/session-manager.ts`, `flows/session-management.ts` |
 
 </div>
 
