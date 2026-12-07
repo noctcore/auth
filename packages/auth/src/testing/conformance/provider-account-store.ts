@@ -104,6 +104,7 @@ export function providerAccountStoreConformance(store: ProviderAccountStore): Co
           }),
           'missing',
         );
+
         assert.equal(
           await store.unlink({
             userId: stored.userId,
@@ -112,7 +113,9 @@ export function providerAccountStoreConformance(store: ProviderAccountStore): Co
           }),
           'unlinked',
         );
+
         assert.equal(await store.find(stored.provider, stored.subject), null);
+
         assert.equal(
           await store.unlink({
             userId: stored.userId,
@@ -121,6 +124,7 @@ export function providerAccountStoreConformance(store: ProviderAccountStore): Co
           }),
           'missing',
         );
+
         // The subject is free again.
         assert.equal(
           await store.link(account({ provider: stored.provider, subject: stored.subject })),
@@ -144,6 +148,7 @@ export function providerAccountStoreConformance(store: ProviderAccountStore): Co
           }),
           'last',
         );
+
         assert.deepEqual(await store.find(first.provider, first.subject), first);
 
         await store.link(second);
@@ -156,6 +161,7 @@ export function providerAccountStoreConformance(store: ProviderAccountStore): Co
           }),
           'unlinked',
         );
+
         assert.deepEqual(await store.listByUser(first.userId), [second]);
       },
     },
@@ -163,6 +169,7 @@ export function providerAccountStoreConformance(store: ProviderAccountStore): Co
       name: 'of concurrent unlinks with requireAnother, leaves the user at least one account',
       async run() {
         const userId = uniqueId('user');
+
         const accounts = await Promise.all(
           Array.from({ length: 4 }, async () => {
             const stored = account({ userId });
@@ -198,10 +205,12 @@ export function providerAccountStoreConformance(store: ProviderAccountStore): Co
         };
 
         await store.setTokens(stored.provider, stored.subject, tokens);
+
         assert.deepEqual(await store.find(stored.provider, stored.subject), {
           ...stored,
           ...tokens,
         });
+
         assert.deepEqual(await store.find(neighbour.provider, neighbour.subject), neighbour);
 
         const cleared = { accessToken: null, refreshToken: null, accessTokenExpiresAt: null };
