@@ -5,6 +5,7 @@ import {
   frozenCopy,
   frozenUser,
   frozenView,
+  tryFrozenView,
   ViewTooDeepError,
 } from '../../src/shared/frozen';
 
@@ -152,6 +153,34 @@ describe('frozenView', () => {
     expect(() => frozenView(root)).toThrow(ViewTooDeepError);
     expect(frozenUser(root)).toMatchObject({ ok: false, reason: 'user_too_deep' });
     expect(() => frozenView({ shallow: { a: [1, 2] } })).not.toThrow();
+  });
+});
+
+describe('a field whose getter throws', () => {
+  const throwing = (key: string) =>
+    Object.defineProperty({ id: 'user-1', email: 'ada@example.com' }, key, {
+      enumerable: true,
+      get() {
+        throw new Error('not readable');
+      },
+    });
+
+  it('is a refusal, not a throw', () => {
+    expect(tryFrozenView(throwing('profile'))).toMatchObject({
+      ok: false,
+      code: 'forbidden',
+      reason: 'not_readable',
+    });
+
+    expect(frozenUser(throwing('profile'))).toMatchObject({
+      ok: false,
+      reason: 'user_not_readable',
+    });
+  });
+
+  it('is a refusal for the id or the email as well', () => {
+    expect(frozenUser(throwing('id'))).toMatchObject({ ok: false, reason: 'user_not_readable' });
+    expect(frozenUser(throwing('email'))).toMatchObject({ ok: false, reason: 'user_not_readable' });
   });
 });
 

@@ -1,11 +1,16 @@
 // What the flows do with a user or a session they cannot hand to their hooks
-// as a frozen view: plain data nested deeper than the view copies. Each flow
-// refuses with a result, before any hook runs and before anything is written.
+// as a frozen view: plain data nested deeper than the view copies, or a field
+// whose getter throws. Each flow refuses with a result, logged and audited,
+// before any hook runs.
 import { describe, expect, it } from 'vitest';
 
+import type { Logger } from '../../src';
+import { resolveSettings } from '../../src/plugins/two-factor/options';
 import type { AuthUser, StoredSession } from '../../src/ports/stores';
 import { MAX_VIEW_DEPTH } from '../../src/shared/frozen';
+import { MemoryTwoFactorStore } from '../../src/testing';
 import { invitationApp } from '../invitations/setup';
+import { testCipher, twoFactorApp } from '../two-factor/setup';
 import { meta, NEW_PASSWORD, PASSWORD, settled, setup } from './setup';
 
 const EMAIL = 'ada@example.com';
@@ -24,6 +29,30 @@ function tooDeep(): Record<string, unknown> {
 
   return root;
 }
+
+/** A copy of `value` with an own field whose getter throws. */
+function unreadable<T extends object>(value: T, key = 'profile'): T {
+  return Object.defineProperty({ ...value }, key, {
+    enumerable: true,
+    get() {
+      throw new Error('not readable');
+    },
+  });
+}
+
+function recordingLogger() {
+  const lines: { message: string; context?: Record<string, unknown> | undefined }[] = [];
+
+  const record = (message: string, context?: Record<string, unknown>) =>
+    void lines.push({ message, context });
+
+  const logger: Logger = { warn: record, error: record };
+
+  return { logger, lines };
+}
+
+/** A hook that does nothing, so validation hands the session over. */
+const watching = { hooks: { onSessionValidate: () => undefined } };
 
 const deepUser = <T extends AuthUser | null>(user: T): T =>
   user && ({ ...user, profile: tooDeep() } as T);
@@ -51,14 +80,17 @@ function deepUsers() {
   return { ...env, state };
 }
 
-/** An app whose session store hands back sessions nested too deep, once `on` is set. */
-function deepSessions() {
-  const env = setup();
+/** An app whose session store hands back sessions nested too deep (or `as`), once `on` is set. */
+function deepSessions(
+  overrides: Parameters<typeof setup>[0] = watching,
+  as: <T extends StoredSession | null>(session: T) => T = deepSession,
+) {
+  const env = setup(overrides);
   const state = { on: false };
   const sessions = env.stores.sessions;
   const get = sessions.get.bind(sessions);
 
-  sessions.get = async (id) => (state.on ? deepSession(await get(id)) : get(id));
+  sessions.get = async (id) => (state.on ? as(await get(id)) : get(id));
 
   return { ...env, state };
 }
@@ -123,6 +155,10 @@ describe('a user too deep to hand to the hooks', () => {
       }),
     ).toMatchObject({ ok: false, reason: 'user_too_deep' });
 
+    expect(env.audit.events).toContainEqual(
+      expect.objectContaining({ type: 'password.change_failed', reason: 'user_too_deep' }),
+    );
+
     expect(
       await env.auth.requestEmailChange({ session, newEmail: 'new@example.com', meta: meta() }),
     ).toMatchObject({ ok: false, reason: 'user_too_deep' });
@@ -153,20 +189,128 @@ describe('a user too deep to hand to the hooks', () => {
       await t.auth.invitations.register({ token, password: PASSWORD, meta: meta() }),
     ).toMatchObject({ ok: false, code: 'forbidden', reason: 'user_too_deep' });
   });
+
+  it('refuses an invitation accepted by a signed-in user too deep, and audits it', async () => {
+    const t = invitationApp();
+    const inviter = await t.user({ canInvite: true });
+    const bob = await t.user({ email: 'bob@example.com' });
+    const { token } = await t.invite(inviter, 'bob@example.com');
+    const findById = t.stores.users.findById.bind(t.stores.users);
+
+    t.stores.users.findById = async (id) => deepUser(await findById(id));
+
+    expect(
+      await t.auth.invitations.accept({ session: bob.session, token, meta: meta() }),
+    ).toMatchObject({ ok: false, code: 'forbidden', reason: 'user_too_deep' });
+
+    expect(t.audit.events).toContainEqual(
+      expect.objectContaining({
+        type: 'invitation.refused',
+        userId: bob.userId,
+        reason: 'user_too_deep',
+      }),
+    );
+
+    expect(t.onAccept).not.toHaveBeenCalled();
+  });
+
+  it('refuses an invitation accepted without a session for a holder too deep', async () => {
+    const t = invitationApp({ acceptWithoutSession: true });
+    const inviter = await t.user({ canInvite: true });
+
+    await t.user({ email: 'bob@example.com' });
+
+    const { token } = await t.invite(inviter, 'bob@example.com');
+    const findById = t.stores.users.findById.bind(t.stores.users);
+
+    t.stores.users.findById = async (id) => deepUser(await findById(id));
+
+    expect(await t.auth.invitations.accept({ session: null, token, meta: meta() })).toMatchObject({
+      ok: false,
+      code: 'forbidden',
+      reason: 'user_too_deep',
+    });
+
+    expect(t.onAccept).not.toHaveBeenCalled();
+  });
+});
+
+describe('onAccept', () => {
+  it('gets a frozen view of an existing account, as on the sign-up path', async () => {
+    const t = invitationApp();
+    const inviter = await t.user({ canInvite: true });
+    const bob = await t.user({ email: 'bob@example.com' });
+    const { token } = await t.invite(inviter, 'bob@example.com');
+
+    expect(
+      await t.auth.invitations.accept({ session: bob.session, token, meta: meta() }),
+    ).toMatchObject({ ok: true });
+
+    const user = t.onAccept.mock.calls[0]?.[0].user;
+
+    expect(user).toMatchObject({ id: bob.userId });
+    expect(Object.isFrozen(user)).toBe(true);
+  });
+});
+
+describe('a user that cannot be read', () => {
+  it('refuses a sign-up whose created user has a getter that throws, logs and audits it', async () => {
+    const { logger, lines } = recordingLogger();
+    const env = setup({ logger });
+    const create = env.stores.users.create.bind(env.stores.users);
+
+    env.stores.users.create = async (input) => {
+      const created = await create(input);
+
+      return created && unreadable(created);
+    };
+
+    expect(
+      await env.auth.register({ email: EMAIL, password: PASSWORD, meta: meta() }),
+    ).toMatchObject({ ok: false, code: 'forbidden', reason: 'user_not_readable' });
+
+    expect(env.audit.events).toContainEqual(
+      expect.objectContaining({ type: 'register.refused', reason: 'user_not_readable' }),
+    );
+
+    expect(lines.map((line) => line.context?.['reason'])).toContain('user_not_readable');
+
+    expect(env.mailer.sent).toEqual([]);
+
+    await settled();
+  });
+
+  it('refuses a login whose user has a getter that throws, and audits it', async () => {
+    const env = setup();
+
+    await env.signedInUser();
+
+    const findCredentialById = env.stores.users.findCredentialById.bind(env.stores.users);
+
+    env.stores.users.findCredentialById = async (id) => {
+      const found = await findCredentialById(id);
+
+      return found && unreadable(found);
+    };
+
+    expect(await env.auth.login({ email: EMAIL, password: PASSWORD, meta: meta() })).toMatchObject({
+      ok: false,
+      code: 'invalid_credentials',
+      reason: 'user_not_readable',
+    });
+
+    expect(env.audit.events).toContainEqual(
+      expect.objectContaining({ type: 'login.failure', reason: 'user_not_readable' }),
+    );
+  });
 });
 
 describe('a session too deep to hand to the hooks', () => {
-  it('refuses a validation, a password change and an email change', async () => {
+  it('refuses a password change, an email change and a validation', async () => {
     const env = deepSessions();
     const { token, session } = await env.signedInUser();
 
     env.state.on = true;
-
-    expect(await env.auth.validateRequest({ token, meta: meta() })).toMatchObject({
-      ok: false,
-      code: 'session_expired',
-      reason: 'session_too_deep',
-    });
 
     expect(
       await env.auth.changePassword({
@@ -177,8 +321,182 @@ describe('a session too deep to hand to the hooks', () => {
       }),
     ).toMatchObject({ ok: false, reason: 'session_too_deep' });
 
+    expect(env.audit.events).toContainEqual(
+      expect.objectContaining({ type: 'password.change_failed', reason: 'session_too_deep' }),
+    );
+
     expect(
       await env.auth.requestEmailChange({ session, newEmail: 'new@example.com', meta: meta() }),
     ).toMatchObject({ ok: false, reason: 'session_too_deep' });
+
+    expect(await env.auth.validateRequest({ token, meta: meta() })).toMatchObject({
+      ok: false,
+      code: 'session_expired',
+      reason: 'session_too_deep',
+    });
+  });
+
+  it('revokes the session on validation and audits it', async () => {
+    const env = deepSessions();
+    const { token, session } = await env.signedInUser();
+
+    env.state.on = true;
+
+    expect(await env.auth.validateRequest({ token, meta: meta() })).toMatchObject({
+      ok: false,
+      reason: 'session_too_deep',
+    });
+
+    expect(env.audit.events).toContainEqual(
+      expect.objectContaining({
+        type: 'session.revoked',
+        userId: session.userId,
+        reason: 'session_too_deep',
+      }),
+    );
+
+    env.state.on = false;
+
+    expect(await env.stores.sessions.get(session.id)).toBeNull();
+  });
+
+  it('revokes a session with a getter that throws on validation', async () => {
+    const env = deepSessions(watching, (session) => session && unreadable(session));
+    const { token } = await env.signedInUser();
+
+    env.state.on = true;
+
+    expect(await env.auth.validateRequest({ token, meta: meta() })).toMatchObject({
+      ok: false,
+      code: 'session_expired',
+      reason: 'session_not_readable',
+    });
+  });
+
+  it('copies nothing on validation when no hook reads the session', async () => {
+    const env = deepSessions({});
+    const { token, session } = await env.signedInUser();
+
+    env.state.on = true;
+
+    expect(await env.auth.validateRequest({ token, meta: meta() })).toMatchObject({
+      ok: true,
+      value: { id: session.id },
+    });
+
+    expect(
+      await env.auth.validateRequest({ token: `${token.slice(0, -1)}x`, meta: meta() }),
+    ).toMatchObject({ ok: false });
+  });
+
+  it('hands the session to the hooks on validation when it can', async () => {
+    const seen: boolean[] = [];
+
+    const env = setup({
+      hooks: { onSessionValidate: ({ session }) => void seen.push(Object.isFrozen(session)) },
+    });
+
+    const { token, session } = await env.signedInUser();
+
+    expect(await env.auth.validateRequest({ token, meta: meta() })).toMatchObject({
+      ok: true,
+      value: { id: session.id },
+    });
+
+    expect(seen).toEqual([true]);
+  });
+});
+
+describe('session attributes too deep to hand to the hooks', () => {
+  const deepAttributes = { hooks: { sessionAttributes: () => ({ nested: tooDeep() }) as never } };
+
+  it('refuses the login and mints no session', async () => {
+    const env = setup(deepAttributes);
+    const registered = await env.auth.register({ email: EMAIL, password: PASSWORD, meta: meta() });
+
+    if (!registered.ok) throw new Error('register failed');
+
+    await settled();
+
+    expect(await env.auth.login({ email: EMAIL, password: PASSWORD, meta: meta() })).toMatchObject({
+      ok: false,
+      code: 'invalid_credentials',
+      reason: 'session_too_deep',
+    });
+
+    expect(env.audit.events).toContainEqual(
+      expect.objectContaining({ type: 'login.failure', reason: 'session_too_deep' }),
+    );
+
+    const user = await env.stores.users.findCredentialByEmail(EMAIL as never);
+
+    expect(await env.stores.sessions.listByUser(user?.id ?? '')).toEqual([]);
+  });
+
+  it('refuses a session issued after a sign-up, and audits it', async () => {
+    const env = setup({
+      ...deepAttributes,
+      registration: { revealExisting: true, autoLogin: true },
+    });
+
+    expect(
+      await env.auth.register({ email: EMAIL, password: PASSWORD, meta: meta() }),
+    ).toMatchObject({ ok: false, code: 'forbidden', reason: 'session_too_deep' });
+
+    expect(env.audit.events).toContainEqual(
+      expect.objectContaining({ type: 'login.failure', reason: 'session_too_deep' }),
+    );
+
+    await settled();
+  });
+});
+
+describe('the two-factor policies', () => {
+  it('get a frozen view of the user in the live checks as well as at issue', async () => {
+    const seen: boolean[] = [];
+
+    const t = twoFactorApp({
+      enforcement: ({ user }) => {
+        seen.push(Object.isFrozen(user));
+
+        return { required: false };
+      },
+    });
+
+    const { token } = await t.signedIn();
+
+    seen.length = 0;
+
+    expect(await t.auth.validateRequest({ token, meta: meta() })).toMatchObject({ ok: true });
+    expect(seen).toEqual([true]);
+  });
+
+  it('answer required, without calling the app, for a user no view can be made of', async () => {
+    const calls: unknown[] = [];
+    const base = { store: new MemoryTwoFactorStore(), cipher: testCipher().cipher, issuer: 'Acme' };
+
+    const required = resolveSettings({
+      ...base,
+      required: (context) => {
+        calls.push(context);
+
+        return false;
+      },
+    });
+
+    const enforced = resolveSettings({
+      ...base,
+      enforcement: (context) => {
+        calls.push(context);
+
+        return { required: false };
+      },
+    });
+
+    const user = unreadable({ id: 'user-1', email: EMAIL, emailVerified: true }, 'id');
+
+    expect(await required.required({ user })).toBe(true);
+    expect(await enforced.enforcement?.({ user })).toEqual({ required: true });
+    expect(calls).toEqual([]);
   });
 });
