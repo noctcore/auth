@@ -1,5 +1,5 @@
 /**
- * @noctcore/auth-prisma: Prisma user, one-time token, two-factor, membership and invitation stores for @noctcore/auth,
+ * @noctcore/auth-prisma: Prisma user, one-time token, two-factor, membership, invitation and provider account stores for @noctcore/auth,
  * and PostgreSQL session and counter stores for an app without Redis.
  *
  * The stores take your client's model delegates (`prisma.user`,
@@ -21,6 +21,7 @@ export type {
   PrismaAuthTokenDelegate,
   PrismaInvitationDelegates,
   PrismaMembershipDelegates,
+  PrismaProviderAccountDelegates,
   PrismaRawClient,
   PrismaSessionClient,
   PrismaTransactionOptions,
@@ -32,6 +33,7 @@ export { PrismaCounterStore, type PrismaCounterStoreOptions } from './counter-st
 export { PrismaInvitationStore } from './invitation-store';
 export { PrismaSessionStore, type PrismaSessionStoreOptions } from './session-store';
 export { PrismaMembershipStore } from './membership-store';
+export { PrismaProviderAccountStore } from './provider-account-store';
 export { PrismaTokenStore } from './token-store';
 export { PrismaTwoFactorStore } from './two-factor-store';
 export { PrismaUserStore, type PrismaUserStoreOptions, type UserFields } from './user-store';

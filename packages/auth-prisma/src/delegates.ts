@@ -77,6 +77,27 @@ export interface PrismaMembershipDelegates {
   };
 }
 
+/** The delegates of the OAuth plugin's tables in `prisma/auth.prisma`, and the client for its transactions. */
+export interface PrismaProviderAccountDelegates {
+  /** Your `PrismaClient`: an unlink commits through `$transaction([...])`. */
+  readonly client: { $transaction(operations: any[]): PromiseLike<unknown> };
+  /** `prisma.authProviderAccount` */
+  readonly account: {
+    findUnique(args: any): PromiseLike<any>;
+    findMany(args: any): PromiseLike<any[]>;
+    count(args: any): PromiseLike<number>;
+    create(args: any): PromiseLike<any>;
+    delete(args: any): PromiseLike<any>;
+    updateMany(args: any): PromiseLike<{ count: number }>;
+  };
+  /** `prisma.authProviderAccountOwner` */
+  readonly owner: {
+    findUnique(args: any): PromiseLike<any>;
+    create(args: any): PromiseLike<any>;
+    update(args: any): PromiseLike<any>;
+  };
+}
+
 export interface PrismaInvitationDelegates {
   /** Your `PrismaClient`: replacing an expired invitation commits through `$transaction([...])`. */
   readonly client: { $transaction(operations: any[]): PromiseLike<unknown> };

@@ -1,0 +1,74 @@
+/**
+ * The contract the OAuth plugin (`@noctcore/auth/oauth`) is handed: the
+ * accounts at identity providers that sign in to a local user, keyed on the
+ * provider and the provider's subject (the OIDC `sub`, or a provider's
+ * numeric user id), never on an email address.
+ *
+ * Every write that must not happen twice is atomic, and the conformance suite
+ * in `@noctcore/auth/testing` (`providerAccountStoreConformance`) checks it:
+ *
+ * - a provider subject belongs to at most one user, and a user holds at most
+ *   one account per provider, also under concurrent links;
+ * - `unlink` with `requireAnother` removes an account only while the user
+ *   keeps another one, in one atomic step, so two unlinks at once can never
+ *   leave a passwordless user with no way to sign in.
+ *
+ * Guide: Learn, "Account linking"; Build, "Generic OIDC".
+ */
+
+/** An account at an identity provider, linked to a local user. */
+export interface StoredProviderAccount {
+  /** The provider id the plugin was configured with (`google`, `acme-oidc`). */
+  readonly provider: string;
+  /** The provider's stable id for the person: the OIDC `sub`, or a numeric id as a string. */
+  readonly subject: string;
+  readonly userId: string;
+  /** ms since the epoch. */
+  readonly createdAt: number;
+  /**
+   * The provider's access token as the app's cipher wrote it, or null. Null
+   * unless the app asked the plugin to keep tokens; never the token itself.
+   */
+  readonly accessToken: string | null;
+  /** The refresh token as the app's cipher wrote it, or null. */
+  readonly refreshToken: string | null;
+  /** When the access token expires, in ms since the epoch, or null when unknown. */
+  readonly accessTokenExpiresAt: number | null;
+}
+
+/** The encrypted tokens of an account, as `setTokens` writes them. */
+export type StoredProviderTokens = Pick<
+  StoredProviderAccount,
+  'accessToken' | 'refreshToken' | 'accessTokenExpiresAt'
+>;
+
+/** What `unlink` did. `last`: refused, the user would keep no other account. */
+export type UnlinkResult = 'unlinked' | 'missing' | 'last';
+
+export interface ProviderAccountStore {
+  /** The account with this provider and subject, or null. */
+  find(provider: string, subject: string): Promise<StoredProviderAccount | null>;
+  /** The user's accounts, in no particular order. */
+  listByUser(userId: string): Promise<StoredProviderAccount[]>;
+  /**
+   * Stores the account. False, and nothing written, when the provider and
+   * subject are linked already (to anyone) or the user already holds an
+   * account of this provider. Of many concurrent links of one subject, or of
+   * one user and provider, at most one gets true. A unique violation is never
+   * thrown.
+   */
+  link(account: StoredProviderAccount): Promise<boolean>;
+  /**
+   * Removes the user's account of `provider`. With `requireAnother`, only
+   * while the user holds at least one other account, decided and written in
+   * one atomic step: of two concurrent unlinks of a user's last two accounts,
+   * one answers `last`. `missing` when the user holds no account of it.
+   */
+  unlink(input: {
+    readonly userId: string;
+    readonly provider: string;
+    readonly requireAnother: boolean;
+  }): Promise<UnlinkResult>;
+  /** Replaces the stored tokens of the account; does nothing when it is gone. */
+  setTokens(provider: string, subject: string, tokens: StoredProviderTokens): Promise<void>;
+}

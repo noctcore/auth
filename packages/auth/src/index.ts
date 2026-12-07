@@ -143,6 +143,12 @@ export type {
 } from './ports/two-factor';
 export type { MembershipStore, MemberWrite, StoredMember } from './ports/membership';
 export type { InvitationStore, StoredInvitation } from './ports/invitations';
+export type {
+  ProviderAccountStore,
+  StoredProviderAccount,
+  StoredProviderTokens,
+  UnlinkResult,
+} from './ports/provider-accounts';
 export { SessionManager } from './session/session-manager';
 export { clearsSessionCookie } from './flows/session-validation';
 export {

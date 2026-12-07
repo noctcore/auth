@@ -6,6 +6,8 @@ import {
   invitationStoreConformance,
   memoryStores,
   MemoryInvitationStore,
+  MemoryProviderAccountStore,
+  providerAccountStoreConformance,
   membershipStoreConformance,
   MemoryMembershipStore,
   MemorySessionStore,
@@ -50,6 +52,12 @@ runConformance(
 runConformance(
   'memory invitation store',
   invitationStoreConformance(new MemoryInvitationStore(), context),
+  api,
+);
+
+runConformance(
+  'memory provider account store',
+  providerAccountStoreConformance(new MemoryProviderAccountStore()),
   api,
 );
 

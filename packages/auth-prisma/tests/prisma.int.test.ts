@@ -14,6 +14,7 @@ import {
   recordingAudit,
   recordingMailer,
   membershipStoreConformance,
+  providerAccountStoreConformance,
   runConformance,
   tokenStoreConformance,
   twoFactorStoreConformance,
@@ -23,6 +24,7 @@ import {
 import {
   PrismaInvitationStore,
   PrismaMembershipStore,
+  PrismaProviderAccountStore,
   PrismaTokenStore,
   PrismaTwoFactorStore,
   PrismaUserStore,
@@ -84,6 +86,86 @@ describe.skipIf(!url)('prisma stores on postgres', () => {
     ),
     api,
   );
+
+  const providerAccounts = new PrismaProviderAccountStore({
+    client: prisma,
+    account: prisma.authProviderAccount,
+    owner: prisma.authProviderAccountOwner,
+  });
+
+  runConformance(
+    'prisma provider account store',
+    providerAccountStoreConformance(providerAccounts),
+    api,
+  );
+
+  it('bumps the owner version with every unlink, and decides on the rows a concurrent unlink left', async () => {
+    const userId = uniqueId('user');
+    const at = new Date(Math.floor(Date.now() / 1000) * 1000).getTime();
+    const base = { userId, createdAt: at, accessToken: null, refreshToken: null };
+    const a = {
+      ...base,
+      provider: uniqueId('p'),
+      subject: uniqueId('s'),
+      accessTokenExpiresAt: null,
+    };
+    const b = {
+      ...base,
+      provider: uniqueId('p'),
+      subject: uniqueId('s'),
+      accessTokenExpiresAt: null,
+    };
+
+    await providerAccounts.link(a);
+    await providerAccounts.link(b);
+
+    expect(
+      await providerAccounts.unlink({ userId, provider: a.provider, requireAnother: true }),
+    ).toBe('unlinked');
+    expect((await prisma.authProviderAccountOwner.findUnique({ where: { userId } }))?.version).toBe(
+      1,
+    );
+
+    // An unlink that bypassed the store lands after the version is read: the
+    // count sees it, so the last account stays.
+    await providerAccounts.link(a);
+
+    const realFind = prisma.authProviderAccountOwner.findUnique.bind(
+      prisma.authProviderAccountOwner,
+    );
+    let first = true;
+
+    const racing = new PrismaProviderAccountStore({
+      client: prisma,
+      account: prisma.authProviderAccount,
+      owner: {
+        ...prisma.authProviderAccountOwner,
+        findUnique: async (args: { where: { userId: string } }) => {
+          const found = await realFind(args);
+
+          if (first) {
+            first = false;
+
+            await prisma.$transaction([
+              prisma.authProviderAccount.delete({
+                where: { userId_provider: { userId, provider: a.provider } },
+              }),
+              prisma.authProviderAccountOwner.update({ where: { userId }, data: { version: 2 } }),
+            ]);
+          }
+
+          return found;
+        },
+        create: prisma.authProviderAccountOwner.create.bind(prisma.authProviderAccountOwner),
+        update: prisma.authProviderAccountOwner.update.bind(prisma.authProviderAccountOwner),
+      },
+    });
+
+    expect(await racing.unlink({ userId, provider: b.provider, requireAnother: true })).toBe(
+      'last',
+    );
+    expect(await providerAccounts.listByUser(userId)).toEqual([b]);
+  });
 
   it('bumps the scope version with every guarded write, and decides again after a lost race', async () => {
     const scope = uniqueId('scope');
