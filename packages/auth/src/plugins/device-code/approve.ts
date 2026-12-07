@@ -123,19 +123,20 @@ export async function approveDeviceLogin<A>(
 ): Promise<AuthResult<DeviceDecision>> {
   const { meta } = input;
 
-  // The scopes were fixed at start; an approval that names any is refused,
-  // so a caller can never believe it narrowed or widened them.
-  if ('scopes' in input)
-    return refused(r, 'forbidden', 'scopes_fixed_at_start', input.session?.userId ?? null, meta);
-
-  if ((input.startedOnMyDevice as unknown) !== true)
-    return refused(r, 'forbidden', 'confirmation_missing', input.session?.userId ?? null, meta);
-
+  // The live session and the throttles come first, so a refusal row below
+  // names a user the store vouched for, and a malformed approval counts.
   const found = await find(r, input);
 
   if (!found.ok) return found;
 
   const { live, login, userCode, device } = found.value;
+
+  // The scopes were fixed at start; an approval that names any is refused,
+  // so a caller can never believe it narrowed or widened them.
+  if ('scopes' in input) return refused(r, 'forbidden', 'scopes_fixed_at_start', live.userId, meta);
+
+  if ((input.startedOnMyDevice as unknown) !== true)
+    return refused(r, 'forbidden', 'confirmation_missing', live.userId, meta);
 
   const checked = r.grants
     ? await grantFor(r, live, login, input)
