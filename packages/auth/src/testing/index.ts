@@ -4,6 +4,7 @@
  */
 export { apiKeyStoreConformance } from './conformance/api-key-store';
 export { counterStoreConformance } from './conformance/counter-store';
+export { deviceCodeStoreConformance } from './conformance/device-code-store';
 export { invitationStoreConformance } from './conformance/invitation-store';
 export { membershipStoreConformance } from './conformance/membership-store';
 export { providerAccountStoreConformance } from './conformance/provider-account-store';

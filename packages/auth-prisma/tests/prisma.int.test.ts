@@ -9,6 +9,7 @@ import {
 } from '@noctcore/auth';
 import {
   apiKeyStoreConformance,
+  deviceCodeStoreConformance,
   invitationStoreConformance,
   memoryStores,
   plainHasher,
@@ -61,6 +62,12 @@ describe.skipIf(!url)('prisma stores on postgres', () => {
   runConformance(
     'prisma token store',
     tokenStoreConformance(new PrismaTokenStore(prisma.authToken)),
+    api,
+  );
+
+  runConformance(
+    'prisma device-code store',
+    deviceCodeStoreConformance(new PrismaTokenStore(prisma.authToken)),
     api,
   );
 
