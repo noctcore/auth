@@ -194,6 +194,8 @@ async function apiKey(
   decision: Extract<Decision, { kind: 'approved' }>,
   meta: RequestMeta,
 ): Promise<DeviceLoginCredential | string> {
+  // An approval in api-key mode always writes the key id, so this is reached
+  // only through a damaged or tampered decision row: it mints nothing.
   if (decision.keyId === null) return 'grant_missing';
 
   const created = await keys.grants.createFromGrant({
