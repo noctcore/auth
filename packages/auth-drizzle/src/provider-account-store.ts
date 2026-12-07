@@ -1,0 +1,208 @@
+/**
+ * The OAuth plugin's store on `auth_provider_account` and
+ * `auth_provider_account_owner`.
+ *
+ * - `link` is one `INSERT ... ON CONFLICT DO NOTHING RETURNING` (at READ
+ *   COMMITTED, whatever the database's default): the primary
+ *   key (provider, subject) and the unique (user, provider) key refuse a
+ *   second link, also a concurrent one, which gets no row back and answers
+ *   false. A unique violation is never thrown.
+ * - `unlink` and `unlinkAll` run in one READ COMMITTED transaction that
+ *   first takes the user's owner row lock (an upsert, so the first unlink of
+ *   a user creates it). Unlinks of one user therefore run one at a time, and
+ *   each reads the accounts after the one before it committed: of two
+ *   concurrent unlinks of a user's last two accounts with `requireAnother`,
+ *   the second sees one account left and answers `last`. The owner row's
+ *   version is bumped by every unlink that removed an account.
+ * - `unlinkAll` deletes every row of the user with `DELETE ... RETURNING`,
+ *   so the providers it names are exactly the rows it removed, an account
+ *   linked a moment earlier included.
+ *
+ * The rows have no foreign key to your user table: call `unlinkAll(userId)`
+ * when you delete a user.
+ */
+import { and, eq, ne, sql } from 'drizzle-orm';
+import type {
+  ProviderAccountStore,
+  StoredProviderAccount,
+  StoredProviderTokens,
+  UnlinkResult,
+} from '@noctcore/auth';
+import type { AuthDrizzleDatabase } from './database';
+import { guarded } from './errors';
+import { authProviderAccountOwners as o, authProviderAccounts as a } from './tables';
+
+const STORE = 'provider account store';
+
+type AccountRow = typeof a.$inferSelect;
+
+/** One transaction of the store, whichever driver runs it. */
+type Transaction = Parameters<Parameters<AuthDrizzleDatabase['transaction']>[0]>[0];
+
+function toAccount(row: AccountRow): StoredProviderAccount {
+  return {
+    provider: row.provider,
+    subject: row.subject,
+    userId: row.userId,
+    issuer: row.issuer,
+    createdAt: row.createdAt.getTime(),
+    accessToken: row.accessToken,
+    refreshToken: row.refreshToken,
+    accessTokenExpiresAt: row.accessTokenExpiresAt?.getTime() ?? null,
+  };
+}
+
+function tokenColumns(tokens: StoredProviderTokens) {
+  return {
+    accessToken: tokens.accessToken,
+    refreshToken: tokens.refreshToken,
+    accessTokenExpiresAt:
+      tokens.accessTokenExpiresAt === null ? null : new Date(tokens.accessTokenExpiresAt),
+  };
+}
+
+/** Takes the user's owner row lock, creating the row on a first unlink; held until commit. */
+async function lockOwner(tx: Transaction, userId: string): Promise<void> {
+  await tx
+    .insert(o)
+    .values({ userId })
+    .onConflictDoUpdate({ target: o.userId, set: { version: sql`${o.version}` } });
+}
+
+async function bumpVersion(tx: Transaction, userId: string): Promise<void> {
+  await tx
+    .update(o)
+    .set({ version: sql`${o.version} + 1` })
+    .where(eq(o.userId, userId));
+}
+
+export interface DrizzleProviderAccountStoreOptions {
+  /** Your Drizzle database (node-postgres or postgres.js). */
+  readonly db: AuthDrizzleDatabase;
+}
+
+/** The `ProviderAccountStore` on `auth_provider_account`. */
+export class DrizzleProviderAccountStore implements ProviderAccountStore {
+  private readonly db: AuthDrizzleDatabase;
+
+  constructor(options: DrizzleProviderAccountStoreOptions) {
+    this.db = options.db;
+  }
+
+  async find(provider: string, subject: string): Promise<StoredProviderAccount | null> {
+    const rows = await guarded(STORE, 'lookup', () =>
+      this.db
+        .select()
+        .from(a)
+        .where(and(eq(a.provider, provider), eq(a.subject, subject)))
+        .limit(1),
+    );
+
+    return rows[0] ? toAccount(rows[0]) : null;
+  }
+
+  async listByUser(userId: string): Promise<StoredProviderAccount[]> {
+    const rows = await guarded(STORE, 'list', () =>
+      this.db.select().from(a).where(eq(a.userId, userId)),
+    );
+
+    return rows.map(toAccount);
+  }
+
+  async link(account: StoredProviderAccount): Promise<boolean> {
+    // Either key taken (the subject linked to anyone, or the user's account
+    // of this provider): no row comes back.
+    // READ COMMITTED even on a SERIALIZABLE default, where a concurrent link
+    // would fail with a serialization error instead of conflicting.
+    const rows = await guarded(STORE, 'link', () =>
+      this.db.transaction(
+        (tx) =>
+          tx
+            .insert(a)
+            .values({
+              provider: account.provider,
+              subject: account.subject,
+              userId: account.userId,
+              issuer: account.issuer,
+              createdAt: new Date(account.createdAt),
+              ...tokenColumns(account),
+            })
+            .onConflictDoNothing()
+            .returning({ provider: a.provider }),
+        { isolationLevel: 'read committed' },
+      ),
+    );
+
+    return rows.length > 0;
+  }
+
+  async unlink(input: {
+    readonly userId: string;
+    readonly provider: string;
+    readonly requireAnother: boolean;
+    readonly subject?: string;
+  }): Promise<UnlinkResult> {
+    const { userId, provider } = input;
+    const mine = and(eq(a.userId, userId), eq(a.provider, provider));
+
+    return guarded(STORE, 'unlink', () =>
+      this.db.transaction(
+        async (tx): Promise<UnlinkResult> => {
+          await lockOwner(tx, userId);
+
+          // Read under the lock: every unlink of this user before it has committed.
+          const [row] = await tx.select({ subject: a.subject }).from(a).where(mine).limit(1);
+
+          if (!row || (input.subject !== undefined && row.subject !== input.subject))
+            return 'missing';
+
+          if (input.requireAnother) {
+            const [other] = await tx
+              .select({ provider: a.provider })
+              .from(a)
+              .where(and(eq(a.userId, userId), ne(a.provider, provider)))
+              .limit(1);
+
+            if (!other) return 'last';
+          }
+
+          await tx.delete(a).where(mine);
+          await bumpVersion(tx, userId);
+
+          return 'unlinked';
+        },
+        { isolationLevel: 'read committed' },
+      ),
+    );
+  }
+
+  async unlinkAll(userId: string): Promise<string[]> {
+    return guarded(STORE, 'unlink', () =>
+      this.db.transaction(
+        async (tx) => {
+          await lockOwner(tx, userId);
+
+          // Every row of the user, also one linked since: recovery leaves none behind.
+          const removed = await tx
+            .delete(a)
+            .where(eq(a.userId, userId))
+            .returning({ provider: a.provider });
+
+          if (removed.length > 0) await bumpVersion(tx, userId);
+
+          return removed.map((row) => row.provider);
+        },
+        { isolationLevel: 'read committed' },
+      ),
+    );
+  }
+
+  async setTokens(provider: string, subject: string, tokens: StoredProviderTokens): Promise<void> {
+    await guarded(STORE, 'token update', () =>
+      this.db
+        .update(a)
+        .set(tokenColumns(tokens))
+        .where(and(eq(a.provider, provider), eq(a.subject, subject))),
+    );
+  }
+}

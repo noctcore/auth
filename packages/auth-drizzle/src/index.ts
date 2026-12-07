@@ -1,7 +1,7 @@
 /**
  * @noctcore/auth-drizzle: Drizzle ORM user and one-time token stores for
- * @noctcore/auth, and PostgreSQL session and counter stores for an app
- * without Redis.
+ * @noctcore/auth, PostgreSQL session and counter stores for an app without
+ * Redis, and the OAuth plugin's provider account store.
  *
  * The stores take your Drizzle database (node-postgres or postgres.js) and
  * use the query builder only, so every value is a bound parameter. Every
@@ -25,9 +25,15 @@ export {
 } from './check-migrations';
 export { deleteExpiredAuthRows, type DeletedRows, type DeleteExpiredOptions } from './cleanup';
 export { DrizzleCounterStore, type DrizzleCounterStoreOptions } from './counter-store';
+export {
+  DrizzleProviderAccountStore,
+  type DrizzleProviderAccountStoreOptions,
+} from './provider-account-store';
 export { DrizzleSessionStore, type DrizzleSessionStoreOptions } from './session-store';
 export {
   authCounters,
+  authProviderAccountOwners,
+  authProviderAccounts,
   authSessionEpochs,
   authSessions,
   authTables,
