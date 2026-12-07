@@ -607,6 +607,7 @@ describe('api keys: grants and session standing', () => {
       expiresIn: '1d' as const,
       meta: meta(),
     };
+
     const user = await t.auth.context.users.findById(owner.userId);
     const findUser = vi.spyOn(t.auth.context.users, 'findById');
 
