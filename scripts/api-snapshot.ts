@@ -12,7 +12,10 @@
  *   bun scripts/api-snapshot.ts           writes api/<package>.<entry>.api.txt
  *   bun scripts/api-snapshot.ts --check   fails if a report differs from the committed one
  *
- * Run it after `bun run build`.
+ * Run it after `bun run build`, through `bun run api:update` or
+ * `bun run check:api`: both load the builds under the `react-server`
+ * condition, the one Next.js compiles server code with, because
+ * @noctcore/auth-nextjs imports `server-only`, which throws anywhere else.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -43,6 +46,7 @@ const ENTRIES: readonly Entry[] = [
   { pkg: 'auth-prisma', name: 'index', base: 'packages/auth-prisma/dist/index' },
   { pkg: 'auth-nestjs', name: 'index', base: 'packages/auth-nestjs/dist/index' },
   { pkg: 'auth-trpc', name: 'index', base: 'packages/auth-trpc/dist/index' },
+  { pkg: 'auth-nextjs', name: 'index', base: 'packages/auth-nextjs/dist/index' },
 ];
 
 const FLAGS =

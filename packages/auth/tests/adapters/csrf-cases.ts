@@ -1,7 +1,7 @@
 /**
  * One table of CSRF requests and the answer every adapter must give, run by
- * the core's own test and by each adapter's (auth-nestjs, auth-trpc) against
- * its real entry point. Each runner compares its adapter's answer with the
+ * the core's own test and by each adapter's (auth-nestjs, auth-trpc,
+ * auth-nextjs) against its real entry point. Each runner compares its adapter's answer with the
  * row, so two adapters that drift apart cannot both pass.
  *
  * No test framework is imported here: each package runs its own copy of
@@ -48,14 +48,14 @@ export const PARITY_CONFIGS = {
 export type ParityConfig = keyof typeof PARITY_CONFIGS;
 
 /** The adapters a row applies to. */
-export type ParityAdapter = 'nestjs' | 'trpc';
+export type ParityAdapter = 'nestjs' | 'trpc' | 'nextjs';
 
 export interface CsrfCase {
   readonly name: string;
   /**
    * The request method. A safe one (GET, HEAD, OPTIONS) gets the handout,
    * any other the verdict. tRPC carries mutations on POST only, so the other
-   * unsafe methods are Nest rows.
+   * unsafe methods are rows for the adapters that route them (Nest, Next.js Route Handlers).
    */
   readonly method: 'GET' | 'HEAD' | 'OPTIONS' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   /** Default `default`. */
@@ -384,15 +384,15 @@ export const CSRF_CASES: readonly CsrfCase[] = [
     secFetchSite: 'cross-site',
   }),
   ...(['PUT', 'PATCH', 'DELETE'] as const).flatMap((method) => [
-    post(`passes a ${method} with its own token`, true, { method, adapters: ['nestjs'] }),
+    post(`passes a ${method} with its own token`, true, { method, adapters: ['nestjs', 'nextjs'] }),
     post(`refuses a ${method} without the header token`, false, {
       method,
-      adapters: ['nestjs'],
+      adapters: ['nestjs', 'nextjs'],
       header: 'none',
     }),
     post(`refuses a cross-site ${method}`, false, {
       method,
-      adapters: ['nestjs'],
+      adapters: ['nestjs', 'nextjs'],
       secFetchSite: 'cross-site',
     }),
   ]),

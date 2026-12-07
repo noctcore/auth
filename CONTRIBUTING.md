@@ -16,6 +16,7 @@ packages/auth-redis    SessionStore and CounterStore on ioredis
 packages/auth-prisma   UserStore and TokenStore on Prisma, SessionStore and CounterStore on PostgreSQL, plus prisma/auth.prisma
 packages/auth-nestjs   the NestJS module: session guard, CSRF middleware, decorators
 packages/auth-trpc     tRPC context, guarded procedures, CSRF on mutations, error mapping, schemas
+packages/auth-nextjs   Next.js App Router: session helpers, guarded actions and routes, the proxy
 ```
 
 `packages/auth/src` is split into folders that form layers. A folder may import only from the

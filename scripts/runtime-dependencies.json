@@ -23,5 +23,10 @@
     "dependencies": ["@noctcore/auth"],
     "optionalDependencies": [],
     "peerDependencies": ["@trpc/server", "zod"]
+  },
+  "@noctcore/auth-nextjs": {
+    "dependencies": ["@noctcore/auth", "server-only"],
+    "optionalDependencies": [],
+    "peerDependencies": ["next", "react"]
   }
 }
