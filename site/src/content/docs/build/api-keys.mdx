@@ -15,7 +15,7 @@ The API keys plugin, `@noctcore/auth/api-keys`, gives a user keys that a bot, a 
 - **Only a fresh owner creates a key.** `create` needs a live session read from the session store (a key can never create a key), fresh authentication under `session.freshAuthAge`, and whatever the `beforeSensitiveAction` hooks ask: with the two-factor plugin installed, a step-up made in this session or a code passed as `secondFactor`. An owner who still owes a factor is refused, whether the session is confined to enrolling one or still inside its enrollment grace.
 - **A key never outranks its owner.** Scopes come from your allowlist, `permits` is asked for each one at creation, and asked again on every `requireScope` with the owner as the user store has them now. A demoted owner's keys lose what the owner lost; a deleted owner's keys, and those of an owner your `isActive` turns down, stop at once.
 - **Every key expires.** `expiresIn` is required and capped by `maxTtl`. `'never'` is accepted only when you set `allowNonExpiring: 'keys-never-expire'`, and the plugin warns at startup while it is set.
-- **Keys come only from the `Authorization` header.** A key found in the query string, the URL path or a cookie refuses the request, even beside a valid header, and counts against the address. The header sent twice is no key. A session cookie never authenticates a key route.
+- **Keys come only from the `Authorization` header.** A key found in the query string, the URL path or a cookie refuses the request, even beside a valid header, before any throttle window and without counting against the address. The header sent twice is no key. A session cookie never authenticates a key route.
 - **An unknown key id and a wrong secret look the same.** Same store calls, same constant-time compare (against a dummy digest for an unknown id), same throttle windows, same audit row, same answer. The audit row's `data.cause` (`unknown_key` or `wrong_secret`) tells them apart on the server only.
 - **Guessing is throttled and fails closed.** Failures count per client IP and per key id. A full address window refuses even the right secret; a full key window refuses only wrong secrets, so nobody who knows a public key id can lock its owner out. A counter store outage throws. Successes count nothing.
 - **Revoking is immediate.** Nothing is cached, and a last-use write never brings a revoked key back.
@@ -45,7 +45,7 @@ Your own store must pass `apiKeyStoreConformance` (see [Writing a store adapter]
 | `isActive` | every user the store finds | `(user) => boolean`, asked on every verification after the secret matched. Return `false` for a user your app disabled. A throw refuses. |
 | `maxTtl` | `'365d'` | The longest `expiresIn` allowed. |
 | `allowNonExpiring` | off | `'keys-never-expire'` allows `expiresIn: 'never'`. Any other value is refused at startup. |
-| `revokeWithSessions` | `['email-reverted']` | Revocation reasons that also revoke every key of the user. Add `'revoke-all'` for sign out everywhere, `'password-reset'` for a reset. A reason the core never sends is logged as a warning at startup. |
+| `revokeWithSessions` | `['email-reverted']` | Revocation reasons that also revoke every key of the user. Add `'revoke-all'` for sign out everywhere, `'password-reset'` for a reset. A reason no built-in flow sends is logged as a warning at startup. If the key store fails during that revoke, it is tried again, then an `api_key.refused` row with the reason `revoke_with_sessions_failed` asks you to run `revokeAllForUser`. |
 | `lastUsedInterval` | `'5m'` | How stale `lastUsedAt` may get before a request writes it again. |
 | `perIp` | 20 per 5 minutes | Failed verifications per client IP. |
 | `perKey` | 10 per 15 minutes | Failed verifications per key id, known or not. A full window refuses wrong secrets only; the right one still verifies. |
@@ -78,7 +78,7 @@ One `apiKeys` plugin per `createAuth`: a second instance is refused at startup.
 `verify` proves who sent the key, not what they may do. Call `requireScope` with the scope the route needs on every route a key can reach, as `withKey` does above.
 </Aside>
 
-Every outcome writes an audit row: `api_key.created` (`data.key`, `scopes`, `expiresAt`), `api_key.revoked` (`data.key` for one key, `data.count`; `reason` is `leaked` for `revokeLeaked`, `sessions_<reason>` for `revokeWithSessions`), `api_key.verify_failed` (`data.cause`), `api_key.refused` (the reason names the check), `api_key.grant_issued`, and `rate_limit.exceeded` when a window fills. None carries the secret.
+Every outcome writes an audit row: `api_key.created` (`data.key`, `scopes`, `expiresAt`), `api_key.revoked` (`data.key` for one key, `data.count`; `reason` is `leaked` for `revokeLeaked`, `sessions_<reason>` for `revokeWithSessions`), `api_key.verify_failed` (`data.cause`), `api_key.refused` (the reason names the check; `key_in_query`, `key_in_path` and `key_in_cookie` carry the exposed key's id in `data.key`), `api_key.grant_issued`, and `rate_limit.exceeded` when a window fills. None carries the secret.
 
 ## A device-code login
 
