@@ -1,4 +1,4 @@
-// A132: an open redirect through the post-login return path.
+// A136: an open redirect through the post-login return path.
 //
 // A sign-in link carries where to go afterwards. If the plugin passed it on,
 // a link on the app's own domain would sign the victim in and then send them
@@ -16,7 +16,7 @@ import { describe, expect, it } from 'vitest';
 
 import { oauthApp } from '../oauth/setup';
 
-describe('A132: an open redirect through the return path', () => {
+describe('A136: an open redirect through the return path', () => {
   it('sends the browser to the fallback for every path that could leave the origin', async () => {
     const app = await oauthApp();
 

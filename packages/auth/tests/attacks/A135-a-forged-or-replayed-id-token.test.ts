@@ -1,4 +1,4 @@
-// A131: signing in with an ID token that was not issued for this flow:
+// A135: signing in with an ID token that was not issued for this flow:
 // minted for another client (wrong `aud`), by another issuer (a provider
 // mix-up), replayed from another flow (wrong `nonce`), past its expiry, or
 // signed with a key the provider does not publish, or with `none`.
@@ -29,7 +29,7 @@ async function attempt(tweak: (app: Awaited<ReturnType<typeof oauthApp>>) => Pro
   return result;
 }
 
-describe('A131: a forged or replayed ID token', () => {
+describe('A135: a forged or replayed ID token', () => {
   it('refuses a token minted for another client', async () => {
     expect(
       await attempt((app) => {

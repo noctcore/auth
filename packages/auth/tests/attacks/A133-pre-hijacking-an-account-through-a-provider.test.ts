@@ -1,4 +1,4 @@
-// A129: pre-hijacking an account through a provider.
+// A133: pre-hijacking an account through a provider.
 //
 // The attacker prepares an account before the victim arrives, then waits for
 // the victim to make it theirs while the attacker keeps a way in:
@@ -20,7 +20,7 @@ import { describe, expect, it } from 'vitest';
 
 import { meta, oauthApp } from '../oauth/setup';
 
-describe('A129: pre-hijacking an account through a provider', () => {
+describe('A133: pre-hijacking an account through a provider', () => {
   it("never links the victim's provider sign-in to a password account the attacker pre-made", async () => {
     const app = await oauthApp();
     const premade = await app.passwordUser('ada@example.com', false);

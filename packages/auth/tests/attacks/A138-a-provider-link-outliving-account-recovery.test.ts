@@ -1,4 +1,4 @@
-// A134: a provider link that outlives account recovery.
+// A138: a provider link that outlives account recovery.
 //
 // An intruder who holds the owner's session for a while (a stolen password,
 // a session left open) links their own provider account from inside it, then
@@ -87,7 +87,7 @@ function holdFirstFind(app: OAuthApp) {
   return { reached, release: () => release() };
 }
 
-describe('A134: a provider link outliving account recovery', () => {
+describe('A138: a provider link outliving account recovery', () => {
   it("removes the intruder's link when the owner reverts the address", async () => {
     const app = await oauthApp();
     const { owner, revert } = await takeOver(app);

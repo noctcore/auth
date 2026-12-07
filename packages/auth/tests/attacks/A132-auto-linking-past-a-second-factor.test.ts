@@ -1,4 +1,4 @@
-// A128: getting past an account's second factor by signing in through a
+// A132: getting past an account's second factor by signing in through a
 // provider with the same address.
 //
 // An account with a second factor is protected by more than its address. If
@@ -17,7 +17,7 @@ import { describe, expect, it } from 'vitest';
 
 import { oauthApp } from '../oauth/setup';
 
-describe('A128: auto-linking past a second factor', () => {
+describe('A132: auto-linking past a second factor', () => {
   it('refuses to link a provider account to an account with a confirmed factor', async () => {
     const app = await oauthApp({ twoFactor: true });
     const victim = await app.passwordUser('ada@example.com');
