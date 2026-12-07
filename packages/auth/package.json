@@ -88,6 +88,16 @@
         "default": "./dist/api-keys.cjs"
       }
     },
+    "./device-code": {
+      "import": {
+        "types": "./dist/device-code.d.ts",
+        "default": "./dist/device-code.js"
+      },
+      "require": {
+        "types": "./dist/device-code.d.cts",
+        "default": "./dist/device-code.cjs"
+      }
+    },
     "./package.json": "./package.json"
   },
   "files": [
