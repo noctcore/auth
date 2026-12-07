@@ -142,4 +142,49 @@ describe('a reset whose write the store refuses', () => {
       await t.auth.login({ email: EMAIL, password: NEW_PASSWORD, meta: meta() }),
     ).toMatchObject({ ok: true });
   });
+
+  it("refuses the retry when the address moves between the retry's read and its write", async () => {
+    const t = queued();
+    const { session } = await t.signedInUser(EMAIL);
+    const link = await linkFor(t);
+    const tokens = t.auth.context.tokens;
+    const users = t.stores.users;
+    const redeem = tokens.redeemLink.bind(tokens);
+    const find = users.findCredentialById.bind(users);
+    const before = (await users.findCredentialById(session.userId))?.passwordHash ?? '';
+
+    // A sign-in rehash makes the first write refuse, so the reset reads the
+    // account again to retry...
+    vi.spyOn(tokens, 'redeemLink').mockImplementationOnce(async (...args) => {
+      const redeemed = await redeem(...args);
+
+      await users.setPasswordHash(session.userId, `${before}-rehashed`, { expected: before });
+
+      return redeemed;
+    });
+
+    // ...and the account moves to another address right after that read (the
+    // hash stays, so only the store's address check can refuse the retry).
+    vi.spyOn(users, 'findCredentialById')
+      .mockImplementationOnce(find)
+      .mockImplementationOnce(async (id) => {
+        const read = await find(id);
+
+        await users.changeEmail(session.userId, {
+          from: EMAIL as never,
+          to: 'moved@example.com' as never,
+        });
+
+        return read;
+      });
+
+    expect(
+      await t.auth.resetPassword({ token: link, password: NEW_PASSWORD, meta: meta() }),
+    ).toEqual({ ok: false, code: 'invalid_token', reason: 'reset_write_refused' });
+
+    expect(await find(session.userId)).toMatchObject({
+      email: 'moved@example.com',
+      passwordHash: `${before}-rehashed`,
+    });
+  });
 });
