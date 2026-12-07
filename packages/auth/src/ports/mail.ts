@@ -136,12 +136,18 @@ export type AuthMailEvent =
       readonly meta?: MailRequestMeta;
       readonly dedupeKey: string;
     }
-  /** A revert link was used: the address is back, every session ended and the password must be reset. */
+  /**
+   * A revert link was used: the address is back, every session ended and the
+   * password must be reset. With `passwordKept`, a retry of a revert that
+   * failed partway found a password set since and kept it: tell the owner to
+   * reset it now unless they set it themselves.
+   */
   | {
       readonly type: 'email-change-reverted';
       readonly to: string;
       readonly userId: string;
       readonly at: Date;
+      readonly passwordKept?: true;
       readonly meta?: MailRequestMeta;
       readonly dedupeKey: string;
     }
