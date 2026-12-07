@@ -47,6 +47,10 @@ export const AUTH_ERROR_TRPC_CODES: Readonly<Record<AuthErrorCode, TRPC_ERROR_CO
   forbidden: 'FORBIDDEN',
   self_target: 'FORBIDDEN',
   last_admin: 'CONFLICT',
+  oauth_failed: 'BAD_REQUEST',
+  oauth_link_required: 'CONFLICT',
+  oauth_account_in_use: 'CONFLICT',
+  last_sign_in_method: 'CONFLICT',
 };
 
 /** What the client may learn about an auth refusal. */

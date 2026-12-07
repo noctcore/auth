@@ -2,6 +2,8 @@
  * Where the two-factor plugin plugs into the core flows.
  *
  * - `loginChallenge`: a correct password becomes a challenge (challenge.ts).
+ * - `secondFactorActive`: true for a confirmed factor, so the OAuth plugin
+ *   never links a provider account to it by address.
  * - `beforeSessionCreate`: enforcement. Every session in the library is minted
  *   by `issueSession`, and this hook refuses every one for a user with a
  *   confirmed factor, or one the app requires, unless it is the plugin's own
@@ -78,6 +80,8 @@ export function twoFactorHooks(
 
   return {
     loginChallenge: (context) => loginChallenge(runtime(), context),
+    secondFactorActive: async ({ user }) =>
+      (await runtime().store.findFactor(user.id))?.confirmed === true,
     beforeSessionCreate: ({ user, via, attributes, reissueOf, beforeChallenge, issue }) => {
       if (standing !== null && !stampIsOurs(issue, attributes))
         return standingNotOurs(runtime(), user);

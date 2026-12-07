@@ -80,7 +80,12 @@ export type AuthEventType =
   | 'invitation.deduplicated'
   | 'invitation.revoked'
   | 'invitation.accepted'
-  | 'invitation.refused';
+  | 'invitation.refused'
+  /** The OAuth plugin's events: a refused authorization request or callback, a link refused by the linking rules, a link, an unlink. */
+  | 'oauth.failed'
+  | 'oauth.link_refused'
+  | 'oauth.linked'
+  | 'oauth.unlinked';
 
 export interface AuthEvent {
   readonly type: AuthEventType;
