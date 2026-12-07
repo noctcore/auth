@@ -84,39 +84,50 @@ export async function revokeAllForUser(
 ): Promise<{ revoked: number }> {
   const removed = await r.store.revokeAll(input.userId);
 
-  if (removed.length > 0)
-    await r.core.emit(
-      {
-        type: 'api_key.revoked',
-        userId: input.userId,
-        ...(input.reason === undefined ? {} : { reason: input.reason }),
-        data: { count: removed.length },
-      },
-      input.meta,
-    );
+  await recordRevokedAll(r, input, removed.length);
 
   return { revoked: removed.length };
+}
+
+/** The audit row of a revoke of every key of a user, when any went. */
+async function recordRevokedAll(
+  r: Runtime,
+  input: { readonly userId: string; readonly reason?: string; readonly meta?: RequestMeta },
+  count: number,
+): Promise<void> {
+  if (count === 0) return;
+
+  await r.core.emit(
+    {
+      type: 'api_key.revoked',
+      userId: input.userId,
+      ...(input.reason === undefined ? {} : { reason: input.reason }),
+      data: { count },
+    },
+    input.meta,
+  );
 }
 
 /**
  * Revokes every key of a user whose sessions were revoked for a reason in
  * `revokeWithSessions`. The core logs and swallows a failing hook, so a key
- * store outage here would leave the keys alive in silence: it is tried
- * twice, and a second failure writes an audit row and an error naming the
- * user, for the app to run `revokeAllForUser` again.
+ * store outage here would leave the keys alive in silence: the store is
+ * asked twice, and a second failure writes an audit row and an error naming
+ * the user, for the app to run `revokeAllForUser` again. Only the store call
+ * is retried, so a failing audit write never hides a revoke that happened.
  */
 export async function revokeWithSessions(
   r: Runtime,
   userId: string,
   reason: string,
 ): Promise<void> {
-  const input = { userId, reason: `sessions_${reason}` };
+  let removed: readonly string[];
 
   try {
-    await revokeAllForUser(r, input);
+    removed = await r.store.revokeAll(userId);
   } catch {
     try {
-      await revokeAllForUser(r, input);
+      removed = await r.store.revokeAll(userId);
     } catch (error) {
       r.core.logger.error('apiKeys: keys not revoked with the sessions; run revokeAllForUser', {
         userId,
@@ -133,8 +144,12 @@ export async function revokeWithSessions(
         },
         undefined,
       );
+
+      return;
     }
   }
+
+  await recordRevokedAll(r, { userId, reason: `sessions_${reason}` }, removed.length);
 }
 
 /**

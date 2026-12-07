@@ -5,8 +5,10 @@
  *   scheme) and nowhere else. A key found anywhere in the URL (its path or
  *   its query string) or in a cookie refuses the request, valid header or
  *   not: it is already in access logs, browser history or a cookie jar. That
- *   refusal comes first and counts nothing, so a page that makes a browser
- *   fetch a key-shaped URL cannot fill its address's window. The
+ *   refusal comes before the failure windows and counts nothing there, so a
+ *   page that makes a browser fetch a key-shaped URL cannot fill its
+ *   address's window. Its log line and audit row are capped by a window of
+ *   their own, and name a key as exposed only when the whole key matches. The
  *   header sent twice is refused: pass Node's `req.headersDistinct`, since
  *   `req.headers` keeps only the first `Authorization`. Session cookies are never
  *   read, so a session never authenticates a key route, and a key never
@@ -128,12 +130,17 @@ function header(headers: HeaderSource, name: string): string | null | undefined 
   return found.length === 1 ? (found[0] ?? null) : null;
 }
 
-/** Where a key was found outside the `Authorization` header, and its public id. */
-function strayKey(
-  r: Runtime,
-  input: VerifyApiKeyInput,
-): { readonly where: 'query' | 'path' | 'cookie'; readonly key: string } | null {
-  const loose = new RegExp(`${r.settings.prefix}_([0-9a-f]{24})_`, 'u');
+interface StrayKey {
+  readonly where: 'query' | 'path' | 'cookie';
+  /** The key id as sent: anyone can type a public id, so it proves nothing alone. */
+  readonly key: string;
+  /** The secret, when a whole key was sent. */
+  readonly secret: string | undefined;
+}
+
+/** Where a key was found outside the `Authorization` header, and what was sent. */
+function strayKey(r: Runtime, input: VerifyApiKeyInput): StrayKey | null {
+  const loose = new RegExp(`${r.settings.prefix}_([0-9a-f]{24})_([0-9a-f]{64})?`, 'u');
   const [path = '', ...query] = (input.url ?? '').split('?');
 
   const places: readonly (readonly ['query' | 'path' | 'cookie', string | null])[] = [
@@ -143,12 +150,37 @@ function strayKey(
   ];
 
   for (const [where, text] of places) {
-    const key = text === null ? undefined : loose.exec(text)?.[1];
+    const found = text === null ? null : loose.exec(text);
 
-    if (key !== undefined) return { where, key };
+    if (found?.[1] !== undefined) return { where, key: found[1], secret: found[2] };
   }
 
   return null;
+}
+
+/**
+ * Logs and audits a key sent outside the header, once the address has room
+ * in its own window (`perIp`, apart from the failure window): that window
+ * caps the rows and lookups a bot or a web page can cause, and never changes
+ * the answer. A key is named as exposed only when the whole key matches the
+ * stored one; an id alone is recorded as claimed, since anyone can type one.
+ */
+async function reportStray(r: Runtime, stray: StrayKey, meta: RequestMeta): Promise<void> {
+  if (await full(r, 'stray', meta.ip, r.settings.perIp)) return;
+
+  await countFailure(r, 'stray', meta.ip, r.settings.perIp, meta);
+
+  const exposed =
+    stray.secret !== undefined && secretMatches(stray.secret, await r.store.find(stray.key));
+
+  const data = exposed ? { key: stray.key, verified: true } : { claimedKey: stray.key };
+
+  r.core.logger.warn('API key sent outside the Authorization header; request refused', {
+    where: stray.where,
+    ...data,
+  });
+
+  await r.core.emit({ type: 'api_key.refused', reason: `key_in_${stray.where}`, data }, meta);
 }
 
 function safeDecode(value: string): string {
@@ -162,7 +194,7 @@ function safeDecode(value: string): string {
 /** A peek at a failure window; a `rate_limited` failure when it is full. */
 async function full(
   r: Runtime,
-  door: 'ip' | 'key',
+  door: 'ip' | 'key' | 'stray',
   subject: string,
   rule: AttemptRule,
 ): Promise<AuthFailure | null> {
@@ -178,7 +210,7 @@ async function full(
 /** Counts a failed attempt on a window, with one audit row when it fills. */
 async function countFailure(
   r: Runtime,
-  door: 'ip' | 'key',
+  door: 'ip' | 'key' | 'stray',
   subject: string,
   rule: AttemptRule,
   meta: RequestMeta,
@@ -199,19 +231,11 @@ export async function verifyApiKey(
   const stray = strayKey(r, input);
   const presented = readKey(r, input.headers);
 
-  // A key outside the header is refused before any window: nothing is
-  // compared, so there is nothing to throttle, and counting it would let any
-  // web page lock its visitor's address out with key-shaped image URLs.
+  // A key outside the header is refused before the failure windows: the
+  // answer never depends on a compare, and counting it would let any web
+  // page lock its visitor's address out with key-shaped image URLs.
   if (stray) {
-    r.core.logger.warn('API key sent outside the Authorization header; request refused', {
-      where: stray.where,
-      key: stray.key,
-    });
-
-    await r.core.emit(
-      { type: 'api_key.refused', reason: `key_in_${stray.where}`, data: { key: stray.key } },
-      meta,
-    );
+    await reportStray(r, stray, meta);
 
     return fail('invalid_token', `key_in_${stray.where}`);
   }
