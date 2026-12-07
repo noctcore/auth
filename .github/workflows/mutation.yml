@@ -31,9 +31,12 @@ jobs:
         include:
           # Shard sizes (mutants): two-factor, invitations and membership 1948;
           # oauth 1636; throttle 492; the rest of the core 1635; the adapter
-          # 503. Together the core shards must cover the `mutate` list in
-          # packages/auth/stryker.config.mjs: add a new directory to a shard
-          # when it is added there.
+          # 503. The last core shard is a catch-all: it mutates the config's
+          # whole `mutate` list minus the globs of the other core shards
+          # (`exclude`), so a new directory lands there without a workflow
+          # change. Add a glob to `exclude` only when a new shard takes it
+          # over. The score job also checks that every file the config
+          # mutates is in exactly one report.
           - name: core, two-factor and teams
             id: core-a
             package: auth
@@ -46,10 +49,11 @@ jobs:
             id: core-c
             package: auth
             mutate: 'src/throttle/**/*.ts'
-          - name: core, crypto, tokens, session, http, flows
+          - name: core, everything else
             id: core-d
             package: auth
-            mutate: 'src/crypto/**/*.ts,src/tokens/**/*.ts,src/session/**/*.ts,src/http/csrf.ts,src/http/ip.ts,src/flows/email-change.ts,src/core/background.ts'
+            mutate: ''
+            exclude: 'src/plugins/two-factor/**/*.ts,src/plugins/invitations/**/*.ts,src/plugins/membership/**/*.ts,src/plugins/oauth/**/*.ts,src/throttle/**/*.ts'
           - name: adapter, auth-nextjs
             id: nextjs
             package: auth-nextjs
@@ -71,17 +75,29 @@ jobs:
       - run: bun run build
       - name: Print the fast-check seed
         run: echo "fast-check seed for the property tests is $FC_SEED"
-      # `--mutate` narrows the run to this shard's files; an empty value keeps
-      # the config's own list. Concurrency 4 matches the runner's vCPUs.
+      # `--mutate` narrows the run to this shard's files; an empty `mutate`
+      # keeps the config's own list, and `exclude` subtracts globs from it (the
+      # catch-all shard). It goes through the package script, so the locally
+      # installed Stryker runs and nothing is fetched. Concurrency 4 matches
+      # the runner's vCPUs.
       - name: Mutation run
         working-directory: packages/${{ matrix.package }}
         env:
           SHARD_MUTATE: ${{ matrix.mutate }}
+          SHARD_EXCLUDE: ${{ matrix.exclude }}
         run: |
+          if [ -n "$SHARD_EXCLUDE" ]; then
+            SHARD_MUTATE=$(SHARD_EXCLUDE="$SHARD_EXCLUDE" node --input-type=module -e "
+              const { default: config } = await import('./stryker.config.mjs');
+              const negated = process.env.SHARD_EXCLUDE.split(',').map((g) => '!' + g);
+              console.log([...config.mutate, ...negated].join(','));
+            ")
+            echo "mutating: $SHARD_MUTATE"
+          fi
           if [ -n "$SHARD_MUTATE" ]; then
-            bunx stryker run --mutate "$SHARD_MUTATE"
+            bun run test:mutation --mutate "$SHARD_MUTATE"
           else
-            bunx stryker run
+            bun run test:mutation
           fi
       # The HTML and JSON reports of this shard, to read which mutants survived
       # without rerunning locally. Uploaded even when the run errors.
@@ -96,6 +112,7 @@ jobs:
   score:
     name: mutation · score check
     needs: mutation
+    # always(): the reports are published even when a shard failed.
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -110,13 +127,16 @@ jobs:
         with:
           pattern: mutation-shard-*
           path: mutation-reports
-      # Sums the shards of each package (Stryker's own formula: killed and
+      # Checks that every file a package's config mutates is in exactly one
+      # shard report, then sums the shards (Stryker's own formula: killed and
       # timed out mutants over those plus survivors and uncovered ones) and
-      # compares it to the `break` threshold in that package's config.
-      - name: Check the summed scores against the break thresholds
+      # compares the score to the `break` threshold in that package's config.
+      - name: Check the coverage and the summed scores
+        env:
+          MUTATION_RESULT: ${{ needs.mutation.result }}
         run: |
           node --input-type=module - <<'EOF'
-          import { readFileSync, readdirSync, existsSync } from 'node:fs';
+          import { readFileSync, existsSync, globSync } from 'node:fs';
           import { pathToFileURL } from 'node:url';
           import { resolve } from 'node:path';
 
@@ -124,10 +144,28 @@ jobs:
             auth: ['core-a', 'core-b', 'core-c', 'core-d'],
             'auth-nextjs': ['nextjs'],
           };
+          // Files the config matches but Stryker lists in no report because they
+          // hold only types, so there is nothing to mutate.
+          const typeOnly = new Set(['src/session/session-types.ts']);
           let failed = false;
+          if (process.env.MUTATION_RESULT !== 'success') {
+            console.error(`the shard jobs ended with: ${process.env.MUTATION_RESULT}`);
+            failed = true;
+          }
           for (const [pkg, shards] of Object.entries(packages)) {
             const config = (await import(pathToFileURL(resolve(`packages/${pkg}/stryker.config.mjs`)).href)).default;
             const threshold = config.thresholds.break;
+            if (typeof threshold !== 'number') {
+              console.error(`${pkg}: thresholds.break is ${threshold}, a number is needed`);
+              failed = true;
+              continue;
+            }
+            const cwd = resolve(`packages/${pkg}`);
+            const patterns = config.mutate.filter((g) => !g.startsWith('!'));
+            const negated = config.mutate.filter((g) => g.startsWith('!')).map((g) => g.slice(1));
+            const skipped = new Set(globSync(negated, { cwd }));
+            const expected = new Set(globSync(patterns, { cwd }).filter((f) => !skipped.has(f)));
+            const seen = new Map();
             const counts = {};
             for (const shard of shards) {
               const file = `mutation-reports/mutation-shard-${shard}/mutation.json`;
@@ -137,14 +175,32 @@ jobs:
                 continue;
               }
               const report = JSON.parse(readFileSync(file, 'utf8'));
-              for (const f of Object.values(report.files)) {
+              for (const [name, f] of Object.entries(report.files)) {
+                seen.set(name, [...(seen.get(name) ?? []), shard]);
                 for (const m of f.mutants) counts[m.status] = (counts[m.status] ?? 0) + 1;
               }
             }
+            for (const f of expected) {
+              if (!seen.has(f) && !typeOnly.has(f)) {
+                console.error(`${pkg}: ${f} is mutated by the config but is in no shard report`);
+                failed = true;
+              }
+            }
+            for (const [f, by] of seen) {
+              if (by.length > 1) {
+                console.error(`${pkg}: ${f} is in more than one shard report (${by.join(', ')})`);
+                failed = true;
+              }
+              if (!expected.has(f)) {
+                console.error(`${pkg}: ${f} is in a report but not in the config's mutate list`);
+                failed = true;
+              }
+            }
+            console.log(`${pkg}: ${expected.size} files expected, ${seen.size} in the reports`);
             const detected = (counts.Killed ?? 0) + (counts.Timeout ?? 0);
             const undetected = (counts.Survived ?? 0) + (counts.NoCoverage ?? 0);
             const score = (100 * detected) / (detected + undetected);
-            const ok = score >= threshold;
+            const ok = Number.isFinite(score) && score >= threshold;
             console.log(`${pkg}: score ${score.toFixed(2)} (break ${threshold}), ${JSON.stringify(counts)} ${ok ? 'ok' : 'UNDER THE THRESHOLD'}`);
             if (!ok) failed = true;
           }
