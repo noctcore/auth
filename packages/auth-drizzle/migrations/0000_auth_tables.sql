@@ -1,5 +1,5 @@
 -- @noctcore/auth-drizzle: the library's tables (PostgreSQL). New tables only;
--- 0000_auth_tables.down.sql removes them again. Your user table is not here:
+-- down/0000_auth_tables.down.sql removes them again. Your user table is not here:
 -- it stays yours (spread authUserColumns() into it, or map your columns).
 -- Leave out auth_session, auth_session_epoch and auth_counter if sessions and
 -- counters live in Redis.

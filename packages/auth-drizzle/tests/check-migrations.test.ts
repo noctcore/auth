@@ -2,7 +2,7 @@
 // is refused; every way of taking away a table, column, NOT NULL or key the
 // stores need is refused; additive statements pass. Also the command that
 // runs it over a folder.
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -11,7 +11,7 @@ import { parseArguments, run } from '../src/migration-cli';
 
 const MIGRATIONS = new URL('../migrations/', import.meta.url);
 const up = readFileSync(new URL('0000_auth_tables.sql', MIGRATIONS), 'utf8');
-const down = readFileSync(new URL('0000_auth_tables.down.sql', MIGRATIONS), 'utf8');
+const down = readFileSync(new URL('down/0000_auth_tables.down.sql', MIGRATIONS), 'utf8');
 
 const user = {
   userTable: {
@@ -37,6 +37,13 @@ describe('the migration check', () => {
     expect(token?.constraints).toEqual(['auth_token_pkey', 'auth_token_purpose_hash_key']);
     expect(LIBRARY_TABLES[3]?.notNull).toContain('valid_until');
     expect(LIBRARY_TABLES[3]?.constraints).toEqual(['auth_counter_pkey']);
+  });
+
+  it('keeps the rollback out of the migrations folder, so a runner of every .sql there never applies it', () => {
+    const top = readdirSync(MIGRATIONS, { withFileTypes: true });
+
+    expect(top.filter((e) => e.isFile()).map((e) => e.name)).toEqual(['0000_auth_tables.sql']);
+    expect(readdirSync(new URL('down/', MIGRATIONS))).toEqual(['0000_auth_tables.down.sql']);
   });
 
   it("passes the package's own migration, and refuses its rollback", () => {

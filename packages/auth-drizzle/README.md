@@ -65,7 +65,7 @@ The same design as `@noctcore/auth-prisma`'s Postgres stores: READ COMMITTED on 
 
 ## Migrations
 
-`migrations/0000_auth_tables.sql` creates the tables (new tables only, every statement `IF NOT EXISTS`); `0000_auth_tables.down.sql` removes them. A later release only adds. Check your own migrations in CI so none drops, renames or retypes what the stores need:
+`migrations/0000_auth_tables.sql` creates the tables (new tables only, every statement `IF NOT EXISTS`); `migrations/down/0000_auth_tables.down.sql` removes them (kept out of `migrations/`, so a runner that applies every `.sql` file there never runs it). A later release only adds. Check your own migrations in CI so none drops, renames or retypes what the stores need:
 
 ```sh
 npx auth-drizzle-check-migrations drizzle/ --user-table users
