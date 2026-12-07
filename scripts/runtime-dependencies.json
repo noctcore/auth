@@ -9,6 +9,11 @@
     "optionalDependencies": [],
     "peerDependencies": ["@prisma/client"]
   },
+  "@noctcore/auth-drizzle": {
+    "dependencies": ["@noctcore/auth"],
+    "optionalDependencies": [],
+    "peerDependencies": ["drizzle-orm"]
+  },
   "@noctcore/auth-redis": {
     "dependencies": ["@noctcore/auth"],
     "optionalDependencies": [],

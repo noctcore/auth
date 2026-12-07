@@ -1,0 +1,75 @@
+> **Warning:** early 0.x releases are not meant for production apps yet. The API may have breaking changes between minor versions until 1.0.
+
+# @noctcore/auth-drizzle
+
+[Drizzle ORM](https://orm.drizzle.team/) user and one-time token stores for [`@noctcore/auth`](https://github.com/noctcore/auth), and PostgreSQL session and counter stores for apps without Redis. PostgreSQL only, on node-postgres or postgres.js. Drizzle `>=0.44.4 <1` is a peer dependency.
+
+1. Export the library's tables from your schema file and migrate (drizzle-kit picks them up), or apply `node_modules/@noctcore/auth-drizzle/migrations/0000_auth_tables.sql`:
+
+```ts
+// db/schema.ts
+import { pgTable, text } from 'drizzle-orm/pg-core';
+import { authUserColumns } from '@noctcore/auth-drizzle';
+
+export { authCounters, authSessionEpochs, authSessions, authTokens } from '@noctcore/auth-drizzle';
+
+// A new user table: the auth columns next to your own.
+export const users = pgTable('users', { ...authUserColumns(), name: text('name') });
+```
+
+2. Hand the stores your database:
+
+```ts
+import {
+  DrizzleCounterStore,
+  DrizzleSessionStore,
+  drizzleStores,
+} from '@noctcore/auth-drizzle';
+
+const stores = {
+  ...drizzleStores({ db, table: users }),
+  sessions: new DrizzleSessionStore({ db }),
+  counters: new DrizzleCounterStore({ db }),
+};
+```
+
+## Your user table
+
+- **Spread `authUserColumns()`** into a new table: `id` (text, a random UUID by default), `email` (unique), `email_verified`, `password_hash` (nullable) and `deleted_at` (nullable, soft deletion).
+- **Or map an existing table** and keep its names: `new DrizzleUserStore({ db, table: accounts, columns: { id: accounts.accountId, email: accounts.mail, emailVerified: accounts.confirmed, passwordHash: accounts.digest, deletedAt: null } })`. A key you leave out is the table's column of that key; `deletedAt: null` turns soft deletion off.
+- **The map is checked when the store is built.** Every column must belong to `table`, and the password hash column may not be the id, the email, the verified flag, the soft-delete mark or one of your `select` columns: those are what the store reads for a user, so the hash would reach every caller (your `toUser` included). The hash is read only by the two credential lookups, and `toUser` never sees it.
+- `select`, `toUser` and `createData` return your own user type and fill your required columns on sign-up (`createData` is keyed like `db.insert(table).values()`).
+- `writeWhere` (a Drizzle condition, such as `isNull(users.closedAt)`) is added through AND to the password, verified-mark and email-change writes, so an account your app closed refuses a new password even when it was closed after your hooks ran. Reads, login and an email revert are left alone.
+- Keep the email column on PostgreSQL's default, deterministic collation (not `citext`), so a lookup matches the address byte for byte.
+
+### Columns to leave out of your own selects
+
+A Drizzle `db.select().from(table)`, and a relational query without `columns`, select every column. Name the columns you read, or leave these out (`columns: { passwordHash: false }` in a relational query):
+
+| Table          | Column                          | Holds                                |
+| -------------- | ------------------------------- | ------------------------------------ |
+| your users     | `password_hash` (or your map's) | the password hash                    |
+| `auth_token`   | `hash`                          | a SHA-256 or HMAC of a one-time token |
+| `auth_session` | `id`                            | the SHA-256 of the session token     |
+
+## How the guarantees hold
+
+- **Bound parameters only.** The stores use Drizzle's query builder and `sql` template; nothing is built from strings. The repo's lint refuses `sql.raw` (and postgres.js's `unsafe`) with anything but a string literal.
+- **No read-then-write.** Sign-up is `INSERT ... ON CONFLICT DO NOTHING RETURNING`: a taken address returns `null` and never fails a statement. Every credential write is one `UPDATE` with its guard in the `WHERE` (live row, the expected hash for a rehash, the expected address), checked by the rows it returned. Consuming a token is a `DELETE ... RETURNING`; the attempt cap is in the `UPDATE`'s `WHERE`.
+- **No secrets in errors.** Drizzle's query error prints the statement and its parameters (a new password hash). The stores rethrow it as a `DrizzleAuthStoreError` that carries only the SQLSTATE `code`.
+
+## Session and counter stores (without Redis)
+
+The same design as `@noctcore/auth-prisma`'s Postgres stores: READ COMMITTED on the one transaction (`create`), the epoch fence and the per-user cap under the user's epoch row lock (`FOR UPDATE`), `valid_until` on the database clock compared with `now()` everywhere, a touch that never resurrects, one `INSERT ... ON CONFLICT DO UPDATE` per counter hit, and `deleteExpiredAuthRows(db)` for a scheduled cleanup that repeats the expiry test on the outer `DELETE`. The tables are named unqualified: keep them on the connection's `search_path`.
+
+## Migrations
+
+`migrations/0000_auth_tables.sql` creates the tables (new tables only, every statement `IF NOT EXISTS`); `0000_auth_tables.down.sql` removes them. A later release only adds. Check your own migrations in CI so none drops, renames or retypes what the stores need:
+
+```sh
+npx auth-drizzle-check-migrations drizzle/ --user-table users
+```
+
+It exits 1 on a dropped or renamed table or column, a changed column type, a dropped NOT NULL or key of the library's tables, and a dropped or renamed mapped column of your user table (`--user-columns` for a mapped table's names). `*.down.sql` files are skipped. `checkMigrationSql(text)` is the same check as a function.
+
+Guide: [Drizzle stores](https://noctcore.github.io/auth/build/drizzle/).
