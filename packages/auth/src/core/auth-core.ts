@@ -4,7 +4,14 @@
  */
 import { DEFAULT_DOOR_LIMITS, type Door } from './config';
 import type { CoreDependencies } from './dependencies';
-import { firstRefusal, type HookLists, type IssueVia, type RevocationReason } from './hooks';
+import {
+  firstRefusal,
+  isSecuringReason,
+  type HookLists,
+  type IssueVia,
+  type RevocationReason,
+  type SecuringReason,
+} from './hooks';
 import type { IssuedSession, IssueOptions, PluginContext, SessionAccess } from './plugin-context';
 import { narrowSessions } from './session-access';
 import { resolveSessionAttributes } from './session-attributes';
@@ -862,10 +869,47 @@ export class AuthCore<U extends AuthUser, A> implements PluginContext<U, A> {
     reason: RevocationReason,
     options: { scope?: string } = {},
   ): Promise<void> {
+    const securing = isSecuringReason(reason) ? reason : null;
+    const before = securing === null ? null : await this.#secureAccount(userId, securing);
     const ids = await this.sessions.revokeAll(userId);
 
     await this.emit({ type: 'sessions.revoked', userId, reason }, undefined);
     await this.notifyRevoked(userId, ids, reason, options);
+
+    if (securing === null) return;
+
+    const after = await this.#secureAccount(userId, securing);
+    const failure = before ?? after;
+
+    if (failure !== null) throw failure.error;
+  }
+
+  /**
+   * The `secureAccount` hooks, every one of them even after one fails. The
+   * first failure, for the revocation to throw once the sessions are revoked;
+   * null when every hook succeeded.
+   */
+  async #secureAccount(
+    userId: string,
+    reason: SecuringReason,
+  ): Promise<{ readonly error: unknown } | null> {
+    let failure: { readonly error: unknown } | null = null;
+
+    for (const hook of this.hooks.secureAccount) {
+      try {
+        await hook({ userId, reason });
+      } catch (error) {
+        this.logger.error('A secureAccount hook failed; the flow fails once sessions are revoked', {
+          userId,
+          reason,
+          error: describeError(error),
+        });
+
+        failure ??= { error };
+      }
+    }
+
+    return failure;
   }
 
   async notifyRevoked(

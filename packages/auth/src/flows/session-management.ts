@@ -159,8 +159,13 @@ export async function revokeAllSessions<U extends AuthUser, A>(
   core: AuthCore<U, A>,
   input: { session: StoredSession<A>; meta: RequestMeta },
 ): Promise<{ cookie: CookieSpec }> {
-  await core.revokeAllSessions(input.session.userId, 'revoke-all');
-  await core.tokens.revokeAll(input.session.userId, SIGN_OUT_PURPOSES);
+  // A `secureAccount` hook that fails makes the revocation throw once the
+  // sessions are gone; the tokens are voided all the same.
+  try {
+    await core.revokeAllSessions(input.session.userId, 'revoke-all');
+  } finally {
+    await core.tokens.revokeAll(input.session.userId, SIGN_OUT_PURPOSES);
+  }
 
   return { cookie: createBlankSessionCookie(core.cookie, input.meta.origin) };
 }

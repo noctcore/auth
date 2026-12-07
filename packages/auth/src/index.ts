@@ -192,6 +192,7 @@ export {
   type PasswordResetRequirements,
   type Refusal,
   type RevocationReason,
+  type SecuringReason,
   type SessionStanding,
   type TwoFactorStanding,
   type ValidatedSession,
