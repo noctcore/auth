@@ -12,6 +12,10 @@ const BUILD = join(SITE, 'src/content/docs/build');
 /** Each guide on the template, with its wiring diagram and the anchors linked from elsewhere. */
 const GUIDES = {
   'node-server': { diagram: 'NodeServerWiring', anchors: ['csrf'] },
+  nextjs: {
+    diagram: 'NextjsWiring',
+    anchors: ['options', 'client-ip-and-trustedhops', 'guard-options-and-refusal-codes'],
+  },
   trpc: {
     diagram: 'TrpcWiring',
     anchors: [
@@ -147,6 +151,50 @@ describe('tRPC wiring diagram', () => {
 
     for (const code of refusals.filter((c) => c !== 'internal')) {
       expect(errors).toContain(`  ${code}: '`);
+    }
+  });
+});
+
+describe('Next.js wiring diagram', () => {
+  const drawing = diagram('NextjsWiring');
+  const proxy = sample('nextjs/proxy.ts');
+  const action = source('auth-nextjs/src/action.ts');
+  const state = source('auth-nextjs/src/state.ts');
+  const route = source('auth-nextjs/src/route.ts');
+
+  it('draws the checks in the order action.ts and state.ts run them', () => {
+    const steps = [...drawing.matchAll(/\{\s*code: '([^']+)',\s*notes:/gu)].map((m) => m[1] ?? '');
+
+    expect(steps).toEqual(['presenceProxy', 'csrfAllowed', 'validateRequest', 'guard']);
+    expect(ascending(positions(action, ['csrfAllowed(scope', '= await resolveState<', 'guard(state']))).toBe(
+      true,
+    );
+    expect(ascending(positions(state, ['auth.validateRequest(', 'users.findById(']))).toBe(true);
+  });
+
+  it('labels each check with the codes the package refuses with', () => {
+    const codes = [...state.matchAll(/^ {2}\| '([a-z_]+)'/gmu)].map((m) => m[1] ?? '');
+    const refusals = [...drawing.matchAll(/refusals: \[([^\]]*)\]/gu)].flatMap((m) =>
+      [...(m[1] ?? '').matchAll(/'([a-z_]+)'/gu)].map((c) => c[1] ?? ''),
+    );
+
+    expect(codes).toContain('internal');
+    expect(new Set(refusals)).toEqual(new Set(codes.filter((code) => code !== 'internal')));
+    expect(action).toContain("return { ok: false, refusal: refuse('forbidden') };");
+    expect(state).toContain("if (!signedIn) return refuse('session_expired');");
+    expect(route).toContain('session_expired: 401,');
+    expect(drawing).toContain("const BYPASS_REFUSAL = 'refused: session_expired';");
+  });
+
+  it('reads the proxy from proxy.ts, and names the helpers the samples call', () => {
+    expect(proxy).toMatch(/nextAuth\.presenceProxy\(\{ protect: \[[^\]]+\], signIn: '\/\w+' \}\)/u);
+    expect(drawing).toContain("/signIn: '([^']+)'/u.exec(proxyTs)");
+    expect(sample('nextjs/app/account/page.tsx')).toContain('await nextAuth.requireSession()');
+    expect(sample('nextjs/app/account/actions.ts')).toContain('nextAuth.action(');
+    expect(sample('nextjs/app/api/me/route.ts')).toContain('nextAuth.route(');
+
+    for (const code of ['presenceProxy', 'requireSession()', 'action(body)', 'route(handler)']) {
+      expect(drawing).toContain(`code: '${code}'`);
     }
   });
 });

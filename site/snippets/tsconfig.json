@@ -9,7 +9,9 @@
     // environment with dot access, so the samples keep that style.
     "noPropertyAccessFromIndexSignature": false,
     // The NestJS guide's decorators are Nest's legacy kind.
-    "experimentalDecorators": true
+    "experimentalDecorators": true,
+    // The Next.js guide's pages and client components.
+    "jsx": "react-jsx"
   },
-  "include": ["**/*.ts"]
+  "include": ["**/*.ts", "**/*.tsx"]
 }

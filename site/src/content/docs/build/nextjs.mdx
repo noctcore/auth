@@ -1,0 +1,241 @@
+---
+title: Use with Next.js
+description: The Next.js App Router adapter, with the session in Server Components, Server Actions and Route Handlers that cannot run without the CSRF check and the session guard, a proxy that only redirects, and the checks to run against a production build.
+---
+
+import { Aside, Code, Steps } from '@astrojs/starlight/components';
+import GuideSummary from '../../../components/docs/GuideSummary.astro';
+import NextjsWiring from '../../../components/docs/diagrams/NextjsWiring.astro';
+import actionFormTsx from '../../../../snippets/build/nextjs/app/action-form.tsx?raw';
+import accountActionsTs from '../../../../snippets/build/nextjs/app/account/actions.ts?raw';
+import accountPageTsx from '../../../../snippets/build/nextjs/app/account/page.tsx?raw';
+import meRouteTs from '../../../../snippets/build/nextjs/app/api/me/route.ts?raw';
+import loginActionsTs from '../../../../snippets/build/nextjs/app/login/actions.ts?raw';
+import libAuthTs from '../../../../snippets/build/nextjs/lib/auth.ts?raw';
+import proxyTs from '../../../../snippets/build/nextjs/proxy.ts?raw';
+
+<GuideSummary>
+  <Fragment slot="build">
+    A Next.js App Router app on the core: pages that read the session on the server, Server
+    Actions and Route Handlers that run the CSRF check and the session guard before your code, and
+    a proxy that only redirects.
+  </Fragment>
+  <Fragment slot="needs">
+    [A Node server with Redis and Prisma](/auth/build/node-server/), whose `auth.ts` and
+    `config.ts` are used as they are, and Next.js 16 with React 19.
+  </Fragment>
+  <Fragment slot="check">
+    The Playwright suite of `examples/nextjs` passes against a production build: a request around
+    the proxy gets `401`, a form on another origin changes nothing, and no page carries a secret or
+    another user's data.
+  </Fragment>
+</GuideSummary>
+
+`@noctcore/auth-nextjs` puts the core behind the App Router. The core stays the same: the flows return `AuthResult` values and never throw, and the adapter reads the session on the server, decides who gets through, writes the cookies with the core's attributes and answers a refusal with its public code. It never calls `redirect()` for you: the page decides what a refusal means.
+
+This guide builds on [A Node server with Redis and Prisma](/auth/build/node-server/): `auth.ts` and `config.ts` there are used as they are. A full app with its end-to-end tests is in `examples/nextjs` in the repository.
+
+```sh
+bun add @noctcore/auth-nextjs @noctcore/auth next react
+```
+
+## How the pieces fit
+
+<NextjsWiring />
+
+## Build it
+
+<Steps>
+
+1. ### The adapter
+
+   <Code code={libAuthTs} lang="ts" title="lib/auth.ts" />
+
+   Create the adapter once, in a server-only module, and import the helpers from there. `createNextAuth` checks its options when the module loads: a CSRF secret shorter than 32 bytes, an empty `allowedOrigins` or a `trustedHops` that is not a whole number from 0 to 16 throws an `AuthConfigError`, so the app stops at startup instead of running with a check that passes everything.
+
+   - **`trustedHops` is a count.** Next.js gives an app no socket address, so the adapter cannot check a proxy list against one, and only a number of proxies is accepted. See [Client IP and trustedHops](#client-ip-and-trustedhops) for what to set.
+   - **Server-only.** The package imports `server-only`, so importing it (or `lib/auth.ts`) into a Client Component fails the build. The `import 'server-only'` at the top of `lib/auth.ts` makes the same promise for your own module.
+   - **No type arguments.** `createNextAuth` infers the user and the session attributes from `auth`, so `signedIn.session` goes straight into the core's session flows (`auth.sessions.list`, `auth.sessions.revoke`). Writing `createNextAuth<AppUser>(...)` by hand resets the attributes to `unknown`.
+
+2. ### The proxy
+
+   <Code code={proxyTs} lang="ts" title="proxy.ts" />
+
+   Next.js 16 renamed middleware to proxy: the file is `proxy.ts` at the root of the app (or in `src/`), it exports `proxy`, and it runs on the Node.js runtime. `presenceProxy({ protect, signIn })` does two things and reads no store:
+
+   - a browser with no session cookie on a protected path is sent to `signIn` on the same origin with a `307`. A string in `protect` matches the path and everything under it (`/account` matches `/account/sessions`, not `/accounts`); a `RegExp` is tested against the path;
+   - on a safe method, a browser without a valid CSRF cookie gets a pre-session id and a CSRF cookie bound to it, set on the response and also forwarded on the request, so the page rendered for this very request (a first visit) can read the token. That response is `Cache-Control: private, no-store`. A Server Action's `POST` passes through untouched.
+
+   <Aside type="caution" title="The proxy is not the security check">
+     A matcher that misses a path, a deployment that does not run the proxy, or the next bypass bug
+     in Next.js itself (CVE-2025-29927 let a forged `x-middleware-subrequest` header skip
+     middleware entirely) and the proxy never runs. It only looks for a cookie, any cookie. Every
+     page, action and route checks the session itself, as the next steps do.
+   </Aside>
+
+   The matcher should cover every page that renders a form, so the CSRF cookie is there when the form is posted. A page the proxy missed renders `csrfToken()` as `null`, and its form is refused, never let through.
+
+3. ### Sign-in
+
+   <Code code={loginActionsTs} lang="ts" title="app/login/actions.ts" />
+
+   A Server Action is a public `POST` endpoint: anyone who learns its id can call it with any arguments, from any page. So sign-in is wrapped too. `action(body, options)` runs, on every call and before the body:
+
+   1. the CSRF check: the `Origin` is on `allowedOrigins`, `Sec-Fetch-Site` says `same-origin` whenever the browser sends it, and the double-submit token from the form field (`csrfFieldName`, `csrf_token` by default) matches its cookie and is bound to this session or pre-session, which stops login CSRF too;
+   2. the session, through the core (`validateRequest`, so the epoch fence applies), and the user, loaded from your store on this call;
+   3. the guards: `session_expired` with no session, then the enrollment-only standing, the role and fresh authentication, when asked for.
+
+   `session: 'optional'` lets a caller with no session through, with `signedIn: null`; the CSRF check still runs. The body gets `setSession`, `signOut`, `signedIn`, `meta` (the client IP through `trustedHops`, the user agent and the origin) and `deviceToken` (the trusted-device cookie, for `auth.login`).
+
+   - **The two-factor challenge.** With the two-factor plugin, `auth.login` answers `{ kind: 'challenge' }` instead of a session for an account with a second factor; nothing is written yet, and the page asks for the code. See [Two-factor](/auth/build/two-factor/).
+   - **`setSession(issued)`** writes the session cookie, the trusted-device cookie and a CSRF cookie bound to the new session, with the core's attributes as they are (`__Host-`, `Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/`), and returns the new token. The pre-session's token stops verifying the moment the new cookie lands. Hand every flow that issues a session to it: sign-in, `reauthenticate`, `changePassword`, `sessions.revokeOthers` and the email verification flows.
+   - **`redirect()` passes through.** An error the body throws, Next's `redirect()` included, is not caught by the wrapper. A refusal is returned, never thrown, so the form decides what to show.
+
+   The login page renders the same form component as the account page below, with `csrfToken()` read on the server: the proxy handed the pre-session and its token out on the `GET` that rendered the page.
+
+4. ### Guarded actions
+
+   <Code code={accountActionsTs} lang="ts" title="app/account/actions.ts" />
+
+   Without options, an action needs a session and the CSRF token. Every export of a `'use server'` file is an endpoint, so wrap each one: an unwrapped export runs for anyone who calls it.
+
+   - **`signOut()`** ends the session through the core (`auth.logout`), clears its cookie and starts a fresh pre-session with a CSRF token bound to it.
+   - **Revoking a session.** `auth.sessions.revoke` takes the public `handle` the list showed, never the store key. Another device's session needs a fresh password proof by default (`session.requireFreshAuth.revokeSession`), and a handle that names none of the caller's sessions, another user's included, answers `{ revoked: false }`. See [Session handles](/auth/learn/sessions-and-expiry/#session-handles).
+   - **Your own sensitive action.** Pass the guards in the options: `{ freshAuth: '5m' }` asks for a password proof from the last five minutes, `{ role: 'admin' }` (or a list, any one of which will do) needs the `roles` option of `createNextAuth`, and `{ allowEnrollment: true }` lets an enrollment-only session through, for the pages that enroll a second factor. A role check without the `roles` option throws an `AuthConfigError` where the action is defined.
+   - **`csrf: 'origin'`** drops the token for an action called with plain arguments instead of a form; the `Origin` allowlist and `Sec-Fetch-Site` checks still run, and so does Next's own Origin-against-Host check.
+
+5. ### The form
+
+   <Code code={actionFormTsx} lang="tsx" title="app/action-form.tsx" />
+
+   A Client Component, so the form can show what the action answered with `useActionState`. The wrapped action is passed down from the page (a Server Action is a reference the client can call, not code it receives), and the CSRF token comes from the server as a prop and goes back in a hidden field named `csrfFieldName`. The token is the one the browser already holds in its readable CSRF cookie, so rendering it gives nothing away.
+
+6. ### A protected page
+
+   <Code code={accountPageTsx} lang="tsx" title="app/account/page.tsx" />
+
+   `requireSession()` validates the session through the core on this request and loads the user from your store, so a sign-out, a revocation or a deleted user lands on the next request. It answers `{ ok: true, value: { session, user } }` or `{ ok: false, code }` and never throws a refusal: the page calls `redirect()` (or `notFound()`) itself, since those throw by design.
+
+   - **Once per request.** The session is validated once per request (React's `cache`), however many components ask. `getSession()` answers the caller or `null`; `requireRole(role)` is `requireSession` with a role.
+   - **Rendered per request.** Every session read awaits `connection()`, so a page that reads the session is never prerendered or cached with one user's data for another.
+   - **`csrfToken()`** reads the token from the CSRF cookie the proxy handed out: `null` when the cookie is missing or stale, and a form posted without a token is refused.
+   - **No cookie writes.** A Server Component cannot set cookies, so `setSession` and `signOut` are not available here; the adapter throws an `AuthConfigError` instead of losing a write. Write the session from an action or a route.
+
+7. ### A Route Handler
+
+   <Code code={meRouteTs} lang="ts" title="app/api/me/route.ts" />
+
+   `route(handler, options)` takes the same options as `action` and runs the same checks on every request, whether or not the proxy saw it first. A refusal is JSON, `{ "error": { "code": "..." } }`, with the status in [the table below](#guard-options-and-refusal-codes).
+
+   - **Unsafe methods** (anything but `GET`, `HEAD` and `OPTIONS`) pass the CSRF check first, with the token from the `x-csrf-token` header (`csrfHeaderName`); the page echoes it from the readable CSRF cookie. A refusal is a `403` with one fixed body.
+   - **Safe methods** hand out the pre-session and CSRF cookies a page needs for unsafe ones, as the proxy does.
+   - **Never cached.** Every response the wrapper returns, the handler's included, is `Cache-Control: private, no-store`, over a handler's own value. A response that may be cached belongs in a route that is not wrapped.
+
+</Steps>
+
+## Options
+
+`createNextAuth(options)`:
+
+| Option                  | Default        | What it does                                                                                                          |
+| ----------------------- | -------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `auth`                  | required       | The `createAuth(...)` result.                                                                                         |
+| `trustedHops`           | required       | How many proxies in front of Next.js append to `X-Forwarded-For`, from 0 to 16. See [Client IP](#client-ip-and-trustedhops). |
+| `csrf.secrets`          | required       | Signs the double-submit token: at least 32 bytes each, not the auth secret. Current first, previous ones after it during a rollover. |
+| `csrf.allowedOrigins`   | required       | Origins allowed to send unsafe requests and Server Actions, such as `https://app.example`.                            |
+| `csrf.allowSameSite`    | `false`        | Accept `Sec-Fetch-Site: same-site` too, for sibling subdomains you trust.                                             |
+| `csrf.crossSiteOrigins` | none           | Exact origins allowed to send unsafe requests from another site (a desktop shell); the token is still required. See [Cookies and desktop shells](/auth/learn/cookies-and-desktop-shells/). |
+| `csrf.headerName`       | `x-csrf-token` | The header a Route Handler reads the token from.                                                                      |
+| `csrf.fieldName`        | `csrf_token`   | The form field a Server Action reads the token from: letters, digits, `_` and `-`.                                    |
+| `roles`                 | none           | `(user) => roles`, for `requireRole` and the `role` guard option. Called with the user just loaded from the store, so a role change takes effect on the next request. |
+
+The CSRF, pre-session and blank session cookies are `Secure` exactly when the session cookie is (`__Host-` prefixed), and take their `SameSite` from `session.cookie.sameSite` for the request's `Origin`, as the session cookie does.
+
+## Guard options and refusal codes
+
+`requireSession(checks)`, `requireRole(role, checks)`, `action(body, options)` and `route(handler, options)` take these guards:
+
+| Guard             | Lets the caller through when                                                    |
+| ----------------- | ------------------------------------------------------------------------------- |
+| `role`            | the user holds the role, or any one of a list (needs the `roles` option)        |
+| `freshAuth`       | the password proof is fresh: `true` uses the core's window, a duration narrows it |
+| `allowEnrollment` | `true` lets an enrollment-only session through, for the pages that enroll a factor |
+
+`action` and `route` also take `session` (`'required'`, the default, or `'optional'`) and `csrf` (`'token'`, the default, or `'origin'`). Only these codes ever reach the caller:
+
+| Code                             | Server Action result               | Route Handler status |
+| -------------------------------- | ---------------------------------- | -------------------- |
+| `session_expired`                | `{ ok: false, code }`, as returned | `401`                |
+| `forbidden`                      | `{ ok: false, code }`, as returned | `403`                |
+| `fresh_auth_required`            | `{ ok: false, code }`, as returned | `403`                |
+| `two_factor_enrollment_required` | `{ ok: false, code }`, as returned | `403`                |
+| `internal`                       | `{ ok: false, code }`, as returned | `500`                |
+
+- **`forbidden`** is a failed CSRF check or a missing role.
+- **`internal`** is a store that failed while the session was read. Only the error's name is logged: a store error can carry the session key.
+- **A session the core refused for good** gets its cookie cleared on the response, where the response can still say so (an action or a route).
+
+## CSRF modes
+
+| Mode              | Checks                                                                  | Use it for                                                    |
+| ----------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------- |
+| `token` (default) | the `Origin` allowlist, `Sec-Fetch-Site`, and the double-submit token   | a form posting to an action; a route the page calls with the header |
+| `origin`          | the `Origin` allowlist and `Sec-Fetch-Site` only                        | an action called with plain arguments; a JSON route a native client calls |
+
+The verdict and the handout are the core's, the same functions the NestJS and tRPC adapters call, so an app that mounts several adapters applies one rule to one cookie. See [CSRF](/auth/learn/csrf/) for the three layers.
+
+## Client IP and trustedHops
+
+Next.js gives an app no socket address: it writes the peer address into `X-Forwarded-For` only when the request carries none, and every proxy in front appends one entry. So `trustedHops` is the number of proxies in front of Next.js that append to that header, and the client is the entry that many from the right (the rightmost with 0 or 1, since Next.js wrote it when no proxy did).
+
+| `trustedHops` | Your deployment                              | The client IP the rate limits see                       |
+| ------------- | -------------------------------------------- | ------------------------------------------------------- |
+| `0`           | `next start` exposed directly                | the rightmost entry, which a client that sends its own header chooses |
+| `1`           | one proxy that appends (a load balancer)     | the rightmost entry, written by that proxy               |
+| `N`           | a chain of `N` proxies that append           | the entry `N` from the right                              |
+
+<Aside type="caution" title="Never run 0 in production">
+  With `next start` exposed directly, a client that sends its own `X-Forwarded-For` chooses the IP
+  the per-IP rate limits and lockouts see. Put a proxy that sets the header in front of it, and
+  count it. See [Trust proxy and client IPs](/auth/learn/trust-proxy-and-client-ips/).
+</Aside>
+
+## Next.js versions and advisories
+
+The peer range is `next` `>=16.4.5 <17` and `react` `>=19.0.0 <20`. The floor is the first release with every known advisory fixed, the proxy bypasses (CVE-2025-29927 among them), the Server Action CSRF and request forgery fixes, and the cross-user `use cache` and ISR cache poisoning fixes. The table of advisories, with what each allowed and the release that fixed it, is in [the package README](https://github.com/noctcore/auth/tree/main/packages/auth-nextjs#nextjs-versions-and-advisories). Upgrade within 16 as new ones are published, and watch [the Next.js advisories](https://github.com/vercel/next.js/security/advisories).
+
+## Caching
+
+- **Never inside `'use cache'`.** Never put `getSession`, or anything that reads it, inside `'use cache'`: Next.js refuses `cookies()` there, and a cached result would be shared between users.
+- **Every read is per request.** `getSession`, `requireSession`, `requireRole` and `csrfToken` await `connection()`, so a page that calls one renders per request and is never prerendered.
+- **Routes are never kept.** Every wrapped Route Handler response is `Cache-Control: private, no-store`, and so is a proxy response that hands out cookies, so a shared cache never gives one visitor another's answer, pre-session or token.
+
+## Testing your own actions
+
+The package imports `server-only`, which throws outside the `react-server` condition Next.js builds with. To unit test your own actions outside Next.js, run the tests with that condition (`node --conditions=react-server`, `bun --conditions=react-server`), or alias `server-only` to an empty module in your test runner (Vitest: `resolve.alias`). `next/headers` and `connection` only work inside a Next.js request, so a unit test mocks them; the adapter's own tests do the same, and the end-to-end suite below runs the real thing.
+
+## Before going live
+
+- **The proxy is not security.** Check that every page that shows private data calls `requireSession` (or `requireRole`) itself, whatever the matcher covers.
+- **Wrap every `'use server'` export.** Each one is a public `POST` endpoint; an unwrapped export runs without the CSRF check and the session guard.
+- **Set `trustedHops` in production** to the number of proxies that append to `X-Forwarded-For`, never `0` with `next start` exposed.
+- **Pass fields, not objects, to Client Components.** What the helpers return never carries the session token, and `session.id` (the store key) is not enumerable, so React never serializes it into the RSC payload. Your user record may hold more (a password hash), so pass `user.email`, not `user`.
+- Serve over HTTPS and leave `session.cookie.secure` on, so the cookies are `__Host-` prefixed. Keep the CSRF secret separate from the auth secret; during a rollover, list the new one first and the old one after it.
+
+## Check it works
+
+The example app runs a Playwright suite against Postgres and Redis: it builds the app with `next build` and serves it with `next start`, so the checks run against a production build. In `examples/nextjs`, with `DATABASE_URL` and `REDIS_URL` set (`bun run services:up` at the root starts both, on the ports the example defaults to): `bun run test:integration` the first time (it also creates the tables and downloads Chromium), `bun run test:e2e` after that.
+
+| Test                 | Passes when                                                                                                                                                         |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `e2e/flows.spec.ts`  | register, sign in, and the account page shows the email                                                                                                             |
+| `e2e/flows.spec.ts`  | a protected page redirects to `/login` when signed out                                                                                                              |
+| `e2e/flows.spec.ts`  | the account page lists both sessions, and revoking the other one through a guarded Server Action signs it out                                                      |
+| `e2e/flows.spec.ts`  | a password reset link from the mail outbox (`/reset-password#token`, the token in the fragment, read into the form by a small client component) sets a new password and ends the old sessions |
+| `e2e/flows.spec.ts`  | after sign out the session cookie is refused                                                                                                                                  |
+| `e2e/attacks.spec.ts` | a forged session cookie gets past the proxy and the page and the Route Handler still refuse it, and a forged `x-middleware-subrequest` header gets nothing (`401`) ([A180](https://github.com/noctcore/auth/blob/main/packages/auth-nextjs/tests/attacks/A180-skipping-the-nextjs-proxy.test.ts)) |
+| `e2e/attacks.spec.ts` | a form on another origin posting to the sign-out Server Action is refused even with the user's own CSRF token, and the user stays signed in; the same form from the app's origin does sign out ([A181](https://github.com/noctcore/auth/blob/main/packages/auth-nextjs/tests/attacks/A181-cross-origin-server-action.test.ts)) |
+| `e2e/attacks.spec.ts` | the HTML and the RSC payload of the home and account pages contain no session token, session id, password hash or secret ([A182](https://github.com/noctcore/auth/blob/main/packages/auth-nextjs/tests/attacks/A182-secrets-in-the-rsc-payload.test.ts)) |
+| `e2e/attacks.spec.ts` | two browsers signed in as two users each see only their own email on the page and from the Route Handler, and every response is `private, no-store` ([A183](https://github.com/noctcore/auth/blob/main/packages/auth-nextjs/tests/attacks/A183-cache-poisoning-across-users.test.ts)) |
+
+The adapter's own unit and attack tests run without a database or a Next.js server, over the core's in-memory stores: `bun run --filter '@noctcore/auth-nextjs' test` at the root. They cover the same four attacks, and the CSRF table the NestJS and tRPC adapters share, through `route()` and `action()`.

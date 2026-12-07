@@ -156,6 +156,7 @@ export default defineConfig({
             { label: 'Running without Redis', link: '/build/without-redis/' },
             { label: 'Mail into your templates and queue', link: '/build/mail/' },
             { label: 'Use with NestJS', link: '/build/nestjs/' },
+            { label: 'Use with Next.js', link: '/build/nextjs/' },
             { label: 'Use with tRPC', link: '/build/trpc/' },
             { label: 'Writing a store adapter', link: '/build/store-adapter/' },
             { label: 'Two-factor', link: '/build/two-factor/' },
