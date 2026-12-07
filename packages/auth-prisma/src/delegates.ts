@@ -89,3 +89,31 @@ export interface PrismaInvitationDelegates {
     deleteMany(args: any): PromiseLike<{ count: number }>;
   };
 }
+
+/*
+ * The Postgres session and counter stores write with tagged-template raw SQL
+ * (`$queryRaw`, `$executeRaw`), so every value is a bound parameter and no SQL
+ * text is ever built from a string. Your `PrismaClient` fits these shapes; so
+ * does the client a `$transaction` callback receives.
+ */
+
+/** Runs tagged-template raw SQL: what both stores and the cleanup need. */
+export interface PrismaRawClient {
+  $queryRaw<T = unknown>(query: TemplateStringsArray, ...values: any[]): PromiseLike<T>;
+  $executeRaw(query: TemplateStringsArray, ...values: any[]): PromiseLike<number>;
+}
+
+/** The options of an interactive transaction the session store passes. */
+export interface PrismaTransactionOptions {
+  readonly isolationLevel?: 'ReadCommitted';
+  readonly maxWait?: number;
+  readonly timeout?: number;
+}
+
+/** Your `PrismaClient`: raw SQL plus the interactive transaction that `create` runs in. */
+export interface PrismaSessionClient extends PrismaRawClient {
+  $transaction<R>(
+    fn: (tx: PrismaRawClient) => Promise<R>,
+    options?: PrismaTransactionOptions,
+  ): PromiseLike<R>;
+}

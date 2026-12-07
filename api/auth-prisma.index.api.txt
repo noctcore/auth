@@ -16,20 +16,44 @@
 }
 
 ## runtime exports
+PrismaCounterStore
 PrismaInvitationStore
 PrismaMembershipStore
+PrismaSessionStore
 PrismaTokenStore
 PrismaTwoFactorStore
 PrismaUserStore
+deleteExpiredAuthRows
 prismaStores
 
 ## declarations
+DeletedRows [interface]
+    readonly counters: number
+    readonly sessions: number
+deleteExpiredAuthRows [function]: (client: PrismaRawClient, options?: DeleteExpiredOptions) => Promise<DeletedRows>
+DeleteExpiredOptions [interface]
+    readonly batchSize?: number
+    readonly graceMs?: number
+    readonly tables?: readonly ('sessions' | 'counters')[]
 PrismaAuthTokenDelegate [interface]
     delete(args: any): PromiseLike<any>
     deleteMany(args: any): PromiseLike<{ count: number; }>
     findUnique(args: any): PromiseLike<any>
     update(args: any): PromiseLike<any>
     upsert(args: any): PromiseLike<any>
+PrismaCounterStore [class]
+    (new) (options: PrismaCounterStoreOptions): PrismaCounterStore
+    decrement(key: string): Promise<void>
+    get(key: string): Promise<CounterWindow | null>
+    increment(key: string, windowMs: number): Promise<CounterWindow>
+    private readonly client
+    private readonly clock
+    private toWindow
+    reset(key: string): Promise<void>
+    set(key: string, count: number, windowMs: number): Promise<void>
+PrismaCounterStoreOptions [interface]
+    readonly client: PrismaRawClient
+    readonly clock?: Clock
 PrismaInvitationDelegates [interface]
     readonly client: { $transaction(operations: any[]): PromiseLike<unknown>; }
     readonly invitation: { findUnique(args: any): PromiseLike<any>; findMany(args: any): PromiseLike<any[]>; create(args: any): PromiseLike<any>; delete(args: any): PromiseLike<any>; deleteMany(args: any): PromiseLike<{ count: number; }>; }
@@ -57,6 +81,27 @@ PrismaMembershipStore [class]
     private readonly delegates
     private versionOf
     removeMember(input: { readonly scope: string; readonly userId: string; readonly from: string; readonly adminRoles: readonly string[]; }): Promise<MemberWrite>
+PrismaRawClient [interface]
+    $executeRaw(query: TemplateStringsArray, ...values: any[]): PromiseLike<number>
+    $queryRaw<T = unknown>(query: TemplateStringsArray, ...values: any[]): PromiseLike<T>
+PrismaSessionClient [interface]
+    $executeRaw(query: TemplateStringsArray, ...values: any[]): PromiseLike<number>
+    $queryRaw<T = unknown>(query: TemplateStringsArray, ...values: any[]): PromiseLike<T>
+    $transaction<R>(fn: (tx: PrismaRawClient) => Promise<R>, options?: PrismaTransactionOptions): PromiseLike<R>
+PrismaSessionStore [class]
+    (new) (options: PrismaSessionStoreOptions): PrismaSessionStore
+    bumpEpoch(userId: string): Promise<number>
+    create(session: StoredSession, ttlMs: number, options?: SessionCreateOptions): Promise<SessionCreateResult>
+    delete(userId: string, ids: readonly string[]): Promise<string[]>
+    get(id: string): Promise<StoredSession | null>
+    getEpoch(userId: string): Promise<number>
+    listByUser(userId: string): Promise<StoredSession[]>
+    private readonly client
+    private readonly transaction
+    touch(session: StoredSession): Promise<boolean>
+PrismaSessionStoreOptions [interface]
+    readonly client: PrismaSessionClient
+    readonly transaction?: { readonly maxWait?: number; readonly timeout?: number; }
 prismaStores [function]: <U extends AuthUser = AuthUser>(options: PrismaUserStoreOptions<U> & { readonly tokenDelegate: PrismaAuthTokenDelegate; }) => { users: PrismaUserStore<U>; tokens: PrismaTokenStore; }
 PrismaTokenStore [class]
     (new) (delegate: PrismaAuthTokenDelegate): PrismaTokenStore
@@ -69,6 +114,10 @@ PrismaTokenStore [class]
     incrementAttemptsByHash(purpose: string, hash: string, max: number): Promise<number | null>
     private readonly delegate
     put(token: StoredToken): Promise<void>
+PrismaTransactionOptions [interface]
+    readonly isolationLevel?: 'ReadCommitted'
+    readonly maxWait?: number
+    readonly timeout?: number
 PrismaTwoFactorDelegates [interface]
     readonly factor: { findUnique(args: any): PromiseLike<any>; create(args: any): PromiseLike<any>; updateMany(args: any): PromiseLike<{ count: number; }>; deleteMany(args: any): PromiseLike<{ count: number; }>; }
     readonly recoveryCodes: { findUnique(args: any): PromiseLike<any>; upsert(args: any): PromiseLike<any>; updateMany(args: any): PromiseLike<{ count: number; }>; deleteMany(args: any): PromiseLike<{ count: number; }>; }
