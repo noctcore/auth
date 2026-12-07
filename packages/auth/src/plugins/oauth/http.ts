@@ -8,7 +8,8 @@
  *   request open;
  * - a cap on the response body (default 64 KiB), counted as it streams, so a
  *   provider cannot make the server buffer an unbounded body;
- * - only a 200 with a JSON object counts; anything else throws an
+ * - only a 200 with a JSON object counts (a JSON array for `getJsonList`,
+ *   such as GitHub's list of addresses); anything else throws an
  *   `OAuthError` whose reason names the status, never the body.
  */
 import { OAuthError } from './errors';
@@ -19,6 +20,8 @@ export interface OAuthHttp {
     url: string,
     headers?: Readonly<Record<string, string>>,
   ): Promise<Record<string, unknown>>;
+  /** GET, expecting a JSON array (a provider API that answers with a list). */
+  getJsonList(url: string, headers?: Readonly<Record<string, string>>): Promise<unknown[]>;
   /** POST of a form, expecting a JSON object. */
   postForm(
     url: string,
@@ -67,19 +70,25 @@ async function readCapped(response: Response, max: number): Promise<string> {
   return new TextDecoder().decode(bytes);
 }
 
-function parseObject(text: string): Record<string, unknown> {
-  let parsed: unknown;
-
+function parseJson(text: string): unknown {
   try {
-    parsed = JSON.parse(text);
+    return JSON.parse(text);
   } catch {
     throw new OAuthError('invalid_json');
   }
+}
 
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed))
+function asObject(value: unknown): Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value))
     throw new OAuthError('invalid_json');
 
-  return parsed as Record<string, unknown>;
+  return value as Record<string, unknown>;
+}
+
+function asList(value: unknown): unknown[] {
+  if (!Array.isArray(value)) throw new OAuthError('invalid_json');
+
+  return value;
 }
 
 /** Whether `url` is an absolute https URL. */
@@ -90,7 +99,7 @@ export function isHttpsUrl(url: unknown): url is string {
 }
 
 export function createHttp(settings: HttpSettings): OAuthHttp {
-  const send = async (url: string, init: RequestInit): Promise<Record<string, unknown>> => {
+  const send = async (url: string, init: RequestInit): Promise<unknown> => {
     if (!isHttpsUrl(url)) throw new OAuthError('not_https');
 
     let response: Response;
@@ -111,21 +120,26 @@ export function createHttp(settings: HttpSettings): OAuthHttp {
       throw new OAuthError(`status_${response.status}`);
     }
 
-    return parseObject(await readCapped(response, settings.maxResponseBytes));
+    return parseJson(await readCapped(response, settings.maxResponseBytes));
   };
 
+  const get = (url: string, headers: Readonly<Record<string, string>>) =>
+    send(url, { method: 'GET', headers: { accept: 'application/json', ...headers } });
+
   return {
-    getJson: (url, headers = {}) =>
-      send(url, { method: 'GET', headers: { accept: 'application/json', ...headers } }),
-    postForm: (url, form, headers = {}) =>
-      send(url, {
-        method: 'POST',
-        body: form.toString(),
-        headers: {
-          accept: 'application/json',
-          'content-type': 'application/x-www-form-urlencoded',
-          ...headers,
-        },
-      }),
+    getJson: async (url, headers = {}) => asObject(await get(url, headers)),
+    getJsonList: async (url, headers = {}) => asList(await get(url, headers)),
+    postForm: async (url, form, headers = {}) =>
+      asObject(
+        await send(url, {
+          method: 'POST',
+          body: form.toString(),
+          headers: {
+            accept: 'application/json',
+            'content-type': 'application/x-www-form-urlencoded',
+            ...headers,
+          },
+        }),
+      ),
   };
 }

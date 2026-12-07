@@ -136,6 +136,43 @@ describe('oauth http client', () => {
     });
   });
 
+  it('reads a JSON array through getJsonList only, under the same rules', async () => {
+    let init: RequestInit | undefined;
+
+    const client = http(async (_url, given) => {
+      init = given;
+
+      return new Response('[{"a":1}]');
+    });
+
+    expect(await client.getJsonList('https://a.example/list', { 'x-extra': '1' })).toEqual([
+      { a: 1 },
+    ]);
+
+    expect(init).toMatchObject({ method: 'GET', redirect: 'error' });
+    expect(init?.headers).toEqual({ accept: 'application/json', 'x-extra': '1' });
+    expect(await reason(client.getJsonList('http://a.example/list'))).toBe('not_https');
+
+    for (const body of ['{"a":1}', 'nope', 'null', '"s"'])
+      expect(
+        await reason(http(answering(() => new Response(body))).getJsonList('https://a.example')),
+      ).toBe('invalid_json');
+
+    expect(
+      await reason(
+        http(answering(() => new Response('[]', { status: 403 }))).getJsonList('https://a.example'),
+      ),
+    ).toBe('status_403');
+
+    expect(
+      await reason(
+        http(answering(() => new Response(`[${'1,'.repeat(40)}1]`))).getJsonList(
+          'https://a.example',
+        ),
+      ),
+    ).toBe('response_too_large');
+  });
+
   it('reads a 200 without a body as empty, which is not JSON', async () => {
     const empty = new Response(null, { status: 200 });
 
@@ -152,6 +189,7 @@ describe('oauth code exchange', () => {
 
     const client: OAuthHttp = {
       getJson: () => Promise.reject(new Error('unused')),
+      getJsonList: () => Promise.reject(new Error('unused')),
       postForm: async (url, form, headers = {}) => {
         calls.push({ url, form, headers });
 
