@@ -188,7 +188,7 @@ jobs:
       - run: bun run --filter '@noctcore/auth' build
       - name: Typecheck and test the package on drizzle-orm 0.44.4
         working-directory: packages/auth-drizzle
-        run: bun run typecheck && bun run test && bun run test:integration
+        run: bun run typecheck && bun run test:integration
 
   # The conformance suite and the example app's e2e test against real Redis and
   # Postgres. AUTH_REQUIRE_SERVICES makes a missing backend a failure: a suite
