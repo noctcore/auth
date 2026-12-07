@@ -345,6 +345,10 @@ EmailChangeRequested [interface]
 EmailChangeResult [type] = 'changed' | 'taken' | 'stale'
 EmailNormalizer [type] = (email: string) => string | null
 EmailPolicy [type] = 'standard' | 'ascii' | 'unicode'
+EndedSession [interface]
+    readonly ended: readonly string[]
+    readonly fenced: boolean
+    readonly session: StoredSession
 FactorGate [type] = { readonly allowed: true; } | { readonly allowed: false; readonly newLock?: NewLock; }
 fail [function]: (code: AuthErrorCode, reason: string, extra?: { retryAfterSeconds?: number; }) => AuthFailure
 generateNumericCode [function]: (digits: number, random?: RandomSource) => string
@@ -628,11 +632,13 @@ SessionCreateResult [interface]
     readonly fenced?: boolean
 SessionManager [class]<A>
     (new) <A>(store: SessionStore, options: SessionOptions<A>, clock: Clock, random: RandomSource, logger: Logger): SessionManager<A>
+    endToken(token: unknown): Promise<EndedSession | null>
     findActive(id: string): Promise<StoredSession<A> | null>
     listActive(userId: string): Promise<StoredSession<A>[]>
     mint(input: MintInput<A>): Promise<MintResult<A>>
     private deleteAndReport
     private evictOverCap
+    private fenceAfterFailedDelete
     private idleTimeoutMs
     private lostFence
     private parse
@@ -641,6 +647,8 @@ SessionManager [class]<A>
     private readonly options
     private readonly random
     private readonly store
+    private reap
+    private reclaimFenced
     private refusalFor
     readEpoch(userId: string): Promise<number>
     readonly absoluteTtlMs: number
@@ -888,5 +896,5 @@ DeviceClaims [interface]
 DistributiveOmit [type]<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never
 HookLists [type]<U extends AuthUser, A> = { readonly [K in keyof AuthHooks<U, A>]: ReadonlyArray<AuthHooks<U, A>[K]>; }
 MaybePromise [type]<T> = T | Promise<T>
-SessionAccess [type]<A> = Pick<SessionManager<A>, 'absoluteTtlMs' | 'rememberMeTtlMs' | 'epochTtlMs' | 'readEpoch' | 'validate' | 'findActive' | 'listActive' | 'revoke' | 'revokeToken' | 'revokeAll'>
+SessionAccess [type]<A> = Pick<SessionManager<A>, 'absoluteTtlMs' | 'rememberMeTtlMs' | 'epochTtlMs' | 'readEpoch' | 'validate' | 'findActive' | 'listActive' | 'revoke' | 'revokeToken' | 'endToken' | 'revokeAll'>
 UnionToIntersection [type]<T> = (T extends unknown ? (value: T) => void : never) extends (value: infer I) => void ? I : never

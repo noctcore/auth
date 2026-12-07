@@ -201,6 +201,10 @@ DistributiveOmit [type]<T, K extends PropertyKey> = T extends unknown ? Omit<T, 
 Door [type] = 'login' | 'register' | 'password-reset-request' /** Per user: reset mails one account can receive. */ | 'password-reset-mail' | 'password-reset' | 'password-reset-code' | 'email-verification' /** Per user: verification mails one account can request. */ | 'email-verification-request' /** Per user. */ | 'password-change' /** Per user: re-entering the password for a sensitive action. */ | 'reauthenticate' /** * Per address: reset-code guesses for one email, known or not, from all IPs. * Trade-off: anyone who knows an address can spend this budget and block * that address's code-mode reset for 15 minutes. Link-mode reset (the * default) does not use this door and is unaffected. */ | 'password-reset-code-address' /** Per user: email change requests one account can make. */ | 'email-change-request' /** * Per address: email change requests naming one new address, from every * account. Keyed like the lockout, on a hash of the normalised address. */ | 'email-change-address' /** Confirming an email change with a code or a link. */ | 'email-change' /** Using a revert link. */ | 'email-change-revert'
 Duration [type] = number | `${number}${'ms' | 's' | 'm' | 'h' | 'd'}`
 EmailChangeResult [type] = 'changed' | 'taken' | 'stale'
+EndedSession [interface]
+    readonly ended: readonly string[]
+    readonly fenced: boolean
+    readonly session: StoredSession
 FactorGate [type] = { readonly allowed: true; } | { readonly allowed: false; readonly newLock?: NewLock; }
 Hit [interface]
     readonly allowed: boolean
@@ -359,7 +363,7 @@ SecretCipherContext [interface]
     readonly subject?: string
     readonly userId: string
 SecuringReason [type] = 'password-reset' | 'email-reverted' | 'password-change' | 'revoke-all'
-SessionAccess [type]<A> = Pick<SessionManager<A>, 'absoluteTtlMs' | 'rememberMeTtlMs' | 'epochTtlMs' | 'readEpoch' | 'validate' | 'findActive' | 'listActive' | 'revoke' | 'revokeToken' | 'revokeAll'>
+SessionAccess [type]<A> = Pick<SessionManager<A>, 'absoluteTtlMs' | 'rememberMeTtlMs' | 'epochTtlMs' | 'readEpoch' | 'validate' | 'findActive' | 'listActive' | 'revoke' | 'revokeToken' | 'endToken' | 'revokeAll'>
 SessionCookieConfig [interface]
     readonly name?: string
     readonly sameSite?: SameSite | ((origin: string | undefined) => SameSite)
@@ -371,11 +375,13 @@ SessionCreateResult [interface]
     readonly fenced?: boolean
 SessionManager [class]<A>
     (new) <A>(store: SessionStore, options: SessionOptions<A>, clock: Clock, random: RandomSource, logger: Logger): SessionManager<A>
+    endToken(token: unknown): Promise<EndedSession | null>
     findActive(id: string): Promise<StoredSession<A> | null>
     listActive(userId: string): Promise<StoredSession<A>[]>
     mint(input: MintInput<A>): Promise<MintResult<A>>
     private deleteAndReport
     private evictOverCap
+    private fenceAfterFailedDelete
     private idleTimeoutMs
     private lostFence
     private parse
@@ -384,6 +390,8 @@ SessionManager [class]<A>
     private readonly options
     private readonly random
     private readonly store
+    private reap
+    private reclaimFenced
     private refusalFor
     readEpoch(userId: string): Promise<number>
     readonly absoluteTtlMs: number
