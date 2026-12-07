@@ -22,11 +22,13 @@
  *   DELETE /api/orgs/:org/members/:user              remove a member (owners for an owner)
  *
  * Sign-in through an OpenID Connect provider (`@noctcore/auth/oauth`), when
- * `oidc` is configured; the provider id is `idp`:
- *   GET  /api/oauth/idp/authorize?returnTo=    redirect to the provider (sets the state cookie)
- *   GET  /api/oauth/idp/callback               the provider sends the browser back here
- *   POST /api/oauth/idp/link                   signed in, fresh: { url } to send the browser to
- *   POST /api/oauth/idp/unlink                 signed in, fresh
+ * `oidc` is configured, as `idp`; and through Google, GitHub and Discord, as
+ * `google`, `github` and `discord`, each when its credentials are in
+ * `providers`. For each provider id:
+ *   GET  /api/oauth/:id/authorize?returnTo=    redirect to the provider (sets the state cookie)
+ *   GET  /api/oauth/:id/callback               the provider sends the browser back here
+ *   POST /api/oauth/:id/link                   signed in, fresh: { url } to send the browser to
+ *   POST /api/oauth/:id/unlink                 signed in, fresh
  *   GET  /api/oauth/accounts                   signed in: the linked providers
  *
  * There is no route that adds someone by user id: adding a user who never
@@ -54,7 +56,7 @@ import {
 } from '@noctcore/auth';
 import { argon2id } from '@noctcore/auth/argon2';
 import { membership } from '@noctcore/auth/membership';
-import { oauth, oidc } from '@noctcore/auth/oauth';
+import { discord, github, google, oauth, oidc, type OAuthProvider } from '@noctcore/auth/oauth';
 import {
   PrismaMembershipStore,
   PrismaProviderAccountStore,
@@ -88,6 +90,22 @@ export interface AppOptions {
     /** The fetch the plugin sends discovery, keys and the code exchange through. Default: the global one. */
     readonly fetch?: typeof fetch;
   };
+  /** Google, GitHub and Discord, each on when its credentials are given. */
+  readonly providers?: {
+    readonly google?: ProviderCredentials;
+    readonly github?: ProviderCredentials;
+    readonly discord?: ProviderCredentials;
+    /** The fetch every provider's requests go through, `oidc`'s too. Default: `oidc.fetch`, else the global one. */
+    readonly fetch?: typeof fetch;
+  };
+}
+
+/** What a provider's developer console gives you, and the callback URL you registered there. */
+export interface ProviderCredentials {
+  readonly clientId: string;
+  readonly clientSecret: string;
+  /** `<origin>/api/oauth/<id>/callback`: https, or http on localhost for development. */
+  readonly redirectUri: string;
 }
 
 const STATUS: Record<string, number> = {
@@ -142,15 +160,12 @@ export function createApp(options: AppOptions) {
     scope: options.prisma.authMemberScope,
   });
 
-  // Provider accounts, keyed on the provider and its subject, never the address.
-  const oauthPlugin = options.oidc
-    ? oauth({
-        store: new PrismaProviderAccountStore({
-          client: options.prisma,
-          account: options.prisma.authProviderAccount,
-          owner: options.prisma.authProviderAccountOwner,
-        }),
-        providers: [
+  // Every provider goes through the same plugin and the same linking rules.
+  const named = options.providers ?? {};
+
+  const providers: OAuthProvider[] = [
+    ...(options.oidc
+      ? [
           oidc({
             id: 'idp',
             issuer: options.oidc.issuer,
@@ -158,9 +173,26 @@ export function createApp(options: AppOptions) {
             clientSecret: options.oidc.clientSecret,
             redirectUri: options.oidc.redirectUri,
           }),
-        ],
+        ]
+      : []),
+    ...(named.google ? [google(named.google)] : []),
+    ...(named.github ? [github(named.github)] : []),
+    ...(named.discord ? [discord(named.discord)] : []),
+  ];
+
+  const oauthFetch = named.fetch ?? options.oidc?.fetch;
+
+  // Provider accounts, keyed on the provider and its subject, never the address.
+  const oauthPlugin = providers.length
+    ? oauth({
+        store: new PrismaProviderAccountStore({
+          client: options.prisma,
+          account: options.prisma.authProviderAccount,
+          owner: options.prisma.authProviderAccountOwner,
+        }),
+        providers,
         returnTo: { allowed: ['/app/', '/settings'] },
-        ...(options.oidc.fetch ? { http: { fetch: options.oidc.fetch } } : {}),
+        ...(oauthFetch ? { http: { fetch: oauthFetch } } : {}),
       })
     : null;
 
