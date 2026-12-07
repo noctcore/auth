@@ -27,7 +27,7 @@ import type { StoredInvitation } from '../../ports/invitations';
 import type { AuthUser, StoredSession } from '../../ports/stores';
 import { describeError } from '../../shared/describe-error';
 import type { NormalizedEmail } from '../../shared/email';
-import { frozenUser } from '../../shared/frozen';
+import { frozenUser, readableId, viewWith } from '../../shared/frozen';
 import { ok, type AuthResult } from '../../shared/errors';
 import type { RequestMeta } from '../../shared/meta';
 import {
@@ -153,7 +153,7 @@ export async function registerByInvitation<A>(
   // another account, and a field that throws is a refusal, not a throw.
   const stored = handedOver(r, created);
 
-  if (!stored.ok) return refused(r, 'forbidden', stored.reason, null, meta);
+  if (!stored.ok) return refused(r, 'forbidden', stored.reason, readableId(created) ?? null, meta);
 
   // The invitation proved the address, but the store may refuse the mark (an
   // app's write guard, such as the Prisma store's `writeWhere`) or fail at it:
@@ -162,9 +162,9 @@ export async function registerByInvitation<A>(
   // account exists, so the membership and the session must still follow.
   const verified = await markVerified(r, stored.value.id, email);
 
-  // Built from the view, which holds only data, its nested plain data frozen
-  // already: nothing here can throw, and the copy is frozen as well.
-  const user: AuthUser = Object.freeze({ ...stored.value, emailVerified: verified });
+  // Built from the view, which holds only data: nothing here can throw, and
+  // the result is a view as well, so the session is issued from it as it is.
+  const user: AuthUser = viewWith(stored.value, { emailVerified: verified });
 
   for (const hook of r.core.hooks.afterRegister) await hook({ user, meta });
 

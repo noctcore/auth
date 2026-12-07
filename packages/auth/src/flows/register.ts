@@ -39,6 +39,7 @@ import type { AuthCore } from '../core/auth-core';
 import type { IssuedSession } from '../core/plugin-context';
 import type { AuthUser } from '../ports/stores';
 import { fail, ok, type AuthFailure, type AuthResult } from '../shared/errors';
+import { readableId } from '../shared/frozen';
 import { mailMeta } from '../ports/mail';
 import type { RequestMeta } from '../shared/meta';
 import { accountKey } from '../throttle/counter-keys';
@@ -189,15 +190,4 @@ async function refused<U extends AuthUser, A>(
   );
 
   return failure;
-}
-
-/** The id of an account the store handed back, when it reads as text without throwing. */
-function readableId(user: AuthUser): string | undefined {
-  try {
-    const { id } = user;
-
-    return typeof id === 'string' ? id : undefined;
-  } catch {
-    return undefined;
-  }
 }
