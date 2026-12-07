@@ -705,6 +705,30 @@ describe('the invitation sign-up after the view', () => {
     );
   });
 
+  it('names no account when the created id cannot be read', async () => {
+    const t = invitationApp();
+    const inviter = await t.user({ canInvite: true });
+    const { token } = await t.invite(inviter, 'new@example.com');
+    const create = t.stores.users.create.bind(t.stores.users);
+
+    t.stores.users.create = async (input) => {
+      const created = await create(input);
+
+      return created && unreadable(created, 'id');
+    };
+
+    expect(
+      await t.auth.invitations.register({ token, password: PASSWORD, meta: meta() }),
+    ).toMatchObject({ ok: false, reason: 'user_not_readable' });
+
+    const row = t.audit.events.find(
+      (event) => event.type === 'invitation.refused' && event.reason === 'user_not_readable',
+    );
+
+    expect(row).toBeDefined();
+    expect(row?.userId).toBeUndefined();
+  });
+
   it('issues the session from the view the hooks got, without a second view', async () => {
     const seen: AuthUser[] = [];
 
