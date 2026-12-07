@@ -2,10 +2,16 @@
 // instance's flows, with the session attributes inferred from `auth`: no
 // cast, typed attributes or not. Checked by `tsc` (the package typecheck);
 // the runtime part only proves the calls work end to end.
-import { createAuth, type AuthUser, type ValidatedSession } from '@noctcore/auth';
+import {
+  createAuth,
+  type AuthUser,
+  type IssuedSession,
+  type ValidatedSession,
+} from '@noctcore/auth';
+import type { TrustedDevice } from '@noctcore/auth/two-factor';
 import { manualClock, memoryStores, plainHasher, recordingMailer } from '@noctcore/auth/testing';
 import { describe, expect, expectTypeOf, it } from 'vitest';
-import { createNextAuth, type SignedIn } from '../src';
+import { createNextAuth, type SessionExtras, type SignedIn } from '../src';
 import { onRequest } from './next-request';
 import { AUTH_SECRET, CSRF_SECRET, EMAIL, META, ORIGIN, PASSWORD } from './support';
 
@@ -116,5 +122,15 @@ describe('session attribute types', () => {
     type UntypedSession = SignedIn<AuthUser, Record<string, never>>['session'];
 
     expectTypeOf<UntypedSession>().not.toExtend<Parameters<TypedList>[0]>();
+  });
+});
+
+describe('setSession extras types', () => {
+  it("takes only the two-factor plugin's remembered device, never an issued session", () => {
+    expectTypeOf<NonNullable<SessionExtras['trustedDevice']>>().toEqualTypeOf<TrustedDevice>();
+
+    expectTypeOf<IssuedSession<unknown>>().not.toExtend<
+      NonNullable<SessionExtras['trustedDevice']>
+    >();
   });
 });

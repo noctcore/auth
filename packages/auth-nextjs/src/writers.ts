@@ -10,12 +10,14 @@
  * are.
  */
 import {
+  AuthConfigError,
   bindCsrfToSession,
   startCsrfPreSession,
   type CookieSpec,
   type IssuedSession,
   type SameSite,
 } from '@noctcore/auth';
+import type { TrustedDevice } from '@noctcore/auth/two-factor';
 import { sameSiteFor } from './csrf';
 import type { ResolvedOptions } from './options';
 import type { RequestScope } from './scope';
@@ -29,9 +31,10 @@ export interface SessionExtras {
   /**
    * The device a two-factor challenge just remembered
    * (`verifyChallenge(...).trustedDevice`, null when none): its cookie is
-   * written with the session's.
+   * written with the session's. Only the plugin's result fits the type, so
+   * an issued session passed by mistake does not compile.
    */
-  readonly trustedDevice?: { readonly cookie: CookieSpec } | null;
+  readonly trustedDevice?: TrustedDevice | null;
 }
 
 /**
@@ -71,10 +74,28 @@ export function sessionWriter(
       // The CSRF cookie goes wherever the session cookie goes.
       const csrf = bindCsrfToSession(options, issued.session, issued.cookie.attributes.sameSite);
 
+      const remembered = extras?.trustedDevice?.cookie;
+
+      // Checked before any write: a cookie under one of these names would
+      // overwrite the session, the device or the CSRF state it goes with.
+      if (remembered !== undefined) {
+        const taken = [
+          issued.cookie.name,
+          issued.deviceCookie.name,
+          csrf.cookie.name,
+          options.csrf.preSessionCookieName,
+        ];
+
+        if (taken.includes(remembered.name))
+          throw new AuthConfigError(
+            `The remembered device cookie cannot be named ${remembered.name}: it would overwrite another auth cookie`,
+          );
+      }
+
       scope.setCookie(issued.cookie);
       scope.setCookie(issued.deviceCookie);
 
-      if (extras?.trustedDevice) scope.setCookie(extras.trustedDevice.cookie);
+      if (remembered !== undefined) scope.setCookie(remembered);
 
       scope.setCookie(csrf.cookie);
 
