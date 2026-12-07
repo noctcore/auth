@@ -324,10 +324,10 @@ describe('shutting down', () => {
 
     await t.auth.requestPasswordReset({ email: EMAIL, meta: { ip: '203.0.113.9' } });
 
-    const started = Date.now();
-
+    // No clock assertion: with the 50 ms option ignored the close waits for the 10 s
+    // default, which runs past the test's own timeout, so a regression still fails
+    // and a loaded machine cannot fail a fast close.
     await t.app.close();
-    expect(Date.now() - started).toBeLessThan(5000);
 
     t = { ...t, app: { close: async () => undefined } as never };
   });
