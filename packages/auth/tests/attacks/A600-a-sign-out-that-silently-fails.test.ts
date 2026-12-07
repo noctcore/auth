@@ -9,8 +9,9 @@
 //
 // Stopped by: session/session-manager.ts (`endToken` bumps the user's epoch
 //   when the delete throws, so the token stops validating at once; only a
-//   failed bump as well lets the error out, logged; a row that can never
-//   validate again is not fenced, so a dead token cannot be replayed to sign
+//   failed bump as well lets the error out, logged; only a row whose epoch
+//   already differs from the user's is not fenced, and every fenced row is
+//   behind the epoch afterwards, so a dead token cannot be replayed to sign
 //   the owner out over and over), flows/session-management.ts
 //   (`logout` reports the fenced sessions), and validation refusing the token
 //   even while the store still cannot reap its row.
@@ -121,7 +122,7 @@ describe('A600: keeping a session usable through a sign-out that silently fails'
 
     expect(await t.stores.sessions.getEpoch(stolenSession.userId)).toBe(epoch + 1);
 
-    // The owner signs in again; the stuck row is now on an old epoch.
+    // The owner signs in again; the stuck row is now behind the epoch.
     const fresh = await signIn(t);
 
     for (let i = 0; i < 3; i += 1)

@@ -18,8 +18,8 @@
  *   epoch and rolls back on a mismatch.
  * - Sign-out fails closed: when the store cannot delete the session, the
  *   user's epoch is bumped instead, so the token stops validating (with every
- *   other session of the user). Only a row that can never validate again
- *   (expired, on an old epoch, corrupt) is left unfenced. Only when the epoch
+ *   other session of the user). Only a row whose epoch already differs from
+ *   the user's is left unfenced. Only when the epoch
  *   write fails too does the sign-out throw with the session still live.
  *
  * Guide: Learn, "Sessions and expiry" and "Revocation races and the epoch fence".
@@ -430,15 +430,19 @@ export class SessionManager<A> {
    * deleted where the store still can, and otherwise reaped when presented.
    *
    * After the failed delete the row is read again and the fresh copy is
-   * judged: gone answers null, and a read that throws fences. A row that can
-   * never validate again (past its fixed `expiresAt`, on an old epoch, with
-   * corrupt attributes) answers null with no bump, so a dead token whose row
-   * keeps failing to delete cannot be replayed to sign the owner out again
-   * and again. Idleness does not count: `lastActiveAt` moves (a refresh racing
-   * the delete, an instance whose clock lags), so an idle row is fenced like
-   * a live one. That costs one bump at most: afterwards the row is on an old
-   * epoch, and a replay is a no-op. When the epoch cannot be read for the
-   * check, the session is fenced all the same (fail closed).
+   * judged: gone answers null, and a read that throws fences. The only row
+   * that is not fenced is one whose epoch differs from the user's current
+   * epoch: behind it, the row is dead for good; ahead of it, every instance
+   * refuses it now and a bump could not end it anyway (as `revokeAll` keeps
+   * sessions at or above the new epoch). So a dead token whose row keeps
+   * failing to delete cannot be replayed to sign the owner out again and
+   * again. Everything else is fenced, idle, expired and corrupt rows
+   * included: idleness moves with a touch, expiry is judged on each
+   * instance's clock (one running ahead calls a row expired that a lagging
+   * one still accepts), and attribute validity on each instance's schema (a
+   * rolling deploy). That costs one bump at most: afterwards the row is
+   * behind the epoch, and a replay is a no-op. When the epoch cannot be read
+   * for the check, the session is fenced all the same (fail closed).
    *
    * Throws the delete's error only when the epoch bump fails as well; the
    * session then stays valid, and both failures are logged. A store that
@@ -468,7 +472,7 @@ export class SessionManager<A> {
 
       if (!fresh) return null;
 
-      if (await this.canNeverRevive(fresh)) {
+      if (await this.epochMoved(fresh)) {
         this.logger.warn('Sign-out could not delete a session that had already ended', {
           userId: fresh.userId,
           error: storeErrorLabel(error),
@@ -484,14 +488,11 @@ export class SessionManager<A> {
   }
 
   /**
-   * True when the stored session can never validate again, on any instance:
-   * past its fixed `expiresAt`, with corrupt attributes, or on an old epoch.
-   * Never for idleness, which a touch can undo. False when the epoch cannot
-   * be read: then the caller fences.
+   * True when the stored session's epoch differs from the user's: behind, it
+   * is dead; ahead, it is refused now and a bump cannot end it. False when
+   * the epoch cannot be read: then the caller fences.
    */
-  private async canNeverRevive(stored: StoredSession): Promise<boolean> {
-    if (stored.expiresAt <= this.clock.now() || this.parse(stored) === null) return true;
-
+  private async epochMoved(stored: StoredSession): Promise<boolean> {
     try {
       return stored.epoch !== (await this.store.getEpoch(stored.userId));
     } catch {
@@ -536,7 +537,7 @@ export class SessionManager<A> {
    * every listed one is reported and validation reaps the rows later.
    *
    * Accepted when the fence ran because the epoch could not be read: if the
-   * signed-out row was already on an old epoch, the rows that share it were
+   * signed-out row was already behind the epoch, the rows that share it were
    * reported by the revocation that moved the epoch, and are reported again
    * here under `logout`. A duplicate report is the cost of failing closed.
    */
