@@ -25,8 +25,14 @@ export async function validateRequest<U extends AuthUser, A>(
 
   if (!result.ok) return fail('session_expired', `session_${result.reason}`);
 
+  // The hooks get a frozen view: none can change the session a later hook
+  // checks (its user, its id) or the one this answers with.
+  const view = core.readOnlySession(result.session, 'validate');
+
+  if (!view.ok) return fail('session_expired', view.reason);
+
   const refusal = await firstRefusal(core.hooks.onSessionValidate, {
-    session: result.session,
+    session: view.value,
     meta: input.meta,
   });
 
@@ -46,7 +52,7 @@ export async function validateRequest<U extends AuthUser, A>(
     );
   }
 
-  const standing = await standingOf(core, result.session, input.meta);
+  const standing = await standingOf(core, view.value, input.meta);
 
   return ok(standing ? { ...result.session, ...standing } : result.session);
 }

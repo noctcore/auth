@@ -3,7 +3,7 @@
 // refused, and the startup checks on a config that is missing a piece.
 import { describe, expect, it, vi } from 'vitest';
 
-import { createAuth, type AuthConfig, type AuthPlugin } from '../../src';
+import { createAuth, type AuthConfig, type AuthPlugin, type PluginContext } from '../../src';
 import type { Logger } from '../../src/ports/logger';
 import type { AuthUser } from '../../src/ports/stores';
 import type { NormalizedEmail } from '../../src/shared/email';
@@ -256,6 +256,83 @@ describe('session attributes that fail the schema at issue time', () => {
 });
 
 describe('session values the core cannot copy for the hooks', () => {
+  it('answers a login for a stored user whose id is not text as a wrong password, logged and audited', async () => {
+    const { logger, lines } = recordingLogger();
+    const env = setup({ logger });
+
+    await env.auth.register({ email: EMAIL, password: PASSWORD, meta: meta() });
+
+    const find = env.stores.users.findCredentialById.bind(env.stores.users);
+
+    // A store that hands back the credential with an id that is not text.
+    env.stores.users.findCredentialById = async (id) => {
+      const found = await find(id);
+
+      return found && ({ ...found, id: 42 } as never);
+    };
+
+    const result = await env.auth.login({ email: EMAIL, password: PASSWORD, meta: meta() });
+
+    expect(result).toMatchObject({
+      ok: false,
+      code: 'invalid_credentials',
+      reason: 'user_id_not_text',
+    });
+
+    expect(env.audit.events).toContainEqual(
+      expect.objectContaining({ type: 'login.failure', reason: 'user_id_not_text' }),
+    );
+
+    expect(lines).toContainEqual(
+      expect.objectContaining({
+        message: 'A user handed to the hooks could not be frozen; refused',
+        context: { context: 'login', reason: 'user_id_not_text' },
+      }),
+    );
+  });
+
+  it('refuses an issue for a user nested too deep with a result, not a stack overflow', async () => {
+    let context: PluginContext<AuthUser, Record<string, never>> | undefined;
+
+    const env = setup({
+      plugins: [
+        {
+          id: 'appSessions',
+          flows: (c: PluginContext<AuthUser, Record<string, never>>) => {
+            context = c;
+
+            return {};
+          },
+        } as never,
+      ],
+    });
+
+    const { session } = await env.signedInUser();
+    const stored = await env.stores.users.findById(session.userId);
+
+    if (!stored || !context) throw new Error('setup');
+
+    let deep: Record<string, unknown> = {};
+    const user = { ...stored, profile: deep };
+
+    for (let level = 0; level < 100_000; level++) {
+      const next = {};
+
+      deep['next'] = next;
+      deep = next;
+    }
+
+    expect(await context.issueSession(user, { via: 'app-issue', meta: meta() })).toMatchObject({
+      ok: false,
+      code: 'forbidden',
+      reason: 'user_too_deep',
+    });
+
+    expect(env.audit.events).toContainEqual(
+      expect.objectContaining({ type: 'login.failure', reason: 'user_too_deep' }),
+    );
+  });
+
   it('answers a login whose attributes cannot be copied as a wrong password, with its own log line', async () => {
     const { logger, lines } = recordingLogger();
 

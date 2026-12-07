@@ -123,21 +123,26 @@ export interface AuthHooks<U extends AuthUser, A> {
    *
    * A check, not a place to set attributes (that is `sessionAttributes`): the
    * context is frozen, `attributes` and `reissueOf` are frozen deep copies,
-   * `meta` a frozen copy, and `user` a frozen view, not the caller's object:
-   * its prototype kept, its own enumerable fields read once, plain objects
-   * and arrays among them copied deep and frozen, `id` and `email` pinned as
-   * data over any getter. A write to any of these throws, and the session is
+   * `meta` a frozen copy, and `user` a frozen view (`frozenUser`), not the
+   * caller's object. A write to any of these throws, and the session is
    * minted for that user id, from the attributes as `sessionAttributes` and
    * the schema left them. So no hook can swap `issue`, nor change the user
    * id or email, the meta, an attribute or the replaced session after
-   * another hook checked it. What stays writable, so an earlier hook can
-   * change it under a later one: Map and Set entries, typed array bytes and
-   * a Date's time inside the copies, and class instances among the user's
-   * fields (a Date, a Map, a library's object), which the view shares with
-   * the caller's object. A hook that must trust such a value reads it from
-   * your own store. Non-enumerable own fields and private class fields
-   * (`#field`) are not copied: a getter or method of the user that reads a
-   * private field throws on the view, so every sign-in of such a user fails.
+   * another hook checked it.
+   *
+   * Every hook here that gets a user or a session gets such a view, and the
+   * flow uses it for everything after the hooks. The view keeps the
+   * prototype and copies every own field (string and symbol keys, enumerable
+   * or not) once, as read-only data, so getters keep working; plain objects
+   * and arrays among them are copied deep and frozen, and the user's `id` and
+   * `email` are pinned over any getter. Shared and still writable, so an
+   * earlier hook can change it under a later one: class instances among the
+   * fields, objects of another realm, and Map and Set entries, typed array
+   * bytes and a Date's time anywhere in it; a hook that must trust such a
+   * value reads it from your own store. An array subclass becomes a plain
+   * array. Private class fields (`#field`) are not copied: a getter or method
+   * that reads one throws on the view, so every sign-in of such a user fails.
+   * Plain data nested deeper than 64 levels is refused.
    */
   beforeSessionCreate: (context: {
     readonly user: U;

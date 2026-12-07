@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
-import { deepFreeze, frozenCopy, frozenUser, frozenView } from '../../src/shared/frozen';
+import {
+  deepFreeze,
+  frozenCopy,
+  frozenUser,
+  frozenView,
+  ViewTooDeepError,
+} from '../../src/shared/frozen';
 
 describe('frozenCopy', () => {
   it('freezes every nested object and array of a copy, and leaves the original writable', () => {
@@ -89,13 +95,15 @@ describe('frozenView', () => {
     expect(view.at).toBe(at);
   });
 
-  it('drops non-enumerable own fields and runs no setter of the prototype', () => {
+  it('keeps non-enumerable and symbol-keyed own fields, and runs no setter of the prototype', () => {
     let calls = 0;
+    const tag = Symbol('tag');
 
     class Guarded {
       constructor() {
         Object.defineProperty(this, 'hidden', { value: 1, enumerable: false });
         Object.defineProperty(this, 'label', { value: 'x', enumerable: true });
+        Object.defineProperty(this, tag, { value: 'tagged', enumerable: true });
       }
 
       set label(_value: string) {
@@ -103,11 +111,47 @@ describe('frozenView', () => {
       }
     }
 
-    const view = frozenView(new Guarded()) as unknown as { hidden?: number; label: string };
+    const view = frozenView(new Guarded()) as unknown as {
+      hidden: number;
+      label: string;
+      [tag]: string;
+    };
 
-    expect(view.hidden).toBeUndefined();
+    expect(view.hidden).toBe(1);
+    expect(Object.getOwnPropertyDescriptor(view, 'hidden')?.enumerable).toBe(false);
     expect(view.label).toBe('x');
+    expect(view[tag]).toBe('tagged');
     expect(calls).toBe(0);
+  });
+
+  it('keeps a getter of the prototype working over a non-enumerable own field', () => {
+    class RoleUser {
+      constructor(role: string) {
+        Object.defineProperty(this, '_role', { value: role, enumerable: false, writable: true });
+      }
+
+      get role(): string {
+        return (this as unknown as { _role: string })._role;
+      }
+    }
+
+    expect(frozenView(new RoleUser('admin')).role).toBe('admin');
+  });
+
+  it('refuses plain data nested deeper than the cap, without overflowing the stack', () => {
+    let deep: Record<string, unknown> = {};
+    const root = { id: 'u1', email: 'ada@example.com', nested: deep };
+
+    for (let level = 0; level < 100_000; level++) {
+      const next = {};
+
+      deep['next'] = next;
+      deep = next;
+    }
+
+    expect(() => frozenView(root)).toThrow(ViewTooDeepError);
+    expect(frozenUser(root)).toMatchObject({ ok: false, reason: 'user_too_deep' });
+    expect(() => frozenView({ shallow: { a: [1, 2] } })).not.toThrow();
   });
 });
 
@@ -127,9 +171,11 @@ describe('frozenUser', () => {
     }
 
     const user = new BoxUser();
-    const view = frozenUser(user);
+    const frozen = frozenUser(user);
 
-    if (!view) throw new Error('view');
+    if (!frozen.ok) throw new Error(frozen.reason);
+
+    const view = frozen.value;
 
     user.box.id = 'u2';
     user.box.email = 'eve@example.com';
@@ -141,6 +187,9 @@ describe('frozenUser', () => {
   });
 
   it('refuses a user whose id is not a string', () => {
-    expect(frozenUser({ id: 42, email: 'ada@example.com' } as never)).toBeNull();
+    expect(frozenUser({ id: 42, email: 'ada@example.com' } as never)).toMatchObject({
+      ok: false,
+      reason: 'user_id_not_text',
+    });
   });
 });

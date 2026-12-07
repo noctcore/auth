@@ -663,4 +663,43 @@ describe('A048: getting a session past the second factor through another flow', 
 
     expect(outcome).toBe('TypeError');
   });
+
+  it('refuses a required user whose role a getter reads from a non-enumerable field', async () => {
+    const link = magicLink();
+
+    // A user class that keeps its role in a non-enumerable own field behind a getter.
+    class RoleUser {
+      id: string;
+      email: string;
+      emailVerified: boolean;
+
+      constructor(user: AuthUser, role: string) {
+        this.id = user.id;
+        this.email = user.email;
+        this.emailVerified = user.emailVerified;
+        Object.defineProperty(this, '_role', { value: role, enumerable: false });
+      }
+
+      get role(): string | undefined {
+        return (this as unknown as { _role?: string })._role;
+      }
+    }
+
+    const t = twoFactorApp(
+      { required: ({ user }) => (user as RoleUser).role === 'admin' },
+      {
+        plugins: [link.plugin],
+      },
+    );
+
+    const { session } = await t.signedIn('grace@example.com');
+    const stored = await t.stores.users.findById(session.userId);
+
+    if (!stored) throw new Error('user');
+
+    expect(await link.signIn(new RoleUser(stored, 'admin'))).toMatchObject({
+      ok: false,
+      code: 'second_factor_required',
+    });
+  });
 });

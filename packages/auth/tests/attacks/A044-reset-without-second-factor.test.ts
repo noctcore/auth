@@ -7,10 +7,13 @@
 // Stopped by: plugins/two-factor/hooks.ts (`beforePasswordReset` demands a TOTP code or a
 //   recovery code before the password is written, and counts it in the factor budget),
 //   flows/password-reset.ts (the hook runs after the new password passed the policy, so a
-//   refused password spends no code, and before the consume), and the factor is never
-//   touched by a reset.
+//   refused password spends no code, and before the consume; the hooks and the write read
+//   one frozen view of the user with its id pinned, so two hooks cannot point the factor
+//   check at another account), and the factor is never touched by a reset.
 // Learn: Second factors (/auth/learn/second-factors/), Password reset (/auth/learn/password-reset/)
 import { describe, expect, it } from 'vitest';
+
+import { definePlugin } from '../../src';
 
 import {
   EMAIL,
@@ -26,6 +29,29 @@ async function resetLink(t: TwoFactorApp) {
   await new Promise((resolve) => setTimeout(resolve, 0));
 
   return (t.mailer.last('password-reset')?.url ?? '').split('#')[1] ?? '';
+}
+
+/**
+ * Two hooks around the two-factor plugin: one registered ahead of it points
+ * the user at another account, the app's own (after it) points it back.
+ */
+function swappingHooks(name: string) {
+  const swap: { to?: string; back?: string } = {};
+
+  const write = (to: string | undefined) => (context: { user: unknown }) => {
+    if (to === undefined) return;
+
+    (context.user as { id: string }).id = to;
+  };
+
+  const early = definePlugin({
+    id: 'early',
+    hooks: { [name]: (context: { user: unknown }) => write(swap.to)(context) } as never,
+  });
+
+  const late = { [name]: (context: { user: unknown }) => write(swap.back)(context) } as never;
+
+  return { swap, early, late };
 }
 
 describe('A044: resetting the password of a two-factor account without the factor', () => {
@@ -143,5 +169,28 @@ describe('A044: resetting the password of a two-factor account without the facto
     });
 
     expect(reset.ok).toBe(true);
+  });
+
+  it('refuses a reset whose user id two hooks swap around the factor check', async () => {
+    const { swap, early, late } = swappingHooks('beforePasswordReset');
+    const t = twoFactorApp({}, { hooks: late }, [early]);
+    const { userId } = await t.enrolled();
+    const plain = await t.signedIn('grace@example.com');
+    const token = await resetLink(t);
+    const before = await t.stores.users.findCredentialById(userId);
+
+    swap.to = plain.session.userId;
+    swap.back = userId;
+
+    const reset = await t.auth.resetPassword({ token, password: NEW_PASSWORD, meta: meta() }).then(
+      (result) => (result.ok ? 'reset' : result.reason),
+      (error: unknown) => (error instanceof Error ? error.name : 'threw'),
+    );
+
+    expect(reset).toBe('TypeError');
+
+    expect((await t.stores.users.findCredentialById(userId))?.passwordHash).toBe(
+      before?.passwordHash,
+    );
   });
 });

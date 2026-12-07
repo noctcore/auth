@@ -7,9 +7,13 @@
 // Stopped by: plugins/two-factor/hooks.ts (`beforeEmailChange` demands a
 //   step-up held by this session or a code with the request), flows/email-change.ts
 //   (the hooks run before anything is issued or mailed), plugins/two-factor/step-up.ts
-//   (a password re-entry re-issues the session under a new id, with no proof).
+//   (a password re-entry re-issues the session under a new id, with no proof); the hooks
+//   and what follows read frozen views of the user and the session, so two hooks cannot
+//   point the check at another account.
 // Learn: Email change (/auth/learn/email-change/), Second factors (/auth/learn/second-factors/)
 import { describe, expect, it } from 'vitest';
+
+import { definePlugin } from '../../src';
 
 import { meta, PASSWORD, twoFactorApp } from '../two-factor/setup';
 
@@ -30,6 +34,29 @@ async function freshWithoutStepUp(t: ReturnType<typeof twoFactorApp>) {
   if (!fresh.ok) throw new Error(fresh.reason);
 
   return { secret, session: fresh.value.session };
+}
+
+/**
+ * Two hooks around the two-factor plugin: one registered ahead of it points
+ * the user at another account, the app's own (after it) points it back.
+ */
+function swappingHooks(name: string) {
+  const swap: { to?: string; back?: string } = {};
+
+  const write = (to: string | undefined) => (context: { user: unknown }) => {
+    if (to === undefined) return;
+
+    (context.user as { id: string }).id = to;
+  };
+
+  const early = definePlugin({
+    id: 'early',
+    hooks: { [name]: (context: { user: unknown }) => write(swap.to)(context) } as never,
+  });
+
+  const late = { [name]: (context: { user: unknown }) => write(swap.back)(context) } as never;
+
+  return { swap, early, late };
 }
 
 describe('A052: changing the email of a two-factor account without the factor', () => {
@@ -115,5 +142,25 @@ describe('A052: changing the email of a two-factor account without the factor', 
 
     expect(confirmed.value.session.session.userId).toBe(session.userId);
     expect(t.audit.events.filter((e) => e.type === 'login.failure')).toEqual([]);
+  });
+
+  it('refuses an email change whose user id two hooks swap around the factor check', async () => {
+    const { swap, early, late } = swappingHooks('beforeEmailChange');
+    const t = twoFactorApp({}, { hooks: late }, [early]);
+    const { session } = await freshWithoutStepUp(t);
+    const plain = await t.signedIn('grace@example.com');
+
+    swap.to = plain.session.userId;
+    swap.back = session.userId;
+
+    const requested = await t.auth
+      .requestEmailChange({ session, newEmail: NEW, meta: meta() })
+      .then(
+        (result) => (result.ok ? 'requested' : result.reason),
+        (error: unknown) => (error instanceof Error ? error.name : 'threw'),
+      );
+
+    expect(requested).toBe('TypeError');
+    expect(t.mailer.last('email-change-confirm')).toBeUndefined();
   });
 });
