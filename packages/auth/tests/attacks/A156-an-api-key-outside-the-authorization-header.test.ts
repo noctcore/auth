@@ -10,10 +10,11 @@
 //
 // Stopped by: plugins/api-keys/verify.ts (the key is read from the
 //   `Authorization` header with the `Bearer` scheme and nowhere else; a key found
-//   in the URL's path or query string or in a cookie refuses the request even
-//   with a valid header, and counts on the address; a header sent twice, also as
-//   two spellings or through Node's `headersDistinct`, is refused; the session
-//   cookie is never read),
+//   in the URL's path or query string or in any cookie header refuses the
+//   request even with a valid header, before any window and counting nothing,
+//   so a page cannot lock its visitor's address out with key-shaped URLs; a
+//   header sent twice, also as two spellings or through Node's
+//   `headersDistinct`, is refused; the session cookie is never read),
 //   plugins/api-keys/format.ts (a key is not a session token's shape, so
 //   `validateRequest` refuses it), session/session-manager.ts (`isTokenShape`).
 // Learn: API keys (/auth/learn/api-keys/)
@@ -144,26 +145,56 @@ describe('A156: an API key outside the Authorization header', () => {
     ).toMatchObject({ ok: false, reason: 'invalid_api_key' });
   });
 
-  it('refuses a key in the URL path, and counts every stray key on the address', async () => {
+  it('refuses a key in the URL path, naming the exposed key', async () => {
+    const t = apiKeyApp();
+    const { token, key } = await t.key(await t.user());
+
+    expect(
+      await t.auth.apiKeys.verify({
+        headers: bearer(token),
+        url: `/keys/${token}/use`,
+        meta: meta(),
+      }),
+    ).toEqual({ ok: false, code: 'invalid_token', reason: 'key_in_path' });
+
+    expect(t.audit.events.find((e) => e.reason === 'key_in_path')?.data).toEqual({ key: key.id });
+
+    expect(t.lines).toContainEqual(
+      expect.objectContaining({ details: { where: 'path', key: key.id } }),
+    );
+  });
+
+  it('counts no stray key on the address, so a page cannot lock its visitor out', async () => {
     const t = apiKeyApp({ plugin: { perIp: { limit: 2, window: '5m' } } });
     const { token } = await t.key(await t.user());
     const ip = '198.51.100.30';
 
-    const strayAt = (url: string) =>
-      t.auth.apiKeys.verify({ headers: bearer(token), url, meta: meta(ip) });
+    // What a cross-site <img> tag can make a browser send: no header, a key-shaped URL.
+    for (let i = 0; i < 5; i++)
+      expect(
+        await t.auth.apiKeys.verify({
+          headers: {},
+          url: '/repos?x=acme_000000000000000000000000_',
+          meta: meta(ip),
+        }),
+      ).toMatchObject({ reason: 'key_in_query' });
 
-    expect(await strayAt(`/keys/${token}/use`)).toEqual({
-      ok: false,
-      code: 'invalid_token',
-      reason: 'key_in_path',
-    });
+    expect(await t.verify(token, ip)).toMatchObject({ ok: true });
+  });
 
-    await strayAt(`/repos?key=${token}`);
+  it('refuses a key in any of several cookie headers', async () => {
+    const t = apiKeyApp();
+    const { token } = await t.key(await t.user());
 
-    expect(await strayAt(`/repos?key=${token}`)).toMatchObject({
-      code: 'rate_limited',
-      reason: 'rate_limited:api-key-ip',
-    });
+    for (const headers of [
+      { authorization: [`Bearer ${token}`], cookie: ['a=1', `k=${token}`] },
+      { ...bearer(token), Cookie: 'a=1', cookie: `k=${token}` },
+      { ...bearer(token), cookie: [7 as never, `k=${token}`] },
+    ])
+      expect(await t.auth.apiKeys.verify({ headers, meta: meta() })).toMatchObject({
+        ok: false,
+        reason: 'key_in_cookie',
+      });
   });
 });
 
