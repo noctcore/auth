@@ -510,6 +510,7 @@ describe('PrismaProviderAccountStore errors', () => {
     await expect(failing.link({ ...row, createdAt: 0, accessTokenExpiresAt: null })).rejects.toBe(
       outage,
     );
+
     await expect(failing.unlink(input)).rejects.toBe(outage);
   });
 

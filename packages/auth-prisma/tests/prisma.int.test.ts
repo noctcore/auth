@@ -103,12 +103,14 @@ describe.skipIf(!url)('prisma stores on postgres', () => {
     const userId = uniqueId('user');
     const at = new Date(Math.floor(Date.now() / 1000) * 1000).getTime();
     const base = { userId, createdAt: at, accessToken: null, refreshToken: null };
+
     const a = {
       ...base,
       provider: uniqueId('p'),
       subject: uniqueId('s'),
       accessTokenExpiresAt: null,
     };
+
     const b = {
       ...base,
       provider: uniqueId('p'),
@@ -122,6 +124,7 @@ describe.skipIf(!url)('prisma stores on postgres', () => {
     expect(
       await providerAccounts.unlink({ userId, provider: a.provider, requireAnother: true }),
     ).toBe('unlinked');
+
     expect((await prisma.authProviderAccountOwner.findUnique({ where: { userId } }))?.version).toBe(
       1,
     );
@@ -133,6 +136,7 @@ describe.skipIf(!url)('prisma stores on postgres', () => {
     const realFind = prisma.authProviderAccountOwner.findUnique.bind(
       prisma.authProviderAccountOwner,
     );
+
     let first = true;
 
     const racing = new PrismaProviderAccountStore({
@@ -164,6 +168,7 @@ describe.skipIf(!url)('prisma stores on postgres', () => {
     expect(await racing.unlink({ userId, provider: b.provider, requireAnother: true })).toBe(
       'last',
     );
+
     expect(await providerAccounts.listByUser(userId)).toEqual([b]);
   });
 
