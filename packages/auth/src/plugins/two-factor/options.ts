@@ -8,6 +8,7 @@ import type { SecretCipher, TwoFactorStore } from '../../ports/two-factor';
 import { assertFunction, configMilliseconds } from '../../shared/config-checks';
 import type { Duration } from '../../shared/duration';
 import { AuthConfigError } from '../../shared/errors';
+import { frozenUser } from '../../shared/frozen';
 
 /**
  * Recovery codes carried over from the app's earlier scheme. The migration
@@ -203,6 +204,23 @@ export const MAX_ENROLLMENT_WINDOW_MS = 24 * 3600_000;
 
 const never = (): boolean => false;
 
+/**
+ * The app's policy, called with the frozen view of the user on every call
+ * (at issue, on validation, in the sweep and in management), not only where
+ * the hooks hand one over. A user no view can be made of gets `refused`, the
+ * strict answer.
+ */
+function viewed<R>(
+  policy: (context: { readonly user: AuthUser }) => R,
+  refused: () => R,
+): (context: { readonly user: AuthUser }) => R {
+  return ({ user }) => {
+    const view = frozenUser(user);
+
+    return view.ok ? policy({ user: view.value }) : refused();
+  };
+}
+
 /** Neither undefined nor null: null is an option left out, as everywhere else. */
 const isSet = <T>(value: T): value is NonNullable<T> => value !== undefined && value !== null;
 
@@ -239,8 +257,10 @@ export function resolveSettings(options: TwoFactorOptions): TwoFactorSettings {
 
   return {
     issuer: options.issuer,
-    required: options.required ?? never,
-    enforcement: options.enforcement ?? null,
+    required: options.required ? viewed(options.required, () => true) : never,
+    enforcement: options.enforcement
+      ? viewed(options.enforcement, () => ({ required: true }))
+      : null,
     standing: resolveStanding(options),
     stepUpWindowMs,
     enrollmentWindowMs,
