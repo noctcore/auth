@@ -472,15 +472,24 @@ export class SessionManager<A> {
 
       if (!fresh) return null;
 
-      if (await this.epochMoved(fresh)) {
-        this.logger.warn('Sign-out could not delete a session that had already ended', {
-          userId: fresh.userId,
-          error: storeErrorLabel(error),
-        });
+      const moved = await this.epochMoved(fresh);
+
+      if (moved) {
+        this.logger.warn(
+          moved === 'behind'
+            ? 'Sign-out could not delete a session that had already ended'
+            : 'Sign-out could not delete a session ahead of the current epoch; it is refused for now',
+          { userId: fresh.userId, error: storeErrorLabel(error) },
+        );
 
         return null;
       }
 
+      // At most one fence per epoch is check-then-bump, not atomic: the store
+      // port has no compare-and-set bump, so a burst of simultaneous sign-outs
+      // replaying one stuck token can all pass the check and bump N times in
+      // that instant. The owner loses at most a session minted in those few
+      // milliseconds; once the row is behind the epoch, replays bump nothing.
       return this.fenceAfterFailedDelete(fresh, error);
     }
 
@@ -488,16 +497,22 @@ export class SessionManager<A> {
   }
 
   /**
-   * True when the stored session's epoch differs from the user's: behind, it
-   * is dead; ahead, it is refused now and a bump cannot end it. False when
-   * the epoch cannot be read: then the caller fences.
+   * Where the stored session's epoch sits against the user's: `behind`, it is
+   * dead; `ahead`, it is refused for now and a bump cannot end it. Null when
+   * it matches or the epoch cannot be read: then the caller fences.
    */
-  private async epochMoved(stored: StoredSession): Promise<boolean> {
+  private async epochMoved(stored: StoredSession): Promise<'behind' | 'ahead' | null> {
+    let current: number;
+
     try {
-      return stored.epoch !== (await this.store.getEpoch(stored.userId));
+      current = await this.store.getEpoch(stored.userId);
     } catch {
-      return false;
+      return null;
     }
+
+    if (stored.epoch === current) return null;
+
+    return stored.epoch < current ? 'behind' : 'ahead';
   }
 
   /** The fallback of `endToken`: the user's epoch moves, ending every session of theirs. */
