@@ -4,6 +4,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import type { SecuringReason } from '../../src';
+import { PURPOSE } from '../../src/flows/settings';
 import { meta, PASSWORD, NEW_PASSWORD, setup } from '../flows/setup';
 
 function recording() {
@@ -59,11 +60,18 @@ describe('secureAccount', () => {
 
     const { session, token } = await t.signedInUser();
 
+    // A pending address change: its code is one of the tokens a sign-out everywhere voids.
+    expect(
+      await t.auth.requestEmailChange({ session, newEmail: 'grace@example.com', meta: meta() }),
+    ).toMatchObject({ ok: true });
+    expect(await t.stores.tokens.findByUser(PURPOSE.emailChange, session.userId)).not.toBeNull();
+
     await expect(t.auth.sessions.revokeAll({ session, meta: meta() })).rejects.toThrow(
       'store down',
     );
 
     expect(await t.sessionOf(token)).toBeNull();
+    expect(await t.stores.tokens.findByUser(PURPOSE.emailChange, session.userId)).toBeNull();
     expect(second).toHaveBeenCalledTimes(2);
 
     expect(error).toHaveBeenCalledWith(
