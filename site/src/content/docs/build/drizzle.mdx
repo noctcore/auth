@@ -35,6 +35,7 @@ During an outage every store call rejects and the core does not catch it, so `va
 
 <Code code={mappedTs} lang="ts" title="src/users.ts" />
 
+- **The email column needs a unique index.** Two registrations of one address at once are decided by it: the second `INSERT` conflicts and returns no row. The store reads it from your Drizzle table (`.unique()`, a `unique()` or `uniqueIndex()` on the email alone, or the email as the primary key) and its constructor throws without one. If the index exists only in the database (a unique index on `lower(email)` made by hand), set `emailUniqueInDatabase: true` and name it to the migration check with `--user-keys`.
 - A key you leave out of `columns` is the table's column of that key. `deletedAt: null` turns soft deletion off.
 - **The map is checked when the store is built.** Every column must belong to `table`, and the password hash column may not be the id, the email, the verified flag, the soft-delete mark or one of your `select` columns. Those are what the store reads for a user, so a hash mapped onto one of them would reach every caller. The constructor throws instead.
 - The hash is read only by the two credential lookups, and your `toUser` never sees it.
@@ -75,7 +76,7 @@ The package's own migrations only add, and `0000_auth_tables.down.sql` removes t
 npx auth-drizzle-check-migrations drizzle/ --user-table users
 ```
 
-It exits 1 on a dropped or renamed table or column, a changed column type, a dropped `NOT NULL` or key of the library's tables, and a dropped or renamed mapped column of your user table. Pass `--user-columns account_id,mail,confirmed,pw_digest,removed_at` for a mapped table's names. `*.down.sql` files are skipped. `checkMigrationSql(text)` runs the same check from code.
+It exits 1 on a dropped or renamed table or column, a changed column type, a dropped `NOT NULL`, key or unique index of the library's tables, and on your user table a dropped or renamed mapped column, a dropped `NOT NULL` on the id or email, or a dropped primary key or email unique key. Pass `--user-columns account_id,mail,confirmed,pw_digest,removed_at` for a mapped table's names (in the order id, email, verified flag, password hash, soft-delete mark), and `--user-keys` for a key named otherwise than `<table>_pkey`, `<table>_<email>_key` or `<table>_<email>_unique`. It reads the SQL the way PostgreSQL splits it, comments, strings, quoted names and dollar-quoted bodies included (a `DROP` inside a `DO` block counts), and refuses a file with one that never closes. `*.down.sql` files are skipped. `checkMigrationSql(text)` runs the same check from code.
 
 <Aside type="note" title="Attack tests">
 Tested against a real PostgreSQL: spending one token twice at once (A240), a rehash racing a password change (A241), registering one address twice at once (A242) and a soft-deleted user signing in or asking for a reset (A243). The session and counter races of [Running without Redis](/auth/build/without-redis/) (A116 to A122) run against these stores too, on both drivers.

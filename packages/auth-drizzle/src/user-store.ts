@@ -15,7 +15,7 @@ import {
   type AnyColumn,
   type SQLWrapper,
 } from 'drizzle-orm';
-import type { PgColumn, PgTable } from 'drizzle-orm/pg-core';
+import { getTableConfig, type PgColumn, type PgTable } from 'drizzle-orm/pg-core';
 import type {
   AuthUser,
   EmailChangeResult,
@@ -74,6 +74,16 @@ export interface DrizzleUserStoreOptions<U extends AuthUser> {
    * conditions through AND, so it can narrow a write but never widen it.
    */
   readonly writeWhere?: SQLWrapper;
+  /**
+   * The store requires a unique index on the email column: two sign-ups of
+   * one address at once are decided by it (the loser's INSERT conflicts and
+   * returns no row). The store reads it from your Drizzle table (`.unique()`,
+   * a `unique()` or `uniqueIndex()` on the email alone, or the email as the
+   * primary key) and refuses a table without one. Set this only when the
+   * unique index exists in the database but not in the Drizzle table, such
+   * as a unique index on `lower(email)` created by hand.
+   */
+  readonly emailUniqueInDatabase?: boolean;
 }
 
 type Row = Record<string, unknown>;
@@ -131,6 +141,8 @@ export class DrizzleUserStore<U extends AuthUser = AuthUser> implements UserStor
     this.writeWhere = checkWriteWhere(options.writeWhere);
 
     refuseSelectedHash(this.c, select);
+
+    if (options.emailUniqueInDatabase !== true) requireUniqueEmail(options.table, this.c.email);
 
     this.selectUser = {
       ...select,
@@ -337,6 +349,36 @@ function refuseSelectedHash(
 
   if ('passwordHash' in select)
     throw new TypeError('DrizzleUserStore: select may not use the key "passwordHash"');
+}
+
+/**
+ * Refuses a table whose Drizzle definition makes the email column unique in
+ * no way: without that index two sign-ups of one address at once would both
+ * insert, and one address would belong to two accounts.
+ */
+function requireUniqueEmail(table: PgTable, email: PgColumn): void {
+  const config = getTableConfig(table);
+
+  // Keys and indexes name their columns by SQL name (an index on an
+  // expression such as lower(email) names none, and does not count here).
+  const alone = (columns: readonly unknown[]) =>
+    columns.length === 1 &&
+    typeof columns[0] === 'object' &&
+    columns[0] !== null &&
+    !is(columns[0], SQL) &&
+    (columns[0] as { name?: unknown }).name === email.name;
+
+  const unique =
+    email.isUnique ||
+    email.primary ||
+    config.uniqueConstraints.some((key) => alone(key.columns)) ||
+    config.primaryKeys.some((key) => alone(key.columns)) ||
+    config.indexes.some((index) => index.config.unique && alone(index.config.columns));
+
+  if (!unique)
+    throw new TypeError(
+      `DrizzleUserStore: the email column "${email.name}" has no unique index in the Drizzle table; sign-up relies on it to refuse a second account for one address. Add .unique() (or a uniqueIndex on it alone), or set emailUniqueInDatabase when the index exists only in the database`,
+    );
 }
 
 /** Checks `writeWhere` is a Drizzle condition. */
