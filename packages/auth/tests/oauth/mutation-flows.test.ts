@@ -2,7 +2,8 @@
 // the logger, the values they pass between the two ends, and the limits on
 // what a provider may hand back. Each case fails when one literal, condition
 // or operator in the plugin changes.
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
 import type { OAuthProvider, ProviderIdentity } from '../../src/plugins/oauth';
 import { OAuthError } from '../../src/plugins/oauth';
 import { AuthCore } from '../../src/core/auth-core';
@@ -53,6 +54,10 @@ async function begin(app: OAuthApp, provider: string) {
 }
 
 const events = (app: OAuthApp) => app.audit.events;
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 describe('the audit rows of a refused authorize', () => {
   it('names the unknown provider, with no user, and for a link the user', async () => {
@@ -345,6 +350,24 @@ describe('the audit rows and limits of a callback', () => {
     expect(again).toMatchObject({ ok: false, reason: 'rate_limited:oauth-account' });
 
     hit.mockRestore();
+  });
+
+  it('keeps two sign-ins in flight apart: finishing one does not cancel the other', async () => {
+    const app = await oauthApp();
+
+    app.idp.user('a', { email: 'a@example.com', emailVerified: true });
+    app.idp.user('b', { email: 'b@example.com', emailVerified: true });
+
+    const first = await app.start();
+    const second = await app.start();
+
+    expect(
+      await app.finish(app.idp.approve(first.url, 'a'), app.cookieHeader(first)),
+    ).toMatchObject({ ok: true });
+
+    expect(
+      await app.finish(app.idp.approve(second.url, 'b'), app.cookieHeader(second)),
+    ).toMatchObject({ ok: true });
   });
 
   it('hashes the provider and subject under the oauth-account purpose', async () => {

@@ -75,7 +75,6 @@ async function start(
 
   const { token: state } = await core.tokens.issueLink(
     STATE_PURPOSE,
-    // Stryker disable next-line StringLiteral: the token subject only has to be unique per flow; no reader looks at its text
     `${NO_SUCH_USER_ID}:oauth:${generateToken(core.random)}`,
     STATE_TTL_MS,
     {

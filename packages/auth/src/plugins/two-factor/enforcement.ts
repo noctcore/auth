@@ -97,18 +97,23 @@ async function readPolicy(
 function graceEnd(value: TwoFactorPolicy['graceEndsAt']): number | null {
   const ms = value instanceof Date ? value.getTime() : value;
 
-  // Stryker disable next-line ConditionalExpression: `Number.isFinite` is false for anything that is not a number
-  return typeof ms === 'number' && Number.isFinite(ms) ? ms : null;
+  return Number.isFinite(ms) &&
+    // Stryker disable next-line ConditionalExpression: `Number.isFinite` is false for anything that is not a number
+    typeof ms === 'number'
+    ? ms
+    : null;
 }
 
 /** Where a required user without a factor stands now, from a read policy. */
 function standingFrom(policy: ReadPolicy, now: number): TwoFactorStanding | null {
   if (!policy.required) return null;
 
-  // Stryker disable next-line ConditionalExpression: `null > now` is false, so the null check changes nothing
-  return policy.graceEndsAt !== null && policy.graceEndsAt > now
-    ? { state: 'grace', graceEndsAt: policy.graceEndsAt }
-    : { state: 'enrollment-only' };
+  return (
+    // Stryker disable next-line ConditionalExpression: `null > now` is false, so the null check changes nothing
+    policy.graceEndsAt !== null && policy.graceEndsAt > now
+      ? { state: 'grace', graceEndsAt: policy.graceEndsAt }
+      : { state: 'enrollment-only' }
+  );
 }
 
 /** What the policy says of a user without a confirmed factor: `required`, and the standing it implies. */
@@ -178,7 +183,6 @@ function stampedUnrestricted(runtime: Runtime, session: StoredSession<unknown>):
   const { standing } = runtime.settings;
   const attributes = session.attributes;
 
-  // Stryker disable next-line ConditionalExpression: a non-object has no stamp attribute, so the shape check below refuses it the same
   if (standing === null || typeof attributes !== 'object' || attributes === null) return false;
 
   const value = (attributes as Record<string, unknown>)[STANDING_ATTRIBUTE];
@@ -261,7 +265,6 @@ async function issuedUnrestricted(runtime: Runtime, user: AuthUser): Promise<boo
  */
 export function stampIsOurs(issue: object, attributes: unknown): boolean {
   const value =
-    // Stryker disable next-line ConditionalExpression: a non-object has no stamp attribute, so it reads as absent either way
     typeof attributes === 'object' && attributes !== null
       ? (attributes as Record<string, unknown>)[STANDING_ATTRIBUTE]
       : undefined;
