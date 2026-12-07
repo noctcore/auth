@@ -61,7 +61,7 @@ A Drizzle `db.select().from(table)`, and a relational query without `columns`, s
 
 ## Session and counter stores (without Redis)
 
-The same design as `@noctcore/auth-prisma`'s Postgres stores: READ COMMITTED on the one transaction (`create`), the epoch fence and the per-user cap under the user's epoch row lock (`FOR UPDATE`), `valid_until` on the database clock compared with `now()` everywhere, a touch that never resurrects, one `INSERT ... ON CONFLICT DO UPDATE` per counter hit, and `deleteExpiredAuthRows(db)` for a scheduled cleanup that repeats the expiry test on the outer `DELETE`. The tables are named unqualified: keep them on the connection's `search_path`.
+The same design as `@noctcore/auth-prisma`'s Postgres stores: READ COMMITTED on the one transaction (`create`), bounded by its own `lock_timeout` and `statement_timeout` (`transaction: { lockTimeoutMs, statementTimeoutMs }`, 2000 and 5000 ms by default), the epoch fence and the per-user cap under the user's epoch row lock (`FOR UPDATE`), `valid_until` on the database clock compared with `now()` everywhere, a touch that never resurrects, one `INSERT ... ON CONFLICT DO UPDATE` per counter hit, and `deleteExpiredAuthRows(db)` for a scheduled cleanup that repeats the expiry test on the outer `DELETE`. The tables are named unqualified: keep them on the connection's `search_path`.
 
 ## Migrations
 
