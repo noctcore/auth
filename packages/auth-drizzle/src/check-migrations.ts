@@ -66,10 +66,34 @@ export const LIBRARY_TABLES: readonly ProtectedTable[] = [
   authCounters,
 ].map(describe);
 
+/**
+ * The text with each closed block comment replaced by a space, in one linear
+ * pass. An unclosed opener alone is dropped and everything after it is kept,
+ * so nothing it hides escapes the check (PostgreSQL refuses such a file
+ * anyway). A lazy regex here is quadratic on a file of many unclosed openers.
+ */
+function withoutBlockComments(text: string): string {
+  let out = '';
+  let at = 0;
+
+  for (;;) {
+    const open = text.indexOf('/*', at);
+
+    if (open === -1) return out + text.slice(at);
+
+    const close = text.indexOf('*/', open + 2);
+
+    out += `${text.slice(at, open)} `;
+
+    if (close === -1) return out + text.slice(open + 2);
+
+    at = close + 2;
+  }
+}
+
 /** The statements of a migration file, comments removed, normalised for matching. */
 export function migrationStatements(text: string): string[] {
-  return text
-    .replace(/\/\*[\s\S]*?\*\//gu, ' ')
+  return withoutBlockComments(text)
     .split('\n')
     .map((line) => (line.trimStart().startsWith('-->') ? ';' : line.replace(/--.*$/u, '')))
     .join('\n')
