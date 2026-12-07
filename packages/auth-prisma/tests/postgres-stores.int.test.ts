@@ -103,7 +103,7 @@ describe.skipIf(!databaseUrl)('postgres session and counter stores', () => {
     expect((sessions as SessionStore).maxSessionTtlMs).toBeUndefined();
   });
 
-  it('writes nothing for a session on an old epoch, or one ahead of the epoch', async () => {
+  it('writes nothing for a session on an old epoch, or one ahead of the epoch, and says it fenced', async () => {
     const userId = uniqueId('user');
 
     await sessions.bumpEpoch(userId);
@@ -111,7 +111,11 @@ describe.skipIf(!databaseUrl)('postgres session and counter stores', () => {
     for (const epoch of [0, 2]) {
       const stale = session({ userId, epoch });
 
-      expect(await sessions.create(stale, 60_000, { maxPerUser: 10 })).toEqual({ evicted: [] });
+      expect(await sessions.create(stale, 60_000, { maxPerUser: 10 })).toEqual({
+        evicted: [],
+        fenced: true,
+      });
+
       expect(await sessions.get(stale.id)).toBeNull();
     }
 
@@ -172,6 +176,31 @@ describe.skipIf(!databaseUrl)('postgres session and counter stores', () => {
 
     expect(await sessions.create(fresh, 60_000, { maxPerUser: 2 })).toEqual({ evicted: [] });
     expect(await sessions.listByUser(userId)).toHaveLength(4);
+  });
+
+  it('gives no slot to a session past its expiresAt on the app clock, though its row is still live', async () => {
+    const userId = uniqueId('user');
+    const now = Date.now();
+
+    // The app clock ran ahead of the database: the core already refuses this
+    // one as expired, while its row's validUntil is still in the future.
+    const ended = session({
+      userId,
+      createdAt: now - 20,
+      lastActiveAt: now - 20,
+      expiresAt: now - 1,
+    });
+
+    const live = session({ userId, createdAt: now - 10, lastActiveAt: now - 10 });
+
+    await sessions.create(ended, 60_000);
+    await sessions.create(live, 60_000);
+
+    const fresh = session({ userId, createdAt: now, lastActiveAt: now });
+
+    // At a cap of 2 the live session keeps its slot beside the new one.
+    expect(await sessions.create(fresh, 60_000, { maxPerUser: 2 })).toEqual({ evicted: [] });
+    expect((await sessions.listByUser(userId)).map((s) => s.id)).toContain(live.id);
   });
 
   it('refuses a cap that is not a positive integer, writing nothing', async () => {
