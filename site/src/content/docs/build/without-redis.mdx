@@ -1,0 +1,93 @@
+---
+title: Running without Redis
+description: Sessions, revocation epochs and rate-limit counters on PostgreSQL through @noctcore/auth-prisma, the cleanup job and its index, and what you give up against Redis.
+---
+
+import { Aside, Code } from '@astrojs/starlight/components';
+import authTs from '../../../../snippets/build/without-redis/auth.ts?raw';
+import cleanupTs from '../../../../snippets/build/without-redis/cleanup.ts?raw';
+
+`createAuth` needs four stores. Users and one-time tokens are always in your database through `@noctcore/auth-prisma`; sessions and counters are usually in Redis through `@noctcore/auth-redis`. A project that has PostgreSQL and nothing else can put those two in PostgreSQL as well: `@noctcore/auth-prisma` ships `PrismaSessionStore` and `PrismaCounterStore`, which pass the same conformance suite the Redis stores pass, against a real PostgreSQL in CI.
+
+## Postgres or Redis
+
+Pick Postgres when running and watching one more service costs more than it gives you: a small or medium app, one region, traffic your database already handles. Pick Redis when sign-in traffic is high, when the database is already your bottleneck, or when you expect credential-stuffing bursts large enough to matter.
+
+What you give up with Postgres:
+
+- **Latency.** Every request validates its session: two indexed reads (the session and the user's epoch) instead of two Redis reads. Every sign-in attempt increments counters: a write, not an in-memory increment. See the [benchmark note](#benchmark-note) below.
+- **Write load.** Each counter hit and each session touch (at most once per `session.touchInterval`, a minute by default) is an `UPDATE`, so it writes WAL and leaves a dead row for autovacuum. A guessing burst against one account turns into many updates of one row, serialized on its row lock.
+- **Connections.** Session reads and counter writes share your pool with the rest of the app. Size the pool for both, and bound it (below) so an outage fails fast instead of queueing.
+- **Space reclaimed by a job, not by TTL.** Redis drops a key when its TTL ends. Postgres keeps an expired row (never read as live) until the cleanup job you schedule deletes it.
+
+What you keep: every guarantee the core asks of a session and counter store, and a few the Redis store does not give in one write (the cap and the epoch fence, below).
+
+You can also mix: Postgres sessions with Redis counters, or the other way round. Each store stands alone.
+
+## Set it up
+
+1. **Add the tables.** Copy `AuthSession`, `AuthSessionEpoch` and `AuthCounter` from `node_modules/@noctcore/auth-prisma/prisma/auth.prisma` into your schema (or drop the file into a multi-file schema folder) and migrate. The additions are new tables only. Keep the model and field names as they are, with no `@@map` or `@map`: the stores write these tables with raw SQL.
+2. **Keep the tables on the connection's `search_path`.** Prisma's model queries use the schema you configure, but raw SQL does not: the statements name `"AuthSession"` unqualified. Leave the tables in `public`, or pass `options: '-c search_path=yourschema'` to the `pg` pool.
+3. **Wire the stores** into `createAuth`, on one bounded client:
+
+<Code code={authTs} lang="ts" title="src/auth.ts" />
+
+`PrismaSessionStore` runs one interactive transaction (in `create`); pass `transaction: { maxWait, timeout }` to bound it differently from Prisma's defaults. During an outage every store call rejects with the driver's error and the core does not catch it, so a flow such as `validateRequest` or sign-in rejects instead of returning a result. As with Redis, catch the rejection in your handler, answer 503 and log only `error.name`.
+
+## How the guarantees hold
+
+- **Only the hash is stored.** A session row's id is the SHA-256 of the cookie token, never the token, exactly as in Redis.
+- **One clock.** A row's life is `validUntil`, set from the database's `now()` when it is written and compared with `now()` on every read, touch and cleanup. The library's own times (`expiresAt`, `lastActiveAt`) are stored as data, and the core keeps checking them against its clock as a backstop, as it does with Redis.
+- **Isolation: READ COMMITTED**, the PostgreSQL default. The store sets it explicitly on its one transaction, so it also holds on a database whose default is stricter (the integration suite runs the races on a `SERIALIZABLE` default too). Every other method is a single statement, atomic on its own, with its guard in the `WHERE` and its effect checked by row count.
+- **The epoch fence in the write.** `create` locks the user's epoch row (`SELECT ... FOR UPDATE`) and inserts the session only when it carries that epoch; `bumpEpoch` updates the same row. A login racing a revoke-all either commits first, so the revoke-all's walk sees and deletes its session, or reads the new epoch and writes nothing. The core still re-reads the epoch after the write, so the fence holds twice.
+- **The per-user cap in the write.** Under the same lock, `create` deletes the user's oldest live sessions beyond `session.maxPerUser` (never the one it wrote) and returns their ids, which the core reports as evictions. Creates of one user run one after another, so a burst of logins never leaves one session over the cap.
+- **No resurrection.** `touch` is an `UPDATE ... WHERE validUntil > now()` on the row's current epoch, never an upsert: a deleted, expired or revoked session stays gone, even before the cleanup or the revoke-all's walk has removed its row.
+- **An epoch never lapses.** Its row is kept, so the store declares no `epochTtlMs` and no `maxSessionTtlMs`, and `createAuth` puts no limit on the remember-me TTL or device cookies on its account. Delete a user's epoch row with the user.
+
+## The cleanup job and its index
+
+Expired rows are invisible but take space until `deleteExpiredAuthRows` deletes them. Schedule it:
+
+<Code code={cleanupTs} lang="ts" title="src/cleanup.ts" />
+
+It deletes in batches (`batchSize`, 1000 rows per statement) on the `validUntil` index each table ships with (`@@index([validUntil])`), so no statement holds many row locks or scans the table. A row goes only when `validUntil <= now() - graceMs`: the exact complement of the readers' `validUntil > now()` on the same database clock, so the job never deletes a session or counter that is still live. The grace (a minute by default) is a margin for a database clock that gets stepped back. Run it as often as your write volume needs: every few minutes on a busy app, daily on a quiet one. A job that stops running costs space, never correctness.
+
+The other index, `@@index([userId, createdAt])`, serves the session list and the cap.
+
+## Counters: why they live here too
+
+A counter store could have been left to Redis ("use Redis for counters"). It is in the adapter because each counter guarantee is one statement on Postgres:
+
+- **Increment and first-hit expiry in one statement.** An `INSERT ... ON CONFLICT DO UPDATE` writes the count 1 and arms `validUntil` with the first hit (or the first hit after a window ended), and only adds one otherwise. The conflicting row's lock serializes concurrent hits, so each sees its own count under READ COMMITTED.
+- **Every row has an end.** `validUntil` is `NOT NULL`, and a row past it reads as missing and restarts at 1, whether or not the cleanup has run.
+- **Fails closed.** A statement that fails rejects; the core's throttle refuses the sign-in on a counter it could not take, before the password is checked.
+
+The cost is load, not safety: counters are the hottest write the library makes, and under a guessing burst Redis absorbs it in memory while Postgres writes a row version per hit. That is the reason to keep counters in Redis on a high-traffic app even when sessions move to Postgres.
+
+## Benchmark note
+
+A note, not a promise: one run of `bun run bench:stores` (in `examples/basic`) on a laptop, Bun, PostgreSQL 17 and Redis 7.4 in local Docker containers, 5000 operations per case, median of three rounds. Session validate is the core's `validate` without a touch (a session read and an epoch read); counter increment spreads hits over 100 keys. Numbers on your hardware and network will differ; run the script against your own setup.
+
+With 8 requests in flight:
+
+| Backend  | Case              | ops/s | p50 ms | p95 ms | p99 ms |
+| -------- | ----------------- | ----- | ------ | ------ | ------ |
+| Redis    | session validate  | 21436 | 0.36   | 0.47   | 0.60   |
+| Redis    | counter increment | 41575 | 0.18   | 0.26   | 0.36   |
+| Postgres | session validate  | 6733  | 0.99   | 2.22   | 4.47   |
+| Postgres | counter increment | 10796 | 0.66   | 1.09   | 1.68   |
+
+With 32 in flight:
+
+| Backend  | Case              | ops/s | p50 ms | p95 ms | p99 ms |
+| -------- | ----------------- | ----- | ------ | ------ | ------ |
+| Redis    | session validate  | 14293 | 0.82   | 16.62  | 19.82  |
+| Redis    | counter increment | 87464 | 0.35   | 0.51   | 0.64   |
+| Postgres | session validate  | 7213  | 4.08   | 7.40   | 11.72  |
+| Postgres | counter increment | 12702 | 2.41   | 4.07   | 5.27   |
+
+Read it as: Postgres is a few times slower per call, with medians of a few milliseconds at most, which most apps never notice next to the rest of a request; Redis keeps its lead on counter writes as load grows. The Redis validate tail at 32 in flight varied from run to run; treat single tail numbers with care.
+
+<Aside type="note" title="Attack tests">
+The races are tested against a real PostgreSQL, over separate connection pools: a login racing a revoke-all (A116), a burst of logins beyond the cap (A117), a touch after expiry (A118) and after revoke (A119), a counter without an end (A120), the cleanup at the expiry boundary (A121) and guessing while the database is down (A122). Each was first run against the store with its guard removed, and failed.
+</Aside>

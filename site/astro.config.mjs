@@ -153,6 +153,7 @@ export default defineConfig({
           items: [
             { label: 'Guides', link: '/build/' },
             { label: 'A Node server with Redis and Prisma', link: '/build/node-server/' },
+            { label: 'Running without Redis', link: '/build/without-redis/' },
             { label: 'Mail into your templates and queue', link: '/build/mail/' },
             { label: 'Use with NestJS', link: '/build/nestjs/' },
             { label: 'Use with tRPC', link: '/build/trpc/' },

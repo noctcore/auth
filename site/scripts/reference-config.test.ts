@@ -122,6 +122,10 @@ const redisPrefix = read(REDIS, /options\.prefix \?\? '([^']+)'/u);
 const redisMaxSessionTtl = read(REDIS, /options\.maxSessionTtl \?\? '(\w+)'/u);
 const redisEpochTtl = read(REDIS, /options\.epochTtl \?\? '(\w+)'/u);
 
+const CLEANUP = 'auth-prisma/src/cleanup.ts';
+const cleanupBatchSize = read(CLEANUP, /options\.batchSize \?\? ([\d_]+);/u);
+const cleanupGraceMs = read(CLEANUP, /options\.graceMs \?\? ([\d_]+);/u);
+
 const PRISMA = 'auth-prisma/src/user-store.ts';
 const prismaFields = ['id', 'email', 'emailVerified', 'passwordHash']
   .map((field) => read(PRISMA, new RegExp(`${field}: fields\\.${field} \\?\\? '(\\w+)'`, 'u')))
@@ -307,6 +311,19 @@ const EXPECTED: Record<string, Record<string, string>> = {
     'adoptlegacysessions-clock': 'system clock',
     'adoptlegacysessions-logger': 'none',
   },
+  prismaSessionStoreOptions: {
+    'prismasessionstore-client': 'required',
+    'prismasessionstore-transaction': "Prisma's defaults",
+  },
+  prismaCounterStoreOptions: {
+    'prismacounterstore-client': 'required',
+    'prismacounterstore-clock': 'system clock',
+  },
+  deleteExpiredOptions: {
+    'deleteexpiredauthrows-batchsize': lit(cleanupBatchSize),
+    'deleteexpiredauthrows-gracems': lit(cleanupGraceMs),
+    'deleteexpiredauthrows-tables': 'both',
+  },
   prismaStoresOptions: {
     'prismastores-delegate': 'required',
     'prismastores-tokendelegate': 'required',
@@ -330,6 +347,9 @@ const PREFIX: Record<string, string> = {
   redisStoresOptions: 'redisstores',
   legacySessionsOptions: 'adoptlegacysessions',
   prismaStoresOptions: 'prismastores',
+  prismaSessionStoreOptions: 'prismasessionstore',
+  prismaCounterStoreOptions: 'prismacounterstore',
+  deleteExpiredOptions: 'deleteexpiredauthrows',
 };
 
 /** The numbers a description may hold, by row id. */

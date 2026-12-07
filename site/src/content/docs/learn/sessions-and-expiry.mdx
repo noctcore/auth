@@ -125,6 +125,9 @@ The defaults written out, and the two routes behind a "where you're signed in" p
 | [A097](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A097-reviving-a-revoked-session-through-the-legacy-store.test.ts) | Bringing back a revoked session through the legacy store an app adopts sessions from                 | `session/legacy-sessions.ts`                             |
 | [A103](https://github.com/noctcore/auth/blob/main/packages/auth-trpc/tests/attacks/A103-keeping-a-revoked-session-on-a-trpc-websocket.test.ts) | Keeping a revoked session alive on a tRPC WebSocket connection | `auth-trpc/context.ts` |
 | [A107](https://github.com/noctcore/auth/blob/main/packages/auth-trpc/tests/attacks/A107-keeping-a-revoked-session-on-a-trpc-sse-subscription.test.ts) | Keeping a revoked session alive on an open tRPC SSE subscription | `auth-trpc/subscription.ts` |
+| [A117](https://github.com/noctcore/auth/blob/main/packages/auth-prisma/tests/attacks/A117-creating-sessions-beyond-the-cap-on-postgres.test.ts) | Holding more sessions than the per-user cap on the Postgres store, by signing in many times at once | `auth-prisma/session-store.ts` |
+| [A118](https://github.com/noctcore/auth/blob/main/packages/auth-prisma/tests/attacks/A118-touching-an-expired-session-on-postgres.test.ts) | Bringing an expired session back to life through a touch on the Postgres store | `auth-prisma/session-store.ts` |
+| [A121](https://github.com/noctcore/auth/blob/main/packages/auth-prisma/tests/attacks/A121-cleanup-at-the-expiry-boundary-on-postgres.test.ts) | Signing a user out early through the expired-row cleanup on the Postgres stores | `auth-prisma/cleanup.ts` |
 
 </div>
 

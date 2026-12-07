@@ -9,6 +9,7 @@ import {
   argon2idOptions,
   collaborators,
   csrfHandout,
+  deleteExpiredOptions,
   doors,
   email,
   emailChange,
@@ -19,6 +20,8 @@ import {
   nestjsAdapterOptions,
   password,
   passwordReset,
+  prismaCounterStoreOptions,
+  prismaSessionStoreOptions,
   prismaStoresOptions,
   pwnedPasswordsOptions,
   redisStoresOptions,
@@ -154,7 +157,7 @@ The oldest sessions beyond `session.maxPerUser` are evicted after the new one is
 
 - The issued session lists the evicted sessions' handles in `evictedHandles` (safe for a client) and their store keys in `evicted` (server-side only).
 - `onSessionsRevoked` hears of them with reason `evicted`, so you can close their sockets and drop their caches.
-- Each eviction is reported once, even when sign-ins race at the cap or race a sign-out of the same session, provided the session store's `delete` returns the ids it removed (the memory and Redis stores do).
+- Each eviction is reported once, even when sign-ins race at the cap or race a sign-out of the same session, provided the session store's `delete` returns the ids it removed (the memory, Redis and Postgres stores do). The Postgres store also enforces the cap inside its write, under a per-user lock, so sign-ins racing at the cap never leave one session over it.
 
 ### Fresh authentication
 
@@ -551,6 +554,26 @@ If `epochTtl` is not longer than `maxSessionTtl`, the store refuses to start. If
 <Aside type="caution" title="Run Redis with maxmemory-policy noeviction">
 An evicting policy may drop an epoch (signing users out), a lockout counter (handing an attacker a fresh budget) or a lock key (ending a lock early).
 </Aside>
+
+### `new PrismaSessionStore(options)`
+
+Source: `packages/auth-prisma/src/session-store.ts`. Sessions and revocation epochs on PostgreSQL, for an app without Redis; see [Running without Redis](/auth/build/without-redis/).
+
+<ConfigTable rows={prismaSessionStoreOptions} prefix="prismasessionstore" label="Option" />
+
+An epoch row is never deleted, so an epoch never lapses: the store declares no `epochTtlMs` and no `maxSessionTtlMs`, and `createAuth` sets no limit on the remember-me TTL, `throttle.lockout.deviceMaxAge` or a two-factor `trustedDevices.ttl` on its account.
+
+### `new PrismaCounterStore(options)`
+
+Source: `packages/auth-prisma/src/counter-store.ts`. Rate limits and lockout counters on PostgreSQL.
+
+<ConfigTable rows={prismaCounterStoreOptions} prefix="prismacounterstore" label="Option" />
+
+### `deleteExpiredAuthRows(client, options)`
+
+Source: `packages/auth-prisma/src/cleanup.ts`. Deletes the expired rows of both stores; your app schedules it.
+
+<ConfigTable rows={deleteExpiredOptions} prefix="deleteexpiredauthrows" label="Option" />
 
 ### `adoptLegacySessions(store, options)`
 
