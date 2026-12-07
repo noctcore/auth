@@ -441,7 +441,9 @@ async function issueRevert<U extends AuthUser, A>(
  * still names. The answer is `email_in_use`, and the link stays usable for as
  * long as the lockout, so the owner can finish once the address is free.
  * Second factors stay, as on a revert that finishes. Not atomic: if a store call fails partway, what ran stays done, and the unspent
- * link runs it all again.
+ * link runs it all again, also once an earlier run has moved the address back
+ * (removing the password again, revoking sessions, running `secureAccount`
+ * and voiding tokens). The link is spent only when a run gets through.
  */
 export async function revertEmailChange<U extends AuthUser, A>(
   core: AuthCore<U, A>,
@@ -569,18 +571,25 @@ async function restoreAddress<U extends AuthUser, A>(
 
     if (!user) return fail('invalid_token', 'user_missing');
 
+    const current = user.email as NormalizedEmail;
+    // An earlier run with this unspent link moved the account back, then
+    // failed in a later step (a `secureAccount` hook): this run does the
+    // securing steps again, removing the password once more, and spends the
+    // link only if they all pass.
+    const restoredEarlier = change.from !== null && change.from !== restore && current === restore;
+
     // The link undoes the move to the address it names. Once the account is
     // somewhere else (support moved it), there is nothing left to undo: a
     // revert would move it off an address someone settled it on. Only the
     // first read decides; a retry after a lost race keeps going.
-    if (attempt === 0 && user.email !== change.from)
+    if (attempt === 0 && current !== change.from && !restoredEarlier)
       return fail('invalid_token', 'email_revert_address_moved');
 
-    const lost = user.email as NormalizedEmail;
+    const lost = restoredEarlier ? (change.from as NormalizedEmail) : current;
 
     const written = await support.changeEmail(user.id, {
-      from: lost,
-      to: taken ? lost : restore,
+      from: current,
+      to: taken ? current : restore,
       clearPassword: true,
     });
 
