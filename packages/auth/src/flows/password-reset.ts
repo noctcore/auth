@@ -13,6 +13,13 @@
  * the address verified; once the password is written, a failure to lift the
  * lock or mark the address is logged and the reset still answers ok.
  *
+ * Every link, code and ticket names the address it was mailed to, and is
+ * refused (as a dead link, audited as `address_changed`) once the account has
+ * left that address: a reset job that looked the account up before an email
+ * change or a revert finished can still mint and mail a link to the old
+ * address, and no token sweep sees it. A token that names no address (one
+ * issued before this binding) is refused too (`address_missing`).
+ *
  * An app that changes the account in its own code in a way that must end a
  * pending reset (an email change it runs itself, an admin moving the account
  * to a new address, a support "secure this account" action) voids the links,
@@ -20,7 +27,13 @@
  * the account no longer uses would let whoever reads that mailbox take it.
  */
 import { afterPasswordWrite, closeAfterWrite, writePasswordHash } from './password-write';
-import { PURPOSE, RESET_PURPOSES, type FlowSettings } from './settings';
+import {
+  PURPOSE,
+  RESET_PURPOSES,
+  resetAddress,
+  resetAddressRefusal,
+  type FlowSettings,
+} from './settings';
 import type { AuthCore } from '../core/auth-core';
 import { mailMeta } from '../ports/mail';
 import type { AuthUser } from '../ports/stores';
@@ -74,10 +87,26 @@ export async function verifyPasswordResetCode<U extends AuthUser, A>(
     return fail('invalid_token', `reset_code_${redemption.status}`);
   }
 
+  // The code names the address it was mailed to; the ticket carries it on.
+  // (A valid redemption always names the account the address found.)
+  const refusal = user ? resetAddressRefusal(redemption.data, user) : 'user_missing';
+
+  if (!user || refusal) {
+    const reason = refusal ?? 'user_missing';
+
+    await core.emit(
+      { type: 'password.reset_code_failed', userId: redemption.userId, reason },
+      meta,
+    );
+
+    return fail('invalid_token', `reset_code_${reason}`);
+  }
+
   const ticket = await core.tokens.issueLink(
     PURPOSE.passwordResetTicket,
     redemption.userId,
     settings.reset.ticketTtlMs,
+    resetAddress(user),
   );
 
   await core.emit({ type: 'password.reset_code_verified', userId: redemption.userId }, meta);
@@ -137,6 +166,10 @@ export async function inspectPasswordReset<U extends AuthUser, A>(
   const found = await core.users.findById(peek.userId);
 
   if (!found) return inspectFailed(core, peek.userId, 'user_missing', meta);
+
+  const moved = resetAddressRefusal(peek.data, found);
+
+  if (moved) return inspectFailed(core, peek.userId, moved, meta);
 
   // A frozen view, id and email pinned: what every hook reads and the answer uses.
   const view = core.readOnlyUser(found, 'password-reset-inspect');
@@ -215,6 +248,13 @@ export async function resetPassword<U extends AuthUser, A>(
   const found = await core.users.findById(peek.userId);
 
   if (!found) return failed(core, peek.userId, 'user_missing', meta);
+
+  // The link (or ticket) names the address it was mailed to: once the account
+  // has left that address (an email change, a revert), it cannot set the
+  // password, whenever it was minted.
+  const moved = resetAddressRefusal(peek.data, found);
+
+  if (moved) return failed(core, peek.userId, moved, meta);
 
   // A frozen view, id and email pinned: no hook can steer the factor check
   // of a later hook, or the write after the hooks, at another account.

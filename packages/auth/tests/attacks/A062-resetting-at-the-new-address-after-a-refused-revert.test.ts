@@ -68,7 +68,10 @@ describe('A062: resetting the password at the intruder address after a refused r
     const { t, userId } = await refusedRevert();
 
     // Suppose a reset link survived (it is voided by the revert; this one is minted after).
-    const link = await t.auth.context.tokens.issueLink('password-reset', userId, 60_000);
+    const link = await t.auth.context.tokens.issueLink('password-reset', userId, 60_000, {
+      email: INTRUDER,
+    });
+
     const hash = vi.spyOn(t.auth.context.hasher, 'hash');
 
     expect(
@@ -85,7 +88,10 @@ describe('A062: resetting the password at the intruder address after a refused r
 
   it('a reset page checking that link on load sees a dead link', async () => {
     const { t, userId } = await refusedRevert();
-    const link = await t.auth.context.tokens.issueLink('password-reset', userId, 60_000);
+
+    const link = await t.auth.context.tokens.issueLink('password-reset', userId, 60_000, {
+      email: INTRUDER,
+    });
 
     expect(await t.auth.inspectPasswordReset({ token: link.token, meta: meta() })).toMatchObject({
       ok: false,

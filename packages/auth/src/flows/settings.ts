@@ -32,6 +32,35 @@ export const RESET_PURPOSES: readonly string[] = [
   PURPOSE.passwordResetTicket,
 ];
 
+/**
+ * The data every reset link, code and ticket is stored with: the address it
+ * was mailed to. A reset applies only while the account still names that
+ * address (`resetAddressRefusal`), so a link mailed to an address the account
+ * has since left (an email change, a revert) cannot set its password.
+ */
+export function resetAddress(user: AuthUser): Record<string, string> {
+  return { email: user.email };
+}
+
+/**
+ * Why a reset token may not be applied to the account as it is now, or null
+ * when it may: `address_changed` when it was mailed to another address,
+ * `address_missing` when it names none (one issued before reset tokens named
+ * their address). A token without an address is refused rather than trusted:
+ * nothing shows where it was mailed, and it lives an hour at most by default,
+ * so the user asks again.
+ */
+export function resetAddressRefusal(
+  data: Readonly<Record<string, string>>,
+  user: AuthUser,
+): 'address_changed' | 'address_missing' | null {
+  const mailedTo = data['email'];
+
+  if (mailedTo === undefined) return 'address_missing';
+
+  return mailedTo === user.email ? null : 'address_changed';
+}
+
 /** What a password change or reset voids: resets, and an email change started under the old password. */
 export const PASSWORD_PURPOSES: readonly string[] = [...RESET_PURPOSES, PURPOSE.emailChange];
 

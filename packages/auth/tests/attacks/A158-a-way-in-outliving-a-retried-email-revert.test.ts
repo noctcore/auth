@@ -10,14 +10,16 @@
 // restored address, the intruder's key (or link) would stay alive after a
 // recovery the owner was told to repeat. And if the failed run's token sweep
 // failed too, a reset link the intruder asked for at their address survives:
-// a retry that kept a password set in between would keep the intruder's.
+// a retry that kept a password set in between would keep the intruder's (and
+// that link must not set one at all: it names an address the account left).
 //
 // Stopped by: flows/email-change.ts (`restoreAddress` lets the unspent link
 //   run again on an account an earlier run moved back, removing any password
 //   set since; the link is spent only once every step passes), core/auth-core.ts (`revokeAllSessions` runs the
 //   `secureAccount` hooks before and after, and throws when one fails),
 //   plugins/api-keys/index.ts and plugins/oauth/index.ts (their
-//   `secureAccount` hooks).
+//   `secureAccount` hooks), flows/password-reset.ts (a reset link names the
+//   address it was mailed to and is refused once the account has left it).
 // Learn: API keys (/auth/learn/api-keys/)
 import { describe, expect, it, vi } from 'vitest';
 
@@ -123,7 +125,7 @@ describe('A158: a way in that outlives a retried email revert', () => {
     expect((await t.stores.users.findCredentialById(owner.userId))?.passwordHash).toBeNull();
   });
 
-  it("refuses the intruder's password set through a reset link that outlived a failed sweep", async () => {
+  it("refuses the intruder's reset link that outlived a failed sweep, and the retry still finishes", async () => {
     const t = setup({ logger: quiet });
     const { session } = await t.signedInUser();
     const moved = await changed(t, session, 'mallory@evil.example');
@@ -150,16 +152,17 @@ describe('A158: a way in that outlives a retried email revert', () => {
 
     expect(reset).not.toBe('');
 
+    // The link was mailed to the intruder's address, which the account has left.
     expect(
       await t.auth.resetPassword({ token: reset, password: NEW_PASSWORD, meta: meta() }),
-    ).toMatchObject({ ok: true });
+    ).toMatchObject({ ok: false, code: 'invalid_token', reason: 'reset_address_changed' });
 
     const login = () =>
       t.auth.login({ email: 'ada@example.com', password: NEW_PASSWORD, meta: meta() });
 
-    expect(await login()).toMatchObject({ ok: true });
+    expect(await login()).toMatchObject({ ok: false });
 
-    // The owner retries: the password set in between goes, the intruder's way in with it.
+    // The owner retries: every securing step runs again and the link is spent.
     expect(await t.auth.revertEmailChange({ token: moved.revert, meta: meta() })).toMatchObject({
       ok: true,
     });

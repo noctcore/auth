@@ -7,12 +7,16 @@
 // redeemed in that window would set the intruder's password on an account the
 // revert has just cleared, and the revert would still answer ok. On a retry
 // of a run whose token sweep failed (A158), the intruder holds such a link
-// already and only needs to time it.
+// already and only needs to time it. No sweep can close this alone: a reset
+// job that looked the account up at the intruder's address before the write
+// can mint its link after any sweep (even after the revert finished) and mail
+// it to the intruder.
 //
-// Stopped by: flows/email-change.ts (`restoreAddress` voids the reset,
-//   verification and change tokens before every address write, not only
-//   after the revocation, so no reset link outlives the write that removes
-//   the password).
+// Stopped by: flows/password-reset.ts (every reset link, code and ticket
+//   names the address it was mailed to and is refused once the account has
+//   left it), flows/settings.ts (`resetAddressRefusal`), flows/email-change.ts
+//   (`restoreAddress` also voids the reset, verification and change tokens
+//   before every address write, as defence in depth).
 // Learn: Email change (/auth/learn/email-change/)
 import { describe, expect, it, vi } from 'vitest';
 
@@ -54,6 +58,22 @@ function beforeNextWrite(t: App, before: () => Promise<void>) {
     await before();
 
     return write(...args);
+  });
+}
+
+/** Runs `before` right before the next address write and `after` right after it commits. */
+function aroundNextWrite(t: App, before: () => Promise<void>, after: () => Promise<void>) {
+  const users = t.stores.users;
+  const write = users.changeEmail.bind(users);
+
+  vi.spyOn(users, 'changeEmail').mockImplementationOnce(async (...args) => {
+    await before();
+
+    const written = await write(...args);
+
+    await after();
+
+    return written;
   });
 }
 
@@ -125,5 +145,73 @@ describe('A500: a reset link redeemed inside an email revert', () => {
     expect((await t.stores.users.findCredentialById(session.userId))?.passwordHash).toBeNull();
     expect(await login(t)).toMatchObject({ ok: false });
     expect(await t.stores.sessions.listByUser(session.userId)).toEqual([]);
+  });
+
+  it('refuses a reset link minted after the first sweep and redeemed between the write and the last one', async () => {
+    const t = setup({ logger: quiet });
+    const { session } = await t.signedInUser();
+    const moved = await changed(t, session, 'mallory@evil.example');
+    let reset = '';
+    let redeemed: unknown;
+
+    // A reset job that looked the account up at the intruder's address mints
+    // its link after the sweep that runs before the write, and the intruder
+    // redeems it once the write is in.
+    aroundNextWrite(
+      t,
+      async () => {
+        reset = await requestReset(t, 'mallory@evil.example');
+      },
+      async () => {
+        redeemed = await redeem(t, reset);
+      },
+    );
+
+    expect(await t.auth.revertEmailChange({ token: moved.revert, meta: meta() })).toMatchObject({
+      ok: true,
+    });
+
+    expect(reset).not.toBe('');
+    expect(redeemed).toMatchObject({ ok: false, code: 'invalid_token' });
+    expect((await t.stores.users.findCredentialById(session.userId))?.passwordHash).toBeNull();
+    expect(await login(t)).toMatchObject({ ok: false });
+  });
+
+  it('refuses a reset link a job minted for the intruder after the revert finished', async () => {
+    const t = setup({ logger: quiet });
+    const { session } = await t.signedInUser();
+    const moved = await changed(t, session, 'mallory@evil.example');
+    const tokens = t.auth.context.tokens;
+    const issue = tokens.issueLink.bind(tokens);
+    let reverted: unknown;
+
+    // The job looked the account up at the intruder's address; the whole
+    // revert runs before it mints its link, so no sweep ever sees the link.
+    vi.spyOn(tokens, 'issueLink').mockImplementationOnce(async (...args) => {
+      reverted = await t.auth.revertEmailChange({ token: moved.revert, meta: meta() });
+
+      return issue(...args);
+    });
+
+    const reset = await requestReset(t, 'mallory@evil.example');
+
+    expect(reverted).toMatchObject({ ok: true });
+    expect(t.mailer.last('password-reset')).toMatchObject({ to: 'mallory@evil.example' });
+    expect((await t.stores.users.findById(session.userId))?.email).toBe('ada@example.com');
+
+    expect(await t.auth.inspectPasswordReset({ token: reset, meta: meta() })).toMatchObject({
+      ok: false,
+      code: 'invalid_token',
+    });
+
+    expect(await redeem(t, reset)).toMatchObject({ ok: false, code: 'invalid_token' });
+
+    expect(t.audit.events.at(-1)).toMatchObject({
+      type: 'password.reset_failed',
+      reason: 'address_changed',
+    });
+
+    expect((await t.stores.users.findCredentialById(session.userId))?.passwordHash).toBeNull();
+    expect(await login(t)).toMatchObject({ ok: false });
   });
 });

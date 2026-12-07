@@ -697,3 +697,126 @@ describe('revoking an account reset tokens', () => {
     );
   });
 });
+
+describe('a reset bound to the address it was mailed to', () => {
+  const MOVED = 'grace@example.com';
+
+  async function linkFor(t: Queued) {
+    await requestAndDrain(t);
+
+    return tokenOf(t.mailer.last('password-reset')?.url);
+  }
+
+  it('stores the address with the link', async () => {
+    const t = queued();
+    const { session } = await t.signedInUser(EMAIL);
+
+    await linkFor(t);
+
+    expect(
+      await t.auth.context.tokens.findLive(PURPOSE.passwordReset, session.userId),
+    ).toMatchObject({ data: { email: EMAIL } });
+  });
+
+  it('refuses a link once the account has moved to another address', async () => {
+    const t = queued();
+    const { session } = await t.signedInUser(EMAIL);
+    const link = await linkFor(t);
+
+    // The app moved the account in its own code, without voiding the resets.
+    await t.stores.users.setEmail(session.userId, MOVED as never);
+
+    expect(await t.auth.inspectPasswordReset({ token: link, meta: meta() })).toEqual({
+      ok: false,
+      code: 'invalid_token',
+      reason: 'reset_address_changed',
+    });
+
+    expect(
+      await t.auth.resetPassword({ token: link, password: NEW_PASSWORD, meta: meta() }),
+    ).toEqual({ ok: false, code: 'invalid_token', reason: 'reset_address_changed' });
+
+    expect(t.audit.events.at(-1)).toMatchObject({
+      type: 'password.reset_failed',
+      userId: session.userId,
+      reason: 'address_changed',
+    });
+
+    // Not spent: refused before the redemption, like a link that is dead.
+    expect(
+      await t.auth.context.tokens.findLive(PURPOSE.passwordReset, session.userId),
+    ).not.toBeNull();
+  });
+
+  it('refuses a link issued without an address, as one from before the binding', async () => {
+    const t = queued();
+    const { session } = await t.signedInUser(EMAIL);
+
+    const { token } = await t.auth.context.tokens.issueLink(
+      PURPOSE.passwordReset,
+      session.userId,
+      60_000,
+    );
+
+    expect(await t.auth.resetPassword({ token, password: NEW_PASSWORD, meta: meta() })).toEqual({
+      ok: false,
+      code: 'invalid_token',
+      reason: 'reset_address_missing',
+    });
+
+    expect(t.audit.events.at(-1)).toMatchObject({
+      type: 'password.reset_failed',
+      reason: 'address_missing',
+    });
+  });
+
+  it('refuses a code mailed to an address the account has left, and binds the ticket', async () => {
+    const t = queued({ passwordReset: { kind: 'code' } });
+    const { session } = await t.signedInUser(EMAIL);
+
+    await requestAndDrain(t);
+
+    const code = t.mailer.last('password-reset-code')?.code ?? '';
+
+    await t.stores.users.setEmail(session.userId, MOVED as never);
+
+    expect(await t.auth.verifyPasswordResetCode({ email: MOVED, code, meta: meta() })).toEqual({
+      ok: false,
+      code: 'invalid_token',
+      reason: 'reset_code_address_changed',
+    });
+
+    expect(t.audit.events.at(-1)).toMatchObject({
+      type: 'password.reset_code_failed',
+      userId: session.userId,
+      reason: 'address_changed',
+    });
+
+    // A fresh code at the new address buys a ticket bound to it.
+    await requestAndDrain(t, MOVED);
+
+    const fresh = t.mailer.last('password-reset-code')?.code ?? '';
+
+    const ticket = await t.auth.verifyPasswordResetCode({
+      email: MOVED,
+      code: fresh,
+      meta: meta(),
+    });
+
+    if (!ticket.ok) throw new Error(ticket.reason);
+
+    expect(
+      await t.auth.context.tokens.findLive(PURPOSE.passwordResetTicket, session.userId),
+    ).toMatchObject({ data: { email: MOVED } });
+
+    await t.stores.users.setEmail(session.userId, EMAIL as never);
+
+    expect(
+      await t.auth.resetPassword({
+        token: ticket.value.ticket,
+        password: NEW_PASSWORD,
+        meta: meta(),
+      }),
+    ).toEqual({ ok: false, code: 'invalid_token', reason: 'reset_address_changed' });
+  });
+});
