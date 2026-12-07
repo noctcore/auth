@@ -179,23 +179,34 @@ describe('words', () => {
   // square of the length. No wall-clock limit here, because a loaded machine
   // decides those: the same call is timed on a key of n and of 4n characters in
   // the same run, and the time must scale roughly with the length. Linear gives
-  // a ratio near 4, quadratic near 16; the limit sits in between with room for
-  // noise. Each time is the best of several runs, which drops scheduler spikes;
-  // a run over SLOW_MS is already far off linear, so the repeats stop there.
+  // a ratio near 4, quadratic near 16 or more; the limit sits in between.
+  //
+  // The clock is the process's CPU time, not the wall clock: when other test
+  // files compete for the cores, a run is paused and the wall time grows, but the
+  // CPU time it used does not. Each time is the best of several runs, which drops
+  // what is left (garbage collection, a cold cache); a run over SLOW_MS is already
+  // far off linear, so the repeats stop there.
   const SMALL = 20_000;
   const GROWTH = 4;
-  const MAX_RATIO = 8;
+  const MAX_RATIO = 10;
   const MIN_BASELINE_MS = 0.5;
   const SLOW_MS = 100;
+
+  const cpuMs = (): number => {
+    const { user, system } = process.cpuUsage();
+
+    return (user + system) / 1000;
+  };
 
   const bestTime = (key: string): number => {
     let best = Infinity;
 
-    for (let run = 0; run < 7; run++) {
-      const started = performance.now();
+    for (let run = 0; run < 9; run++) {
+      const started = cpuMs();
 
       isSecretKey(key);
-      const took = performance.now() - started;
+
+      const took = cpuMs() - started;
 
       best = Math.min(best, took);
 
