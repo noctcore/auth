@@ -65,11 +65,11 @@ export async function endLockout<U extends AuthUser, A>(
  * the address and clears the hash, such as `changeEmail` with
  * `clearPassword`), then have the owner reset it. The refused revert writes
  * the lockout before it removes the password, and the account keeps the
- * intruder's address, so the address guard of a reset's write cannot help.
- * A reset that read the account before the removal fails its compare-and-set
- * on the removed hash, unless another password lands in that same moment and
- * its one retry writes over it (password-write.ts). The lockout keeps any
- * such password from signing in, and a finished revert removes it again;
+ * intruder's address, so the address guard of a reset's write cannot help:
+ * a reset that checked before the lockout can still set a password around
+ * the removal (on an account with no password the removal changes nothing a
+ * compare-and-set sees). The lockout refuses any sign-in and session
+ * re-issue with that password, and a finished revert removes it again;
  * clearing by hand does neither.
  */
 export async function clearEmailRevertLockout<U extends AuthUser, A>(
