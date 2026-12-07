@@ -10,10 +10,10 @@
  * - `unlink` and `unlinkAll` run in one READ COMMITTED transaction. They
  *   first read the user's accounts in one statement; when that read already
  *   decides the answer (`missing`, `last`, or no account for `unlinkAll`),
- *   they return it and write nothing, as the Prisma store does. Otherwise
- *   they take the user's owner row lock (an upsert, so the first removal for
- *   a user creates the row), read the accounts again under it and decide on
- *   that read. Removals for one user therefore run one at a time, and each
+ *   they return it and write nothing. Otherwise they take the user's owner
+ *   row lock (an upsert, so the row is created then, also when a concurrent
+ *   unlink turns out to remove the account first), read the accounts again
+ *   under it and decide on that read. Removals for one user therefore run one at a time, and each
  *   decides on the accounts the one before it left: of two concurrent
  *   unlinks of a user's last two accounts with `requireAnother`, the second
  *   sees one account left and answers `last`. The owner row's version is
