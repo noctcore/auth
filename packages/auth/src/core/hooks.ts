@@ -228,7 +228,9 @@ export interface AuthHooks<U extends AuthUser, A> {
    * with the ids that issue removed (`IssuedSession.evicted`, and their handles
    * as `IssuedSession.evictedHandles`). With a store that caps in its own
    * write, it also fires for a sign-in the epoch fence then refused, with the
-   * ids that write removed.
+   * ids that write removed, still with reason `evicted`: they were deleted by
+   * the cap before the revocation landed, and the revocation's own call
+   * (reason `revoke-all`, `password-change` and the like) does not list them.
    * Awaited on the response path (on sign-in when the cap evicts): keep it fast
    * and queue slow work.
    */
