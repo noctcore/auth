@@ -143,11 +143,15 @@ const pass = (name: string, fields: Partial<OriginCase> = {}): OriginCase => ({
   allowed: true,
 });
 
-const refuse = (name: string, fields: Partial<OriginCase> = {}): OriginCase => ({
-  name,
-  ...fields,
-  allowed: false,
-});
+const refuse = (name: string, fields: Partial<OriginCase> = {}): OriginCase => {
+  // The policy changes only the answer for a missing Origin, so a row with
+  // an Origin cannot answer differently under it.
+  if (fields.allowedWithMissingOrigin !== undefined && fields.origin !== null) {
+    throw new Error(`allowedWithMissingOrigin needs a missing Origin: ${name}`);
+  }
+
+  return { name, ...fields, allowed: false };
+};
 
 export const ORIGIN_CASES: readonly OriginCase[] = [
   // The Origin allowlist: scheme, host and port, compared case-insensitively.
@@ -168,12 +172,15 @@ export const ORIGIN_CASES: readonly OriginCase[] = [
   // Never treated as missing, whatever the policy.
   refuse('refuses the null Origin under either policy', { origin: 'null' }),
   refuse('refuses an empty Origin under either policy', { origin: '' }),
-  // Two Origin headers reach the adapter joined with a comma (Node and fetch both).
-  refuse('refuses two Origin headers, one of them allowed', {
+  // Two Origin headers reach the adapter as one value joined with a comma
+  // (Node and fetch both), so each row sends that one joined value.
+  refuse('refuses a comma-joined Origin value, one of them allowed', {
     origin: 'http://app.test, https://evil.example',
   }),
-  refuse('refuses the allowed origin sent twice', { origin: 'http://app.test, http://app.test' }),
-  refuse('refuses two Origin headers joined without a space', {
+  refuse('refuses a comma-joined Origin value naming the allowed origin twice', {
+    origin: 'http://app.test, http://app.test',
+  }),
+  refuse('refuses a comma-joined Origin value with no space', {
     origin: 'http://app.test,https://evil.example',
   }),
   // A missing Origin: refused, unless the policy lets it through on Sec-Fetch-Site.
