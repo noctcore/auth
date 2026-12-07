@@ -5,6 +5,7 @@ import { silentLogger, type Logger } from '../../src/ports/logger';
 import { cryptoRandom } from '../../src/crypto/random';
 import { SessionManager } from '../../src/session/session-manager';
 import type { SessionOptions } from '../../src/session/session-types';
+import type { SessionStore } from '../../src/ports/stores';
 import { manualClock, MemorySessionStore, type ManualClock } from '../../src/testing';
 
 const meta = { ip: '203.0.113.5', userAgent: 'test' };
@@ -77,6 +78,38 @@ describe('SessionManager.mint', () => {
 
     if (!first.ok || !third.ok) throw new Error('mint failed');
 
+    expect(third.evicted).toEqual([first.session.id]);
+    expect((await m.listActive('u1')).map((s) => s.id)).not.toContain(first.session.id);
+  });
+
+  it('hands the store the cap and reports the evictions a store made in its own write', async () => {
+    const m = manager({ maxPerUser: 2 });
+    const first = await mintFor(m);
+
+    clock.advance(1000);
+    await mintFor(m);
+    clock.advance(1000);
+
+    if (!first.ok) throw new Error('mint failed');
+
+    // A store that caps inside its create, as the Postgres store does.
+    const seen: unknown[] = [];
+    const create = store.create.bind(store);
+    const capping: SessionStore = store;
+
+    capping.create = async (session, ttlMs, options) => {
+      seen.push(options);
+      await create(session, ttlMs);
+      await store.delete(session.userId, [first.session.id]);
+
+      return { evicted: [first.session.id] };
+    };
+
+    const third = await mintFor(m);
+
+    if (!third.ok) throw new Error('mint failed');
+
+    expect(seen).toEqual([{ maxPerUser: 2 }]);
     expect(third.evicted).toEqual([first.session.id]);
     expect((await m.listActive('u1')).map((s) => s.id)).not.toContain(first.session.id);
   });

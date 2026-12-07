@@ -146,7 +146,14 @@ export class SessionManager<A> {
       attributes: input.attributes,
     };
 
-    await this.store.create(session, ttlMs);
+    // A store that fences and caps in the same write says which sessions it
+    // evicted; the checks below then find nothing left to do.
+    const created = await this.store.create(session, ttlMs, { maxPerUser: this.maxPerUser });
+    const reported: unknown = created?.evicted;
+
+    const evictedByStore = Array.isArray(reported)
+      ? reported.filter((id): id is string => typeof id === 'string')
+      : [];
 
     // Second half of the fence: a revocation that landed after the epoch was
     // captured has already walked (or is walking) the user's sessions and
@@ -164,7 +171,10 @@ export class SessionManager<A> {
       return { ok: false, reason: 'epoch_fence' };
     }
 
-    const evicted = await this.evictOverCap(input.userId, session, before);
+    const evicted = [
+      ...evictedByStore,
+      ...(await this.evictOverCap(input.userId, session, before)),
+    ];
 
     return { ok: true, token, session, evicted };
   }
