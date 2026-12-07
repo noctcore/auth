@@ -40,10 +40,12 @@ export class MemoryProviderAccountStore implements ProviderAccountStore {
     userId: string;
     provider: string;
     requireAnother: boolean;
+    subject?: string;
   }): Promise<UnlinkResult> {
     const account = this.ofUser(input.userId, input.provider);
 
     if (!account) return 'missing';
+    if (input.subject !== undefined && account.subject !== input.subject) return 'missing';
 
     const others = [...this.accounts.values()].filter(
       (a) => a.userId === input.userId && a.provider !== input.provider,

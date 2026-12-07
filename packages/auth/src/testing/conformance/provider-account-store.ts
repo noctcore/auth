@@ -108,11 +108,25 @@ export function providerAccountStoreConformance(store: ProviderAccountStore): Co
           'missing',
         );
 
+        // With a subject: only that subject's account goes.
         assert.equal(
           await store.unlink({
             userId: stored.userId,
             provider: stored.provider,
             requireAnother: false,
+            subject: uniqueId('other-subject'),
+          }),
+          'missing',
+        );
+
+        assert.notEqual(await store.find(stored.provider, stored.subject), null);
+
+        assert.equal(
+          await store.unlink({
+            userId: stored.userId,
+            provider: stored.provider,
+            requireAnother: false,
+            subject: stored.subject,
           }),
           'unlinked',
         );

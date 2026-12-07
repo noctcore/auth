@@ -71,12 +71,16 @@ export interface ProviderAccountStore {
    * Removes the user's account of `provider`. With `requireAnother`, only
    * while the user holds at least one other account, decided and written in
    * one atomic step: of two concurrent unlinks of a user's last two accounts,
-   * one answers `last`. `missing` when the user holds no account of it.
+   * one answers `last`. `missing` when the user holds no account of it, or,
+   * with `subject`, when the account the user holds has another subject
+   * (nothing is removed then).
    */
   unlink(input: {
     readonly userId: string;
     readonly provider: string;
     readonly requireAnother: boolean;
+    /** Remove the account only when it is this subject's. */
+    readonly subject?: string;
   }): Promise<UnlinkResult>;
   /**
    * Removes every account of the user and returns the provider ids it

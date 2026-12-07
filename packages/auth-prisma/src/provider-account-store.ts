@@ -103,6 +103,7 @@ export class PrismaProviderAccountStore implements ProviderAccountStore {
     readonly userId: string;
     readonly provider: string;
     readonly requireAnother: boolean;
+    readonly subject?: string;
   }): Promise<UnlinkResult> {
     const { userId, provider } = input;
     const key = { userId_provider: { userId, provider } };
@@ -113,6 +114,7 @@ export class PrismaProviderAccountStore implements ProviderAccountStore {
       const row = (await this.delegates.account.findUnique({ where: key })) as AccountRow | null;
 
       if (!row) return 'missing';
+      if (input.subject !== undefined && row.subject !== input.subject) return 'missing';
 
       if (input.requireAnother) {
         const others = await this.delegates.account.count({
