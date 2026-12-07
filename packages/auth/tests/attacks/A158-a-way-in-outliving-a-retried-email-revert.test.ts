@@ -21,9 +21,38 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { apiKeyApp, meta } from '../api-keys/setup';
 import { changed } from '../flows/email-change-support';
+import { NEW_PASSWORD } from '../flows/setup';
 import { oauthApp } from '../oauth/setup';
 
 const quiet = { warn: () => undefined, error: () => undefined };
+
+type App = ReturnType<typeof apiKeyApp>;
+
+/** The intruder makes a key and moves the account; the owner's revert fails on the key store. */
+async function failedRevert(t: App) {
+  const owner = await t.user('member', 'ada@example.com');
+  const { token } = await t.key(owner);
+  const moved = await changed(t, owner.session, 'mallory@evil.example');
+  const revokeAll = vi.spyOn(t.store, 'revokeAll').mockRejectedValue(new Error('store down'));
+
+  await expect(t.auth.revertEmailChange({ token: moved.revert, meta: meta() })).rejects.toThrow(
+    'apiKeys: keys not revoked while securing the account',
+  );
+
+  return { owner, token, revert: moved.revert, revokeAll };
+}
+
+/** A real password reset through the link mailed to `email`; resolves to the reset's answer or error. */
+async function resetPassword(t: App, email: string) {
+  await t.auth.requestPasswordReset({ email, meta: meta() });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  const token = (t.mailer.last('password-reset')?.url ?? '').split('#')[1] ?? '';
+
+  return t.auth
+    .resetPassword({ token, password: NEW_PASSWORD, meta: meta() })
+    .catch((error: unknown) => error);
+}
 
 describe('A158: a way in that outlives a retried email revert', () => {
   it("removes the intruder's key when the owner retries a revert that failed on the key store", async () => {
@@ -48,6 +77,48 @@ describe('A158: a way in that outlives a retried email revert', () => {
 
     expect(await t.verify(token)).toMatchObject({ ok: false, reason: 'invalid_api_key' });
     expect((await t.stores.users.findById(owner.userId))?.email).toBe('ada@example.com');
+  });
+
+  it('still removes the key on a retry after a reset that keeps keys', async () => {
+    const t = apiKeyApp({
+      plugin: { revokeWithSessions: ['email-reverted'] },
+      overrides: { logger: quiet },
+    });
+
+    const { owner, token, revert, revokeAll } = await failedRevert(t);
+
+    revokeAll.mockRestore();
+
+    // The owner resets the password; this app keeps keys through a reset.
+    expect(await resetPassword(t, 'ada@example.com')).toMatchObject({ ok: true });
+    expect(await t.verify(token)).toMatchObject({ ok: true });
+
+    const hash = (await t.stores.users.findCredentialById(owner.userId))?.passwordHash;
+
+    expect(await t.auth.revertEmailChange({ token: revert, meta: meta() })).toMatchObject({
+      ok: true,
+    });
+
+    expect(await t.verify(token)).toMatchObject({ ok: false, reason: 'invalid_api_key' });
+    expect((await t.stores.users.findCredentialById(owner.userId))?.passwordHash).toBe(hash);
+  });
+
+  it('still removes the key on a retry after a reset that failed in the same outage', async () => {
+    const t = apiKeyApp({ overrides: { logger: quiet } });
+    const { owner, token, revert, revokeAll } = await failedRevert(t);
+
+    // The reset writes the hash, then its own securing step fails on the key store.
+    expect(await resetPassword(t, 'ada@example.com')).toBeInstanceOf(Error);
+    expect((await t.stores.users.findCredentialById(owner.userId))?.passwordHash).not.toBeNull();
+    expect(await t.verify(token)).toMatchObject({ ok: true });
+
+    revokeAll.mockRestore();
+
+    expect(await t.auth.revertEmailChange({ token: revert, meta: meta() })).toMatchObject({
+      ok: true,
+    });
+
+    expect(await t.verify(token)).toMatchObject({ ok: false, reason: 'invalid_api_key' });
   });
 
   it("removes the intruder's provider link when the owner retries a revert that failed on the provider store", async () => {
