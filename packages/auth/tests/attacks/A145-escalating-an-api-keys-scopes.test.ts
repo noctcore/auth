@@ -1,4 +1,4 @@
-// A142: escalating an API key's scopes, at creation or after it.
+// A145: escalating an API key's scopes, at creation or after it.
 //
 // A key is a bearer credential: whatever scopes it holds, anyone holding it
 // can use. Ask for a scope the app never defined (a typo the app later gives a
@@ -20,7 +20,7 @@ import { describe, expect, it } from 'vitest';
 
 import { apiKeyApp, meta, SCOPES } from '../api-keys/setup';
 
-describe("A142: escalating an API key's scopes, at creation or after it", () => {
+describe("A145: escalating an API key's scopes, at creation or after it", () => {
   it('refuses a scope the app never defined, and writes nothing', async () => {
     const t = apiKeyApp();
     const owner = await t.user('admin');

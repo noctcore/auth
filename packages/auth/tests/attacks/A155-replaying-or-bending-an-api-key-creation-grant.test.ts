@@ -1,4 +1,4 @@
-// A152: replaying or bending an API key creation grant (the device-code path).
+// A155: replaying or bending an API key creation grant (the device-code path).
 //
 // A device-code login approves in the browser and hands the key to a CLI that
 // polls later, with no session. If the polling side could mint a key without
@@ -43,7 +43,7 @@ async function approved(t: App, scopes: string[] = ['repo:read']) {
 
 const redeem = (t: App, grant: string) => t.auth.apiKeys.createFromGrant({ grant, meta: meta() });
 
-describe('A152: replaying or bending an API key creation grant', () => {
+describe('A155: replaying or bending an API key creation grant', () => {
   it('mints one key per grant, and hands the approving side no secret', async () => {
     const t = apiKeyApp();
     const { grant, key, expiresAt } = await approved(t);
