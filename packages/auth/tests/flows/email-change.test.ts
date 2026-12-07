@@ -1128,6 +1128,39 @@ describe('revertEmailChange', () => {
     expect((await t.stores.users.findCredentialById(session.userId))?.passwordHash).toBeNull();
   });
 
+  it('stops before the address write when the sweep before it fails, and files no marker', async () => {
+    const t = setup();
+    const { session } = await t.signedInUser();
+    const after = await changed(t, session, NEW);
+    const changeEmail = vi.spyOn(t.stores.users, 'changeEmail');
+
+    vi.spyOn(t.auth.context.tokens, 'revokeAll').mockRejectedValueOnce(new Error('store down'));
+
+    await expect(t.auth.revertEmailChange({ token: after.revert, meta: meta() })).rejects.toThrow(
+      'store down',
+    );
+
+    expect(changeEmail).not.toHaveBeenCalled();
+
+    expect(await t.stores.users.findCredentialById(session.userId)).toMatchObject({
+      email: NEW,
+      passwordHash: expect.stringMatching(/./u) as unknown,
+    });
+
+    expect(await t.auth.context.tokens.findKeyed('email-revert-retry', after.revert)).toBeNull();
+
+    // The link is unspent: the next click runs as a first one.
+    expect(await t.auth.revertEmailChange({ token: after.revert, meta: meta() })).toEqual({
+      ok: true,
+      value: undefined,
+    });
+
+    expect(await t.stores.users.findCredentialById(session.userId)).toMatchObject({
+      email: 'ada@example.com',
+      passwordHash: null,
+    });
+  });
+
   it('files no marker when the address write throws before it commits', async () => {
     const t = setup();
     const { session } = await t.signedInUser();
