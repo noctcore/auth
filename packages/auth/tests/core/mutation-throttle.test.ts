@@ -21,7 +21,7 @@ beforeEach(() => {
 const one = {
   perAccount: { limit: 1, window: '15m' },
   perAccountIp: { limit: 100, window: '15m' },
-};
+} as const;
 
 /** The first key argument of every call of a spied store method. */
 const keysOf = (spy: { mock: { calls: unknown[][] } }): string[] =>
