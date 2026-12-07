@@ -24,7 +24,12 @@
 import { CodeChallengeMethod, OAuth2Client } from 'arctic';
 import { OAuthError } from './errors';
 import { isHttpsUrl } from './http';
-import { ID_TOKEN_ALGORITHMS, verifyIdToken, type IdTokenAlgorithm, type Jwk } from './jwt';
+import {
+  ID_TOKEN_ALGORITHMS,
+  verifyIdTokenWithAliases,
+  type IdTokenAlgorithm,
+  type Jwk,
+} from './jwt';
 import { checkProviderId, checkRedirectUri } from './options';
 import type { OAuthProvider, ProviderContext } from './provider';
 import { exchangeCode } from './token';
@@ -263,16 +268,18 @@ export function oidcProvider(
 
       if (exchanged.idToken === null) throw new OAuthError('id_token_missing');
 
-      const claims = await verifyIdToken({
-        token: exchanged.idToken,
-        keys: (refresh) => keySet(context, jwksUri, refresh),
-        issuer,
+      const claims = await verifyIdTokenWithAliases(
+        {
+          token: exchanged.idToken,
+          keys: (refresh) => keySet(context, jwksUri, refresh),
+          issuer,
+          clientId,
+          nonce: input.nonce,
+          algorithms,
+          now: context.now(),
+        },
         issuerAliases,
-        clientId,
-        nonce: input.nonce,
-        algorithms,
-        now: context.now(),
-      });
+      );
 
       return {
         subject: claims.sub,

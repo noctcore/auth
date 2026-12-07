@@ -8,8 +8,9 @@
  *   algorithm's key type (and curve), marked for signing if marked at all,
  *   and of the same algorithm if it names one. A token without `kid` needs
  *   exactly one such key. A token with `crit` is refused.
- * - The claims: `iss` exactly the configured issuer (or one of its listed
- *   aliases, the other spelling a provider documents for itself); `aud` the client id
+ * - The claims: `iss` exactly the configured issuer (a named provider
+ *   built in may also pass, internally, the other exact spellings it
+ *   documents for itself); `aud` the client id
  *   (with several audiences, `azp` must be the client id too); `exp` in the
  *   future; `iat` and `nbf` at most a minute ahead of this clock; `nonce`
  *   equal, in constant time, to the one sent with the request; `sub` a
@@ -97,11 +98,6 @@ export interface VerifyIdTokenInput {
   /** The provider's keys; `refresh` asks for a fresh copy once, for a `kid` it does not know. */
   readonly keys: (refresh: boolean) => Promise<readonly Jwk[]>;
   readonly issuer: string;
-  /**
-   * Other exact spellings of the same issuer that a token's `iss` may carry,
-   * when the provider documents them (Google: `accounts.google.com`). Default none.
-   */
-  readonly issuerAliases?: readonly string[];
   readonly clientId: string;
   readonly nonce: string;
   readonly algorithms: readonly IdTokenAlgorithm[];
@@ -212,11 +208,15 @@ function audienceOk(claims: Record<string, unknown>, clientId: string): boolean 
   return true;
 }
 
-function checkClaims(claims: Record<string, unknown>, input: VerifyIdTokenInput): IdTokenClaims {
+function checkClaims(
+  claims: Record<string, unknown>,
+  input: VerifyIdTokenInput,
+  issuerAliases: readonly string[],
+): IdTokenClaims {
   const now = input.now / 1000;
   const { iss, exp, iat, nbf, nonce, sub } = claims;
 
-  if (iss !== input.issuer && !(typeof iss === 'string' && input.issuerAliases?.includes(iss)))
+  if (iss !== input.issuer && !(typeof iss === 'string' && issuerAliases.includes(iss)))
     throw new OAuthError('id_token_issuer');
   if (!audienceOk(claims, input.clientId)) throw new OAuthError('id_token_audience');
   if (typeof exp !== 'number' || !(exp > now)) throw new OAuthError('id_token_expired');
@@ -234,7 +234,19 @@ function checkClaims(claims: Record<string, unknown>, input: VerifyIdTokenInput)
 }
 
 /** Verifies an OIDC ID token: signature first, then every claim. Throws `OAuthError`. */
-export async function verifyIdToken(input: VerifyIdTokenInput): Promise<IdTokenClaims> {
+export function verifyIdToken(input: VerifyIdTokenInput): Promise<IdTokenClaims> {
+  return verifyIdTokenWithAliases(input, []);
+}
+
+/**
+ * `verifyIdToken`, also accepting the other exact spellings of the issuer a
+ * built-in named provider documents (Google's `accounts.google.com`). Not
+ * exported from the package.
+ */
+export async function verifyIdTokenWithAliases(
+  input: VerifyIdTokenInput,
+  issuerAliases: readonly string[],
+): Promise<IdTokenClaims> {
   const parts = input.token.split('.');
 
   if (parts.length !== 3) throw new OAuthError('id_token_malformed');
@@ -259,5 +271,5 @@ export async function verifyIdToken(input: VerifyIdTokenInput): Promise<IdTokenC
   if (!(await signatureValid(key, ALGORITHMS[algorithm], decodeSignature(signaturePart), data)))
     throw new OAuthError('id_token_signature');
 
-  return checkClaims(decodeJson(payloadPart, 'id_token_malformed'), input);
+  return checkClaims(decodeJson(payloadPart, 'id_token_malformed'), input, issuerAliases);
 }
