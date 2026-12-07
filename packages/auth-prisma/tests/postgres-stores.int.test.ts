@@ -9,7 +9,7 @@ import {
   sessionStoreConformance,
   uniqueId,
 } from '@noctcore/auth/testing';
-import type { SessionStore, StoredSession } from '@noctcore/auth';
+import { adoptLegacySessions, type SessionStore, type StoredSession } from '@noctcore/auth';
 import { deleteExpiredAuthRows, PrismaCounterStore, PrismaSessionStore } from '../src';
 import { databaseUrl, postgresClient } from './postgres';
 
@@ -201,6 +201,37 @@ describe.skipIf(!databaseUrl)('postgres session and counter stores', () => {
     // At a cap of 2 the live session keeps its slot beside the new one.
     expect(await sessions.create(fresh, 60_000, { maxPerUser: 2 })).toEqual({ evicted: [] });
     expect((await sessions.listByUser(userId)).map((s) => s.id)).toContain(live.id);
+  });
+
+  it('behind adoptLegacySessions, adopts nothing for a user who revoked every session since', async () => {
+    const userId = uniqueId('user');
+    const id = uniqueId('sid');
+    const now = Date.now();
+
+    const legacy = adoptLegacySessions(sessions, {
+      maxTtl: '30d',
+      take: (wanted) =>
+        Promise.resolve(
+          wanted === id
+            ? {
+                userId,
+                createdAt: now - 1000,
+                authenticatedAt: now - 1000,
+                lastActiveAt: now - 1000,
+                expiresAt: now + 60_000,
+                idleTimeoutMs: 30 * 60_000,
+                rememberMe: false,
+              }
+            : null,
+        ),
+    });
+
+    await sessions.bumpEpoch(userId);
+
+    // The legacy session converts to epoch 0; the store fences it, so the
+    // wrapper must not hand back a session it never stored.
+    expect(await legacy.get(id)).toBeNull();
+    expect(await sessions.get(id)).toBeNull();
   });
 
   it('refuses a cap that is not a positive integer, writing nothing', async () => {
