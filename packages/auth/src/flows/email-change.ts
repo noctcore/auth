@@ -456,11 +456,17 @@ async function issueRevert<U extends AuthUser, A>(
  * failed write cannot drop it). The link is spent only when a run gets
  * through.
  *
- * Every run voids the tokens before its address write as well as after, so a
- * reset link cannot be redeemed between the write that removes the password
- * and the sweep. A reset that redeemed its link before the first
- * sweep and is still writing its hash is not fenced: the store has no
- * compare-and-set on the password.
+ * A reset link cannot set a password on the reverted account: every reset
+ * link, code and ticket names the address it was mailed to and is refused
+ * once the account has left it (password-reset.ts), whenever it was minted
+ * (a reset job that looked the account up before the write may mint one
+ * after every sweep). A reset that redeemed its link before the write writes
+ * its hash as a compare-and-set on the hash it read first, so the revert's
+ * write in between makes it fail. Only on an account that had no password
+ * at all can that compare-and-set not see the revert (no password before or
+ * after it); there, a revert landing between the reset's address check and
+ * its write is not fenced. Every run also voids the tokens before its
+ * address write, as well as after, as defence in depth.
  */
 export async function revertEmailChange<U extends AuthUser, A>(
   core: AuthCore<U, A>,
@@ -716,10 +722,12 @@ async function restoreAddress<U extends AuthUser, A>(
 
     const lost = restoredEarlier ? (change.from as NormalizedEmail) : current;
 
-    // The tokens die before the write that removes the password, not only
-    // after the revocation: a reset link redeemed between the two would set
-    // a password the revert never removes, and the revert would answer ok.
-    // A sweep that throws stops the run before the write.
+    // The tokens die before the write that removes the password as well as
+    // after the revocation (defence in depth: a reset token for the address
+    // the account leaves is refused anyway). A sweep that throws stops the
+    // run before the write. Each attempt sweeps before it writes, so a run
+    // that loses every race (`email_revert_stale`) has still voided them:
+    // that fails closed, and the owner asks for a new reset link.
     await core.tokens.revokeAll(user.id, VOIDED_BY_REVERT);
 
     const written = await support.changeEmail(user.id, {
