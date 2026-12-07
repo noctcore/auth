@@ -223,8 +223,9 @@ export default tseslint.config(
   {
     // The Drizzle adapter and its tests build every statement with Drizzle's
     // `sql` template and query builder, so each value is a bound parameter.
-    // `sql.raw`, postgres.js's `unsafe` and `execute` with a string splice
-    // text in unescaped: only a string literal may reach them
+    // `sql.raw`, postgres.js's `unsafe`, `execute` with a string and the
+    // driver client's `query` splice text in unescaped: only a string literal
+    // may reach them, and no fragment is built by hand with `new SQL`
     // (scripts/eslint/no-raw-sql-variable.js, proved by
     // packages/auth-drizzle/tests/lint.test.ts). The site is outside this
     // lint; that test runs the rule over the guide's Drizzle samples instead.
