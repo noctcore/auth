@@ -100,7 +100,8 @@ describe.skipIf(!databaseUrl)('A121 cleanup at the expiry boundary on postgres',
 
   it('keeps a counter an increment restarts while the cleanup waits for its row', async () => {
     const key = uniqueId('counter');
-    const sweeper = postgresClient();
+    const sweeperName = uniqueId('a121-cleanup');
+    const sweeper = postgresClient(undefined, sweeperName);
     const observer = postgresClient();
 
     try {
@@ -122,7 +123,7 @@ describe.skipIf(!databaseUrl)('A121 cleanup at the expiry boundary on postgres',
         // still expired and now waits for this transaction's lock.
         cleanup = deleteExpiredAuthRows(sweeper, { tables: ['counters'] });
         cleanup.catch(() => undefined);
-        await waitForLockWaiter(observer, 'DELETE FROM "AuthCounter"');
+        await waitForLockWaiter(observer, sweeperName, 'DELETE FROM "AuthCounter"');
       });
 
       await cleanup;

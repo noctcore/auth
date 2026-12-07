@@ -27,12 +27,15 @@ export function sampleSession(overrides: Partial<StoredSession> = {}): StoredSes
 }
 
 /**
- * Resolves once another connection is waiting on a row lock in a statement
- * that contains `statement`: the moment a race is set up, read from the
- * server instead of guessed with a timer.
+ * Resolves once a connection named `applicationName` (one the test opened
+ * with `postgresClient(undefined, applicationName)`) is waiting on a row lock
+ * in a statement that contains `statement`: the moment a race is set up, read
+ * from the server instead of guessed with a timer. The name keeps any other
+ * connection on the database from answering for it.
  */
 export async function waitForLockWaiter(
   observer: PrismaRawClient,
+  applicationName: string,
   statement: string,
 ): Promise<void> {
   const pattern = `%${statement}%`;
@@ -40,7 +43,9 @@ export async function waitForLockWaiter(
   for (let attempt = 0; attempt < 500; attempt++) {
     const rows = await observer.$queryRaw<{ waiting: number }[]>`
       SELECT count(*)::int AS "waiting" FROM pg_stat_activity
-      WHERE "wait_event_type" = 'Lock' AND "query" LIKE ${pattern}`;
+      WHERE "application_name" = ${applicationName}
+        AND "wait_event_type" = 'Lock'
+        AND "query" LIKE ${pattern}`;
 
     if ((rows[0]?.waiting ?? 0) > 0) return;
 
