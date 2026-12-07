@@ -99,7 +99,7 @@ export async function judgeCsrf(
   try {
     if (!(await check(options, req, res))) return send(res, 403, FORBIDDEN);
 
-    markCsrfPassed(req);
+    markCsrfPassed(req, true);
     next();
   } catch (error) {
     // Only the error's name: a store error can carry the session key.
