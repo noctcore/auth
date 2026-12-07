@@ -409,7 +409,10 @@ describe('SessionManager.endToken when the store cannot delete', () => {
     store.delete = async (userId, ids) => {
       if (left > 0) {
         left -= 1;
-        throw new Error('session store unavailable');
+        // A foreign key refusal whose message quotes the bound store keys.
+        throw Object.assign(new Error(`Key (id)=(${ids.join(',')}) is still referenced`), {
+          code: '23503',
+        });
       }
 
       return original(userId, ids);
@@ -475,7 +478,7 @@ describe('SessionManager.endToken when the store cannot delete', () => {
       'Sign-out could not delete the session; bumped the epoch, so every session of the user stopped validating',
     );
 
-    expect(logged?.context).toEqual({ userId: 'u1', error: 'session store unavailable' });
+    expect(logged?.context).toEqual({ userId: 'u1', error: 'Error 23503' });
     expect(JSON.stringify(lines)).not.toContain(minted.token);
     expect(JSON.stringify(lines)).not.toContain(minted.session.id);
   });
@@ -525,7 +528,7 @@ describe('SessionManager.endToken when the store cannot delete', () => {
       throw new Error('epoch write failed');
     };
 
-    await expect(m.revokeToken(minted.token)).rejects.toThrow('session store unavailable');
+    await expect(m.revokeToken(minted.token)).rejects.toThrow('is still referenced');
 
     expect(lines).toEqual([
       {
@@ -533,8 +536,8 @@ describe('SessionManager.endToken when the store cannot delete', () => {
         message: 'Sign-out could not delete the session or bump the epoch; the session stays valid',
         context: {
           userId: 'u1',
-          error: 'session store unavailable',
-          fenceError: 'epoch write failed',
+          error: 'Error 23503',
+          fenceError: 'Error',
         },
       },
     ]);
@@ -554,6 +557,140 @@ describe('SessionManager.endToken when the store cannot delete', () => {
 
     expect(await m.endToken(minted.token)).toBeNull();
     expect(await store.getEpoch('u1')).toBe(0);
+  });
+
+  it('never fences for a stored session that had already ended: idle, expired, old epoch or corrupt', async () => {
+    const { logger, lines } = recordingLogger();
+    const m = new SessionManager<Attrs>(store, { attributes }, clock, cryptoRandom, logger);
+    const idle = await mintFor(m);
+    const expired = await mintFor(m, 'u1', { rememberMe: true });
+    const old = await mintFor(m);
+    const corrupt = await mintFor(m);
+
+    if (!idle.ok || !expired.ok || !old.ok || !corrupt.ok) throw new Error('mint failed');
+
+    // Rows the store still holds, each of which validation would refuse.
+    await store.touch({ ...idle.session, lastActiveAt: clock.now() - idle.session.idleTimeoutMs });
+    await store.touch({ ...expired.session, expiresAt: clock.now() });
+    await store.touch({ ...old.session, epoch: 7 });
+    await store.touch({ ...corrupt.session, attributes: { role: 1 } });
+
+    failingDeletes();
+
+    for (const token of [idle.token, expired.token, old.token, corrupt.token])
+      expect(await m.endToken(token)).toBeNull();
+
+    expect(await store.getEpoch('u1')).toBe(0);
+
+    expect(
+      lines.filter((l) => l.message.startsWith('Sign-out could not delete a session')),
+    ).toEqual(
+      Array.from({ length: 4 }, () => ({
+        level: 'warn',
+        message: 'Sign-out could not delete a session that had already ended',
+        context: { userId: 'u1', error: 'Error 23503' },
+      })),
+    );
+  });
+
+  it('logs a thrown value that is not an Error by its type, and a numeric code beside the name', async () => {
+    const { logger, lines } = recordingLogger();
+    const m = new SessionManager<Attrs>(store, { attributes }, clock, cryptoRandom, logger);
+    const minted = await mintFor(m);
+
+    if (!minted.ok) throw new Error('mint failed');
+
+    store.delete = async () => {
+      // eslint-disable-next-line @typescript-eslint/only-throw-error -- a store that throws a bare value
+      throw 'delete refused';
+    };
+
+    store.bumpEpoch = async () => {
+      throw Object.assign(new TypeError('bump refused'), { code: 57 });
+    };
+
+    await expect(m.endToken(minted.token)).rejects.toBe('delete refused');
+    expect(lines[0]?.context).toEqual({
+      userId: 'u1',
+      error: 'string',
+      fenceError: 'TypeError 57',
+    });
+  });
+
+  it('fences all the same when the liveness check cannot read the epoch', async () => {
+    const m = manager();
+    const minted = await mintFor(m);
+
+    if (!minted.ok) throw new Error('mint failed');
+
+    failingDeletes();
+
+    const getEpoch = store.getEpoch.bind(store);
+
+    store.getEpoch = async () => {
+      throw new Error('epoch read failed');
+    };
+
+    expect((await m.endToken(minted.token))?.fenced).toBe(true);
+
+    store.getEpoch = getEpoch;
+    expect(await store.getEpoch('u1')).toBe(1);
+    expect((await m.validate(minted.token)).ok).toBe(false);
+  });
+
+  it('reports only the sessions the reclaiming delete removed, and only those live before the fence', async () => {
+    const m = manager();
+    const minted = await mintFor(m);
+    const racing = await mintFor(m);
+    const idle = await mintFor(m);
+    const live = await mintFor(m);
+
+    if (!minted.ok || !racing.ok || !idle.ok || !live.ok) throw new Error('mint failed');
+
+    await store.touch({ ...idle.session, lastActiveAt: clock.now() - idle.session.idleTimeoutMs });
+
+    const original = store.delete.bind(store);
+    let calls = 0;
+
+    store.delete = async (userId, ids) => {
+      calls += 1;
+
+      if (calls === 1) throw new Error('down');
+
+      // A racing revocation removed this one first and reported it there.
+      await original(userId, [racing.session.id]);
+
+      return original(userId, ids);
+    };
+
+    const ending = await m.endToken(minted.token);
+
+    expect(ending?.fenced).toBe(true);
+    expect(ending?.ended).toEqual([minted.session.id, live.session.id]);
+  });
+});
+
+describe('SessionManager.listActive when the store cannot delete', () => {
+  it('still answers the live sessions, and a later sign-in still works, while a stale row cannot be reaped', async () => {
+    const lines: string[] = [];
+    const logger: Logger = { warn: (message) => void lines.push(message), error: () => undefined };
+    const m = new SessionManager<Attrs>(store, { attributes }, clock, cryptoRandom, logger);
+    const stale = await mintFor(m);
+
+    if (!stale.ok) throw new Error('mint failed');
+
+    await store.bumpEpoch('u1');
+
+    store.delete = async () => {
+      throw new Error('row still referenced');
+    };
+
+    const fresh = await mintFor(m);
+
+    if (!fresh.ok) throw new Error('mint failed');
+
+    expect((await m.listActive('u1')).map((s) => s.id)).toEqual([fresh.session.id]);
+    expect(lines).toContain('Could not delete stale sessions; they stay refused');
   });
 });
 
