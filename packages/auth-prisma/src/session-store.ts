@@ -113,7 +113,7 @@ export class PrismaSessionStore implements SessionStore {
 
     return this.client.$transaction(
       async (tx) => {
-        if (!(await lockCurrentEpoch(tx, session))) return { evicted: [] };
+        if (!(await lockCurrentEpoch(tx, session))) return { evicted: [], fenced: true };
 
         await tx.$executeRaw`
           INSERT INTO "AuthSession" (
@@ -248,9 +248,12 @@ async function lockCurrentEpoch(tx: PrismaRawClient, session: StoredSession): Pr
 /**
  * Deletes the user's oldest live sessions beyond `cap`, never `self`, and
  * returns their ids, oldest first. Live as the session manager counts it:
- * unexpired on the database clock, on the current epoch, and not idle by the
- * library's own times (`lastActiveAt + idleTimeoutMs` against the new
- * session's `lastActiveAt`, the instant of this mint).
+ * on the current epoch, unexpired on the database clock (the row is still
+ * readable), and unexpired and not idle on the library's own clock
+ * (`expiresAt`, and `lastActiveAt + idleTimeoutMs`, against the new
+ * session's `lastActiveAt`, the instant of this mint). A session the manager
+ * would refuse as expired or idle never takes a slot, so clock skew between
+ * the app and the database cannot leave the user below the cap.
  */
 async function evictBeyondCap(
   tx: PrismaRawClient,
@@ -265,6 +268,7 @@ async function evictBeyondCap(
         AND "id" <> ${self.id}
         AND "epoch" = ${self.epoch}
         AND "validUntil" > now()
+        AND "expiresAt" > ${self.lastActiveAt}::float8
         AND "lastActiveAt" + "idleTimeoutMs" > ${self.lastActiveAt}::float8
       ORDER BY "createdAt" DESC, "id" COLLATE "C" DESC
       OFFSET ${cap - 1}
