@@ -581,7 +581,8 @@ describe('api keys: revoked with sessions', () => {
 
     await t.auth.context.revokeAllSessions(owner.userId, 'email-reverted');
 
-    expect(order).toEqual(['sessions live', 'sessions gone']);
+    // Before, with the sessions report (finds nothing), and after.
+    expect(order).toEqual(['sessions live', 'sessions gone', 'sessions gone']);
     expect(await t.verify(token)).toMatchObject({ ok: false, reason: 'invalid_api_key' });
     expect(t.audit.events.filter((e) => e.type === 'api_key.revoked')).toHaveLength(1);
   });
@@ -608,6 +609,20 @@ describe('api keys: revoked with sessions', () => {
     );
 
     expect(JSON.stringify(t.lines)).not.toContain(token.split('_')[2]);
+  });
+
+  it('revokes the keys when a plugin reports a listed securing reason itself', async () => {
+    const t = apiKeyApp({ plugin: { revokeWithSessions: ['revoke-all'] } });
+    const owner = await t.user();
+    const { token } = await t.key(owner);
+
+    await t.auth.context.notifyRevoked(owner.userId, [owner.session.id], 'revoke-all');
+
+    expect(await t.verify(token)).toMatchObject({ ok: false, reason: 'invalid_api_key' });
+
+    expect(t.audit.events.find((e) => e.type === 'api_key.revoked')?.reason).toBe(
+      'sessions_revoke-all',
+    );
   });
 
   it('ignores a securing revocation before the plugin is bound, or one it does not list', async () => {
