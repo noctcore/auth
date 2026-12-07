@@ -465,13 +465,44 @@ describe('auth-drizzle-check-migrations', () => {
 
     expect(parseArguments(['a']).options).toEqual({});
 
-    // A flag at the end with no value: no table, and no columns.
-    expect(parseArguments(['a', '--user-columns'])).toEqual({ paths: ['a'], options: {} });
+    // A flag at the end with no value: no table.
     expect(parseArguments(['a', '--user-table'])).toEqual({ paths: ['a'], options: {} });
 
     expect(parseArguments(['--user-table', 'people', '--user-keys']).options).toEqual({
       userTable: { name: 'people', columns: user.userTable.columns },
     });
+  });
+
+  it('refuses user columns or keys without a user table, which would check nothing', () => {
+    for (const flag of ['--user-keys', '--user-columns']) {
+      const lines: string[] = [];
+
+      expect(run([dir, flag, 'people_mail_idx'], (line) => lines.push(line))).toBe(2);
+      expect(lines).toEqual([`auth-drizzle-check-migrations: ${flag} needs --user-table <name>`]);
+    }
+
+    expect(parseArguments(['a', '--user-columns']).error).toBe(
+      '--user-columns needs --user-table <name>',
+    );
+  });
+
+  it('takes a schema prefix off the user table, as off the statements', () => {
+    const other = mkdtempSync(join(tmpdir(), 'auth-drizzle-schema-'));
+    const bad = join(other, '0002_mail.sql');
+
+    writeFileSync(bad, 'ALTER TABLE "app"."users" DROP COLUMN "email";');
+
+    for (const table of ['app.users', 'public.users', 'Users']) {
+      const lines: string[] = [];
+
+      expect(run([bad, '--user-table', table], (line) => lines.push(line))).toBe(1);
+
+      expect(lines[0]).toBe(
+        `${bad}: drops the column users.email\n  alter table users drop column email`,
+      );
+    }
+
+    rmSync(other, { recursive: true, force: true });
   });
 
   it('checks a file given by name, a rollback included', () => {
