@@ -51,6 +51,18 @@ describe.skipIf(!databaseUrl)('drizzle user store on postgres', () => {
     expect(await store.findCredentialById(id)).toMatchObject({ email: back, passwordHash: null });
   });
 
+  it('creates an account with no password, as the port allows (an OAuth sign-up)', async () => {
+    const store = new DrizzleUserStore({ db, table: users });
+    const address = email();
+    // Typed through the store's own signature: a narrower one fails the typecheck.
+    const input: Parameters<typeof store.create>[0] = { email: address, passwordHash: null };
+    const user = await store.create(input);
+
+    expect(user).not.toBeNull();
+    expect(await store.findCredentialByEmail(address)).toMatchObject({ passwordHash: null });
+    expect(await store.setPasswordHash(user?.id ?? '', 'first', { expected: null })).toBe(true);
+  });
+
   it('compares-and-sets from no password at all', async () => {
     const store = new DrizzleUserStore({ db, table: users });
     const address = email();

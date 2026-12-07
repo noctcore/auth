@@ -108,7 +108,7 @@ DrizzleUserColumns [interface]
 DrizzleUserStore [class]<U extends AuthUser = AuthUser>
     (new) <U extends AuthUser = AuthUser>(options: DrizzleUserStoreOptions<U>): DrizzleUserStore<U>
     changeEmail(id: string, change: { readonly from: NormalizedEmail; readonly to: NormalizedEmail; readonly clearPassword?: boolean; }): Promise<EmailChangeResult>
-    create(input: { email: NormalizedEmail; passwordHash: string; }): Promise<U | null>
+    create(input: { email: NormalizedEmail; passwordHash: string | null; }): Promise<U | null>
     findById(id: string): Promise<U | null>
     findCredentialByEmail(email: NormalizedEmail): Promise<WithPasswordHash<U> | null>
     findCredentialById(id: string): Promise<WithPasswordHash<U> | null>
