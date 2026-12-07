@@ -552,7 +552,8 @@ export class AuthCore<U extends AuthUser, A> implements PluginContext<U, A> {
    * them. A session nested too deep is refused and logged with `context`.
    */
   readOnlySession(session: StoredSession<A>, context: string): AuthResult<StoredSession<A>> {
-    const view = tryFrozenView(session);
+    // A session is written as JSON: shared plain data counts at its deepest path.
+    const view = tryFrozenView(session, {}, 'json');
 
     if (view.ok) return view;
 
