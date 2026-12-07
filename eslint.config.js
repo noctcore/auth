@@ -201,7 +201,11 @@ export default tseslint.config(
             'packages/auth-prisma/src/counter-store.ts',
             'packages/auth-prisma/src/cleanup.ts',
             'packages/auth-prisma/tests/postgres-stores.int.test.ts',
-            'packages/auth-prisma/tests/attacks/**',
+            // Named one by one, so a new attack test needs a reviewed entry here.
+            'packages/auth-prisma/tests/attacks/support.ts',
+            'packages/auth-prisma/tests/attacks/A118-touching-an-expired-session-on-postgres.test.ts',
+            'packages/auth-prisma/tests/attacks/A120-a-counter-without-an-expiry-on-postgres.test.ts',
+            'packages/auth-prisma/tests/attacks/A121-cleanup-at-the-expiry-boundary-on-postgres.test.ts',
             'examples/basic/tests/store-bench.ts',
           ],
         },
