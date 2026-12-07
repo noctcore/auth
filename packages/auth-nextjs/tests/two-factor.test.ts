@@ -2,7 +2,8 @@
 // challenge and writes nothing, the code answers a session that setSession
 // writes (with the remembered device's cookie), and the remembered device
 // skips the code on the next sign-in.
-import { createAuth } from '@noctcore/auth';
+import { AuthConfigError, createAuth } from '@noctcore/auth';
+import { headers } from 'next/headers';
 import {
   manualClock,
   memoryStores,
@@ -69,8 +70,6 @@ function twoFactorSetup(secure: boolean) {
     csrf: { secrets: [CSRF_SECRET], allowedOrigins: [ORIGIN] },
   });
 
-  type Proof = Parameters<typeof auth.twoFactor.verifyChallenge>[0]['proof'];
-
   const codeFor = (secret: string) => totpCode(base32(secret), Math.floor(clock.now() / STEP));
 
   /** A user with a confirmed factor, signed in once through the core to enroll. */
@@ -122,9 +121,21 @@ function twoFactorSetup(secure: boolean) {
     { session: 'optional' },
   );
 
-  // The second screen's action: the code, or the remembered device.
+  // The second screen's action, as the guide's snippet: a code from the form,
+  // or else the remembered device, read from its cookie on the server.
   const secondFactor = next.action(
-    async (ctx, form: FormData, proof: Proof) => {
+    async (ctx, form: FormData) => {
+      const code = form.get('code');
+      const cookieHeader = (await headers()).get('cookie');
+
+      const proof =
+        typeof code === 'string' && code !== ''
+          ? ({ kind: 'totp', code } as const)
+          : ({
+              kind: 'trusted-device',
+              token: auth.twoFactor.readTrustedDeviceToken(cookieHeader),
+            } as const);
+
       const result = await auth.twoFactor.verifyChallenge({
         challenge: form.get('challenge') as string,
         proof,
@@ -185,8 +196,7 @@ describe('the two-factor sign-in through actions', () => {
     expect(browser.cookie('csrf')).toBe(preSessionToken);
 
     const done = await browser.act(t.secondFactor, [
-      browser.form({ challenge: challenged }),
-      { kind: 'totp', code: t.codeFor(secret) },
+      browser.form({ challenge: challenged, code: t.codeFor(secret) }),
     ] as const);
 
     expect(done).toMatchObject({ ok: true });
@@ -208,25 +218,18 @@ describe('the two-factor sign-in through actions', () => {
 
     expect(
       await browser.act(t.secondFactor, [
-        browser.form({ challenge: challenged }),
-        { kind: 'totp', code: wrong },
+        browser.form({ challenge: challenged, code: wrong }),
       ] as const),
     ).toEqual({ ok: false });
 
     expect(browser.cookie('session')).toBeUndefined();
 
-    await browser.act(t.secondFactor, [
-      browser.form({ challenge: challenged }),
-      { kind: 'totp', code },
-    ] as const);
+    await browser.act(t.secondFactor, [browser.form({ challenge: challenged, code })] as const);
 
     const replayed = await visited(t.next);
 
     expect(
-      await replayed.act(t.secondFactor, [
-        replayed.form({ challenge: challenged }),
-        { kind: 'totp', code },
-      ] as const),
+      await replayed.act(t.secondFactor, [replayed.form({ challenge: challenged, code })] as const),
     ).toEqual({ ok: false });
 
     expect(replayed.cookie('session')).toBeUndefined();
@@ -240,8 +243,7 @@ describe('the two-factor sign-in through actions', () => {
     const challenged = await challengeFor(t, browser);
 
     await browser.act(t.secondFactor, [
-      browser.form({ challenge: challenged, remember: 'on' }),
-      { kind: 'totp', code: t.codeFor(secret) },
+      browser.form({ challenge: challenged, code: t.codeFor(secret), remember: 'on' }),
     ] as const);
 
     const remembered = written().find((line) => line.startsWith('__Host-two-factor-device='));
@@ -253,11 +255,10 @@ describe('the two-factor sign-in through actions', () => {
       /; Path=\/; Expires=[^;]+; Max-Age=\d+; Secure; HttpOnly; SameSite=lax$/iu,
     );
 
-    const device = browser.cookie('two-factor-device');
+    expect(browser.cookie('two-factor-device')).toBeDefined();
 
-    if (device === undefined) throw new Error('no remembered device cookie');
-
-    // A new sign-in from the same browser: the remembered device answers the challenge.
+    // A new sign-in from the same browser: the remembered device answers the
+    // challenge, its cookie read on the server, never sent as an argument.
     await browser.act(
       t.next.action(async (ctx, _form: FormData) => ctx.signOut()),
       [browser.form()] as const,
@@ -265,12 +266,44 @@ describe('the two-factor sign-in through actions', () => {
 
     const again = await challengeFor(t, browser);
 
-    const passed = await browser.act(t.secondFactor, [
-      browser.form({ challenge: again }),
-      { kind: 'trusted-device', token: device },
-    ] as const);
+    const passed = await browser.act(t.secondFactor, [browser.form({ challenge: again })] as const);
 
     expect(passed).toMatchObject({ ok: true });
     expect(await browser.act(t.whoami, [browser.form()] as const)).toBe(EMAIL);
+  });
+
+  it('refuses a remembered device cookie named like the session, CSRF or device cookie', async () => {
+    const t = twoFactorSetup(true);
+
+    await t.auth.register({ email: EMAIL, password: PASSWORD, meta: META });
+
+    const login = await t.auth.login({ email: EMAIL, password: PASSWORD, meta: META });
+
+    if (!login.ok || login.value.kind !== 'session') throw new Error('sign-in failed');
+
+    const issued = login.value.session;
+
+    for (const name of ['__Host-session', '__Host-csrf', '__Host-device', '__Host-presession']) {
+      const browser = await visited(t.next);
+
+      const trustedDevice = {
+        token: 'device-token',
+        expiresAt: 0,
+        cookie: { ...issued.cookie, name },
+      };
+
+      const write = t.next.action(
+        async (ctx, _form: FormData) => ctx.setSession(issued, { trustedDevice }),
+        { session: 'optional' },
+      );
+
+      await expect(browser.act(write, [browser.form()] as const)).rejects.toThrow(
+        new AuthConfigError(
+          `The remembered device cookie cannot be named ${name}: it would overwrite another auth cookie`,
+        ),
+      );
+
+      expect(written()).toEqual([]);
+    }
   });
 });
