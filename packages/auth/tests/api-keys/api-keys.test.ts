@@ -509,20 +509,31 @@ describe('api keys: revoked with sessions', () => {
     expect(await t.verify(token)).toMatchObject({ ok: false, reason: 'invalid_api_key' });
   });
 
+  it('tries the key store again on a reason that is not one of taking the account back', async () => {
+    const t = apiKeyApp({ plugin: { revokeWithSessions: ['locked-permanently'] } });
+    const owner = await t.user();
+    const { token } = await t.key(owner);
+
+    vi.spyOn(t.store, 'revokeAll').mockRejectedValueOnce(new Error('store down'));
+    await t.auth.context.revokeAllSessions(owner.userId, 'locked-permanently');
+
+    expect(await t.verify(token)).toMatchObject({ ok: false, reason: 'invalid_api_key' });
+  });
+
   it('writes an audit row and an error when revoking with the sessions fails twice', async () => {
-    const t = apiKeyApp();
+    const t = apiKeyApp({ plugin: { revokeWithSessions: ['locked-permanently'] } });
     const owner = await t.user();
     const { token } = await t.key(owner);
 
     vi.spyOn(t.store, 'revokeAll').mockRejectedValue(new Error('store down'));
-    await t.auth.context.revokeAllSessions(owner.userId, 'email-reverted');
+    await t.auth.context.revokeAllSessions(owner.userId, 'locked-permanently');
 
     expect(t.audit.events).toContainEqual(
       expect.objectContaining({
         type: 'api_key.refused',
         userId: owner.userId,
         reason: 'revoke_with_sessions_failed',
-        data: { sessions: 'email-reverted' },
+        data: { sessions: 'locked-permanently' },
       }),
     );
 
@@ -534,7 +545,7 @@ describe('api keys: revoked with sessions', () => {
   });
 
   it('retries only the store, so a failing audit write never hides a revoke', async () => {
-    const t = apiKeyApp();
+    const t = apiKeyApp({ plugin: { revokeWithSessions: ['locked-permanently'] } });
     const owner = await t.user();
     const { token } = await t.key(owner);
     const revokeAll = vi.spyOn(t.store, 'revokeAll');
@@ -546,11 +557,71 @@ describe('api keys: revoked with sessions', () => {
       return emit(event, meta);
     });
 
-    await t.auth.context.revokeAllSessions(owner.userId, 'email-reverted');
+    await t.auth.context.revokeAllSessions(owner.userId, 'locked-permanently');
 
     expect(revokeAll).toHaveBeenCalledTimes(1);
     expect(await t.verify(token)).toMatchObject({ ok: false, reason: 'invalid_api_key' });
     expect(t.audit.events.some((e) => e.reason === 'revoke_with_sessions_failed')).toBe(false);
+  });
+
+  it('revokes the keys before and after the sessions while the owner takes the account back', async () => {
+    const t = apiKeyApp({ plugin: { revokeWithSessions: ['email-reverted', 'password-reset'] } });
+    const owner = await t.user();
+    const { token } = await t.key(owner);
+    const order: string[] = [];
+    const revokeKeys = t.store.revokeAll.bind(t.store);
+
+    vi.spyOn(t.store, 'revokeAll').mockImplementation(async (userId) => {
+      const live = await t.auth.context.sessions.findActive(owner.session.id);
+
+      order.push(live ? 'sessions live' : 'sessions gone');
+
+      return revokeKeys(userId);
+    });
+
+    await t.auth.context.revokeAllSessions(owner.userId, 'email-reverted');
+
+    expect(order).toEqual(['sessions live', 'sessions gone']);
+    expect(await t.verify(token)).toMatchObject({ ok: false, reason: 'invalid_api_key' });
+    expect(t.audit.events.filter((e) => e.type === 'api_key.revoked')).toHaveLength(1);
+  });
+
+  it('fails the flow when the keys cannot be revoked while the owner takes the account back', async () => {
+    const t = apiKeyApp();
+    const owner = await t.user();
+    const { token } = await t.key(owner);
+
+    vi.spyOn(t.store, 'revokeAll').mockRejectedValue(new Error('store down'));
+
+    await expect(t.auth.context.revokeAllSessions(owner.userId, 'email-reverted')).rejects.toThrow(
+      'apiKeys: keys not revoked while securing the account',
+    );
+
+    expect(await t.auth.context.sessions.findActive(owner.session.id)).toBeNull();
+
+    expect(t.audit.events).toContainEqual(
+      expect.objectContaining({
+        type: 'api_key.refused',
+        reason: 'revoke_with_sessions_failed',
+        data: { sessions: 'email-reverted' },
+      }),
+    );
+
+    expect(JSON.stringify(t.lines)).not.toContain(token.split('_')[2]);
+  });
+
+  it('ignores a securing revocation before the plugin is bound, or one it does not list', async () => {
+    const plugin = apiKeys(base({ revokeWithSessions: ['revoke-all'] }));
+    const hook = plugin.hooks?.secureAccount as (c: object) => Promise<void>;
+
+    await expect(hook({ userId: 'u', reason: 'revoke-all' })).resolves.toBeUndefined();
+
+    const t = apiKeyApp();
+    const owner = await t.user();
+    const { token } = await t.key(owner);
+
+    await t.auth.context.revokeAllSessions(owner.userId, 'password-change');
+    expect(await t.verify(token)).toMatchObject({ ok: true });
   });
 
   // What it can see: the members of the RevocationReason type, and every
