@@ -213,7 +213,7 @@ export class DrizzleUserStore<U extends AuthUser = AuthUser> implements UserStor
    * that returns no row: a failed statement would cost the pool's next query
    * time, and at sign-up that time would tell a taken address from a new one.
    */
-  async create(input: { email: NormalizedEmail; passwordHash: string }): Promise<U | null> {
+  async create(input: { email: NormalizedEmail; passwordHash: string | null }): Promise<U | null> {
     const values = {
       ...this.options.createData?.(input),
       [this.key(this.c.email)]: input.email,
