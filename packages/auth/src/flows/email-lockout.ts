@@ -60,6 +60,16 @@ export async function endLockout<U extends AuthUser, A>(
  * old address, password cleared, whenever that address came free, and while
  * it stayed taken each click would remove the password and lock the account
  * out again.
+ *
+ * Remove the account's password before clearing (a store write that keeps
+ * the address and clears the hash, such as `changeEmail` with
+ * `clearPassword`), then have the owner reset it. The refused revert removes
+ * the password before it writes the lockout, and the account keeps the
+ * intruder's address, so a reset link minted for that address after the
+ * revert's first token sweep can still set a password in the moment between
+ * the two (on an account that had no password, or when the reset read the
+ * account after the removal). The lockout keeps that password from signing
+ * in, and a finished revert removes it again; clearing by hand does neither.
  */
 export async function clearEmailRevertLockout<U extends AuthUser, A>(
   core: AuthCore<U, A>,
