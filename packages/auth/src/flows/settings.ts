@@ -19,8 +19,8 @@ export const PURPOSE = {
   emailRevertLockout: 'email-revert-lockout',
   /**
    * Not a secret: filed under a revert link (found by the link) when a run
-   * failed after moving the address back, with a stamp of the password then,
-   * so a retry of the link runs again (email-change.ts).
+   * failed after moving the address back, so a retry of the link runs every
+   * step again (email-change.ts). It holds no data; it expires with the link.
    */
   emailRevertRetry: 'email-revert-retry',
   /** Not a secret: remembers, after a revert, the address the account may not change to for a while. */
