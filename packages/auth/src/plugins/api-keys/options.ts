@@ -114,8 +114,11 @@ export interface ApiKeysSettings {
   readonly grantTtlMs: number;
 }
 
-/** The revocation reasons the core and the built-in plugins send. */
-const KNOWN_REASONS: ReadonlySet<string> = new Set([
+/**
+ * The revocation reasons the core and the built-in plugins send. A test
+ * reads every `revokeAllSessions` call in the source against this list.
+ */
+export const KNOWN_REASONS: ReadonlySet<string> = new Set([
   'logout',
   'revoke-one',
   'revoke-others',
@@ -129,6 +132,10 @@ const KNOWN_REASONS: ReadonlySet<string> = new Set([
   'evicted',
   'locked-permanently',
   'two-factor-required',
+  'two-factor-enabled',
+  'two-factor-reset',
+  'two-factor-standing',
+  'membership-changed',
 ]);
 
 /** The longest a creation grant may live: the cap on a device code. */

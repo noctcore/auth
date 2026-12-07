@@ -16,6 +16,7 @@ import {
   type Runtime,
 } from './runtime';
 import type { StoredSession } from '../../ports/stores';
+import { describeError } from '../../shared/describe-error';
 import { ok, type AuthResult } from '../../shared/errors';
 import type { RequestMeta } from '../../shared/meta';
 
@@ -95,6 +96,45 @@ export async function revokeAllForUser(
     );
 
   return { revoked: removed.length };
+}
+
+/**
+ * Revokes every key of a user whose sessions were revoked for a reason in
+ * `revokeWithSessions`. The core logs and swallows a failing hook, so a key
+ * store outage here would leave the keys alive in silence: it is tried
+ * twice, and a second failure writes an audit row and an error naming the
+ * user, for the app to run `revokeAllForUser` again.
+ */
+export async function revokeWithSessions(
+  r: Runtime,
+  userId: string,
+  reason: string,
+): Promise<void> {
+  const input = { userId, reason: `sessions_${reason}` };
+
+  try {
+    await revokeAllForUser(r, input);
+  } catch {
+    try {
+      await revokeAllForUser(r, input);
+    } catch (error) {
+      r.core.logger.error('apiKeys: keys not revoked with the sessions; run revokeAllForUser', {
+        userId,
+        reason,
+        error: describeError(error),
+      });
+
+      await r.core.emit(
+        {
+          type: 'api_key.refused',
+          userId,
+          reason: 'revoke_with_sessions_failed',
+          data: { sessions: reason },
+        },
+        undefined,
+      );
+    }
+  }
 }
 
 /**
