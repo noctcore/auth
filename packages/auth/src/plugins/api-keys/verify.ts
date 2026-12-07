@@ -300,8 +300,11 @@ export async function verifyApiKey(
 
   const staleBefore = now - r.settings.lastUsedIntervalMs;
 
-  // Stryker disable next-line ConditionalExpression: equivalent, a null last use is always older than the stale mark (the clock is far past the interval).
-  if (stored.lastUsedAt === null || stored.lastUsedAt <= staleBefore)
+  if (
+    // Stryker disable next-line ConditionalExpression: equivalent, a null last use is always older than the stale mark (the clock is far past the interval).
+    stored.lastUsedAt === null ||
+    stored.lastUsedAt <= staleBefore
+  )
     await r.store.touchLastUsed(id, now, staleBefore);
 
   const verified: VerifiedApiKey = Object.freeze({

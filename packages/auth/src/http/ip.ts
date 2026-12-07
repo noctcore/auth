@@ -142,8 +142,8 @@ function forwardedAddress(entry: string): string | undefined {
 
   if (value.startsWith('[')) {
     const close = value.indexOf(']');
-    // Stryker disable next-line ConditionalExpression,StringLiteral: `rest` is only read when `close` is not -1; the next check returns on -1 first.
-    const rest = close === -1 ? '' : value.slice(close + 1);
+    // Read only when `close` is not -1; the check below returns on -1 first.
+    const rest = value.slice(close + 1);
 
     if (close === -1 || (rest !== '' && !(rest.startsWith(':') && isPort(rest.slice(1))))) {
       return undefined;
@@ -239,8 +239,12 @@ export function clientIp(input: {
     for (const entry of chain) {
       client = forwardedAddress(entry);
 
-      // Stryker disable next-line ConditionalExpression: `isTrustedAddress(undefined)` is false, so the `break` is reached either way.
-      if (client === undefined || !isTrustedAddress(client, hops)) break;
+      if (
+        // Stryker disable next-line ConditionalExpression: `isTrustedAddress(undefined)` is false, so the `break` is reached either way.
+        client === undefined ||
+        !isTrustedAddress(client, hops)
+      )
+        break;
     }
 
     return client ?? remote;

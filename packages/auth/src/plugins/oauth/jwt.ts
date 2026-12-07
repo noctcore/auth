@@ -217,8 +217,13 @@ function checkClaims(
   const now = input.now / 1000;
   const { iss, exp, iat, nbf, nonce, sub } = claims;
 
-  // Stryker disable next-line ConditionalExpression: aliases are strings, so includes() is false for a non-string iss anyway
-  if (iss !== input.issuer && !(typeof iss === 'string' && issuerAliases.includes(iss)))
+  if (
+    iss !== input.issuer &&
+    !(
+      // Stryker disable next-line ConditionalExpression: aliases are strings, so includes() is false for a non-string iss anyway
+      typeof iss === 'string' && issuerAliases.includes(iss)
+    )
+  )
     throw new OAuthError('id_token_issuer');
   if (!audienceOk(claims, input.clientId)) throw new OAuthError('id_token_audience');
   if (typeof exp !== 'number' || !(exp > now)) throw new OAuthError('id_token_expired');
@@ -226,8 +231,11 @@ function checkClaims(
     throw new OAuthError('id_token_issued_at');
   if (nbf !== undefined && (typeof nbf !== 'number' || nbf > now + CLOCK_SKEW_SECONDS))
     throw new OAuthError('id_token_not_yet_valid');
-  // Stryker disable next-line ConditionalExpression: a non-string is read as its text, which is never the hex nonce
-  if (typeof nonce !== 'string' || !secretsEqual(nonce, input.nonce))
+  if (
+    // Stryker disable next-line ConditionalExpression: a non-string is read as its text, which is never the hex nonce
+    typeof nonce !== 'string' ||
+    !secretsEqual(nonce, input.nonce)
+  )
     throw new OAuthError('id_token_nonce');
 
   if (typeof sub !== 'string' || sub.length === 0 || sub.length > MAX_SUBJECT_LENGTH)

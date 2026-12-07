@@ -291,8 +291,11 @@ function resolveStanding(options: TwoFactorOptions): TwoFactorSettings['standing
     readonly maxAge?: unknown;
   };
 
-  // Stryker disable next-line ConditionalExpression: a non-object has no `mode`, so `shape.mode` refuses it the same
-  if (typeof shape !== 'object' || shape.mode !== 'at-issue')
+  if (
+    // Stryker disable next-line ConditionalExpression: a non-object has no `mode`, so `shape.mode` refuses it the same
+    typeof shape !== 'object' ||
+    shape.mode !== 'at-issue'
+  )
     throw new AuthConfigError(STANDING_SHAPE);
 
   const version = shape.version ?? FIRST_STANDING_VERSION;
@@ -341,8 +344,12 @@ function resolveTrustedDevices(
   if (option === false) return null;
 
   // `true` or a string such as "false" from an env file would read as on with the defaults.
-  // Stryker disable next-line ConditionalExpression: null is typeof 'object', so the third check already passes it
-  if (option !== undefined && option !== null && typeof option !== 'object')
+  if (
+    option !== undefined &&
+    // Stryker disable next-line ConditionalExpression: null is typeof 'object', so the third check already passes it
+    option !== null &&
+    typeof option !== 'object'
+  )
     throw new AuthConfigError('twoFactor: trustedDevices must be false or an object');
 
   const ttlMs = configMilliseconds('twoFactor: trustedDevices.ttl', option?.ttl, '30d');

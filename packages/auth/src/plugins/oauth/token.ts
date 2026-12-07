@@ -55,8 +55,10 @@ function readTokens(data: Record<string, unknown>, now: number): ExchangedTokens
         accessToken: tokens.accessToken(),
         refreshToken: tokens.hasRefreshToken() ? tokens.refreshToken() : null,
         accessTokenExpiresAt:
-          // Stryker disable next-line ConditionalExpression: Number.isFinite is false for a non-number, so the typeof check adds nothing
-          typeof expiresIn === 'number' && Number.isFinite(expiresIn) && expiresIn > 0
+          Number.isFinite(expiresIn) &&
+          // Stryker disable next-line ConditionalExpression: Number.isFinite is false for a non-number, so this typeof check adds nothing
+          typeof expiresIn === 'number' &&
+          expiresIn > 0
             ? now + expiresIn * 1000
             : null,
       },

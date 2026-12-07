@@ -90,8 +90,11 @@ async function finish<A>(
   const redeemed = await core.tokens.redeemLink(STATE_PURPOSE, secrets.state);
   const state = param(params, 'state');
 
-  // Stryker disable next-line ConditionalExpression: a null state is read as the text 'null', which is never the hex state
-  if (state === null || !secretsEqual(state, secrets.state))
+  if (
+    // Stryker disable next-line ConditionalExpression: a null state is read as the text 'null', which is never the hex state
+    state === null ||
+    !secretsEqual(state, secrets.state)
+  )
     return refused(r, 'oauth_failed', 'state_mismatch', meta);
   if (redeemed.status !== 'valid')
     return refused(r, 'oauth_failed', `state_${redeemed.status}`, meta);
