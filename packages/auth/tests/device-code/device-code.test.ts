@@ -82,6 +82,42 @@ describe('device code: user codes', () => {
 });
 
 describe('device code: start', () => {
+  it('never gives two live logins one user code, even when both checks ran before either write', async () => {
+    // The second and fourth 32-byte draws are the two starts' user codes
+    // (the first and third are their device codes): force them equal.
+    let draws = 0;
+
+    const random = (bytes: Uint8Array) => {
+      if (bytes.length === 32) draws++;
+
+      if (draws === 2 || draws === 4) bytes.fill(7);
+      else cryptoRandom(bytes);
+    };
+
+    const t = deviceApp({ overrides: { random } });
+    const find = t.store.find.bind(t.store);
+
+    // Both starts look before either writes: the lookup finds nothing.
+    t.store.find = async (purpose, hash) =>
+      purpose === 'device-user-code' ? null : find(purpose, hash);
+
+    const first = await t.start();
+    const second = await t.start({ deviceName: 'other-box' });
+
+    t.store.find = find;
+
+    expect(second.userCode).not.toBe(first.userCode);
+
+    const owner = await t.user();
+
+    expect(await t.approve(owner, first.userCode)).toMatchObject({
+      ok: true,
+      value: { login: { deviceName: 'build-box' } },
+    });
+
+    expect(await t.poll(first.deviceCode)).toMatchObject({ ok: true });
+  });
+
   it('answers the codes, the verification page, the expiry and the interval', async () => {
     const t = deviceApp();
     const started = await t.start();

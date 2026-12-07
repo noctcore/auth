@@ -125,7 +125,9 @@ export class DeviceLogins {
   /**
    * Stores a new login under its device code's hash and its user code's
    * HMAC. False, with nothing stored, when a live login already holds that
-   * user code (draw another and try again).
+   * user code (draw another and try again). The check and the writes are
+   * not one atomic step, so the caller claims the code on an atomic counter
+   * first (the device-code plugin's start does).
    */
   async open(login: PendingLogin, device: string, userCode: string): Promise<boolean> {
     if (await this.store.find(USER_CODE_ROW_PURPOSE, userCode)) return false;
