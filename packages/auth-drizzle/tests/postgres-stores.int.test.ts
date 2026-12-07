@@ -55,6 +55,19 @@ describe.skipIf(!databaseUrl)('postgres session and counter stores', () => {
 
       const sessions = new DrizzleSessionStore({ db: open.db });
 
+      it('deletes any number of ids in one statement, bound as one array parameter', async () => {
+        const s = session();
+
+        await sessions.create(s, 60_000);
+
+        // More ids than PostgreSQL's 65 535 bind parameters: one parameter per
+        // id could not even be sent.
+        const ids = Array.from({ length: 70_000 }, (_, i) => `missing-${i}`);
+
+        expect(await sessions.delete(s.userId, [...ids, s.id])).toEqual([s.id]);
+        expect(await sessions.get(s.id)).toBeNull();
+      });
+
       it('stores the exact numbers, attributes as a JSON object, and none at all', async () => {
         const odd = session({
           createdAt: 1_700_000_000_000.5,
