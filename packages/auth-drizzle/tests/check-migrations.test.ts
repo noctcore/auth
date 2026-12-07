@@ -1,7 +1,8 @@
-// The migration check: the package's own migration passes and its rollback
-// is refused; every way of taking away a table, column, NOT NULL or key the
-// stores need is refused; additive statements pass. Also the command that
-// runs it over a folder.
+// The migration check, an allowlist: the package's own migration and a
+// realistic drizzle-kit migration pass; every statement that names a
+// protected table, key or index and is not one of the additive forms is
+// refused, every bypass found in review included. Also the command that runs
+// it over a folder.
 import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -22,6 +23,53 @@ const user = {
 
 const reasons = (text: string) => checkMigrationSql(text, user).map((p) => p.reason);
 
+const touches = (name: string) =>
+  `touches ${name} and is not one of the additive forms the check allows`;
+
+const DO_STRING = 'runs a DO block whose body is a string, which the check cannot read';
+const FUNCTION_STRING = 'defines a function whose body is a string, which the check cannot read';
+const CASCADE = 'drops with CASCADE, which can take a protected table, column or default with it';
+
+// A migration drizzle-kit writes for an app table next to the user table:
+// enum and foreign key DO blocks, a policy, a view, a trigger function.
+const DRIZZLE_KIT = `CREATE TYPE "public"."role" AS ENUM('member', 'admin');--> statement-breakpoint
+DO $$ BEGIN
+ CREATE TYPE "public"."status" AS ENUM('draft', 'live');
+EXCEPTION
+ WHEN duplicate_object THEN null;
+END $$;
+--> statement-breakpoint
+CREATE TABLE "posts" (
+	"id" text PRIMARY KEY NOT NULL,
+	"author_id" text NOT NULL REFERENCES "users"("id"),
+	"status" "status" DEFAULT 'draft' NOT NULL,
+	"updated_at" timestamp DEFAULT now()
+);
+--> statement-breakpoint
+ALTER TABLE "posts" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+DO $$ BEGIN
+ ALTER TABLE "posts" ADD CONSTRAINT "posts_author_id_users_id_fk" FOREIGN KEY ("author_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;
+EXCEPTION
+ WHEN duplicate_object THEN null;
+END $$;
+--> statement-breakpoint
+ALTER TABLE "posts" ADD CONSTRAINT "posts_editor_users_id_fk" FOREIGN KEY ("author_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+CREATE INDEX "posts_author_idx" ON "posts" USING btree ("author_id");--> statement-breakpoint
+CREATE POLICY "authors" ON "posts" AS PERMISSIVE FOR ALL TO public USING ("posts"."author_id" = (select "id" from "users" where "users"."email" = current_user));--> statement-breakpoint
+CREATE VIEW "public"."author_posts" AS (select "posts"."id", "users"."email" from "posts" join "users" on "users"."id" = "posts"."author_id");--> statement-breakpoint
+CREATE OR REPLACE FUNCTION touch_post() RETURNS trigger LANGUAGE plpgsql AS $fn$
+BEGIN
+  NEW.updated_at := now();
+  IF NOT EXISTS (SELECT 1 FROM users WHERE id = NEW.author_id) THEN
+    RAISE EXCEPTION $m$no author$m$;
+  END IF;
+  RETURN NEW;
+END $fn$;
+--> statement-breakpoint
+CREATE TRIGGER posts_touch BEFORE UPDATE ON "posts" FOR EACH ROW EXECUTE FUNCTION touch_post();--> statement-breakpoint
+COMMENT ON TABLE "auth_token" IS $$one row per pending token; it's hashed$$;--> statement-breakpoint
+GRANT SELECT ON "auth_session" TO reporting;`;
+
 describe('the migration check', () => {
   it('reads the protected tables from the Drizzle definitions', () => {
     expect(LIBRARY_TABLES.map((t) => t.name)).toEqual([
@@ -35,6 +83,7 @@ describe('the migration check', () => {
 
     expect(token?.columns).toContain('hash');
     expect(token?.constraints).toEqual(['auth_token_pkey', 'auth_token_purpose_hash_key']);
+    expect(token?.otherNames).toEqual(['auth_token_expires_at_idx']);
     expect(LIBRARY_TABLES[3]?.notNull).toContain('valid_until');
     expect(LIBRARY_TABLES[3]?.constraints).toEqual(['auth_counter_pkey']);
   });
@@ -50,95 +99,246 @@ describe('the migration check', () => {
     expect(checkMigrationSql(up)).toEqual([]);
 
     expect(checkMigrationSql(down).map((p) => p.reason)).toEqual([
-      'drops the table auth_counter',
-      'drops the table auth_session_epoch',
-      'drops the table auth_session',
-      'drops the table auth_token',
+      touches('auth_counter'),
+      touches('auth_session_epoch'),
+      touches('auth_session'),
+      touches('auth_token'),
     ]);
   });
 
+  it('passes a realistic drizzle-kit migration of an app table that refers to the protected ones', () => {
+    expect(checkMigrationSql(DRIZZLE_KIT, user)).toEqual([]);
+  });
+
+  // Every statement here names a protected table, key or index and is not
+  // one of the additive forms. Each bypass reported in earlier reviews is
+  // kept here and is now refused by construction.
   it.each([
-    ['DROP TABLE "auth_token";', 'drops the table auth_token'],
-    ['drop table if exists public.auth_counter cascade;', 'drops the table auth_counter'],
-    ['DROP TABLE "posts", "auth_session";', 'drops the table auth_session'],
-    ['TRUNCATE auth_session_epoch;', 'empties the table auth_session_epoch'],
-    [
-      'TRUNCATE TABLE ONLY auth_counter RESTART IDENTITY CASCADE;',
-      'empties the table auth_counter',
-    ],
+    ['DROP TABLE "auth_token";', [touches('auth_token')]],
+    ['drop table if exists public.auth_counter cascade;', [touches('auth_counter')]],
+    ['DROP TABLE "posts", "auth_session";', [touches('auth_session')]],
+    ['TRUNCATE auth_session_epoch;', [touches('auth_session_epoch')]],
+    ['TRUNCATE TABLE ONLY auth_counter RESTART IDENTITY CASCADE;', [touches('auth_counter')]],
+    ['TRUNCATE posts, ONLY auth_counter, auth_token *;', [touches('auth_counter')]],
     [
       'ALTER TABLE auth_token ADD CONSTRAINT c CHECK (attempts IN (1, 2)), DROP COLUMN expires_at;',
-      'drops the column auth_token.expires_at',
+      [touches('auth_token')],
     ],
-    ['ALTER TABLE "auth_token" DROP COLUMN "hash";', 'drops the column auth_token.hash'],
+    ['ALTER TABLE "auth_token" DROP COLUMN "hash";', [touches('auth_token')]],
     [
       'ALTER TABLE auth_session DROP COLUMN IF EXISTS valid_until CASCADE;',
-      'drops the column auth_session.valid_until',
+      [touches('auth_session')],
     ],
-    ['ALTER TABLE "users" DROP COLUMN "password_hash";', 'drops the column users.password_hash'],
-    ['ALTER TABLE "users" RENAME COLUMN "email" TO "mail";', 'renames the column users.email'],
-    ['ALTER TABLE "auth_counter" RENAME TO "counters";', 'renames the table auth_counter'],
-    [
-      'ALTER TABLE auth_counter SET SCHEMA archive;',
-      'moves the table auth_counter to another schema',
-    ],
+    ['ALTER TABLE "users" DROP COLUMN "password_hash";', [touches('users')]],
+    ['ALTER TABLE "users" RENAME COLUMN "email" TO "mail";', [touches('users')]],
+    ['ALTER TABLE "auth_counter" RENAME TO "counters";', [touches('auth_counter')]],
+    ['ALTER TABLE auth_counter SET SCHEMA archive;', [touches('auth_counter')]],
     [
       'ALTER TABLE "auth_session" ALTER COLUMN "created_at" SET DATA TYPE integer;',
-      'changes the type of auth_session.created_at',
+      [touches('auth_session')],
     ],
     [
       'ALTER TABLE auth_session ALTER COLUMN created_at TYPE bigint USING created_at::bigint;',
-      'changes the type of auth_session.created_at',
+      [touches('auth_session')],
     ],
     [
       'ALTER TABLE "auth_counter" ALTER COLUMN "valid_until" DROP NOT NULL;',
-      'drops NOT NULL from auth_counter.valid_until',
+      [touches('auth_counter')],
     ],
+    ['ALTER TABLE users ALTER COLUMN email DROP NOT NULL;', [touches('users')]],
     [
       'ALTER TABLE "auth_token" DROP CONSTRAINT "auth_token_purpose_hash_key";',
-      'drops the key auth_token_purpose_hash_key of auth_token',
+      [touches('auth_token')],
     ],
     [
       'ALTER TABLE auth_session DROP CONSTRAINT IF EXISTS auth_session_pkey;',
-      'drops the key auth_session_pkey of auth_session',
+      [touches('auth_session')],
     ],
     [
       '/* drizzle-kit */ ALTER TABLE "auth_token" ADD COLUMN "note" text, DROP COLUMN "attempts";',
-      'drops the column auth_token.attempts',
+      [touches('auth_token')],
     ],
-  ])('refuses %s', (statement, reason) => {
-    expect(reasons(statement)).toEqual([reason]);
+    ['ALTER TABLE users DROP CONSTRAINT users_email_unique;', [touches('users')]],
+    ['DROP INDEX auth_token_purpose_hash_key;', [touches('auth_token_purpose_hash_key')]],
+    [
+      'DROP INDEX CONCURRENTLY IF EXISTS auth_session_pkey CASCADE;',
+      [touches('auth_session_pkey')],
+    ],
+    ['DROP INDEX auth_session_valid_until_idx;', [touches('auth_session_valid_until_idx')]],
+    ['DROP INDEX users_email_unique;', [touches('users_email_unique')]],
+    // A non-ASCII dollar tag still opens a DO body.
+    ['DO $é$ BEGIN DROP TABLE auth_token; END $é$;', [touches('auth_token')]],
+    ['DO $ключ$ BEGIN DROP TABLE auth_session; END $ключ$;', [touches('auth_session')]],
+    // Bodies the check cannot read.
+    ["DO 'BEGIN DROP TABLE auth_counter; END';", [DO_STRING]],
+    ["DO LANGUAGE plpgsql E'BEGIN DROP TABLE auth_counter; END';", [DO_STRING]],
+    [
+      "CREATE OR REPLACE FUNCTION wipe() RETURNS void LANGUAGE plpgsql AS 'BEGIN DROP TABLE auth_token; END';",
+      [FUNCTION_STRING],
+    ],
+    ["CREATE PROCEDURE wipe() LANGUAGE sql AS 'TRUNCATE auth_token';", [FUNCTION_STRING]],
+    [
+      "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN DO 'BEGIN DROP TABLE auth_token; END'; END $$;",
+      [DO_STRING],
+    ],
+    // Table forms with a star, ONLY or parentheses.
+    ['ALTER TABLE auth_session * DROP COLUMN ip;', [touches('auth_session')]],
+    ['ALTER TABLE auth_session*DROP COLUMN ip;', [touches('auth_session')]],
+    ['ALTER TABLE IF EXISTS ONLY auth_token DROP COLUMN hash;', [touches('auth_token')]],
+    ['ALTER TABLE ONLY (auth_token) DROP COLUMN hash;', [touches('auth_token')]],
+    // Statements that reach protected tables without naming them.
+    ['DROP SCHEMA public CASCADE;', [CASCADE]],
+    ['DROP EXTENSION citext CASCADE;', [CASCADE]],
+    ['DROP TYPE "public"."role" CASCADE;', [CASCADE]],
+    ['DROP SEQUENCE users_id_seq CASCADE;', [CASCADE, touches('users_id_seq')]],
+    ['DROP OWNED BY app_owner;', ['drops everything a role owns, the protected tables included']],
+    [
+      'ALTER SCHEMA public RENAME TO archive;',
+      ['renames a schema, which moves the protected tables out of reach'],
+    ],
+    // Rules, deletes, renames.
+    ['CREATE RULE keep AS ON INSERT TO auth_token DO INSTEAD NOTHING;', [touches('auth_token')]],
+    [
+      'CREATE OR REPLACE RULE hide AS ON UPDATE TO public.users DO INSTEAD NOTHING;',
+      [touches('users')],
+    ],
+    ['CREATE RULE r AS ON INSERT TO posts DO ALSO DELETE FROM users;', [touches('users')]],
+    ['DELETE FROM auth_session WHERE true;', [touches('auth_session')]],
+    [
+      'WITH gone AS (DELETE FROM ONLY auth_token RETURNING id) SELECT count(*) FROM gone;',
+      [touches('auth_token')],
+    ],
+    ['DO $$ BEGIN DELETE FROM auth_counter; END $$;', [touches('auth_counter')]],
+    ['EXPLAIN ANALYZE DELETE FROM auth_token;', [touches('auth_token')]],
+    [
+      'ALTER TABLE auth_token RENAME CONSTRAINT auth_token_purpose_hash_key TO k; ALTER TABLE auth_token DROP CONSTRAINT k;',
+      [touches('auth_token'), touches('auth_token')],
+    ],
+    [
+      'ALTER INDEX IF EXISTS users_email_unique RENAME TO old_email;',
+      [touches('users_email_unique')],
+    ],
+    ['ALTER INDEX auth_token RENAME TO t; DROP TABLE t;', [touches('auth_token')]],
+    ['ALTER TABLE app.users DROP COLUMN email;', [touches('users')]],
+    // Reported in round 3.
+    ['ALTER TABLE"auth_token"DROP COLUMN"hash";', [touches('auth_token')]],
+    ['DELETE FROM auth_token"x";', [touches('auth_token')]],
+    ['ALTER TABLE auth_token_pkey RENAME TO k2;', [touches('auth_token_pkey')]],
+    ['ALTER VIEW auth_token RENAME COLUMN hash TO h2;', [touches('auth_token')]],
+    ['ALTER MATERIALIZED VIEW auth_session RENAME COLUMN ip TO addr;', [touches('auth_session')]],
+    ['ALTER FOREIGN TABLE auth_counter RENAME COLUMN key TO k;', [touches('auth_counter')]],
+    [
+      'MERGE INTO auth_token t USING expired e ON t.hash = e.hash WHEN MATCHED THEN DELETE;',
+      [touches('auth_token')],
+    ],
+    ['UPDATE auth_session SET valid_until = now();', [touches('auth_session')]],
+    ['UPDATE ONLY users SET password_hash = NULL;', [touches('users')]],
+    ['COPY auth_counter FROM stdin;', [touches('auth_counter')]],
+    ['ALTER TABLE auth_token ENABLE ROW LEVEL SECURITY;', [touches('auth_token')]],
+    ['ALTER TABLE auth_session ALTER COLUMN epoch DROP DEFAULT;', [touches('auth_session')]],
+    ['REVOKE ALL ON auth_token FROM app;', [touches('auth_token')]],
+    [
+      'CREATE TRIGGER t BEFORE INSERT ON auth_session FOR EACH ROW EXECUTE FUNCTION f();',
+      [touches('auth_session')],
+    ],
+    ['LOCK TABLE auth_session_epoch IN ACCESS EXCLUSIVE MODE;', [touches('auth_session_epoch')]],
+    // A quoted name cannot pass for several words.
+    ['CREATE POLICY "x on posts" ON users AS RESTRICTIVE USING (false);', [touches('users')]],
+    // Additions a library table cannot take.
+    ['ALTER TABLE auth_token ADD COLUMN note text NOT NULL;', [touches('auth_token')]],
+    ['ALTER TABLE auth_counter ADD COLUMN k int PRIMARY KEY;', [touches('auth_counter')]],
+    ['ALTER TABLE auth_token ADD CONSTRAINT one UNIQUE (user_id);', [touches('auth_token')]],
+    ['ALTER TABLE auth_session ADD CHECK (epoch < 0);', [touches('auth_session')]],
+    // Writes into a protected table, and tables built on one.
+    ["INSERT INTO auth_session (id) VALUES ('s');", [touches('auth_session')]],
+    [
+      "INSERT INTO users (id, email) VALUES ('a', 'b') ON CONFLICT (email) DO UPDATE SET password_hash = NULL;",
+      [touches('users')],
+    ],
+    ['CREATE TABLE shadow () INHERITS (users);', [touches('users')]],
+    ['CREATE TABLE IF NOT EXISTS auth_token (x int) INHERITS (posts);', [touches('auth_token')]],
+    ['CREATE TABLE copy AS SELECT * FROM auth_token;', [touches('auth_token')]],
+    ['CREATE OR REPLACE VIEW auth_counter AS SELECT 1;', [touches('auth_counter')]],
+    ['CREATE POLICY p ON auth_token USING (false);', [touches('auth_token')]],
+    // Writes inside function bodies.
+    [
+      'DO $$ DECLARE r record; BEGIN FOR r IN DELETE FROM auth_token RETURNING * LOOP END LOOP; END $$;',
+      [touches('auth_token')],
+    ],
+    [
+      'CREATE FUNCTION f() RETURNS SETOF auth_token LANGUAGE plpgsql AS $$ BEGIN RETURN QUERY DELETE FROM auth_token RETURNING *; END $$;',
+      [touches('auth_token')],
+    ],
+    [
+      'CREATE FUNCTION f() RETURNS void LANGUAGE sql BEGIN ATOMIC DELETE FROM auth_token; END;',
+      [touches('auth_token')],
+    ],
+  ])('refuses %s', (text, expected) => {
+    expect(reasons(text)).toEqual(expected);
   });
 
   it.each([
     'CREATE TABLE "posts" ("id" text PRIMARY KEY);',
     'ALTER TABLE "auth_token" ADD COLUMN "note" text;',
+    'ALTER TABLE auth_token ADD COLUMN IF NOT EXISTS tries integer NOT NULL DEFAULT 0;',
+    'ALTER TABLE auth_token ADD CONSTRAINT auth_token_user_fk FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE;',
     'CREATE INDEX "auth_session_ip_idx" ON "auth_session" ("ip");',
-    'ALTER TABLE "users" ADD COLUMN "display_name" text;',
-    'ALTER TABLE "users" DROP COLUMN "nickname";',
-    'ALTER TABLE "users" ALTER COLUMN "display_name" SET DATA TYPE varchar(80);',
-    'ALTER TABLE "auth_session" ALTER COLUMN "attributes" DROP NOT NULL;',
-    'ALTER TABLE "auth_token" DROP CONSTRAINT "auth_token_note_check";',
+    'CREATE UNIQUE INDEX CONCURRENTLY users_name_idx ON users (display_name);',
+    'ALTER TABLE "users" ADD COLUMN "display_name" text NOT NULL;',
+    'ALTER TABLE users ADD CONSTRAINT users_name_check CHECK (length(display_name) > 0);',
     'DROP TABLE "auth_tokens_old";',
+    'DROP TABLE posts CASCADE;',
+    'DROP TYPE "public"."role";',
+    'DROP SCHEMA archive;',
     '-- ALTER TABLE "auth_token" DROP COLUMN "hash";\nSELECT 1;',
-  ])('passes %s', (statement) => {
-    expect(reasons(statement)).toEqual([]);
+    "COMMENT ON COLUMN users.email IS 'sign-in address';",
+    'SELECT count(*) FROM auth_token;',
+    "SELECT $$it's a string, not code: DROP TABLE auth_token$$;",
+    "INSERT INTO users (id, email) VALUES ('admin', 'admin@example.com') ON CONFLICT DO NOTHING;",
+    'INSERT INTO posts (author_id) SELECT id FROM users;',
+    'UPDATE posts SET author_id = (SELECT id FROM users LIMIT 1);',
+    'DELETE FROM posts USING users WHERE posts.author_id = users.id AND users.deleted_at IS NOT NULL;',
+    'MERGE INTO posts p USING users u ON p.author_id = u.id WHEN MATCHED THEN DELETE;',
+    'CREATE MATERIALIZED VIEW user_count AS SELECT count(*) FROM users;',
+    "DO $$ BEGIN INSERT INTO posts (id) VALUES ('a') ON CONFLICT DO NOTHING; END $$;",
+    'DO $$ BEGIN IF EXISTS (SELECT 1 FROM users) THEN RAISE NOTICE $m$x$m$; END IF; END $$;',
+    'DO $$ DECLARE n int; BEGIN n := (SELECT count(*) FROM auth_session); PERFORM pg_sleep(0); END $$;',
+    "CREATE FUNCTION f(a text DEFAULT 'x') RETURNS text LANGUAGE sql AS $$ SELECT a $$;",
+    'CREATE RULE keep AS ON INSERT TO posts DO INSTEAD NOTHING;',
+    'ALTER INDEX posts_title_idx RENAME TO posts_heading_idx;',
+    'ALTER TABLE posts * DROP COLUMN body;',
+    'ALTER TABLE posts ADD CONSTRAINT posts_author_fk FOREIGN KEY (author_id) REFERENCES public.users(id);',
+    `ALTER TABLE posts ${Array.from({ length: 150 }, (_, i) => `DROP COLUMN c${i}`).join(', ')};`,
+  ])('passes %s', (text) => {
+    expect(reasons(text)).toEqual([]);
   });
 
-  it('checks the user table only when it is named', () => {
+  it('checks the user table only when it is named, under any schema and case', () => {
     expect(checkMigrationSql('ALTER TABLE users DROP COLUMN email;')).toEqual([]);
 
-    expect(reasons('ALTER TABLE users DROP COLUMN email;')).toEqual([
-      'drops the column users.email',
-    ]);
+    expect(reasons('ALTER TABLE users DROP COLUMN nickname;')).toEqual([touches('users')]);
+    expect(reasons('ALTER TABLE "Users" DROP COLUMN email;')).toEqual([touches('users')]);
+
+    expect(
+      checkMigrationSql('DROP INDEX accounts_mail_lower_idx;', {
+        userTable: {
+          name: 'app.accounts',
+          columns: ['account_id', 'mail'],
+          constraints: ['accounts_mail_lower_idx'],
+        },
+      }).map((p) => p.reason),
+    ).toEqual([touches('accounts_mail_lower_idx')]);
   });
 
   it('splits drizzle-kit statement breakpoints and plain semicolons', () => {
     expect(
-      reasons(
+      checkMigrationSql(
         'ALTER TABLE "auth_token" ADD COLUMN "a" text;\n--> statement-breakpoint\nALTER TABLE "auth_token" DROP COLUMN "user_id"',
+        user,
       ),
-    ).toEqual(['drops the column auth_token.user_id']);
+    ).toEqual([
+      { statement: 'alter table auth_token drop column user_id', reason: touches('auth_token') },
+    ]);
   });
 
   it.each([
@@ -146,17 +346,14 @@ describe('the migration check', () => {
     ['a -- inside a string', "SELECT '--'; DROP TABLE auth_token;"],
     ['a ; inside a string', "SELECT ';'; ALTER TABLE auth_token DROP COLUMN hash;"],
     ['an escaped quote in an E string', "SELECT E'\\'; DROP TABLE x;'; DROP TABLE auth_token;"],
+    ['an escaped quote in an e string', "SELECT e'\\''; DROP TABLE auth_token;"],
     ['a doubled quote', "SELECT 'it''s'; DROP TABLE auth_token;"],
     ['a quoted name holding ; and --', 'SELECT 1 AS "a;--b"; DROP TABLE "auth_token";'],
     ['a quoted name with a doubled quote', 'SELECT 1 AS "a"";b"; DROP TABLE "auth_token";'],
     ['a nested block comment', '/* outer /* inner */ still a comment */ DROP TABLE auth_token;'],
-    ['a dollar body holding ; and --', 'SELECT $x$ ; -- $x$; DROP TABLE auth_token;'],
+    ['a dollar string holding ; and --', 'SELECT $x$ ; -- $x$; DROP TABLE auth_token;'],
   ])('reads past %s and still sees the DROP after it', (_, text) => {
-    expect(reasons(text)).toContain(
-      text.includes('DROP COLUMN')
-        ? 'drops the column auth_token.hash'
-        : 'drops the table auth_token',
-    );
+    expect(reasons(text)).toEqual([touches('auth_token')]);
   });
 
   it.each([
@@ -164,37 +361,43 @@ describe('the migration check', () => {
     ['a line comment', '-- DROP TABLE auth_token;\nSELECT 1;'],
     ['a string', "INSERT INTO notes VALUES ('DROP TABLE auth_token');"],
     ['a nested comment', '/* a /* DROP TABLE auth_token; */ b */ SELECT 1;'],
+    ['a dollar string constant', 'COMMENT ON TABLE posts IS $c$DROP TABLE auth_token;$c$;'],
   ])('ignores a DROP inside %s', (_, text) => {
     expect(reasons(text)).toEqual([]);
   });
 
-  it('reads a DO block and a function body as SQL', () => {
-    expect(reasons('DO $$ BEGIN DROP TABLE auth_token; END $$;')).toEqual([
-      'drops the table auth_token',
-    ]);
-
+  it('reads a DO block and a function body as SQL, and a dollar string elsewhere as a string', () => {
     expect(
       reasons(
         'CREATE FUNCTION f() RETURNS void AS $body$\nBEGIN\n  IF true THEN ALTER TABLE auth_counter ALTER COLUMN valid_until DROP NOT NULL; END IF;\nEND $body$ LANGUAGE plpgsql;',
       ),
-    ).toEqual(['drops NOT NULL from auth_counter.valid_until']);
+    ).toEqual([touches('auth_counter')]);
+
+    expect(reasons('DO LANGUAGE plpgsql $$ BEGIN DROP TABLE auth_token; END $$;')).toEqual([
+      touches('auth_token'),
+    ]);
+
+    expect(reasons('DO /* c */ $$ BEGIN DROP TABLE auth_token; END $$;')).toEqual([
+      touches('auth_token'),
+    ]);
 
     expect(reasons('SELECT $1, a$b$c FROM t;')).toEqual([]);
+    expect(reasons("SELECT $$it's$$, $q$ DROP TABLE auth_token $q$;")).toEqual([]);
   });
 
   it('refuses bodies nested past what it reads, and a body that never closes inside', () => {
-    expect(reasons('DO $a$ $b$ $c$ $d$ DROP TABLE auth_token; $d$ $c$ $b$ $a$;')).toEqual([
-      'nests dollar-quoted bodies more than 3 deep, so the rest cannot be checked',
-    ]);
+    expect(
+      reasons(
+        'DO $a$ BEGIN DO $b$ BEGIN DO $c$ BEGIN DO $d$ BEGIN DROP TABLE auth_token; END $d$; END $c$; END $b$; END $a$;',
+      ),
+    ).toEqual(['nests code bodies more than 3 deep, so the rest cannot be checked']);
 
-    expect(reasons('DO $a$ $b$ $c$ SELECT 1; $c$ $b$ $a$;')).toEqual([]);
+    expect(
+      reasons('DO $a$ BEGIN DO $b$ BEGIN DO $c$ BEGIN PERFORM 1; END $c$; END $b$; END $a$;'),
+    ).toEqual([]);
 
     expect(reasons("DO $$ SELECT 'oops; $$; DROP TABLE auth_token;")).toEqual([
-      'has a string inside a dollar-quoted body that never closes, so the rest cannot be checked (PostgreSQL refuses it too)',
-    ]);
-
-    expect(reasons("SELECT e'\\''; DROP TABLE auth_token;")).toEqual([
-      'drops the table auth_token',
+      'has a string inside a code body that never closes, so the rest cannot be checked',
     ]);
   });
 
@@ -202,229 +405,48 @@ describe('the migration check', () => {
     ['a block comment', 'SELECT 1; /*\nDROP TABLE auth_token;'],
     ['a string', "SELECT 'oops; DROP TABLE auth_token;"],
     ['a quoted name', 'SELECT "oops; DROP TABLE auth_token;'],
-    ['a dollar-quoted body', 'DO $$ BEGIN DROP TABLE auth_token; END;'],
+    ['a dollar-quoted string or body', 'DO $$ BEGIN DROP TABLE auth_token; END;'],
   ])('refuses a file with %s that never closes', (kind, text) => {
-    expect(reasons(text)).toContain(
-      `has ${kind} that never closes, so the rest cannot be checked (PostgreSQL refuses it too)`,
-    );
-  });
-
-  it('refuses dropping a unique key or index of the library tables, and the user table email key', () => {
-    expect(reasons('DROP INDEX auth_token_purpose_hash_key;')).toEqual([
-      'drops the key auth_token_purpose_hash_key of auth_token',
-    ]);
-
-    expect(reasons('DROP INDEX CONCURRENTLY IF EXISTS auth_session_pkey CASCADE;')).toEqual([
-      'drops the key auth_session_pkey of auth_session',
-    ]);
-
-    expect(reasons('DROP INDEX auth_session_valid_until_idx;')).toEqual([]);
-
-    expect(reasons('ALTER TABLE users DROP CONSTRAINT users_email_unique;')).toEqual([
-      'drops the key users_email_unique of users',
-    ]);
-
-    expect(reasons('ALTER TABLE users DROP CONSTRAINT users_email_key;')).toEqual([
-      'drops the key users_email_key of users',
-    ]);
-
-    expect(reasons('DROP INDEX users_email_unique;')).toEqual([
-      'drops the key users_email_unique of users',
-    ]);
-
-    expect(reasons('ALTER TABLE users DROP CONSTRAINT users_pkey;')).toEqual([
-      'drops the key users_pkey of users',
-    ]);
-
-    expect(reasons('ALTER TABLE users ALTER COLUMN email DROP NOT NULL;')).toEqual([
-      'drops NOT NULL from users.email',
-    ]);
-
-    expect(reasons('ALTER TABLE users ALTER COLUMN deleted_at DROP NOT NULL;')).toEqual([]);
-    expect(reasons('ALTER TABLE users DROP CONSTRAINT users_nickname_key;')).toEqual([]);
-
-    expect(
-      checkMigrationSql('DROP INDEX accounts_mail_lower_idx;', {
-        userTable: {
-          name: 'accounts',
-          columns: ['account_id', 'mail'],
-          constraints: ['accounts_mail_lower_idx'],
-        },
-      }).map((p) => p.reason),
-    ).toEqual(['drops the key accounts_mail_lower_idx of accounts']);
-  });
-
-  // Each of these runs on PostgreSQL 17 and takes away what the stores need.
-  it.each([
-    [
-      'a dollar tag with a non-ASCII letter',
-      'DO $é$ BEGIN DROP TABLE auth_token; END $é$;',
-      ['drops the table auth_token'],
-    ],
-    [
-      'a dollar tag of non-ASCII letters only',
-      'DO $ключ$ BEGIN DROP TABLE auth_session; END $ключ$;',
-      ['drops the table auth_session'],
-    ],
-    [
-      'a DO block with a single-quoted body',
-      "DO 'BEGIN DROP TABLE auth_counter; END';",
-      ['runs a DO block whose body is a string, which the check cannot read'],
-    ],
-    [
-      'a DO block with an escape string body and a language',
-      "DO LANGUAGE plpgsql E'BEGIN DROP TABLE auth_counter; END';",
-      ['runs a DO block whose body is a string, which the check cannot read'],
-    ],
-    [
-      'a function with a single-quoted body',
-      "CREATE OR REPLACE FUNCTION wipe() RETURNS void LANGUAGE plpgsql AS 'BEGIN DROP TABLE auth_token; END';",
-      ['defines a function whose body is a string, which the check cannot read'],
-    ],
-    [
-      'a procedure with a single-quoted body',
-      "CREATE PROCEDURE wipe() LANGUAGE sql AS 'TRUNCATE auth_token';",
-      ['defines a function whose body is a string, which the check cannot read'],
-    ],
-    [
-      'a single-quoted DO block inside a dollar body',
-      "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN DO 'BEGIN DROP TABLE auth_token; END'; END $$;",
-      ['runs a DO block whose body is a string, which the check cannot read'],
-    ],
-    [
-      'an ALTER TABLE with a star',
-      'ALTER TABLE auth_session * DROP COLUMN ip;',
-      ['drops the column auth_session.ip'],
-    ],
-    [
-      'an ALTER TABLE with a star and no spaces',
-      'ALTER TABLE auth_session*DROP COLUMN ip;',
-      ['drops the column auth_session.ip'],
-    ],
-    [
-      'an ALTER TABLE IF EXISTS ONLY',
-      'ALTER TABLE IF EXISTS ONLY auth_token DROP COLUMN hash;',
-      ['drops the column auth_token.hash'],
-    ],
-    [
-      'an ALTER TABLE ONLY with parentheses',
-      'ALTER TABLE ONLY (auth_token) DROP COLUMN hash;',
-      ['drops the column auth_token.hash'],
-    ],
-    [
-      'a TRUNCATE with a star and an ONLY in its list',
-      'TRUNCATE posts, ONLY auth_counter, auth_token *;',
-      ['empties the table auth_counter', 'empties the table auth_token'],
-    ],
-    [
-      'a schema dropped with CASCADE',
-      'DROP SCHEMA public CASCADE;',
-      ['drops a schema with CASCADE, which drops every table in it'],
-    ],
-    [
-      'a role dropping what it owns',
-      'DROP OWNED BY app_owner;',
-      ['drops everything a role owns, the protected tables included'],
-    ],
-    [
-      'a rule on a library table',
-      'CREATE RULE keep AS ON INSERT TO auth_token DO INSTEAD NOTHING;',
-      ['creates the rule keep on the table auth_token'],
-    ],
-    [
-      'a rule on the user table',
-      'CREATE OR REPLACE RULE hide AS ON UPDATE TO public.users DO INSTEAD NOTHING;',
-      ['creates the rule hide on the table users'],
-    ],
-    [
-      'a DELETE FROM a library table',
-      'DELETE FROM auth_session WHERE true;',
-      ['deletes rows of the table auth_session'],
-    ],
-    [
-      'a DELETE inside a WITH',
-      'WITH gone AS (DELETE FROM ONLY auth_token RETURNING id) SELECT count(*) FROM gone;',
-      ['deletes rows of the table auth_token'],
-    ],
-    [
-      'a DELETE inside a DO block',
-      'DO $$ BEGIN DELETE FROM auth_counter; END $$;',
-      ['deletes rows of the table auth_counter'],
-    ],
-    [
-      'a renamed key, then dropped under its new name',
-      'ALTER TABLE auth_token RENAME CONSTRAINT auth_token_purpose_hash_key TO k; ALTER TABLE auth_token DROP CONSTRAINT k;',
-      ['renames the key auth_token_purpose_hash_key of auth_token'],
-    ],
-    [
-      'a renamed unique index of the user table',
-      'ALTER INDEX IF EXISTS users_email_unique RENAME TO old_email;',
-      ['renames the key users_email_unique of users'],
-    ],
-    [
-      'a table renamed through ALTER INDEX',
-      'ALTER INDEX auth_token RENAME TO t; DROP TABLE t;',
-      ['renames the table auth_token'],
-    ],
-    [
-      'a DELETE run by EXPLAIN ANALYZE',
-      'EXPLAIN ANALYZE DELETE FROM auth_token;',
-      ['deletes rows of the table auth_token'],
-    ],
-    [
-      'a statement holding more verbs than the check reads',
-      `ALTER TABLE posts ${Array.from({ length: 101 }, (_, i) => `DROP COLUMN c${i}`).join(', ')};`,
-      ['holds more than 100 statements in one, too many to check; split it'],
-    ],
-    [
-      'a table in another schema',
-      'ALTER TABLE app.users DROP COLUMN email;',
-      ['drops the column users.email'],
-    ],
-  ])('refuses %s', (_, text, expected) => {
-    expect(reasons(text)).toEqual(expected);
+    expect(reasons(text)).toContain(`has ${kind} that never closes, so the rest cannot be checked`);
   });
 
   it.each([
-    'INSERT INTO posts (id) VALUES (1) ON CONFLICT DO NOTHING;',
-    "DO $$ BEGIN INSERT INTO posts (id) VALUES ('a') ON CONFLICT DO NOTHING; END $$;",
-    "DO $$ BEGIN RAISE NOTICE 'x'; END $$ LANGUAGE plpgsql;",
-    "CREATE FUNCTION f(a text DEFAULT 'x') RETURNS text LANGUAGE sql AS $$ SELECT a $$;",
-    'CREATE RULE keep AS ON INSERT TO posts DO INSTEAD NOTHING;',
-    'DELETE FROM posts WHERE id = 1;',
-    'DELETE FROM users WHERE deleted_at IS NOT NULL;',
-    'DROP SCHEMA archive;',
-    'ALTER INDEX posts_title_idx RENAME TO posts_heading_idx;',
-    'ALTER TABLE auth_token RENAME CONSTRAINT auth_token_note_check TO auth_token_memo_check;',
-    'ALTER TABLE posts * DROP COLUMN body;',
-    `ALTER TABLE posts ${Array.from({ length: 99 }, (_, i) => `DROP COLUMN c${i}`).join(', ')};`,
-  ])('passes %s', (text) => {
-    expect(reasons(text)).toEqual([]);
+    ['in a statement', 'ALTER TABLE U&"auth_token" DROP COLUMN hash;'],
+    ['with escapes', 'DROP TABLE U&"\\0061uth_token";'],
+    ['with UESCAPE', 'DROP TABLE U&"!0061uth_token" UESCAPE \'!\';'],
+    ['in lowercase', 'DROP TABLE u&"auth_token";'],
+    ['inside a DO body', 'DO $$ BEGIN DROP TABLE U&"auth_token"; END $$;'],
+  ])('refuses a U& quoted name %s, which it does not decode', (_, text) => {
+    expect(reasons(text)).toEqual([
+      'has a U& quoted name, which the check does not decode, so the rest cannot be checked',
+    ]);
+  });
+
+  it('reads a name ending in u or an & before a quote as usual', () => {
+    expect(reasons('SELECT 1 AS menu&"x";')).toEqual([]);
+    expect(reasons('DROP TABLE xu&"auth_token";')).toEqual([touches('auth_token')]);
   });
 
   it.each([
-    ['many unclosed comment openers', `/*${'a/*'.repeat(200_000)}`, 1],
-    ['many line comment markers', `--${'--'.repeat(200_000)}`, 0],
-    ['an ALTER TABLE of many commas', `ALTER TABLE auth_token ${','.repeat(200_000)}(`, 0],
-    ['a TRUNCATE of many options', `TRUNCATE x${' cascade'.repeat(50_000)}a`, 0],
-    ['many unclosed strings', `${"'a".repeat(200_000)}`, 0],
-    ['many dollar openers', `${'$a$ '.repeat(100_000)}`, 0],
-    ['many quoted names', `${'"a" '.repeat(100_000)}`, 0],
-    ['many statements', `${'SELECT 1; '.repeat(50_000)}`, 0],
-    ['a word of many dollar signs', `SELECT ${'a$'.repeat(200_000)}`, 0],
-    ['many schema-like names', `SELECT ${'a.'.repeat(200_000)}`, 0],
-    ['many DO verbs in a body', `DO $$ ${'do '.repeat(100_000)} $$`, 0],
-    [
-      'many ALTER TABLE verbs',
-      `ALTER TABLE auth_token ${'alter table auth_token '.repeat(50_000)}`,
-      1,
-    ],
-    ['many DO LANGUAGE verbs in a body', `DO $$ ${'do language '.repeat(50_000)} $$`, 1],
-    ['many verbs after parentheses', `SELECT ${'(delete '.repeat(100_000)}`, 1],
-  ])('reads %s in linear time', (_, text, problems) => {
+    ['many unclosed comment openers', `/*${'a/*'.repeat(200_000)}`],
+    ['many line comment markers', `--${'--'.repeat(200_000)}`],
+    ['an ALTER TABLE of many commas', `ALTER TABLE auth_token ${','.repeat(200_000)}(`],
+    ['a TRUNCATE of many options', `TRUNCATE x${' cascade'.repeat(50_000)}a`],
+    ['many unclosed strings', `${"'a".repeat(200_000)}`],
+    ['many dollar openers', `${'$a$ '.repeat(100_000)}`],
+    ['many dollar strings', `SELECT ${'$a$x$a$ '.repeat(100_000)}`],
+    ['many DO bodies', `${'DO $$ BEGIN END $$; '.repeat(30_000)}`],
+    ['many quoted names', `${'"a b.c" '.repeat(100_000)}`],
+    ['many statements', `${'SELECT 1; '.repeat(50_000)}`],
+    ['a word of many dollar signs', `SELECT ${'a$'.repeat(200_000)}`],
+    ['many schema-like names', `SELECT ${'a.'.repeat(200_000)}`],
+    ['many control words in a body', `DO $$ ${'begin then '.repeat(100_000)} $$`],
+    ['many protected names', `SELECT ${'auth_token '.repeat(100_000)}`],
+    ['many REFERENCES', `CREATE TABLE p (${'a int references users, '.repeat(50_000)})`],
+  ])('reads %s in linear time', (_, text) => {
     const started = performance.now();
 
-    expect(reasons(text).length).toBeLessThanOrEqual(problems);
+    expect(reasons(text).length).toBeLessThanOrEqual(2);
     expect(performance.now() - started).toBeLessThan(2_000);
   });
 });
@@ -498,7 +520,7 @@ describe('auth-drizzle-check-migrations', () => {
       expect(run([bad, '--user-table', table], (line) => lines.push(line))).toBe(1);
 
       expect(lines[0]).toBe(
-        `${bad}: drops the column users.email\n  alter table users drop column email`,
+        `${bad}: touches users and is not one of the additive forms the check allows\n  alter table app.users drop column email`,
       );
     }
 
@@ -532,10 +554,27 @@ describe('auth-drizzle-check-migrations', () => {
     expect(run([dir, '--user-table', 'users'], (line) => lines.push(line))).toBe(1);
 
     expect(lines[0]).toBe(
-      `${bad}: drops the column users.password_hash\n  alter table users drop column password_hash`,
+      `${bad}: touches users and is not one of the additive forms the check allows\n  alter table users drop column password_hash`,
     );
 
     expect(lines.at(-1)).toContain('refused 1 statement(s)');
+
+    // A file reviewed by hand can be left out, by any spelling of its path.
+    const allowed: string[] = [];
+
+    expect(
+      run(
+        [dir, '--user-table', 'users', '--allow', join(dir, 'nested', '.', '0002_drop.sql')],
+        (line) => allowed.push(line),
+      ),
+    ).toBe(0);
+
+    expect(allowed).toEqual([
+      `${bad}: left out by --allow (reviewed by hand)`,
+      'auth-drizzle: 2 migration file(s) keep every table and column the stores need',
+    ]);
+
+    expect(parseArguments(['a', '--allow']).allow).toBeUndefined();
     rmSync(bad);
   });
 

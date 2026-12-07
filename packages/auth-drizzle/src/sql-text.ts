@@ -2,7 +2,8 @@
  * Splits a migration's SQL text into statements in one left-to-right pass,
  * following PostgreSQL's rules for comments, strings, quoted names and
  * dollar quotes, so a statement cannot hide inside a comment and a `;` or
- * `--` inside a string or name does not end one:
+ * `--` inside a string or name does not end one. What it gives back is for
+ * the migration check to match names in, not a parse:
  *
  * - `--` comments run to the end of the line; a `-->` comment at the start
  *   of a line (drizzle-kit's statement breakpoint) also ends a statement;
@@ -10,34 +11,42 @@
  * - `'...'` strings end at a quote that is not doubled (`''`), and an
  *   `E'...'` string also skips a backslash escape; a string becomes `''`,
  *   so SQL held in a string (`EXECUTE '...'`, a single-quoted `DO` or
- *   function body) is not read here: the migration check refuses those
- *   bodies instead;
- * - `"..."` names end at a quote that is not doubled; the name is kept
- *   without its quotes;
- * - `$tag$ ... $tag$` (or `$$ ... $$`) bodies are read as SQL of their own,
- *   so a DROP inside a `DO` block or a function body is seen too; a tag is
+ *   function body) is not read here: the check refuses those bodies instead;
+ * - `"..."` names end at a quote that is not doubled; the name is kept as it
+ *   is written, with a space on each side, so it is a token of its own and
+ *   cannot join the words around it, and with a NUL in place of any space,
+ *   dot, comma, parenthesis, `*`, `;` or `=` in it, so it cannot pass for
+ *   several words either. A `U&"..."` name is not decoded: it stops the
+ *   pass, and the check refuses the file;
+ * - text outside quotes is lowercased (PostgreSQL folds unquoted names);
+ * - `$tag$ ... $tag$` (or `$$ ... $$`) is code only right after `DO` (or
+ *   `DO LANGUAGE name`) or `AS` (a function or procedure body): it is read as
+ *   SQL of its own, so a DROP inside a `DO` block or a function body is seen
+ *   too. Anywhere else it is a string constant and becomes `''`. A tag is
  *   named like an unquoted identifier, non-ASCII letters included;
  * - `;` ends a statement anywhere else.
  *
  * Every step moves forward and each character is read once per level of
  * dollar quoting, so the pass is linear in the text. A comment, string, name
- * or dollar body that never closes stops the pass: the rest of the file
- * cannot be read safely (PostgreSQL refuses such a file too), and the check
- * reports it instead of guessing. So do bodies nested more than three deep.
+ * or dollar quote that never closes stops the pass, since the rest of the
+ * file cannot be split safely, and so do code bodies nested more than three
+ * deep.
  */
 
 export interface SqlText {
-  /** The statements, comments removed, strings emptied, names unquoted; not yet normalised. */
+  /** The statements: comments removed, strings emptied, quoted names spaced, the rest lowercased. */
   readonly statements: string[];
-  /** The statements read inside dollar-quoted bodies (a `DO` block, a function), at any depth. */
+  /** The statements read inside code bodies (a `DO` block, a function), at any depth. */
   readonly bodyStatements: string[];
   /** What never closed, when the pass had to stop: `a block comment`, `a string`, and so on. */
   readonly unclosed?: string;
-  /** Set when dollar-quoted bodies nest deeper than the pass reads: the rest is not read either. */
+  /** Set when code bodies nest deeper than the pass reads: the rest is not read either. */
   readonly tooDeep?: true;
+  /** Set when a `U&"..."` name stopped the pass: it is not decoded, so the rest is not read. */
+  readonly unicodeName?: true;
 }
 
-/** Dollar-quoted bodies inside bodies are read this deep; a deeper one stops the pass. */
+/** Code bodies inside bodies are read this deep; a deeper one stops the pass. */
 const MAX_DEPTH = 3;
 
 // PostgreSQL names a tag like an identifier: a letter (any byte above 127
@@ -46,6 +55,21 @@ const MAX_DEPTH = 3;
 // identifier, never a tag.
 const DOLLAR_TAG = /\$(?:[A-Za-z_\u0080-\u{10FFFF}][\w\u0080-\u{10FFFF}]*)?\$/uy;
 const WORD_CHAR = /[\w$\u0080-\u{10FFFF}]/u;
+
+/** What comes right before a dollar quote that makes it a code body. */
+const CODE_BEFORE = /(?:^|[^\w$])(?:do|as|do\s+language\s+[^\s()]+)\s*$/u;
+
+/**
+ * What would split a quoted name into several words or a qualified name
+ * (`"x on users"`, `"public.users"`): written as `QUOTED_SEPARATOR` instead,
+ * so the name stays one token. PostgreSQL allows no NUL in a name.
+ */
+const NAME_SEPARATORS = /[\s.,()*;=]/gu;
+
+export const QUOTED_SEPARATOR = '\u0000';
+
+/** How much of the text just before a dollar quote decides whether it is code. */
+const CONTEXT = 120;
 
 /** Where a block comment opened at `start` ends (just past its last `*\/`), or -1. */
 function blockCommentEnd(text: string, start: number): number {
@@ -106,6 +130,15 @@ function quotedName(text: string, start: number): { name: string; end: number } 
   return null;
 }
 
+/** True when the quote at `start` opens a `U&"..."` name. */
+function isUnicodeName(text: string, start: number): boolean {
+  return (
+    text[start - 1] === '&' &&
+    (text[start - 2] === 'u' || text[start - 2] === 'U') &&
+    !WORD_CHAR.test(text[start - 3] ?? '')
+  );
+}
+
 /** The dollar quote tag at `start` (`$$` or `$name$`), or null when there is none. */
 function dollarTag(text: string, start: number): string | null {
   if (WORD_CHAR.test(text[start - 1] ?? '')) return null;
@@ -120,26 +153,32 @@ export function readSql(text: string, depth = 0): SqlText {
   const statements: string[] = [];
   const bodyStatements: string[] = [];
   let parts: string[] = [];
+  // The last few characters written, to tell a code body from a string.
+  let recent = '';
   let plainFrom = 0;
   let lineStart = true;
   let at = 0;
 
+  const write = (part: string) => {
+    parts.push(part);
+    recent = (recent + part).slice(-CONTEXT);
+  };
+
   const flushPlain = (to: number) => {
-    if (to > plainFrom) parts.push(text.slice(plainFrom, to));
+    if (to > plainFrom) write(text.slice(plainFrom, to).toLowerCase());
   };
 
   const endStatement = () => {
     statements.push(parts.join(''));
     parts = [];
+    recent = '';
   };
 
-  const stop = (unclosed: string | null): SqlText => {
+  const stop = (end: Pick<SqlText, 'unclosed' | 'tooDeep' | 'unicodeName'>): SqlText => {
     flushPlain(at);
     endStatement();
 
-    return unclosed === null
-      ? { statements, bodyStatements, tooDeep: true }
-      : { statements, bodyStatements, unclosed };
+    return { statements, bodyStatements, ...end };
   };
 
   while (at < text.length) {
@@ -153,34 +192,36 @@ export function readSql(text: string, depth = 0): SqlText {
 
       const newline = text.indexOf('\n', at);
 
-      parts.push(' ');
+      write(' ');
       skipTo = newline === -1 ? text.length : newline;
     } else if (text.startsWith('/*', at)) {
       flushPlain(at);
 
       const end = blockCommentEnd(text, at);
 
-      if (end === -1) return stop('a block comment');
+      if (end === -1) return stop({ unclosed: 'a block comment' });
 
-      parts.push(' ');
+      write(' ');
       skipTo = end;
     } else if (char === "'") {
       flushPlain(at);
 
       const end = stringEnd(text, at);
 
-      if (end === -1) return stop('a string');
+      if (end === -1) return stop({ unclosed: 'a string' });
 
-      parts.push("''");
+      write("''");
       skipTo = end;
     } else if (char === '"') {
       flushPlain(at);
 
+      if (isUnicodeName(text, at)) return stop({ unicodeName: true });
+
       const quoted = quotedName(text, at);
 
-      if (!quoted) return stop('a quoted name');
+      if (!quoted) return stop({ unclosed: 'a quoted name' });
 
-      parts.push(quoted.name);
+      write(` ${quoted.name.replace(NAME_SEPARATORS, QUOTED_SEPARATOR)} `);
       skipTo = quoted.end;
     } else if (char === '$') {
       const tag = dollarTag(text, at);
@@ -190,21 +231,24 @@ export function readSql(text: string, depth = 0): SqlText {
 
         const close = text.indexOf(tag, at + tag.length);
 
-        if (close === -1) return stop('a dollar-quoted body');
+        if (close === -1) return stop({ unclosed: 'a dollar-quoted string or body' });
 
-        const body = text.slice(at + tag.length, close);
+        if (CODE_BEFORE.test(recent)) {
+          if (depth >= MAX_DEPTH) return stop({ tooDeep: true });
 
-        if (depth >= MAX_DEPTH) return stop(null);
+          const inner = readSql(text.slice(at + tag.length, close), depth + 1);
 
-        const inner = readSql(body, depth + 1);
+          bodyStatements.push(...inner.statements, ...inner.bodyStatements);
 
-        bodyStatements.push(...inner.statements, ...inner.bodyStatements);
+          if (inner.tooDeep) return stop({ tooDeep: true });
 
-        if (inner.tooDeep) return stop(null);
+          if (inner.unicodeName) return stop({ unicodeName: true });
 
-        if (inner.unclosed) return stop(`${inner.unclosed} inside a dollar-quoted body`);
+          if (inner.unclosed) return stop({ unclosed: `${inner.unclosed} inside a code body` });
 
-        parts.push(' $$ ');
+          write(' $$ ');
+        } else write("''");
+
         skipTo = close + tag.length;
       }
     } else if (char === ';') {
