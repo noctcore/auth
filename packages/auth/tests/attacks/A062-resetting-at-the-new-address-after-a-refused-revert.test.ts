@@ -12,7 +12,7 @@
 //   reset link for it is refused (a reset page's link check included), each
 //   with the ordinary answer and before any password is hashed; the lockout never lapses, and the owner's revert
 //   link lives as long), flows/email-change.ts (the
-//   revert sets the lockout right after the write that removed the password,
+//   revert sets the lockout before the write that removes the password,
 //   and a finished revert ends it; a link refuses once the account no longer
 //   names the address it moved to), create-auth.ts (`clearEmailRevertLockout`
 //   for support, which also voids the revert link and the hold, and
@@ -240,5 +240,51 @@ describe('A062: resetting the password at the intruder address after a refused r
     expect(await t.auth.isAddressHeld(' Ada@Example.com ')).toBe(true);
     expect(await t.auth.isAddressHeld(INTRUDER)).toBe(false);
     expect(await t.auth.isAddressHeld('not an address')).toBe(false);
+  });
+
+  it('refuses a reset link minted for the intruder address in the moment the revert removes the password', async () => {
+    const t = queued();
+    const { session } = await t.signedInUser(OWNER);
+    const taken = await changed(t, session, INTRUDER);
+
+    await t.stores.users.create({ email: OWNER as never, passwordHash: 'x' });
+
+    const users = t.stores.users;
+    const write = users.changeEmail.bind(users);
+    let redeemed: unknown;
+
+    // The first write finds the old address taken; the second removes the
+    // password and keeps the intruder's address. Right after it, a reset job
+    // that looked the account up earlier mints its link, and it is redeemed.
+    vi.spyOn(users, 'changeEmail')
+      .mockImplementationOnce(write)
+      .mockImplementationOnce(async (...args) => {
+        const written = await write(...args);
+
+        const link = await t.auth.context.tokens.issueLink(
+          'password-reset',
+          session.userId,
+          60_000,
+          {
+            email: INTRUDER,
+          },
+        );
+
+        redeemed = await t.auth.resetPassword({
+          token: link.token,
+          password: 'a brand new passphrase',
+          meta: meta(),
+        });
+
+        return written;
+      });
+
+    expect(await t.auth.revertEmailChange({ token: taken.revert, meta: meta() })).toMatchObject({
+      ok: false,
+      reason: 'email_revert_address_taken',
+    });
+
+    expect(redeemed).toMatchObject({ ok: false, code: 'invalid_token' });
+    expect((await t.stores.users.findCredentialById(session.userId))?.passwordHash).toBeNull();
   });
 });

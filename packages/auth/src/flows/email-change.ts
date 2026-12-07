@@ -498,7 +498,7 @@ export async function revertEmailChange<U extends AuthUser, A>(
   const retried = retry?.userId === link.userId;
 
   const marker = { userId: link.userId, restore, token: input.token, expiresAt: link.expiresAt };
-  let outcome: AuthResult<{ user: U; lost: NormalizedEmail; restored: boolean }>;
+  let outcome: AuthResult<Restored<U>>;
 
   try {
     outcome = await restoreAddress(core, support, link.userId, { restore, from, retried });
@@ -513,10 +513,17 @@ export async function revertEmailChange<U extends AuthUser, A>(
 
   if (!outcome.ok) return revertFailed(core, link.userId, outcome, meta);
 
-  const { user, lost, restored } = outcome.value;
+  const { user, lost, restored, lockedUntil } = outcome.value;
 
   try {
-    return await secureAndFinish(core, settings, { user, lost, restore, restored, input });
+    return await secureAndFinish(core, settings, {
+      user,
+      lost,
+      restore,
+      restored,
+      lockedUntil,
+      input,
+    });
   } catch (error) {
     // The address is back but a later step failed: the unspent link may run
     // it all again on the account where it now sits. A retry keeps the
@@ -536,14 +543,15 @@ async function secureAndFinish<U extends AuthUser, A>(
     lost: NormalizedEmail;
     restore: NormalizedEmail;
     restored: boolean;
+    lockedUntil: number | null;
     input: { token: string; meta: RequestMeta };
   },
 ): Promise<AuthResult<void>> {
-  const { user, restored, input } = run;
+  const { user, lockedUntil, input } = run;
   const { meta } = input;
-  const lockedUntil = restored ? null : await lockOut(core, user.id);
 
-  // Right after the write that removed the password (and the lockout): a
+  // Right after the write that removed the password (the lockout came before
+  // it, when the old address is taken): a
   // session signed in before it is ended here, and none can start after it.
   // The tokens were voided before the write; they are voided again here, for
   // one a reset request minted while the write ran. The revocation throws
@@ -683,6 +691,15 @@ async function markRetryIfRestored<U extends AuthUser, A>(
   await markRetry(core, marker);
 }
 
+/** What `restoreAddress` did: the account, the address it lost, and whether it got the old one back. */
+interface Restored<U> {
+  readonly user: U;
+  readonly lost: NormalizedEmail;
+  readonly restored: boolean;
+  /** The lockout's expiry when the old address was taken, else null. */
+  readonly lockedUntil: number | null;
+}
+
 /**
  * Moves the account back to `restore`, whatever address it has now, and
  * removes the password in the same write. When `restore` has an account
@@ -690,15 +707,29 @@ async function markRetryIfRestored<U extends AuthUser, A>(
  * the lockout still happens. Each write is a compare-and-set on the address
  * just read; a change that lands between the read and the write is read again
  * once.
+ *
+ * The lockout is written BEFORE that password-only write: the account keeps
+ * the intruder's address, so the address guard of a reset's write cannot
+ * help, and a reset link minted for that address after the token sweep could
+ * otherwise set a password in the moment between the removal and the
+ * lockout. With the lockout first, a reset that checks after it is refused
+ * (`beforePasswordReset`), and one that read the account before the removal
+ * fails its compare-and-set on the removed hash. If another password lands
+ * in that same moment, such a reset's one retry (password-write.ts) can still
+ * write over it; the lockout keeps either password from signing in, and a
+ * finished revert removes it. A write that fails after the lockout leaves a locked account
+ * with its password: it cannot sign in or reset, and the unspent link
+ * repeats the removal.
  */
 async function restoreAddress<U extends AuthUser, A>(
   core: AuthCore<U, A>,
   support: ReturnType<typeof requireSupport>,
   userId: string,
   change: { restore: NormalizedEmail; from: NormalizedEmail | null; retried: boolean },
-): Promise<AuthResult<{ user: U; lost: NormalizedEmail; restored: boolean }>> {
+): Promise<AuthResult<Restored<U>>> {
   const { restore } = change;
   let taken = false;
+  let lockedUntil: number | null = null;
 
   for (let attempt = 0; attempt < 3; attempt++) {
     const user = await core.users.findById(userId);
@@ -730,13 +761,16 @@ async function restoreAddress<U extends AuthUser, A>(
     // that fails closed, and the owner asks for a new reset link.
     await core.tokens.revokeAll(user.id, VOIDED_BY_REVERT);
 
+    // The old address is taken: lock out before removing the password alone.
+    if (taken && lockedUntil === null) lockedUntil = await lockOut(core, user.id);
+
     const written = await support.changeEmail(user.id, {
       from: current,
       to: taken ? current : restore,
       clearPassword: true,
     });
 
-    if (written === 'changed') return ok({ user, lost, restored: !taken });
+    if (written === 'changed') return ok({ user, lost, restored: !taken, lockedUntil });
 
     taken ||= written === 'taken';
   }
