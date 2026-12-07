@@ -74,6 +74,14 @@ export interface OAuthProvider {
    * from a request.
    */
   readonly redirectUri: string;
+  /**
+   * Who issues the subjects: an OIDC issuer URL, or a fixed name for a
+   * provider without one (`https://github.com`). Stored with each account; a
+   * sign-in after it changed is refused, since the same subject at another
+   * issuer is another person. Leave it out only for a provider that has no
+   * such name.
+   */
+  readonly issuer?: string;
   /** False only for a provider that does not support PKCE. Default true: S256 is required. */
   readonly pkce?: boolean;
   authorizationUrl(input: AuthorizationUrlInput, context: ProviderContext): Promise<URL>;

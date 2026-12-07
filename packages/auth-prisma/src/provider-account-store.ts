@@ -28,6 +28,7 @@ interface AccountRow {
   provider: string;
   subject: string;
   userId: string;
+  issuer: string | null;
   createdAt: Date;
   accessToken: string | null;
   refreshToken: string | null;
@@ -42,6 +43,7 @@ function toAccount(row: AccountRow): StoredProviderAccount {
     provider: row.provider,
     subject: row.subject,
     userId: row.userId,
+    issuer: row.issuer,
     createdAt: row.createdAt.getTime(),
     accessToken: row.accessToken,
     refreshToken: row.refreshToken,
@@ -83,6 +85,7 @@ export class PrismaProviderAccountStore implements ProviderAccountStore {
           provider: account.provider,
           subject: account.subject,
           userId: account.userId,
+          issuer: account.issuer,
           createdAt: new Date(account.createdAt),
           ...tokenColumns(account),
         },
@@ -124,6 +127,26 @@ export class PrismaProviderAccountStore implements ProviderAccountStore {
 
       if (attempt >= MAX_ATTEMPTS)
         throw new Error(`Provider account unlink lost the race ${MAX_ATTEMPTS} times; try again`);
+    }
+  }
+
+  async unlinkAll(userId: string): Promise<string[]> {
+    for (let attempt = 1; ; attempt++) {
+      const version = await this.versionOf(userId);
+      const rows = (await this.delegates.account.findMany({ where: { userId } })) as AccountRow[];
+
+      if (rows.length === 0) return [];
+
+      // Every row of the user, also one linked since the read: recovery leaves none behind.
+      if (
+        await this.commit(userId, version, this.delegates.account.deleteMany({ where: { userId } }))
+      )
+        return rows.map((row) => row.provider);
+
+      if (attempt >= MAX_ATTEMPTS)
+        throw new Error(
+          `Provider account unlinkAll lost the race ${MAX_ATTEMPTS} times; try again`,
+        );
     }
   }
 

@@ -56,6 +56,18 @@ export class MemoryProviderAccountStore implements ProviderAccountStore {
     return 'unlinked';
   }
 
+  async unlinkAll(userId: string): Promise<string[]> {
+    const removed: string[] = [];
+
+    for (const [at, account] of this.accounts)
+      if (account.userId === userId) {
+        this.accounts.delete(at);
+        removed.push(account.provider);
+      }
+
+    return removed;
+  }
+
   async setTokens(provider: string, subject: string, tokens: StoredProviderTokens): Promise<void> {
     const account = this.accounts.get(key(provider, subject));
 
