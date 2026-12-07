@@ -78,14 +78,21 @@ export async function acceptInvitation<A>(
 
   const invitation = found.value;
 
-  const user = session
+  const account = session
     ? await r.core.users.findById(session.userId)
     : await holderOf(r, invitation);
 
-  if (!user)
+  if (!account)
     return session
       ? refused(r, 'forbidden', 'user_missing', session.userId, meta)
       : refused(r, 'forbidden', 'account_missing', null, meta);
+
+  // The same frozen view `onAccept` gets on the sign-up path.
+  const frozen = handedOver(r, account);
+
+  if (!frozen.ok) return refused(r, 'forbidden', frozen.reason, session?.userId ?? null, meta);
+
+  const user = frozen.value;
 
   // core.normalizeEmail answers null for an invalid address; two nulls are no match.
   const userEmail = r.core.normalizeEmail(user.email);
@@ -150,16 +157,9 @@ export async function registerByInvitation<A>(
 
   // A frozen view, id and email pinned: no hook can point the membership or
   // the session at another account.
-  const frozen = frozenUser({ ...created, emailVerified: verified });
+  const frozen = handedOver(r, { ...created, emailVerified: verified });
 
-  if (!frozen.ok) {
-    r.core.logger.error('A user handed to the hooks could not be frozen; refused', {
-      context: 'invitation',
-      reason: frozen.reason,
-    });
-
-    return refused(r, 'forbidden', frozen.reason, null, meta);
-  }
+  if (!frozen.ok) return refused(r, 'forbidden', frozen.reason, null, meta);
 
   const user: AuthUser = frozen.value;
 
@@ -171,6 +171,19 @@ export async function registerByInvitation<A>(
   const issued = await r.core.issueSession(user, { via: 'invitation', meta });
 
   return issued.ok ? ok({ invitation: view(spent.value), session: issued.value }) : issued;
+}
+
+/** The frozen view of a user for the hooks and `onAccept`; a refusal is logged. */
+function handedOver(r: Runtime, user: AuthUser): AuthResult<AuthUser> {
+  const frozen = frozenUser(user);
+
+  if (!frozen.ok)
+    r.core.logger.error('A user handed to the hooks could not be frozen; refused', {
+      context: 'invitation',
+      reason: frozen.reason,
+    });
+
+  return frozen;
 }
 
 /** The verified mark after an invitation sign-up: false when the store refuses or fails it. */
