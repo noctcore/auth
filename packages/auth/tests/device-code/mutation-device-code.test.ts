@@ -3,7 +3,7 @@
 // the exact failure codes and reasons, the audit rows and their data, the
 // edges of every limit, the shape of what start, lookup and poll answer, and
 // the messages of the option checks.
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { sha256Hex } from '../../src/crypto/hash';
 import { apiKeys } from '../../src/plugins/api-keys';
 import {
@@ -15,6 +15,10 @@ import { grantToken, newUserCode, USER_CODE_ALPHABET } from '../../src/plugins/d
 import { AuthCore } from '../../src/core/auth-core';
 import { MemoryApiKeyStore, MemoryTokenStore } from '../../src/testing';
 import { BROWSER_IP, CLIENT, cliMeta, deviceApp, meta, VERIFY } from './setup';
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 const base = (overrides: Partial<DeviceCodeOptions> = {}): DeviceCodeOptions => ({
   store: new MemoryTokenStore(),
@@ -67,7 +71,6 @@ describe('device code: user code corners', () => {
     await t.start();
 
     expect(hashed).toHaveBeenCalledWith('device-user-code', expect.any(String));
-    hashed.mockRestore();
   });
 });
 

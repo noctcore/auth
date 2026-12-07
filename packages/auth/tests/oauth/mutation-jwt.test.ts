@@ -247,6 +247,10 @@ describe('the key a token is checked against', () => {
     expect(await reason(verifyWith(token, { ...jwk, e: 5 } as unknown as Jwk))).toBe(
       'id_token_signature',
     );
+
+    expect(await reason(verifyWith(token, { ...jwk, n: [jwk.n] } as unknown as Jwk))).toBe(
+      'id_token_signature',
+    );
   });
 });
 

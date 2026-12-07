@@ -54,6 +54,15 @@ describe('two-factor options refusals', () => {
     expect(refusal({ enforcementStanding: 'later', enforcement })).toBe(
       "twoFactor: enforcementStanding must be 'live', 'at-issue' or { mode: 'at-issue', version?, maxAge? }",
     );
+
+    expect(
+      refusal({
+        enforcementStanding: Object.assign(() => undefined, { mode: 'at-issue' }),
+        enforcement,
+      }),
+    ).toBe(
+      "twoFactor: enforcementStanding must be 'live', 'at-issue' or { mode: 'at-issue', version?, maxAge? }",
+    );
   });
 
   it('names the standing max age in its refusals', () => {
