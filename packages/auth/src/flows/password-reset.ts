@@ -246,9 +246,10 @@ export async function resetPassword<U extends AuthUser, A>(
       meta,
     );
 
-  // The hash as it is now: the write is a compare-and-set on it, so a write
-  // that changed or removed the password since (an email revert, say) makes
-  // this reset fail instead of setting a password over it.
+  // The hash as it is now: the write is a compare-and-set on it and on the
+  // address, so a write that changed or removed the password since, or moved
+  // the account (an email revert, say), makes this reset fail instead of
+  // setting a password over it.
   const credential = await core.users.findCredentialById(peek.userId);
 
   if (!credential) return failed(core, peek.userId, 'user_missing', meta);
@@ -296,6 +297,9 @@ export async function resetPassword<U extends AuthUser, A>(
   try {
     written = await writePasswordHash(core, user.id, hashed, 'password-reset', {
       expected: credential.passwordHash,
+      // The address the link was mailed to (checked equal above): a revert
+      // that moved the account since makes the write refuse.
+      email: user.email as NormalizedEmail,
     });
   } catch (error) {
     // The sweep or the write threw: the link is spent, and the password may

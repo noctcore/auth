@@ -77,6 +77,15 @@ function aroundNextWrite(t: App, before: () => Promise<void>, after: () => Promi
   });
 }
 
+/** Removes the password of the account at `email`: an account that signs in only through a provider. */
+async function passwordless(t: App, userId: string, email: string) {
+  await t.stores.users.changeEmail(userId, {
+    from: email as never,
+    to: email as never,
+    clearPassword: true,
+  });
+}
+
 /** Redeems the reset link with the intruder's password; resolves to the reset's answer. */
 const redeem = (t: App, token: string) =>
   t.auth.resetPassword({ token, password: NEW_PASSWORD, meta: meta() });
@@ -226,6 +235,80 @@ describe('A500: a reset link redeemed inside an email revert', () => {
 
     // The intruder's reset has read the account and redeemed its link; the
     // whole revert runs before the reset writes its hash.
+    vi.spyOn(tokens, 'redeemLink').mockImplementationOnce(async (...args) => {
+      const redeemed = await spend(...args);
+
+      reverted = await t.auth.revertEmailChange({ token: moved.revert, meta: meta() });
+
+      return redeemed;
+    });
+
+    expect(await redeem(t, reset)).toMatchObject({ ok: false, code: 'invalid_token' });
+    expect(reverted).toMatchObject({ ok: true });
+    expect((await t.stores.users.findCredentialById(session.userId))?.passwordHash).toBeNull();
+    expect(await login(t)).toMatchObject({ ok: false });
+  });
+
+  it('refuses, on an account with no password, a reset checked before the write and redeemed after it', async () => {
+    const t = setup({ logger: quiet });
+    const { session } = await t.signedInUser();
+    const moved = await changed(t, session, 'mallory@evil.example');
+    const tokens = t.auth.context.tokens;
+    const spend = tokens.redeemLink.bind(tokens);
+    let reached = () => undefined as void;
+    let release = () => undefined as void;
+    const atRedemption = new Promise<void>((resolve) => (reached = resolve));
+    const released = new Promise<void>((resolve) => (release = resolve));
+    let resetting: Promise<unknown> = Promise.resolve();
+    let redeemed: unknown;
+
+    await passwordless(t, session.userId, 'mallory@evil.example');
+
+    // The reset passes its address check (and reads "no password") before the
+    // revert's write, and spends its link and writes right after it: with no
+    // password before or after the revert, only the address tells them apart.
+    vi.spyOn(tokens, 'redeemLink').mockImplementationOnce(async (...args) => {
+      reached();
+      await released;
+
+      return spend(...args);
+    });
+
+    aroundNextWrite(
+      t,
+      async () => {
+        const reset = await requestReset(t, 'mallory@evil.example');
+
+        resetting = redeem(t, reset);
+        await atRedemption;
+      },
+      async () => {
+        release();
+        redeemed = await resetting;
+      },
+    );
+
+    expect(await t.auth.revertEmailChange({ token: moved.revert, meta: meta() })).toMatchObject({
+      ok: true,
+    });
+
+    expect(redeemed).toMatchObject({ ok: false, code: 'invalid_token' });
+    expect((await t.stores.users.findCredentialById(session.userId))?.passwordHash).toBeNull();
+    expect(await login(t)).toMatchObject({ ok: false });
+  });
+
+  it('refuses, on an account with no password, a reset that redeemed before the revert and writes after it', async () => {
+    const t = setup({ logger: quiet });
+    const { session } = await t.signedInUser();
+    const moved = await changed(t, session, 'mallory@evil.example');
+
+    await passwordless(t, session.userId, 'mallory@evil.example');
+
+    const reset = await requestReset(t, 'mallory@evil.example');
+    const tokens = t.auth.context.tokens;
+    const spend = tokens.redeemLink.bind(tokens);
+    let reverted: unknown;
+
     vi.spyOn(tokens, 'redeemLink').mockImplementationOnce(async (...args) => {
       const redeemed = await spend(...args);
 
