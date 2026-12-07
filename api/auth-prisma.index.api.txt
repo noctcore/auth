@@ -195,7 +195,7 @@ PrismaUserStore [class]<U extends AuthUser = AuthUser>
     private toUser
     private withHash
     private writable
-    setPasswordHash(id: string, passwordHash: string, options?: { readonly expected?: string | null; }): Promise<boolean>
+    setPasswordHash(id: string, passwordHash: string, options?: { readonly expected?: string | null; readonly email?: NormalizedEmail; }): Promise<boolean>
 PrismaUserStoreOptions [interface]<U extends AuthUser>
     readonly createData?: (input: { email: NormalizedEmail; }) => Record<string, unknown>
     readonly delegate: PrismaUserDelegate

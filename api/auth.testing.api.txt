@@ -157,7 +157,7 @@ MemoryUserStore [class]
     private sequence
     private view
     setEmail(id: string, email: NormalizedEmail): Promise<void>
-    setPasswordHash(id: string, passwordHash: string, options?: { readonly expected?: string | null; }): Promise<boolean>
+    setPasswordHash(id: string, passwordHash: string, options?: { readonly expected?: string | null; readonly email?: NormalizedEmail; }): Promise<boolean>
     softDelete(id: string): Promise<void>
 plainHasher [function]: (version?: number) => PasswordHasher
 providerAccountStoreConformance [function]: (store: ProviderAccountStore) => ConformanceCase[]
@@ -372,5 +372,5 @@ UserStore [interface]<U extends AuthUser = AuthUser>
     findCredentialByEmail(email: NormalizedEmail): Promise<WithPasswordHash<U> | null>
     findCredentialById(id: string): Promise<WithPasswordHash<U> | null>
     markEmailVerified(id: string, email: NormalizedEmail): Promise<boolean>
-    setPasswordHash(id: string, passwordHash: string, options?: { readonly expected?: string | null; }): Promise<boolean>
+    setPasswordHash(id: string, passwordHash: string, options?: { readonly expected?: string | null; readonly email?: NormalizedEmail; }): Promise<boolean>
 WithPasswordHash [type]<U> = U & { readonly passwordHash: string | null; }
