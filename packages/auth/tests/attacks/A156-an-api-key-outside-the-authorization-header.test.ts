@@ -11,8 +11,10 @@
 // Stopped by: plugins/api-keys/verify.ts (the key is read from the
 //   `Authorization` header with the `Bearer` scheme and nowhere else; a key found
 //   in the URL's path or query string or in any cookie header refuses the
-//   request even with a valid header, before any window and counting nothing,
-//   so a page cannot lock its visitor's address out with key-shaped URLs; a
+//   request even with a valid header, before the failure windows and counting
+//   nothing there, so a page cannot lock its visitor's address out with
+//   key-shaped URLs; its log lines and audit rows are capped per address, and
+//   name a key as exposed only when the whole key matches; a
 //   header sent twice, also as two spellings or through Node's
 //   `headersDistinct`, is refused; the session cookie is never read),
 //   plugins/api-keys/format.ts (a key is not a session token's shape, so
@@ -157,11 +159,44 @@ describe('A156: an API key outside the Authorization header', () => {
       }),
     ).toEqual({ ok: false, code: 'invalid_token', reason: 'key_in_path' });
 
-    expect(t.audit.events.find((e) => e.reason === 'key_in_path')?.data).toEqual({ key: key.id });
+    expect(t.audit.events.find((e) => e.reason === 'key_in_path')?.data).toEqual({
+      key: key.id,
+      verified: true,
+    });
 
     expect(t.lines).toContainEqual(
-      expect.objectContaining({ details: { where: 'path', key: key.id } }),
+      expect.objectContaining({ details: { where: 'path', key: key.id, verified: true } }),
     );
+  });
+
+  it('names a key as exposed only when its whole key matches, never on an id alone', async () => {
+    const t = apiKeyApp();
+    const { key } = await t.key(await t.user());
+
+    for (const url of [`/x?q=acme_${key.id}_`, `/x?q=acme_${key.id}_${'0'.repeat(64)}`])
+      await t.auth.apiKeys.verify({ headers: {}, url, meta: meta() });
+
+    const rows = t.audit.events.filter((e) => e.reason === 'key_in_query').map((e) => e.data);
+
+    expect(rows).toEqual([{ claimedKey: key.id }, { claimedKey: key.id }]);
+    expect(JSON.stringify(t.lines)).not.toContain('verified');
+  });
+
+  it('caps the log lines and audit rows stray keys can cause, never the answer', async () => {
+    const t = apiKeyApp({ plugin: { perIp: { limit: 2, window: '5m' } } });
+    const ip = '198.51.100.31';
+
+    for (let i = 0; i < 5; i++)
+      expect(
+        await t.auth.apiKeys.verify({
+          headers: {},
+          url: '/x?q=acme_' + '1'.repeat(24) + '_',
+          meta: meta(ip),
+        }),
+      ).toEqual({ ok: false, code: 'invalid_token', reason: 'key_in_query' });
+
+    expect(t.audit.events.filter((e) => e.reason === 'key_in_query')).toHaveLength(2);
+    expect(t.audit.events.filter((e) => e.reason === 'api-key-stray')).toHaveLength(1);
   });
 
   it('counts no stray key on the address, so a page cannot lock its visitor out', async () => {
