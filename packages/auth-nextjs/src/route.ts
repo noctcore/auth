@@ -21,6 +21,7 @@
  */
 import { isSafeMethod, serializeCookie, type AuthUser, type CookieSpec } from '@noctcore/auth';
 import {
+  assertEntryOptions,
   checkEntry,
   clearRefusedCookie,
   type EntryContext,
@@ -30,7 +31,7 @@ import {
 import { handOut } from './csrf';
 import type { ResolvedOptions } from './options';
 import { fromRequest, NO_STORE } from './scope';
-import { assertGuardOptions, type RefusalCode } from './state';
+import type { RefusalCode } from './state';
 import { sessionWriter } from './writers';
 
 const STATUS: Record<RefusalCode, number> = {
@@ -71,11 +72,11 @@ export function createRoute<U extends AuthUser, A>(options: ResolvedOptions) {
   ): (request: Request, segment: C) => Promise<Response> {
     const checks: EntryOptions = entry ?? {};
 
-    assertGuardOptions(checks, options);
+    assertEntryOptions(checks, options);
 
     return async (request, segment) => {
       const scope = fromRequest(request);
-      const safe = isSafeMethod(scope.method);
+      const safe = isSafeMethod(request.method);
       const token = scope.header(options.csrf.headerName);
       const checked = await checkEntry<U, A>(scope, options, checks, token, safe);
 

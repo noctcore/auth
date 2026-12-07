@@ -131,12 +131,7 @@ export function resolveOptions<U extends AuthUser, A>(
     throw new AuthConfigError('roles must be a function of the user');
 
   // Next.js gives the app no socket to check a proxy list against, so only a count.
-  if (
-    typeof trustedHops !== 'number' ||
-    !Number.isInteger(trustedHops) ||
-    trustedHops < 0 ||
-    trustedHops > MAX_TRUSTED_HOPS
-  ) {
+  if (!Number.isInteger(trustedHops) || trustedHops < 0 || trustedHops > MAX_TRUSTED_HOPS) {
     throw new AuthConfigError(
       `trustedHops must be a whole number of proxies from 0 to ${MAX_TRUSTED_HOPS}`,
     );

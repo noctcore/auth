@@ -7,7 +7,7 @@
  * - A Server Component and a Server Action read the request through
  *   `next/headers` (`headers()` and `cookies()`). A Server Action writes
  *   through `cookies().set`; a Server Component cannot write cookies at all,
- *   so its scope refuses a write instead of losing it.
+ *   so it only ever gets a read-only view.
  *
  * The client IP always comes from the core's `clientIp`. Next.js hands an
  * app no socket address: it writes the peer address into `X-Forwarded-For`
@@ -16,19 +16,20 @@
  * Next.js itself as the first when no proxy is configured.
  */
 import { headers as nextHeaders, cookies as nextCookies } from 'next/headers';
-import { AuthConfigError, clientIp, type CookieSpec, type RequestMeta } from '@noctcore/auth';
+import { clientIp, type CookieSpec, type RequestMeta } from '@noctcore/auth';
 
 /** The `Cache-Control` of every response the adapter answers or hands cookies out on: never kept by a shared cache. */
 export const NO_STORE = 'private, no-store';
 
-/** What the adapter reads from a request and where it writes cookies. */
-export interface RequestScope {
-  /** `GET`, `POST`, ... (a Server Action is always `POST`). */
-  readonly method: string;
+/** What the adapter reads from a request. */
+export interface RequestView {
   header(name: string): string | undefined;
   /** The request's cookies as one `Cookie` header, for the core's parsers. */
-  readonly cookieHeader: string;
-  /** Sets a cookie on the response. Throws where Next.js cannot write one (a Server Component). */
+  readonly cookieHeader: string | null;
+}
+
+/** A request the adapter can also set response cookies on: a Server Action or a Route Handler. */
+export interface RequestScope extends RequestView {
   setCookie(spec: CookieSpec): void;
 }
 
@@ -37,9 +38,8 @@ export function fromRequest(request: Request): RequestScope & { readonly written
   const written: CookieSpec[] = [];
 
   return {
-    method: request.method.toUpperCase(),
     header: (name) => request.headers.get(name) ?? undefined,
-    cookieHeader: request.headers.get('cookie') ?? '',
+    cookieHeader: request.headers.get('cookie'),
     setCookie: (spec) => written.push(spec),
     written,
   };
@@ -47,34 +47,29 @@ export function fromRequest(request: Request): RequestScope & { readonly written
 
 /**
  * The request behind a Server Component or a Server Action, from
- * `next/headers`. Cookies are read through `cookies()`, not the `Cookie`
- * header, so a page rendered after a Server Action set a cookie sees it.
+ * `next/headers`, read-only. Cookies are read through `cookies()`, not the
+ * `Cookie` header, so a page rendered after a Server Action set a cookie
+ * sees it. Next.js's jar keeps the last of two cookies with one name where
+ * the core's parser keeps the first; the `__Host-` cookies a secure setup
+ * uses cannot be planted twice, and a mismatch only ever fails the check.
  */
-export async function fromNextHeaders(
-  kind: 'component' | 'action',
-): Promise<RequestScope & { readonly jar: Awaited<ReturnType<typeof nextCookies>> }> {
+export async function viewFromNextHeaders(): Promise<RequestView> {
   const [headers, jar] = await Promise.all([nextHeaders(), nextCookies()]);
 
-  const cookieHeader = jar
-    .getAll()
-    .map(({ name, value }) => `${name}=${encodeURIComponent(value)}`)
-    .join('; ');
-
   return {
-    method: kind === 'action' ? 'POST' : 'GET',
     header: (name) => headers.get(name) ?? undefined,
-    cookieHeader,
-    jar,
-    setCookie: (spec) => {
-      if (kind === 'component') {
-        throw new AuthConfigError(
-          'A Server Component cannot set cookies: write the session from a Server Action or a Route Handler',
-        );
-      }
-
-      jar.set(spec.name, spec.value, toNextCookie(spec));
-    },
+    cookieHeader: jar
+      .getAll()
+      .map(({ name, value }) => `${name}=${encodeURIComponent(value)}`)
+      .join('; '),
   };
+}
+
+/** A Server Action's request, from `next/headers`, with cookies written through `cookies().set`. */
+export async function actionScope(): Promise<RequestScope> {
+  const [view, jar] = await Promise.all([viewFromNextHeaders(), nextCookies()]);
+
+  return { ...view, setCookie: (spec) => jar.set(spec.name, spec.value, toNextCookie(spec)) };
 }
 
 /** A core cookie as `cookies().set` takes its attributes. */
@@ -92,7 +87,7 @@ export function toNextCookie(spec: CookieSpec): {
     : { httpOnly, secure, sameSite, path, maxAge };
 }
 
-export function requestMeta(scope: RequestScope, trustedHops: number): RequestMeta {
+export function requestMeta(scope: RequestView, trustedHops: number): RequestMeta {
   const origin = scope.header('origin');
 
   return {

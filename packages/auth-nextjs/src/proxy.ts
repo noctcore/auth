@@ -46,10 +46,10 @@ function matches(rules: readonly (string | RegExp)[], path: string): boolean {
 }
 
 /** The request's `Cookie` header with the handed-out cookies in place of any it carried. */
-function forwardedCookies(header: string, cookies: readonly CookieSpec[]): string {
+function forwardedCookies(header: string | null, cookies: readonly CookieSpec[]): string {
   const names = new Set(cookies.map((cookie) => cookie.name));
 
-  const kept = header
+  const kept = (header ?? '')
     .split(';')
     .map((pair) => pair.trim())
     .filter((pair) => pair !== '' && !names.has(pair.slice(0, pair.indexOf('=')).trim()));
@@ -84,7 +84,7 @@ export function createPresenceProxy(
   const rules = [...(protect as readonly (string | RegExp)[])];
 
   return (request) => {
-    const cookieHeader = request.headers.get('cookie') ?? '';
+    const cookieHeader = request.headers.get('cookie');
     const token = options.auth.readSessionToken(cookieHeader);
     const path = request.nextUrl.pathname;
 
@@ -98,7 +98,11 @@ export function createPresenceProxy(
       target.pathname = signIn;
       target.search = '';
 
-      return new NextResponse(null, { status: 307, headers: { location: target.href } });
+      // 303 turns a form post into a GET of the sign-in page; 307 keeps a GET a GET.
+      return new NextResponse(null, {
+        status: isSafeMethod(request.method) ? 307 : 303,
+        headers: { location: target.href, 'cache-control': NO_STORE },
+      });
     }
 
     if (!isSafeMethod(request.method)) return NextResponse.next();

@@ -2,7 +2,7 @@
 import { AuthConfigError } from '@noctcore/auth';
 import { describe, expect, it } from 'vitest';
 import { createNextAuth, MAX_TRUSTED_HOPS, type NextAuthOptions } from '../src';
-import { requestMeta, type RequestScope } from '../src/scope';
+import { requestMeta, type RequestView } from '../src/scope';
 import { CSRF_SECRET, makeAuth, ORIGIN } from './support';
 
 const { auth } = makeAuth();
@@ -61,11 +61,9 @@ describe('createNextAuth startup checks', () => {
 });
 
 describe('the client IP', () => {
-  const scope = (headers: Record<string, string>): RequestScope => ({
-    method: 'GET',
+  const scope = (headers: Record<string, string>): RequestView => ({
     header: (name) => headers[name],
-    cookieHeader: '',
-    setCookie: () => undefined,
+    cookieHeader: null,
   });
 
   it('takes the entry Next.js wrote when no proxy is configured', () => {

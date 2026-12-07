@@ -18,7 +18,7 @@ import { handOut } from './csrf';
 import { resolveOptions, type NextAuthOptions } from './options';
 import { createPresenceProxy, type PresenceProxyOptions } from './proxy';
 import { createRoute } from './route';
-import { fromNextHeaders } from './scope';
+import { viewFromNextHeaders } from './scope';
 import {
   assertGuardOptions,
   guard,
@@ -45,7 +45,7 @@ export function createNextAuth<U extends AuthUser = AuthUser, A = unknown>(
   const readState = cache(async (): Promise<RequestState<U, A> | null> => {
     await connection();
 
-    const scope = await fromNextHeaders('component');
+    const scope = await viewFromNextHeaders();
 
     try {
       return await resolveState<U, A>(scope, options);
@@ -105,7 +105,7 @@ export function createNextAuth<U extends AuthUser = AuthUser, A = unknown>(
     async csrfToken(): Promise<string | null> {
       await connection();
 
-      const handout = handOut(await fromNextHeaders('component'), options);
+      const handout = handOut(await viewFromNextHeaders(), options);
 
       return handout.cookies.length === 0 ? handout.token : null;
     },
