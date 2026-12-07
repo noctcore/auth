@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { refuse } from '../../src';
-import { meta, PASSWORD, setup } from './setup';
+import { meta, PASSWORD, settled, setup } from './setup';
 
 type Heard = { sessionIds: readonly string[]; reason: string };
 
@@ -128,41 +128,68 @@ describe('reauthenticate reports the session it ends', () => {
   });
 
   describe('writes exactly one session.revoked audit row per step-up', () => {
-    const revokedRows = (t: ReturnType<typeof setup>) =>
-      t.audit.events.filter((e) => e.type === 'session.revoked');
+    type App = ReturnType<typeof setup>;
 
-    it('on success', async () => {
-      const t = setup();
+    /**
+     * An app whose `beforeSessionCreate` hook records how many session.revoked
+     * rows exist when the reissue starts, then does `atReissue`.
+     */
+    function appCountingAtReissue(atReissue?: () => ReturnType<typeof refuse> | undefined) {
+      const seen: number[] = [];
+      const holder: { app?: App } = {};
+
+      const t = setup({
+        hooks: {
+          beforeSessionCreate: ({ via }) => {
+            if (via !== 'reauthenticate') return undefined;
+
+            seen.push(
+              holder.app?.audit.events.filter((e) => e.type === 'session.revoked').length ?? -1,
+            );
+
+            return atReissue?.();
+          },
+        },
+      });
+
+      holder.app = t;
+
+      return { t, seen };
+    }
+
+    /** Settles, then expects the one row, for this user and reason. */
+    async function expectOneRow(t: App, userId: string) {
+      await settled();
+
+      const rows = t.audit.events.filter((e) => e.type === 'session.revoked');
+
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ userId, reason: 'reauthenticate' });
+    }
+
+    it('on success, before the reissue starts', async () => {
+      const { t, seen } = appCountingAtReissue();
       const { session } = await t.signedInUser();
       const renewed = await t.auth.reauthenticate({ session, password: PASSWORD, meta: meta() });
 
       expect(renewed.ok).toBe(true);
-      expect(revokedRows(t)).toHaveLength(1);
-      expect(revokedRows(t)[0]).toMatchObject({ userId: session.userId, reason: 'reauthenticate' });
+      expect(seen).toEqual([1]);
+      await expectOneRow(t, session.userId);
     });
 
-    it('when the reissue is then refused', async () => {
-      const t = setup({
-        hooks: {
-          beforeSessionCreate: ({ via }) =>
-            via === 'reauthenticate' ? refuse('membership_ended') : undefined,
-        },
-      });
-
+    it('when the reissue is then refused, before the reissue starts', async () => {
+      const { t, seen } = appCountingAtReissue(() => refuse('membership_ended'));
       const { session } = await t.signedInUser();
       const refused = await t.auth.reauthenticate({ session, password: PASSWORD, meta: meta() });
 
       expect(refused.ok).toBe(false);
-      expect(revokedRows(t)).toHaveLength(1);
+      expect(seen).toEqual([1]);
+      await expectOneRow(t, session.userId);
     });
 
-    it('when the reissue throws', async () => {
-      const t = setup({
-        hooks: {
-          beforeSessionCreate: ({ via }) => {
-            if (via === 'reauthenticate') throw new Error('store down');
-          },
-        },
+    it('when the reissue throws, before the reissue starts', async () => {
+      const { t, seen } = appCountingAtReissue(() => {
+        throw new Error('store down');
       });
 
       const { session } = await t.signedInUser();
@@ -171,7 +198,8 @@ describe('reauthenticate reports the session it ends', () => {
         t.auth.reauthenticate({ session, password: PASSWORD, meta: meta() }),
       ).rejects.toThrow('store down');
 
-      expect(revokedRows(t)).toHaveLength(1);
+      expect(seen).toEqual([1]);
+      await expectOneRow(t, session.userId);
     });
 
     it('when an onSessionsRevoked hook throws', async () => {
@@ -187,7 +215,7 @@ describe('reauthenticate reports the session it ends', () => {
       const renewed = await t.auth.reauthenticate({ session, password: PASSWORD, meta: meta() });
 
       expect(renewed.ok).toBe(true);
-      expect(revokedRows(t)).toHaveLength(1);
+      await expectOneRow(t, session.userId);
     });
   });
 });
