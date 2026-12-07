@@ -74,7 +74,7 @@ Lookup, approve and deny each count against `approvalsPerUser` (10 per 15 minute
 
 `lookup` answers what a typed code asks for, and decides nothing:
 
-- **The client.** Its name comes from your `clients`, not from what the CLI claims. Remove a client and its live logins can no longer be looked up or approved, only denied ([A178](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A178-approving-a-device-login-for-a-removed-client.test.ts)), so a user is never told a client you disabled was approved, and a refusal on the new config leaves nothing for an instance still on the old one to pay out. Until every instance runs the new config, a login approved before the removal, or approved on an old instance during the rollout, can still be paid out by an old instance.
+- **The client.** Its name comes from your `clients`, not from what the CLI claims. Remove a client and its live logins can no longer be looked up or approved, only denied ([A178](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A178-approving-a-device-login-for-a-removed-client.test.ts)), so on an instance with the new config a user is never told a client you disabled was approved, and a refusal on the new config leaves nothing for an instance still on the old one to pay out. Until every instance runs the new config, a login approved before the removal, or approved on an old instance during the rollout, can still be paid out by an old instance.
 - **The device name.** Whatever the device called itself at start, shown as claimed, never proved.
 - **The scopes.** Exactly what the approval will grant.
 - **Where it started.** The address, its user agent and a rough location from your `locate`, if you give one.
