@@ -10,6 +10,7 @@ import { createStarlightTypeDocPlugin } from 'starlight-typedoc';
 const [authTypeDoc, authApiGroup] = createStarlightTypeDocPlugin();
 const [redisTypeDoc, redisApiGroup] = createStarlightTypeDocPlugin();
 const [prismaTypeDoc, prismaApiGroup] = createStarlightTypeDocPlugin();
+const [drizzleTypeDoc, drizzleApiGroup] = createStarlightTypeDocPlugin();
 const [nestTypeDoc, nestApiGroup] = createStarlightTypeDocPlugin();
 const [nextTypeDoc, nextApiGroup] = createStarlightTypeDocPlugin();
 const [trpcTypeDoc, trpcApiGroup] = createStarlightTypeDocPlugin();
@@ -109,6 +110,13 @@ export default defineConfig({
           sidebar: { label: '@noctcore/auth-prisma', collapsed: true },
           typeDoc: typeDoc('@noctcore/auth-prisma'),
         }),
+        drizzleTypeDoc({
+          entryPoints: ['./typedoc/entries/auth-drizzle.ts'],
+          tsconfig: typeDocTsconfig,
+          output: 'reference/api/auth-drizzle',
+          sidebar: { label: '@noctcore/auth-drizzle', collapsed: true },
+          typeDoc: typeDoc('@noctcore/auth-drizzle'),
+        }),
         nestTypeDoc({
           entryPoints: ['./typedoc/entries/auth-nestjs.ts'],
           tsconfig: typeDocTsconfig,
@@ -166,6 +174,7 @@ export default defineConfig({
             { label: 'Guides', link: '/build/' },
             { label: 'A Node server with Redis and Prisma', link: '/build/node-server/' },
             { label: 'Running without Redis', link: '/build/without-redis/' },
+            { label: 'Drizzle stores', link: '/build/drizzle/' },
             { label: 'Mail into your templates and queue', link: '/build/mail/' },
             { label: 'Use with NestJS', link: '/build/nestjs/' },
             { label: 'Use with Next.js', link: '/build/nextjs/' },
@@ -191,6 +200,7 @@ export default defineConfig({
             authApiGroup,
             redisApiGroup,
             prismaApiGroup,
+            drizzleApiGroup,
             nestApiGroup,
             nextApiGroup,
             trpcApiGroup,

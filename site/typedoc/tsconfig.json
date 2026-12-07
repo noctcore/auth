@@ -15,6 +15,7 @@
     "../../packages/auth/src",
     "../../packages/auth-redis/src",
     "../../packages/auth-prisma/src",
+    "../../packages/auth-drizzle/src",
     "../../packages/auth-nestjs/src",
     "../../packages/auth-nextjs/src",
     "../../packages/auth-trpc/src"
