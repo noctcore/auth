@@ -19,10 +19,10 @@
  * `internal`. Errors the action body throws (Next's `redirect()` included)
  * pass through untouched.
  */
-import type { AuthUser, RequestMeta } from '@noctcore/auth';
+import { AuthConfigError, type AuthUser, type RequestMeta } from '@noctcore/auth';
 import { csrfAllowed, formToken, sameSiteFor, type CsrfMode } from './csrf';
 import type { ResolvedOptions } from './options';
-import { fromNextHeaders, type RequestScope } from './scope';
+import { actionScope, type RequestScope } from './scope';
 import {
   assertGuardOptions,
   guard,
@@ -92,9 +92,8 @@ export async function checkEntry<U extends AuthUser, A>(
 
   try {
     const sessionToken = options.auth.readSessionToken(scope.cookieHeader);
-    const mode = entry.csrf ?? 'token';
 
-    if (!safe && !csrfAllowed(scope, options, { mode, sessionToken, token }))
+    if (!safe && !csrfAllowed(scope, options, { mode: entry.csrf, sessionToken, token }))
       return { ok: false, refusal: refuse('forbidden') };
 
     state = await resolveState<U, A>(scope, options);
@@ -115,6 +114,22 @@ export async function checkEntry<U extends AuthUser, A>(
     });
 
     return { ok: false, refusal: refuse('internal') };
+  }
+}
+
+/**
+ * The guard options, plus one combination that would run the body for the
+ * least privileged caller: an `optional` session lets an anonymous caller
+ * through, so a role or fresh-auth requirement on it would refuse only the
+ * signed-in users. Thrown where the action or route is defined.
+ */
+export function assertEntryOptions(entry: EntryOptions, options: ResolvedOptions): void {
+  assertGuardOptions(entry, options);
+
+  if (entry.session === 'optional' && (entry.role !== undefined || entry.freshAuth !== undefined)) {
+    throw new AuthConfigError(
+      'An optional session cannot require a role or fresh authentication: a caller without one would get through',
+    );
   }
 }
 
@@ -139,10 +154,10 @@ export function createAction<U extends AuthUser, A>(options: ResolvedOptions) {
   ): (...args: Args) => Promise<R | Refusal> {
     const checks: EntryOptions = entry ?? {};
 
-    assertGuardOptions(checks, options);
+    assertEntryOptions(checks, options);
 
     return async (...args: Args) => {
-      const scope = await fromNextHeaders('action');
+      const scope = await actionScope();
       const token = formToken(args, options.csrf.fieldName);
       const checked = await checkEntry<U, A>(scope, options, checks, token);
 

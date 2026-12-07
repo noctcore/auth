@@ -27,7 +27,7 @@ import {
   type SameSite,
 } from '@noctcore/auth';
 import type { ResolvedOptions } from './options';
-import type { RequestScope } from './scope';
+import type { RequestView } from './scope';
 import { csrfBinding } from './state';
 
 /** How an unsafe request proves it came from the app. */
@@ -35,7 +35,7 @@ export type CsrfMode = 'token' | 'origin';
 
 /** The session cookie's `SameSite` for this request's `Origin`, for every cookie set next to it. */
 export function sameSiteFor(
-  scope: Pick<RequestScope, 'header'>,
+  scope: Pick<RequestView, 'header'>,
   options: ResolvedOptions,
 ): SameSite {
   return resolveSameSite(options.cookie, scope.header('origin'));
@@ -43,9 +43,14 @@ export function sameSiteFor(
 
 /** True when an unsafe request may go on. `token` is the token the request echoed, if any. */
 export function csrfAllowed(
-  scope: RequestScope,
+  scope: RequestView,
   options: ResolvedOptions,
-  input: { readonly mode: CsrfMode; readonly sessionToken: string | null; readonly token: unknown },
+  input: {
+    /** `token` unless `origin`: anything else gets the full check. */
+    readonly mode: CsrfMode | undefined;
+    readonly sessionToken: string | null;
+    readonly token: unknown;
+  },
 ): boolean {
   const { csrf } = options;
   const origin = scope.header('origin');
@@ -70,7 +75,7 @@ export function csrfAllowed(
  * to the request's session cookie.
  */
 export function handOut(
-  scope: Pick<RequestScope, 'header' | 'cookieHeader'>,
+  scope: RequestView,
   options: ResolvedOptions,
   sessionToken: string | null = options.auth.readSessionToken(scope.cookieHeader),
 ): CsrfHandout {

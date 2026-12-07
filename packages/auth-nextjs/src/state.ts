@@ -22,7 +22,7 @@ import {
   type ValidatedSession,
 } from '@noctcore/auth';
 import type { ResolvedOptions } from './options';
-import { requestMeta, type RequestScope } from './scope';
+import { requestMeta, type RequestView } from './scope';
 
 /** A signed-in caller: the session the core accepted and its user, loaded on this request. */
 export interface SignedIn<U extends AuthUser = AuthUser, A = unknown> {
@@ -95,7 +95,7 @@ export function csrfBinding(token: string | null): CsrfSessionRef | null {
 }
 
 export async function resolveState<U extends AuthUser, A>(
-  scope: RequestScope,
+  scope: RequestView,
   options: ResolvedOptions,
 ): Promise<RequestState<U, A>> {
   const { auth } = options;

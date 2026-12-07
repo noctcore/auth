@@ -63,7 +63,7 @@ bun add @noctcore/auth-nextjs @noctcore/auth next react
 
    Next.js 16 renamed middleware to proxy: the file is `proxy.ts` at the root of the app (or in `src/`), it exports `proxy`, and it runs on the Node.js runtime. `presenceProxy({ protect, signIn })` does two things and reads no store:
 
-   - a browser with no session cookie on a protected path is sent to `signIn` on the same origin with a `307`. A string in `protect` matches the path and everything under it (`/account` matches `/account/sessions`, not `/accounts`); a `RegExp` is tested against the path;
+   - a browser with no session cookie on a protected path is sent to `signIn` on the same origin (`307` for a GET, `303` for a form post, so it arrives as a GET; never cached). A string in `protect` matches the path and everything under it (`/account` matches `/account/sessions`, not `/accounts`); a `RegExp` is tested against the path;
    - on a safe method, a browser without a valid CSRF cookie gets a pre-session id and a CSRF cookie bound to it, set on the response and also forwarded on the request, so the page rendered for this very request (a first visit) can read the token. That response is `Cache-Control: private, no-store`. A Server Action's `POST` passes through untouched.
 
    <Aside type="caution" title="The proxy is not the security check">
@@ -161,7 +161,7 @@ The CSRF, pre-session and blank session cookies are `Secure` exactly when the se
 | `freshAuth`       | the password proof is fresh: `true` uses the core's window, a duration narrows it |
 | `allowEnrollment` | `true` lets an enrollment-only session through, for the pages that enroll a factor |
 
-`action` and `route` also take `session` (`'required'`, the default, or `'optional'`) and `csrf` (`'token'`, the default, or `'origin'`). Only these codes ever reach the caller:
+`action` and `route` also take `session` (`'required'`, the default, or `'optional'`) and `csrf` (`'token'`, the default, or `'origin'`). A `role` or `freshAuth` on an `optional` session throws an `AuthConfigError` where the action or route is defined: an anonymous caller would get through while a signed-in one without the role was refused. Only these codes ever reach the caller:
 
 | Code                             | Server Action result               | Route Handler status |
 | -------------------------------- | ---------------------------------- | -------------------- |

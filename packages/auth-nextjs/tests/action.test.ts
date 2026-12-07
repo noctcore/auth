@@ -2,7 +2,7 @@
 // cookie writers and the answers, over the request `next/headers` sees.
 import { AuthConfigError } from '@noctcore/auth';
 import { describe, expect, it, vi } from 'vitest';
-import { fromNextHeaders, toNextCookie } from '../src/scope';
+import { viewFromNextHeaders, toNextCookie } from '../src/scope';
 import { onRequest, written } from './next-request';
 import { Browser, EMAIL, issue, META, PASSWORD, roles, setup } from './support';
 
@@ -285,20 +285,15 @@ describe('action()', () => {
 });
 
 describe('the Server Component scope', () => {
-  it('refuses to write a cookie instead of losing it', async () => {
-    onRequest({});
+  it('gives a Server Component a read-only view, with no cookie writer to lose a write', async () => {
+    onRequest({ cookie: 'a=1', origin: 'http://app.test' });
 
-    const scope = await fromNextHeaders('component');
+    const view = await viewFromNextHeaders();
 
-    expect(scope.method).toBe('GET');
-
-    expect(() =>
-      scope.setCookie({
-        name: 'x',
-        value: 'y',
-        attributes: { httpOnly: true, secure: true, sameSite: 'lax', path: '/' },
-      }),
-    ).toThrow(AuthConfigError);
+    expect(Object.keys(view).sort()).toEqual(['cookieHeader', 'header']);
+    expect(view.cookieHeader).toBe('a=1');
+    expect(view.header('origin')).toBe('http://app.test');
+    expect(view.header('referer')).toBeUndefined();
   });
 
   it('passes Max-Age through to cookies().set only when the core set one', () => {
