@@ -139,7 +139,9 @@ export interface SessionStore {
    * oldest live sessions beyond `options.maxPerUser`, never the one it
    * writes, and returns their ids as `evicted`. The session manager reports
    * those ids once, as evictions, even when its own epoch re-read then
-   * refuses the login. A store that returns nothing leaves both to the
+   * refuses the login: they are reported with reason `evicted`, not as part
+   * of the revoke-all that moved the epoch (its walk ran after they were
+   * already gone and never saw them). A store that returns nothing leaves both to the
    * session manager, which re-reads the epoch and evicts after the write
    * either way.
    */

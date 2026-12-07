@@ -254,6 +254,12 @@ async function lockCurrentEpoch(tx: PrismaRawClient, session: StoredSession): Pr
  * session's `lastActiveAt`, the instant of this mint). A session the manager
  * would refuse as expired or idle never takes a slot, so clock skew between
  * the app and the database cannot leave the user below the cap.
+ *
+ * Those two checks use the minting instance's clock. With several app
+ * instances whose clocks differ, a session the minting instance already sees
+ * as expired or idle keeps no slot while an instance whose clock is behind
+ * still accepts it, so the user can briefly hold the cap plus such sessions.
+ * It lasts at most the skew between the instances.
  */
 async function evictBeyondCap(
   tx: PrismaRawClient,
