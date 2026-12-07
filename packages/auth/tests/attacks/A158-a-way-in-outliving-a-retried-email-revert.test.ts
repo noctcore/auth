@@ -8,11 +8,13 @@
 // link is still unspent, so the owner clicks it again once the store is
 // back. If the retry were refused because the account already sits at the
 // restored address, the intruder's key (or link) would stay alive after a
-// recovery the owner was told to repeat.
+// recovery the owner was told to repeat. And if the failed run's token sweep
+// failed too, a reset link the intruder asked for at their address survives:
+// a retry that kept a password set in between would keep the intruder's.
 //
 // Stopped by: flows/email-change.ts (`restoreAddress` lets the unspent link
-//   run again on an account an earlier run moved back; the link is spent only
-//   once every step passes), core/auth-core.ts (`revokeAllSessions` runs the
+//   run again on an account an earlier run moved back, removing any password
+//   set since; the link is spent only once every step passes), core/auth-core.ts (`revokeAllSessions` runs the
 //   `secureAccount` hooks before and after, and throws when one fails),
 //   plugins/api-keys/index.ts and plugins/oauth/index.ts (their
 //   `secureAccount` hooks).
@@ -21,7 +23,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { apiKeyApp, meta } from '../api-keys/setup';
 import { changed } from '../flows/email-change-support';
-import { NEW_PASSWORD } from '../flows/setup';
+import { NEW_PASSWORD, setup } from '../flows/setup';
 import { oauthApp } from '../oauth/setup';
 
 const quiet = { warn: () => undefined, error: () => undefined };
@@ -93,14 +95,13 @@ describe('A158: a way in that outlives a retried email revert', () => {
     expect(await resetPassword(t, 'ada@example.com')).toMatchObject({ ok: true });
     expect(await t.verify(token)).toMatchObject({ ok: true });
 
-    const hash = (await t.stores.users.findCredentialById(owner.userId))?.passwordHash;
-
     expect(await t.auth.revertEmailChange({ token: revert, meta: meta() })).toMatchObject({
       ok: true,
     });
 
     expect(await t.verify(token)).toMatchObject({ ok: false, reason: 'invalid_api_key' });
-    expect((await t.stores.users.findCredentialById(owner.userId))?.passwordHash).toBe(hash);
+    // The retry removes the password set since, the owner's too: they reset it again.
+    expect((await t.stores.users.findCredentialById(owner.userId))?.passwordHash).toBeNull();
   });
 
   it('still removes the key on a retry after a reset that failed in the same outage', async () => {
@@ -119,6 +120,46 @@ describe('A158: a way in that outlives a retried email revert', () => {
     });
 
     expect(await t.verify(token)).toMatchObject({ ok: false, reason: 'invalid_api_key' });
+    expect((await t.stores.users.findCredentialById(owner.userId))?.passwordHash).toBeNull();
+  });
+
+  it("refuses the intruder's password set through a reset link that outlived a failed sweep", async () => {
+    const t = setup({ logger: quiet });
+    const { session } = await t.signedInUser();
+    const moved = await changed(t, session, 'mallory@evil.example');
+
+    // The intruder asks for a reset at the address they moved the account to.
+    await t.auth.requestPasswordReset({ email: 'mallory@evil.example', meta: meta() });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const reset = (t.mailer.last('password-reset')?.url ?? '').split('#')[1] ?? '';
+
+    expect(reset).not.toBe('');
+
+    // The revert moves the address back, then its token sweep fails: the reset link survives.
+    vi.spyOn(t.auth.context.tokens, 'revokeAll').mockRejectedValueOnce(new Error('store down'));
+
+    await expect(t.auth.revertEmailChange({ token: moved.revert, meta: meta() })).rejects.toThrow(
+      'store down',
+    );
+
+    expect(
+      await t.auth.resetPassword({ token: reset, password: NEW_PASSWORD, meta: meta() }),
+    ).toMatchObject({ ok: true });
+
+    const login = () =>
+      t.auth.login({ email: 'ada@example.com', password: NEW_PASSWORD, meta: meta() });
+
+    expect(await login()).toMatchObject({ ok: true });
+
+    // The owner retries: the password set in between goes, the intruder's way in with it.
+    expect(await t.auth.revertEmailChange({ token: moved.revert, meta: meta() })).toMatchObject({
+      ok: true,
+    });
+
+    expect((await t.stores.users.findCredentialById(session.userId))?.passwordHash).toBeNull();
+    expect(await login()).toMatchObject({ ok: false });
+    expect(await t.stores.sessions.listByUser(session.userId)).toEqual([]);
   });
 
   it("removes the intruder's provider link when the owner retries a revert that failed on the provider store", async () => {

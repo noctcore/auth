@@ -996,7 +996,7 @@ describe('revertEmailChange', () => {
     });
   });
 
-  it('secures again but keeps a password set since the failed run, and says so', async () => {
+  it("removes a password set since the failed run on the retry, the owner's too", async () => {
     const { t, session, revert, calls } = await failedRevert();
 
     // Someone set a password in between: the owner, or an intruder's reset link.
@@ -1009,21 +1009,15 @@ describe('revertEmailChange', () => {
     });
 
     expect(calls).toEqual(['email-reverted', 'email-reverted']);
-
-    expect((await t.stores.users.findCredentialById(session.userId))?.passwordHash).toBe(
-      'plain:since',
-    );
+    expect((await t.stores.users.findCredentialById(session.userId))?.passwordHash).toBeNull();
 
     await new Promise((resolve) => setTimeout(resolve, 0));
 
-    expect(t.mailer.last('email-change-reverted')).toMatchObject({
-      to: 'ada@example.com',
-      passwordKept: true,
-    });
+    expect(t.mailer.last('email-change-reverted')).toMatchObject({ to: 'ada@example.com' });
 
     expect(t.audit.events.at(-1)).toMatchObject({
       type: 'email.change_reverted',
-      data: { passwordCleared: false },
+      data: { passwordCleared: true },
     });
 
     expect(await t.auth.context.tokens.findLive('email-reserved', session.userId)).toBeNull();
@@ -1034,30 +1028,30 @@ describe('revertEmailChange', () => {
     });
   });
 
-  it('keeps the marker when the retry after a password change fails too', async () => {
+  it('keeps the marker when a retry fails too, without writing it again', async () => {
     const { t, session, revert } = await failedRevert();
-
-    await t.stores.users.setPasswordHash(session.userId, 'plain:since');
 
     const failing = vi
       .spyOn(t.auth.context, 'revokeAllSessions')
       .mockRejectedValueOnce(new Error('still down'));
 
+    // Re-filing would remove the marker and put it back; a put that fails would drop it.
+    const put = vi.spyOn(t.stores.tokens, 'put').mockRejectedValue(new Error('put failed'));
+
     await expect(t.auth.revertEmailChange({ token: revert, meta: meta() })).rejects.toThrow(
       'still down',
     );
 
+    put.mockRestore();
     failing.mockRestore();
+    expect(await t.auth.context.tokens.findKeyed('email-revert-retry', revert)).not.toBeNull();
 
-    // The marker still holds the old stamp: the password is kept on this retry too.
     expect(await t.auth.revertEmailChange({ token: revert, meta: meta() })).toEqual({
       ok: true,
       value: undefined,
     });
 
-    expect((await t.stores.users.findCredentialById(session.userId))?.passwordHash).toBe(
-      'plain:since',
-    );
+    expect((await t.stores.users.findCredentialById(session.userId))?.passwordHash).toBeNull();
   });
 
   it('lets the retry marker die with the revert link, not a fixed time after the failed run', async () => {
