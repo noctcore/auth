@@ -216,7 +216,21 @@ export function adoptLegacySessions(
       return { session: null, adopting: false };
     }
 
-    await store.create(session, session.expiresAt - now);
+    // No cap here: an adoption is not a sign-in, and nothing would report the
+    // sessions a capping store evicted. The options are passed all the same,
+    // so a store that fences in its write gets the shape it expects.
+    const created = await store.create(session, session.expiresAt - now, { maxPerUser: null });
+
+    // A store that fences in its write (the Postgres store) wrote nothing:
+    // the user revoked every session after this one was issued (their epoch
+    // is above 0). Handing it back would serve a session that is not stored.
+    if (created?.fenced === true) {
+      options.logger?.warn('Dropped a legacy session issued before a revocation', {
+        userId: session.userId,
+      });
+
+      return { session: null, adopting: false };
+    }
 
     return { session, adopting: false };
   }

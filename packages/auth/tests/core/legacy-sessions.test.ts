@@ -104,6 +104,48 @@ describe('adoptLegacySessions', () => {
     expect(legacy.take).toHaveBeenCalledTimes(1);
   });
 
+  it('hands back nothing when a fencing store refuses the adopted session', async () => {
+    const clock = manualClock(Date.UTC(2026, 0, 1));
+    const inner = new MemorySessionStore(clock);
+    const legacy = legacyStore();
+    const seen: unknown[] = [];
+    const lines: string[] = [];
+
+    // A store that fences in its write, as the Postgres store does: a session
+    // whose epoch is not the user's current one is not written.
+    const fencing: SessionStore = {
+      ...slowCreates(inner, 0),
+      create: async (session, ttlMs, options) => {
+        seen.push(options);
+
+        if (session.epoch !== (await inner.getEpoch(session.userId)))
+          return { evicted: [], fenced: true };
+
+        await inner.create(session, ttlMs);
+
+        return { evicted: [] };
+      },
+    };
+
+    const store = adoptLegacySessions(fencing, {
+      take: legacy.take,
+      maxTtl: '30d',
+      clock,
+      logger: { warn: (message) => void lines.push(message), error: () => undefined },
+    });
+
+    const id = sha256Hex(generateToken());
+
+    // The user revoked every session after the legacy one was issued.
+    await inner.bumpEpoch('user-1');
+    legacy.rows.set(id, legacyRow('user-1', clock.now()));
+
+    expect(await store.get(id)).toBeNull();
+    expect(await inner.get(id)).toBeNull();
+    expect(seen).toEqual([{ maxPerUser: null }]);
+    expect(lines).toEqual(['Dropped a legacy session issued before a revocation']);
+  });
+
   it('keeps the TTL of the legacy session, never longer', async () => {
     const clock = manualClock(Date.UTC(2026, 0, 1));
     const inner = new MemorySessionStore(clock);
