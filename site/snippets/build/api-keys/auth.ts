@@ -62,8 +62,8 @@ export function buildAuth(mailer: Mailer) {
         // This app never disables an account. One that does (a ban, a hook that
         // refuses sign-in) passes the same check here: (user) => !isBanned(user).
         isActive: NO_DISABLED_ACCOUNTS,
-        // Sign out everywhere ends keys too, not only an email revert.
-        revokeWithSessions: ['email-reverted', 'revoke-all'],
+        // Sign out everywhere ends keys too, beside the default reasons.
+        revokeWithSessions: ['email-reverted', 'password-reset', 'oauth-link-raced', 'revoke-all'],
       }),
     ],
   });

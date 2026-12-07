@@ -309,7 +309,7 @@ const EXPECTED: Record<string, Record<string, string>> = {
     'apikeys-maxttl': str(keyDefault('maxTtl')),
     'apikeys-allownonexpiring':
       read(KEYS, /allowNonExpiring: (allowNonExpiring === NON_EXPIRING_OPT_IN),/u) ? 'off' : '',
-    'apikeys-revokewithsessions': `\`['${read(KEYS, /options\.revokeWithSessions \?\? \['([\w-]+)'\]/u)}']\``,
+    'apikeys-revokewithsessions': `\`[${[...read(KEYS, /export const DEFAULT_REVOKE_WITH_SESSIONS[^=]*= \[([^\]]+)\]/u).matchAll(/'([\w-]+)'/gu)].map((m) => `'${m[1]}'`).join(', ')}]\``,
     'apikeys-lastusedinterval': str(keyDefault('lastUsedInterval')),
     'apikeys-perip': keyRule('perIp'),
     'apikeys-perkey': keyRule('perKey'),
