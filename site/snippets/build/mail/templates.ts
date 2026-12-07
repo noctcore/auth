@@ -105,7 +105,7 @@ export function renderAuthMail(event: AuthMailEvent): OutgoingMail {
       return {
         to: event.to,
         subject: 'A sign-in provider was linked',
-        text: `${event.provider} was linked to your account at ${event.at.toISOString()}. If this was not you, reset your password now: the reset removes the link.`,
+        text: `${event.provider} was linked to your account at ${event.at.toISOString()}. If this was not you, reset your password now, or change it and sign out everywhere: either removes every linked provider. Without a password, remove the provider in your account settings.`,
       };
 
     case 'invitation':

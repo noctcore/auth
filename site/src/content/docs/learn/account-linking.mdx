@@ -62,7 +62,9 @@ The plugin looks the provider and its subject up first. A linked subject signs i
 
 **A refused account gains nothing.** Before an auto-link writes anything, the plugin checks the permanent lock and runs the `beforeSessionCreate` hooks, so an account that could not sign in anyway gets no new way in.
 
-**The issuer belongs to the identity.** Each stored account keeps the issuer its provider was configured with. If that configuration changes (a provider id pointed at another issuer), the stored accounts no longer sign in or link: the same subject at another issuer is another person.
+**Hooks cannot move the sign-in.** A callback takes one frozen view of the user and uses it for every hook it calls (`secondFactorActive`, `afterRegister`, `loginChallenge`, `beforeSessionCreate`), the link, the mail and the session. A hook that writes the user's id cannot point the link or the session at another account, and a user the core cannot view is refused before it is verified, linked or handed to a hook ([A135](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A135-a-hook-pointing-a-provider-sign-in-at-another-account.test.ts)).
+
+**The issuer belongs to the identity.** Each stored account keeps the issuer its provider was configured with. If that configuration changes (a provider id pointed at another issuer), the stored accounts no longer sign in or link: the same subject at another issuer is another person. When the provider itself moved (same accounts, new issuer URL), see [moving an issuer](/auth/build/oidc/#moving-an-issuer).
 
 ### Linking from inside a session
 
@@ -86,9 +88,25 @@ Every flow carries a state of 256 random bits, a PKCE verifier and a nonce, all 
 
 **Requests to the provider are bounded.** Discovery, the keys and the code exchange go through one client: HTTPS only, no redirects, a timeout and a cap on the response size.
 
-### Recovery takes every link back
+### Taking the account back removes every link
 
-Every link to an existing account, from a session or by auto-link, mails the owner (`provider-linked`, with the IP and user agent of the request that linked it). An account recovery, a password reset or the revert of an email change, removes every provider link of the account, so a link an intruder added cannot outlive them ([A134](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A134-a-provider-link-outliving-account-recovery.test.ts)). The owner links their own providers again from a session. A sign-out, a password change or "sign out everywhere" from a session the user holds leaves the links: the user still controls the account, and an account without a password would be left with no way in.
+A link that adds a sign-in method to an account that already had one (a password, or another provider), from a session or by auto-link, mails the owner (`provider-linked`, with the IP and user agent of the request that linked it). A new account, or the account a provider's own sign-up left behind when its link failed, gets no such mail: there is no earlier owner to warn.
+
+A password reset or the revert of an email change removes every provider link of the account. So do a password change and "sign out everywhere" for an account that has a password; an account without one keeps its links there, so nobody is locked out, and its owner removes a stranger's link with `unlink`. The owner links their own providers again from a session ([A134](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A134-a-provider-link-outliving-account-recovery.test.ts)).
+
+**It happens before the sessions end, and again after.** The links go through the core's `secureAccount` hook, which runs before the sessions are revoked and once more after, so a link written between the two goes too. A provider sign-in already under way reads its revocation epoch and then the link again, so it either sees the link gone or is fenced out of the mint; a link written from a session re-checks that session after the write and is taken back when the session ended meanwhile.
+
+**It fails closed.** If the links cannot be removed (a store error), the sessions are still revoked, and the reset, the revert, the password change or the sign-out everywhere fails instead of answering success. The owner repeats it.
+
+### A link you did not make: what to do
+
+When the owner gets a `provider-linked` mail for a link they did not make, someone could sign in to their account:
+
+1. Reset the password through the mailed link, or change it and sign out everywhere. Either removes every provider link and ends every session.
+2. An account without a password: sign in, remove the provider with `unlink` (it needs fresh authentication), then sign out everywhere.
+3. Link your own providers again from a session.
+
+Support can do the same for a user: `store.unlinkAll(userId)` removes every link of the account, and serves the owner as well as account deletion.
 
 ### An account keeps a way in
 
@@ -125,7 +143,8 @@ The plugin's defaults written out. How to wire it, routes included: [Generic OID
 | [A131](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A131-a-forged-or-replayed-id-token.test.ts) | A forged or replayed ID token | `plugins/oauth/jwt.ts`, `plugins/oauth/oidc.ts` |
 | [A132](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A132-open-redirect-through-the-oauth-return-path.test.ts) | An open redirect through the return path | `plugins/oauth/return-to.ts`, `plugins/oauth/authorize.ts` |
 | [A133](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A133-unlinking-the-last-sign-in-method.test.ts) | Unlinking the last sign-in method | `plugins/oauth/linking.ts`, `ports/provider-accounts.ts` |
-| [A134](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A134-a-provider-link-outliving-account-recovery.test.ts) | A provider link that outlives account recovery | `plugins/oauth/linking.ts`, `plugins/oauth/index.ts`, `ports/provider-accounts.ts` |
+| [A134](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A134-a-provider-link-outliving-account-recovery.test.ts) | A provider link that outlives account recovery, a failed removal or a racing callback | `core/auth-core.ts`, `plugins/oauth/linking.ts`, `plugins/oauth/index.ts`, `ports/provider-accounts.ts` |
+| [A135](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A135-a-hook-pointing-a-provider-sign-in-at-another-account.test.ts) | A hook pointing a provider sign-in at another account | `plugins/oauth/linking.ts`, `core/plugin-context.ts` |
 
 </div>
 
