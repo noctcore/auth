@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { apiKeys, NON_EXPIRING_OPT_IN, type ApiKeysOptions } from '../../src/plugins/api-keys';
 import { secretMatches } from '../../src/plugins/api-keys/runtime';
+import { Throttle } from '../../src/throttle/throttle';
 import { MemoryApiKeyStore } from '../../src/testing';
 import { apiKeyApp, bearer, meta, PREFIX, SCOPES, type ApiKeyApp } from './setup';
 
@@ -819,5 +820,26 @@ describe('api keys: startup', () => {
 describe('api keys: the secret compare', () => {
   it('never matches a missing key, even for the secret the dummy digest stands for', () => {
     expect(secretMatches('', null)).toBe(false);
+  });
+});
+
+describe('api keys: the failure window of one key id', () => {
+  it('stops counting wrong secrets for an id once its window is full', async () => {
+    const t = apiKeyApp({ plugin: { perKey: { limit: 1, window: '1h' } } });
+    const { token } = await t.key(await t.user());
+    const [prefix, id] = token.split('_') as [string, string];
+    const wrong = `${prefix}_${id}_${'0'.repeat(64)}`;
+    const hit = vi.spyOn(Throttle.prototype, 'hit');
+
+    try {
+      for (const ip of ['203.0.113.1', '203.0.113.2', '203.0.113.3'])
+        await t.auth.apiKeys.verify({ headers: bearer(wrong), meta: meta(ip) });
+
+      const counted = hit.mock.calls.filter(([key]) => String(key).startsWith('api-key-key:'));
+
+      expect(counted).toHaveLength(1);
+    } finally {
+      hit.mockRestore();
+    }
   });
 });
