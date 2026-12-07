@@ -17,11 +17,12 @@ describe('presenceProxy', () => {
     const { next } = setup();
     const proxy = next.presenceProxy(config);
 
-    for (const path of ['/account', '/account/sessions', '/admin/users']) {
+    for (const path of ['/account', '/account/sessions?tab=devices', '/admin/users']) {
       const response = proxy(request(path));
 
       expect(response.status).toBe(307);
-      expect(response.headers.get('location')).toBe('/login');
+      // Absolute on the request's origin, as Next.js needs from a proxy, with the query dropped.
+      expect(response.headers.get('location')).toBe(`${ORIGIN}/login`);
     }
 
     expect(proxy(request('/accounts')).headers.get('location')).toBeNull();

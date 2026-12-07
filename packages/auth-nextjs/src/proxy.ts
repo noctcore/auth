@@ -89,9 +89,16 @@ export function createPresenceProxy(
     const path = request.nextUrl.pathname;
 
     if (token === null && matches(rules, path) && path !== signIn) {
-      // A relative Location: the browser stays on the origin it asked, never
-      // one rebuilt from a Host header.
-      return new NextResponse(null, { status: 307, headers: { location: signIn } });
+      // Next.js needs an absolute Location from a proxy (it parses it with no
+      // base) and turns one on the request's own host back into a relative
+      // one, so the browser stays on the origin it asked. `signIn` is a path
+      // checked at startup, so only the path and an empty query change.
+      const target = request.nextUrl.clone();
+
+      target.pathname = signIn;
+      target.search = '';
+
+      return new NextResponse(null, { status: 307, headers: { location: target.href } });
     }
 
     if (!isSafeMethod(request.method)) return NextResponse.next();
