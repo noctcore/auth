@@ -8,8 +8,6 @@ import { Redis } from 'ioredis';
 import { afterEach, describe, expect, it } from 'vitest';
 import { RedisCounterStore, RedisSessionStore } from '../src';
 
-const BOUND_MS = 3_000;
-
 // The options the README shows, read back from it so the two cannot drift.
 const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
 
@@ -41,8 +39,9 @@ function portOf(server: Server): number {
 }
 
 // Answers the handshake (INFO for the ready check, +OK for the rest) and stays
-// silent on everything else, as a network that drops packets would.
-async function silentRedis(): Promise<Server> {
+// silent on everything else, as a network that drops packets would. Every GET
+// it receives is counted in `gets`.
+async function silentRedis(gets: string[]): Promise<Server> {
   const server = createServer((socket) => {
     socket.on('error', () => undefined);
 
@@ -51,7 +50,8 @@ async function silentRedis(): Promise<Server> {
         const name = /\$\d+\r\n(\w+)/.exec(command)?.[1]?.toLowerCase();
 
         if (name === 'info') socket.write('$0\r\n\r\n');
-        else if (name !== 'get') socket.write('+OK\r\n');
+        else if (name === 'get') gets.push(command);
+        else socket.write('+OK\r\n');
       }
     });
   });
@@ -85,23 +85,28 @@ describe('the bounded client the README documents', () => {
   });
 
   it('rejects a session read on a cold client at once, not after a queue', async () => {
-    const store = new RedisSessionStore(await outageClient());
-    const started = Date.now();
+    const client = await outageClient();
+    const store = new RedisSessionStore(client);
 
-    await expect(store.get('a'.repeat(64))).rejects.toBeInstanceOf(Error);
-    expect(Date.now() - started).toBeLessThan(BOUND_MS);
+    // The refusal names the option that skips the queue, so the call did not wait for a
+    // connection; nothing is left waiting in the client either. No clock decides this.
+    await expect(store.get('a'.repeat(64))).rejects.toThrow('enableOfflineQueue options is false');
+    expect(client.commandQueue.length).toBe(0);
   });
 
   it('rejects a counter increment on a cold client at once, not after a queue', async () => {
-    const store = new RedisCounterStore(await outageClient());
-    const started = Date.now();
+    const client = await outageClient();
+    const store = new RedisCounterStore(client);
 
-    await expect(store.increment('k', 60_000)).rejects.toBeInstanceOf(Error);
-    expect(Date.now() - started).toBeLessThan(BOUND_MS);
+    await expect(store.increment('k', 60_000)).rejects.toThrow(
+      'enableOfflineQueue options is false',
+    );
+    expect(client.commandQueue.length).toBe(0);
   });
 
   it('rejects a command that gets no reply once commandTimeout passes', async () => {
-    const server = await silentRedis();
+    const gets: string[] = [];
+    const server = await silentRedis(gets);
 
     servers.push(server);
 
@@ -112,12 +117,13 @@ describe('the bounded client the README documents', () => {
 
     await new Promise((resolve) => client.once('ready', resolve));
 
-    const started = Date.now();
-
+    // The timeout error itself shows commandTimeout fired (the default would hold the
+    // call for about 73 s, and the test's own timeout would end it); the one GET shows
+    // it was not retried into a longer wait.
     await expect(new RedisSessionStore(client).get('a'.repeat(64))).rejects.toThrow(
       'Command timed out',
     );
 
-    expect(Date.now() - started).toBeLessThan(BOUND_MS);
+    expect(gets).toHaveLength(1);
   });
 });
