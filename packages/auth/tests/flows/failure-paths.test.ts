@@ -255,6 +255,73 @@ describe('session attributes that fail the schema at issue time', () => {
   });
 });
 
+describe('session values the core cannot copy for the hooks', () => {
+  it('answers a login whose attributes cannot be copied as a wrong password, with its own log line', async () => {
+    const { logger, lines } = recordingLogger();
+
+    const { auth, audit } = setup({
+      logger,
+      hooks: { sessionAttributes: () => ({ callback: () => 1 }) as never },
+    });
+
+    await auth.register({ email: EMAIL, password: PASSWORD, meta: meta() });
+
+    const result = await auth.login({ email: EMAIL, password: PASSWORD, meta: meta() });
+
+    expect(result).toMatchObject({
+      ok: false,
+      code: 'invalid_credentials',
+      reason: 'session_attributes_not_cloneable',
+    });
+
+    expect(audit.events).toContainEqual(
+      expect.objectContaining({
+        type: 'login.failure',
+        reason: 'session_attributes_not_cloneable',
+      }),
+    );
+
+    expect(lines.map((l) => l.message)).toContain(
+      'Session attributes could not be copied at issue time',
+    );
+
+    expect(lines.map((l) => l.message)).not.toContain(
+      'Session attributes failed the schema at issue time',
+    );
+  });
+
+  it('refuses a re-issue of a session a custom store handed over with a value it cannot copy', async () => {
+    const { logger, lines } = recordingLogger();
+    const env = setup({ logger });
+    const { session } = await env.signedInUser();
+    const get = env.stores.sessions.get.bind(env.stores.sessions);
+
+    // A store that hands back a field the structured clone refuses.
+    env.stores.sessions.get = async (id) => {
+      const stored = await get(id);
+
+      return stored && ({ ...stored, toString: () => 'session' } as typeof stored);
+    };
+
+    const changed = await env.auth.changePassword({
+      session,
+      currentPassword: PASSWORD,
+      newPassword: NEW_PASSWORD,
+      meta: meta(),
+    });
+
+    expect(changed).toMatchObject({
+      ok: false,
+      code: 'forbidden',
+      reason: 'reissued_session_not_cloneable',
+    });
+
+    expect(lines.map((l) => l.message)).toContain(
+      'The session a re-issue replaces could not be copied for the hooks',
+    );
+  });
+});
+
 describe('a rehash that fails', () => {
   it('logs the failure and keeps the login', async () => {
     const { logger, lines } = recordingLogger();
