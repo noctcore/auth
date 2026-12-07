@@ -65,7 +65,7 @@ npm. `bun run release-notes release --recover` run by a person always fails with
 The notes are written once, in the changesets, and rendered from one data file by the `harness
 release-notes` command of `@noctcore/harness` (a root devDependency, so the changesets hook resolves
 from the repository root; the settings are in `.noctcore/release-notes.json`: one fixed version group,
-the five packages, the pre-1.0 warning). The command's guide is on the
+the six packages, the pre-1.0 warning). The command's guide is on the
 [harness docs site](https://noctcore.github.io/harness/guides/release-notes/).
 
 - `changelog/releases.json` holds every version from 0.5.0 on (newest first), each entry with its
@@ -136,4 +136,4 @@ The next Version Packages PR then produces `1.0.0` and publishes it as `latest`.
 
 `bun run check:package` (publint and arethetypeswrong) and `bun run release:dry-run` (build, then
 `npm publish --dry-run` per package) show what would be published. The packages ship only `dist`,
-`README.md` and, for `@noctcore/auth-prisma`, the `prisma` schema folder.
+`README.md` and, for `@noctcore/auth-prisma`, the `prisma` schema folder (for `@noctcore/auth-drizzle`, the `migrations` folder).

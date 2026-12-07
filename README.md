@@ -124,12 +124,13 @@ verify.
 | [`@noctcore/auth`](packages/auth) | The framework-free core: primitives, sessions, tokens, throttle, flows and plugin seams. `@noctcore/auth/argon2` holds the Argon2id hasher (optional native peer `@node-rs/argon2`); `@noctcore/auth/two-factor` holds the two-factor plugin (TOTP, recovery codes, trusted devices, step-up); `@noctcore/auth/membership` holds the membership guards (self-target, last admin, revocation on a role change); `@noctcore/auth/invitations` holds the invitations plugin (single-use tokens bound to a verified address); `@noctcore/auth/api-keys` holds the API keys plugin (hashed, scoped, expiring machine credentials shown once); `@noctcore/auth/testing` holds in-memory stores, fakes and the store conformance suite |
 | [`@noctcore/auth-redis`](packages/auth-redis) | `SessionStore`, `CounterStore` and the two-factor, membership and invitations plugins' stores on ioredis |
 | [`@noctcore/auth-prisma`](packages/auth-prisma) | `UserStore`, `TokenStore` and the two-factor, membership, invitations and API keys plugins' stores on Prisma 7, `SessionStore` and `CounterStore` on PostgreSQL for apps without Redis, plus the schema to merge into yours |
+| [`@noctcore/auth-drizzle`](packages/auth-drizzle) | `UserStore` and `TokenStore` on Drizzle ORM, `SessionStore` and `CounterStore` on PostgreSQL, table definitions, a column map for your own user table and a migration check |
 | [`@noctcore/auth-nestjs`](packages/auth-nestjs) | A NestJS module: a closed-by-default session guard, CSRF middleware, decorators and trust-proxy setup |
 | [`@noctcore/auth-trpc`](packages/auth-trpc) | tRPC middlewares: a session context, guarded procedures, CSRF on mutations, safe error mapping and Zod schemas, for plain tRPC and nestjs-trpc |
 | [`@noctcore/auth-nextjs`](packages/auth-nextjs) | Next.js App Router helpers: the session in Server Components, Server Actions and Route Handlers guarded by CSRF and the session check, cookie writes and a presence-only proxy |
 
 Any store that passes the conformance suite in `@noctcore/auth/testing` works, so Redis and Prisma
-are a starting point, not a requirement. A project with PostgreSQL and no Redis can keep sessions
+are a starting point, not a requirement (a Drizzle project uses [`@noctcore/auth-drizzle`](https://noctcore.github.io/auth/build/drizzle/)). A project with PostgreSQL and no Redis can keep sessions
 and counters in PostgreSQL too ([Running without Redis](https://noctcore.github.io/auth/build/without-redis/)). All packages share one version.
 
 ```sh
