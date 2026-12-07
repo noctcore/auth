@@ -39,7 +39,6 @@ import type { Clock } from '../ports/clock';
 import type { Logger } from '../ports/logger';
 import type { SessionStore, StoredSession } from '../ports/stores';
 import { configMilliseconds } from '../shared/config-checks';
-import { describeError } from '../shared/describe-error';
 import { toMilliseconds } from '../shared/duration';
 import { AuthConfigError } from '../shared/errors';
 
@@ -248,7 +247,7 @@ export class SessionManager<A> {
     } catch (error) {
       this.logger.warn('Could not delete a refused session; it stays refused', {
         userId: stored.userId,
-        error: describeError(error),
+        error: storeErrorLabel(error),
       });
     }
   }
@@ -314,7 +313,19 @@ export class SessionManager<A> {
       else stale.push(stored.id);
     }
 
-    if (stale.length > 0) await this.store.delete(userId, stale);
+    // Best effort, like validation's reap: a row the store keeps failing to
+    // delete (a fenced sign-out) is stale on every listing, and must not fail
+    // the session list or the cap check of every later sign-in.
+    if (stale.length > 0) {
+      try {
+        await this.store.delete(userId, stale);
+      } catch (error) {
+        this.logger.warn('Could not delete stale sessions; they stay refused', {
+          userId,
+          error: storeErrorLabel(error),
+        });
+      }
+    }
 
     return active;
   }
@@ -399,7 +410,10 @@ export class SessionManager<A> {
    * Deletes the session a token names (single-device logout; no epoch bump
    * while the delete works). Returns it only if this call ended it: a session
    * another call ended first (an eviction, a revocation) was already reported
-   * there. Fails closed as `endToken` describes.
+   * there. Fails closed as `endToken` describes: when it fences, the user's
+   * other sessions end too, and this answer does not say so. A caller that
+   * must tell anyone (hooks, open sockets) uses `endToken`, which lists every
+   * session id the call ended.
    */
   async revokeToken(token: unknown): Promise<StoredSession | null> {
     return (await this.endToken(token))?.session ?? null;
@@ -413,6 +427,13 @@ export class SessionManager<A> {
    * too: when the store cannot delete one row, signing one device out costs
    * the others rather than leaving this one signed in. The fenced rows are
    * deleted where the store still can, and otherwise reaped when presented.
+   *
+   * Only a live session is fenced: a row the store still holds but that
+   * would be refused anyway (expired, idle, on an old epoch, corrupt
+   * attributes) answers null with no bump, so a dead token whose row keeps
+   * failing to delete cannot be replayed to sign the owner out again and
+   * again. When the liveness check cannot read the epoch, the session is
+   * fenced all the same (fail closed).
    *
    * Throws the delete's error only when the epoch bump fails as well; the
    * session then stays valid, and both failures are logged. A store that
@@ -432,10 +453,35 @@ export class SessionManager<A> {
     try {
       removed = await this.deleteAndReport(stored.userId, [stored.id]);
     } catch (error) {
+      if (await this.alreadyEnded(stored)) {
+        this.logger.warn('Sign-out could not delete a session that had already ended', {
+          userId: stored.userId,
+          error: storeErrorLabel(error),
+        });
+
+        return null;
+      }
+
       return this.fenceAfterFailedDelete(stored, error);
     }
 
     return removed.length > 0 ? { session: stored, fenced: false, ended: removed } : null;
+  }
+
+  /**
+   * True when validation would refuse the stored session anyway. False when
+   * it is live, and when the epoch cannot be read: then the caller fences.
+   */
+  private async alreadyEnded(stored: StoredSession): Promise<boolean> {
+    let refusal: SessionRefusal | null;
+
+    try {
+      refusal = await this.refusalFor(stored, this.clock.now());
+    } catch {
+      return false;
+    }
+
+    return refusal !== null || this.parse(stored) === null;
   }
 
   /** The fallback of `endToken`: the user's epoch moves, ending every session of theirs. */
@@ -444,16 +490,15 @@ export class SessionManager<A> {
     deleteError: unknown,
   ): Promise<EndedSession> {
     const userId = stored.userId;
-    let epoch: number;
 
-    // Only the user id and the errors' messages: never the token, and never
-    // the session's store key.
+    // Only the user id and the errors' names and codes: never the token, and
+    // never a store message, which can quote the session's store key.
     try {
-      epoch = await this.store.bumpEpoch(userId);
+      await this.store.bumpEpoch(userId);
     } catch (fenceError) {
       this.logger.error(
         'Sign-out could not delete the session or bump the epoch; the session stays valid',
-        { userId, error: describeError(deleteError), fenceError: describeError(fenceError) },
+        { userId, error: storeErrorLabel(deleteError), fenceError: storeErrorLabel(fenceError) },
       );
 
       throw deleteError;
@@ -461,38 +506,46 @@ export class SessionManager<A> {
 
     this.logger.error(
       'Sign-out could not delete the session; bumped the epoch, so every session of the user stopped validating',
-      { userId, error: describeError(deleteError) },
+      { userId, error: storeErrorLabel(deleteError) },
     );
 
-    return { session: stored, fenced: true, ended: await this.reclaimFenced(stored, epoch) };
+    return { session: stored, fenced: true, ended: await this.reclaimFenced(stored) };
   }
 
   /**
    * The ids the fence ended, the signed-out session first, and a best-effort
-   * delete of their rows: the epoch already ended them, so a store that still
-   * fails here only leaves rows for validation to reap.
+   * delete of their rows. Only the user's other sessions that were live on the
+   * signed-out session's epoch count; when the delete works, only those it
+   * removed are reported (one a racing revocation or eviction removed first
+   * was reported there). When it fails, the epoch already ended them all, so
+   * every listed one is reported and validation reaps the rows later.
    */
-  private async reclaimFenced(stored: StoredSession, epoch: number): Promise<string[]> {
-    let ids: string[];
+  private async reclaimFenced(stored: StoredSession): Promise<string[]> {
+    let others: string[];
 
     try {
-      const listed = await this.store.listByUser(stored.userId);
+      const now = this.clock.now();
 
-      ids = [
-        stored.id,
-        ...listed.filter((s) => s.epoch < epoch && s.id !== stored.id).map((s) => s.id),
-      ];
+      others = (await this.store.listByUser(stored.userId))
+        .filter(
+          (s) =>
+            s.id !== stored.id &&
+            s.epoch === stored.epoch &&
+            s.expiresAt > now &&
+            now < s.lastActiveAt + s.idleTimeoutMs,
+        )
+        .map((s) => s.id);
     } catch {
       return [stored.id];
     }
 
     try {
-      await this.store.delete(stored.userId, ids);
-    } catch {
-      // Logged once by the fence already; the rows no longer validate.
-    }
+      const removed = await this.deleteAndReport(stored.userId, [stored.id, ...others]);
 
-    return ids;
+      return [stored.id, ...removed.filter((id) => id !== stored.id)];
+    } catch {
+      return [stored.id, ...others];
+    }
   }
 
   /**
@@ -515,4 +568,19 @@ export class SessionManager<A> {
 /** The eviction order: oldest `createdAt` first, then by id (unique, so never equal). */
 function olderFirst(a: StoredSession, b: StoredSession): number {
   return a.createdAt - b.createdAt || (a.id < b.id ? -1 : 1);
+}
+
+/**
+ * A store error for a log field: its name, and its code when it has one. Not
+ * the message: a driver's message for a refused delete (a foreign key) can
+ * quote the bound values, the session's store key among them.
+ */
+function storeErrorLabel(error: unknown): string {
+  if (!(error instanceof Error)) return typeof error;
+
+  const code: unknown = (error as { code?: unknown }).code;
+
+  return typeof code === 'string' || typeof code === 'number'
+    ? `${error.name} ${code}`
+    : error.name;
 }
