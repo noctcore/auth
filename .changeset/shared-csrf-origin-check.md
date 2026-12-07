@@ -1,5 +1,5 @@
 ---
-'@noctcore/auth': patch
+'@noctcore/auth': minor
 ---
 
 New `csrfOriginAllowed` export: the Origin and `Sec-Fetch-Site` part of the CSRF verdict, now the one check both `csrfRequestAllowed` and the tRPC WebSocket upgrade run.
