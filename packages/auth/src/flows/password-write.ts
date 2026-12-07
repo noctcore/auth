@@ -30,6 +30,21 @@ import type { NormalizedEmail } from '../shared/email';
 import { secretsEqual } from '../crypto/hash';
 import { describeError } from '../shared/describe-error';
 
+/** The guard of a write: the hash read before and the address, and who may write over a newer hash. */
+export interface GuardedWrite {
+  readonly expected: string | null;
+  readonly email: NormalizedEmail;
+  /**
+   * Whether the one retry may write over `hash`, the hash found at the same
+   * address after a refusal. Left out (a reset, which proved the mailbox the
+   * account still names), it may. A password change passes a check that the
+   * password it proved still verifies against `hash` (a sign-in rehashed the
+   * same password), so an old proof never overwrites a password the owner
+   * set meanwhile.
+   */
+  readonly retryOver?: (hash: string) => Promise<boolean>;
+}
+
 /**
  * Voids every password purpose, then writes the hash. False when the store
  * refused the write. With `options` the write is a compare-and-set on the
@@ -55,14 +70,16 @@ export async function writePasswordHash<U extends AuthUser, A>(
   userId: string,
   hash: string,
   reason: RevocationReason,
-  options?: { readonly expected: string | null; readonly email: NormalizedEmail },
+  options?: GuardedWrite,
 ): Promise<boolean> {
   await core.tokens.revokeAll(userId, PASSWORD_PURPOSES);
 
   try {
     if (!options) return await core.users.setPasswordHash(userId, hash);
 
-    if (await core.users.setPasswordHash(userId, hash, options)) return true;
+    const guard = { expected: options.expected, email: options.email };
+
+    if (await core.users.setPasswordHash(userId, hash, guard)) return true;
 
     // Tried again only over a different hash at the same address: a refusal
     // for any other reason (the password removed, the address moved, the row
@@ -77,6 +94,7 @@ export async function writePasswordHash<U extends AuthUser, A>(
 
     return (
       rehashed &&
+      (await (options.retryOver?.(now.passwordHash) ?? true)) &&
       (await core.users.setPasswordHash(userId, hash, {
         expected: now.passwordHash,
         email: options.email,
