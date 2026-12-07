@@ -144,14 +144,21 @@ export const authProviderAccounts = pgTable(
   ],
 );
 
-/** One row per user whose accounts were unlinked: unlinks of one user take its lock in turn. */
+/**
+ * One row per user an unlink removed an account of: removals for one user take
+ * its lock in turn. It stays after the user's last account goes.
+ */
 export const authProviderAccountOwners = pgTable('auth_provider_account_owner', {
   userId: text('user_id').primaryKey(),
   // Bumped by every unlink that removed an account.
   version: integer('version').notNull().default(0),
 });
 
-/** Every table the package owns, for a schema file: `export * from` works too. */
+/**
+ * Every table the package owns, for a schema file: `export * from` works too.
+ * It includes the OAuth plugin's two tables, so an app without OAuth that
+ * spreads it migrates them as well (export the tables one by one to leave them out).
+ */
 export const authTables = {
   authTokens,
   authSessions,

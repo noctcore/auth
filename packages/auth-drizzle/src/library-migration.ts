@@ -67,6 +67,9 @@ CREATE INDEX IF NOT EXISTS "auth_counter_valid_until_idx" ON "auth_counter" USIN
 -- auth_provider_account.access_token and refresh_token hold a provider's
 -- tokens only when the app keeps them, as its cipher wrote them. No foreign key
 -- to your user table: call unlinkAll(userId) on the store when you delete a user.
+-- An auth_provider_account_owner row is written by the first unlink that removes
+-- an account of a user and stays after the last one goes: delete it with the
+-- user if you want none left.
 
 CREATE TABLE IF NOT EXISTS "auth_provider_account" (
 	"provider" text NOT NULL,
