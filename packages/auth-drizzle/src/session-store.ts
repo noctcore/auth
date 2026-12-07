@@ -43,7 +43,7 @@ import type {
 } from '@noctcore/auth';
 import { endAfter, isLive } from './clock-sql';
 import type { AuthDrizzleDatabase } from './database';
-import { guarded } from './errors';
+import { guarded, sqlState } from './errors';
 import { authSessionEpochs as e, authSessions as s } from './tables';
 
 const STORE = 'session store';
@@ -116,15 +116,22 @@ export interface DrizzleSessionStoreOptions {
    * Time limits of the one transaction (`create`), in ms, set with
    * `SET LOCAL` so they end with it. `lockTimeoutMs` bounds each wait for a
    * lock (the user's epoch row), `statementTimeoutMs` each statement; neither
-   * caps the transaction as a whole. Default 2000 and 5000. A stricter value
-   * already in force is kept. Inside your own transaction the previous values
-   * are put back after `create`.
+   * caps the transaction as a whole. Default 5000 and 10000: the statement
+   * limit stays above the lock limit, since a lock wait counts toward its
+   * statement. A stricter value already in force is kept. Inside your own
+   * transaction the previous values are put back after `create`.
+   *
+   * A create whose lock wait times out (SQLSTATE 55P03) is tried once more:
+   * the transaction rolled back, so nothing was written.
    */
   readonly transaction?: {
     readonly lockTimeoutMs?: number;
     readonly statementTimeoutMs?: number;
   };
 }
+
+/** PostgreSQL's lock_not_available: a lock wait that ran past `lock_timeout`. */
+const LOCK_NOT_AVAILABLE = '55P03';
 
 /** A time limit in ms: a positive integer. */
 function limitMs(value: number | undefined, fallback: number, name: string): number {
@@ -146,11 +153,11 @@ export class DrizzleSessionStore implements SessionStore {
 
   constructor(options: DrizzleSessionStoreOptions) {
     this.db = options.db;
-    this.lockTimeoutMs = limitMs(options.transaction?.lockTimeoutMs, 2_000, 'lockTimeoutMs');
+    this.lockTimeoutMs = limitMs(options.transaction?.lockTimeoutMs, 5_000, 'lockTimeoutMs');
 
     this.statementTimeoutMs = limitMs(
       options.transaction?.statementTimeoutMs,
-      5_000,
+      10_000,
       'statementTimeoutMs',
     );
 
@@ -170,7 +177,7 @@ export class DrizzleSessionStore implements SessionStore {
         'DrizzleSessionStore.create: maxPerUser must be a positive integer or null',
       );
 
-    return guarded(STORE, 'create', () =>
+    const attempt = () =>
       this.db.transaction(
         async (tx) => {
           const before = await setLimits(tx, this.lockTimeoutMs, this.statementTimeoutMs);
@@ -186,8 +193,20 @@ export class DrizzleSessionStore implements SessionStore {
           return result;
         },
         { isolationLevel: 'read committed' },
-      ),
-    );
+      );
+
+    return guarded(STORE, 'create', async () => {
+      try {
+        return await attempt();
+      } catch (error) {
+        // A burst of creates for one user queues on its epoch row. A wait
+        // that timed out rolled the transaction back, so nothing was
+        // written: try once more, then give up.
+        if (sqlState(error) !== LOCK_NOT_AVAILABLE) throw error;
+
+        return attempt();
+      }
+    });
   }
 
   async get(id: string): Promise<StoredSession | null> {

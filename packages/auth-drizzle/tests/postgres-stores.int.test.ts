@@ -2,7 +2,7 @@
 // isolation level, the store-side cap and epoch fence, the one clock, what
 // each driver stores, and the cleanup.
 import { eq, inArray, sql } from 'drizzle-orm';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { uniqueId } from '@noctcore/auth/testing';
 import { adoptLegacySessions, type SessionStore, type StoredSession } from '@noctcore/auth';
 import {
@@ -85,7 +85,9 @@ describe.skipIf(!databaseUrl)('postgres session and counter stores', () => {
 
         await holder.close();
 
+        // Two waits of 200 ms: the first timed out and the create was tried once more.
         expect(outcome).toBe('55P03');
+        expect(performance.now() - started).toBeGreaterThanOrEqual(390);
         expect(performance.now() - started).toBeLessThan(3_000);
         expect(await bounded.get(s.id)).toBeNull();
 
@@ -95,6 +97,85 @@ describe.skipIf(!databaseUrl)('postgres session and counter stores', () => {
         );
 
         expect(after?.lock).toBe('0');
+      });
+
+      it('tries a create once more when its lock wait times out, and it succeeds once the lock is free', async () => {
+        const holder = driver.open();
+
+        const bounded = new DrizzleSessionStore({
+          db: open.db,
+          transaction: { lockTimeoutMs: 500, statementTimeoutMs: 3_000 },
+        });
+
+        const s = session();
+
+        await bounded.create(session({ userId: s.userId }), 60_000);
+
+        const created = await holder.db.transaction(async (tx) => {
+          await tx.execute(
+            sql`SELECT 1 FROM auth_session_epoch WHERE user_id = ${s.userId} FOR UPDATE`,
+          );
+
+          const pending = bounded.create(s, 60_000);
+
+          // Past the first wait (500 ms), well before the second ends: the
+          // lock is released when this transaction commits.
+          await new Promise((resolve) => setTimeout(resolve, 750));
+
+          return { pending };
+        });
+
+        expect((await created.pending).fenced).not.toBe(true);
+        await holder.close();
+
+        expect((await bounded.get(s.id))?.id).toBe(s.id);
+      });
+
+      it('rethrows a create the database refuses for another reason, without trying again', async () => {
+        // No tables on this search_path: the create is refused with 42P01.
+        const elsewhere = driver.open({ settings: { search_path: 'auth_drizzle_no_tables' } });
+        const attempts = vi.spyOn(elsewhere.db, 'transaction');
+        const store = new DrizzleSessionStore({ db: elsewhere.db });
+
+        await expect(store.create(session(), 60_000)).rejects.toMatchObject({ code: '42P01' });
+        expect(attempts).toHaveBeenCalledTimes(1);
+        await elsewhere.close();
+      });
+
+      it('takes a burst of creates for one user queued behind its epoch row for 2.5 s, on the default limits', async () => {
+        // Sixty creates queue for ten pooled connections: the test's own
+        // two-second wait for a free connection is not what is measured here.
+        const burst = driver.open({ poolWaitMs: 30_000 });
+        const holder = driver.open();
+        const store = new DrizzleSessionStore({ db: burst.db });
+        const userId = uniqueId('user');
+
+        await store.create(session({ userId }), 60_000);
+
+        // Another transaction holds the user's epoch row for longer than the
+        // old 2000 ms lock timeout, as a stalled create in a burst does.
+        const results = await holder.db.transaction(async (tx) => {
+          await tx.execute(
+            sql`SELECT 1 FROM auth_session_epoch WHERE user_id = ${userId} FOR UPDATE`,
+          );
+
+          const pending = Promise.allSettled(
+            Array.from({ length: 60 }, () =>
+              store.create(session({ userId }), 60_000, { maxPerUser: 5 }),
+            ),
+          );
+
+          await new Promise((resolve) => setTimeout(resolve, 2_500));
+
+          return { pending };
+        });
+
+        const settled = await results.pending;
+
+        expect(settled.filter((r) => r.status === 'rejected')).toEqual([]);
+        expect(await store.listByUser(userId)).toHaveLength(5);
+        await holder.close();
+        await burst.close();
       });
 
       /** The lock and statement timeouts in force, as PostgreSQL prints them. */
