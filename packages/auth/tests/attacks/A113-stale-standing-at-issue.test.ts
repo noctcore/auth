@@ -797,3 +797,63 @@ describe('A113: a hook writing the beforeSessionCreate context', () => {
     expect(await outcomeOf(t, issue())).toBe('TypeError');
   });
 });
+
+describe('A113: a hook writing the user the policy reads', () => {
+  it('refuses an issue whose user an earlier hook stripped of what makes the policy require a factor', async () => {
+    let context: PluginContext<AuthUser, Record<string, never>> | undefined;
+
+    type RoleUser = AuthUser & { roles?: string[] };
+
+    // Ahead of the two-factor plugin: empties the roles its policy reads.
+    const early = definePlugin({
+      id: 'early',
+      hooks: {
+        sessionAttributes: ({ user }: { user: RoleUser }) => {
+          if (user.roles) user.roles.length = 0;
+
+          return {};
+        },
+      } as never,
+      flows: (c) => {
+        context = c as unknown as PluginContext<AuthUser, Record<string, never>>;
+
+        return {};
+      },
+    });
+
+    const t = twoFactorApp(
+      {
+        enforcement: ({ user }) => ({
+          required: ((user as RoleUser).roles ?? []).includes('admin'),
+        }),
+        enforcementStanding: 'at-issue',
+      },
+      {},
+      [early],
+    );
+
+    const { session } = await t.signedIn();
+    const stored = await t.stores.users.findById(session.userId);
+
+    if (!stored || !context) throw new Error('setup');
+
+    const admin = { ...stored, roles: ['admin'] };
+
+    const outcome = await context.issueSession(admin, { via: 'app-issue', meta: meta() }).then(
+      async (issued) => {
+        if (!issued.ok) return issued.reason;
+
+        const validated = await t.auth.validateRequest({
+          token: issued.value.token,
+          meta: meta(),
+        });
+
+        return validated.ok ? (validated.value.twoFactor ?? null) : validated.reason;
+      },
+      (error: unknown) => (error instanceof Error ? error.name : 'threw'),
+    );
+
+    expect(outcome).toBe('TypeError');
+    expect(admin.roles).toEqual(['admin']);
+  });
+});

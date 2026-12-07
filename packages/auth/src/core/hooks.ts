@@ -98,7 +98,8 @@ export interface AuthHooks<U extends AuthUser, A> {
   /**
    * Attributes for a session being issued. On a re-issue `inherited` holds
    * the old session's attributes. `user` is the same frozen view the
-   * `beforeSessionCreate` hooks of the issue get (see there). What the hooks
+   * `beforeSessionCreate` hooks of the issue and the second-factor
+   * `required` and `enforcement` callbacks get (see there). What the hooks
    * return is copied with the structured clone after the schema: a value it
    * cannot copy (a function) refuses the issue, and a class instance arrives
    * as a plain object without its prototype or `toJSON`.
@@ -122,16 +123,21 @@ export interface AuthHooks<U extends AuthUser, A> {
    *
    * A check, not a place to set attributes (that is `sessionAttributes`): the
    * context is frozen, `attributes` and `reissueOf` are frozen deep copies,
-   * and `user` and `meta` are frozen shallow copies (`user` keeps its
-   * prototype, not its private class fields, and is not the caller's
-   * object). A write to any of their own fields throws, and the session is
+   * `meta` a frozen copy, and `user` a frozen view, not the caller's object:
+   * its prototype kept, its own enumerable fields read once, plain objects
+   * and arrays among them copied deep and frozen, `id` and `email` pinned as
+   * data over any getter. A write to any of these throws, and the session is
    * minted for that user id, from the attributes as `sessionAttributes` and
    * the schema left them. So no hook can swap `issue`, nor change the user
-   * id, the meta, an attribute or the replaced session after another hook
-   * checked it. Freezing covers own fields only: Map and Set entries, typed
-   * array bytes and a Date's time inside the copies, and nested objects of
-   * `user`, stay writable, and an earlier hook can change them under a later
-   * one. A hook that must trust such a value reads it from your own store.
+   * id or email, the meta, an attribute or the replaced session after
+   * another hook checked it. What stays writable, so an earlier hook can
+   * change it under a later one: Map and Set entries, typed array bytes and
+   * a Date's time inside the copies, and class instances among the user's
+   * fields (a Date, a Map, a library's object), which the view shares with
+   * the caller's object. A hook that must trust such a value reads it from
+   * your own store. Non-enumerable own fields and private class fields
+   * (`#field`) are not copied: a getter or method of the user that reads a
+   * private field throws on the view, so every sign-in of such a user fails.
    */
   beforeSessionCreate: (context: {
     readonly user: U;
@@ -174,7 +180,9 @@ export interface AuthHooks<U extends AuthUser, A> {
   }) => MaybePromise<SessionStanding | undefined | void>;
   /**
    * After a correct password, before a session: return a challenge to finish
-   * the login with a second factor instead. The first hook that returns one wins.
+   * the login with a second factor instead. The first hook that returns one
+   * wins. `user` is a frozen view, as in `beforeSessionCreate`, so a hook
+   * cannot point the sign-in at another account.
    */
   loginChallenge: (context: {
     user: U;

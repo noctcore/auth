@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { deepFreeze, frozenCopy, frozenView } from '../../src/shared/frozen';
+import { deepFreeze, frozenCopy, frozenUser, frozenView } from '../../src/shared/frozen';
 
 describe('frozenCopy', () => {
   it('freezes every nested object and array of a copy, and leaves the original writable', () => {
@@ -71,5 +71,76 @@ describe('frozenView', () => {
 
     member.id = 'u3';
     expect(view.id).toBe('u1');
+  });
+
+  it('copies nested plain data deep and frozen, and shares class instances', () => {
+    const at = new Date(0);
+    const user = { id: 'u1', profile: { roles: ['admin'] }, at };
+    const view = frozenView(user);
+
+    expect(view.profile).not.toBe(user.profile);
+    expect(Object.isFrozen(view.profile.roles)).toBe(true);
+    expect(() => view.profile.roles.push('member')).toThrow(TypeError);
+
+    user.profile.roles.length = 0;
+    expect(view.profile.roles).toEqual(['admin']);
+
+    // A class instance is shared, and stays writable.
+    expect(view.at).toBe(at);
+  });
+
+  it('drops non-enumerable own fields and runs no setter of the prototype', () => {
+    let calls = 0;
+
+    class Guarded {
+      constructor() {
+        Object.defineProperty(this, 'hidden', { value: 1, enumerable: false });
+        Object.defineProperty(this, 'label', { value: 'x', enumerable: true });
+      }
+
+      set label(_value: string) {
+        calls++;
+      }
+    }
+
+    const view = frozenView(new Guarded()) as unknown as { hidden?: number; label: string };
+
+    expect(view.hidden).toBeUndefined();
+    expect(view.label).toBe('x');
+    expect(calls).toBe(0);
+  });
+});
+
+describe('frozenUser', () => {
+  it('pins the id and the email a getter answered, over the getter', () => {
+    class BoxUser {
+      box = { id: 'u1', email: 'ada@example.com' };
+      emailVerified = true;
+
+      get id() {
+        return this.box.id;
+      }
+
+      get email() {
+        return this.box.email;
+      }
+    }
+
+    const user = new BoxUser();
+    const view = frozenUser(user);
+
+    if (!view) throw new Error('view');
+
+    user.box.id = 'u2';
+    user.box.email = 'eve@example.com';
+
+    expect(view.id).toBe('u1');
+    expect(view.email).toBe('ada@example.com');
+    expect(Object.getOwnPropertyDescriptor(view, 'id')).toMatchObject({ writable: false });
+    expect(view).toBeInstanceOf(BoxUser);
+  });
+
+  it('refuses a user whose id is not a string', () => {
+    expect(frozenUser({ id: 42, email: 'ada@example.com' } as never)).toBeNull();
   });
 });
