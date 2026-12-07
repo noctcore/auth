@@ -32,8 +32,8 @@ Generate each key with `openssl rand -base64 32` and keep it with your other sec
 | --- | --- | --- |
 | `store`, `cipher` | required | |
 | `issuer` | required | The name the authenticator app shows. |
-| `required` | never | `({ user }) => boolean`: users who must have a factor. Without one they get an enrollment challenge at login, never a session. |
-| `enforcement` | off | `({ user }) => { required, graceEndsAt? }`: a requirement with a grace window, checked on every request; see [Enforcement with a grace period](#enforcement-with-a-grace-period). Pass it or `required`, not both. |
+| `required` | never | `({ user }) => boolean`: users who must have a factor. Without one they get an enrollment challenge at login, never a session. At issue, `user` is the frozen view the session hooks share: its plain fields are copied and frozen, but class instances among them (a Date, a Map, a library's object) are shared and an earlier hook can change them, so read such a value from your own store. |
+| `enforcement` | off | `({ user }) => { required, graceEndsAt? }`: a requirement with a grace window, checked on every request; see [Enforcement with a grace period](#enforcement-with-a-grace-period). Pass it or `required`, not both. At issue it gets the same frozen view of the user as `required`. |
 | `enforcementStanding` | `'live'` | `'at-issue'` (or `{ mode: 'at-issue', version?, maxAge? }`): with `enforcement`, a session issued unrestricted skips the per-request reads for `maxAge` (default `'1d'`); see [Standing decided at issue](#standing-decided-at-issue). |
 | `enrollmentWindow` | `'10m'` | How long a pending secret from `enroll` accepts its confirmation code; positive, at most `'24h'`. See [Settings and step-up](#settings-and-step-up). |
 | `stepUpWindow` | `'10m'` | How long a code proved in a session counts for sensitive actions. |
