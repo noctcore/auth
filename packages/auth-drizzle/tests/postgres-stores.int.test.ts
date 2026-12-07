@@ -7,6 +7,10 @@ import { uniqueId } from '@noctcore/auth/testing';
 import {
   adoptLegacySessions,
   AuthConfigError,
+  cryptoRandom,
+  SessionManager,
+  silentLogger,
+  systemClock,
   type SessionStore,
   type StoredSession,
 } from '@noctcore/auth';
@@ -552,6 +556,42 @@ describe.skipIf(!databaseUrl)('postgres session and counter stores', () => {
 
     expect(await legacy.get(id)).toBeNull();
     expect(await sessions.get(id)).toBeNull();
+  });
+
+  it('fences a sign-out whose delete fails: the token stops validating on this store', async () => {
+    // Every call reaches the real store except the delete, which a store
+    // outage or a row another table references would refuse.
+    const refusing: SessionStore = {
+      create: (s, ttl, options) => sessions.create(s, ttl, options),
+      get: (id) => sessions.get(id),
+      touch: (s) => sessions.touch(s),
+      delete: async () => {
+        throw new Error('delete refused');
+      },
+      listByUser: (userId) => sessions.listByUser(userId),
+      getEpoch: (userId) => sessions.getEpoch(userId),
+      bumpEpoch: (userId) => sessions.bumpEpoch(userId),
+    };
+
+    const manager = new SessionManager(refusing, {}, systemClock, cryptoRandom, silentLogger);
+    const userId = uniqueId('user');
+
+    const minted = await manager.mint({
+      userId,
+      attributes: {},
+      rememberMe: false,
+      persistentCookie: false,
+      authenticatedAt: Date.now(),
+      meta: { ip: '203.0.113.7' },
+    });
+
+    if (!minted.ok) throw new Error('mint failed');
+
+    expect((await manager.endToken(minted.token))?.fenced).toBe(true);
+    expect(await manager.validate(minted.token)).toEqual({ ok: false, reason: 'epoch' });
+    // The row the delete refused is still stored, but on an old epoch: not touchable either.
+    expect(await sessions.touch(minted.session)).toBe(false);
+    expect(await sessions.delete(userId, [minted.session.id])).toEqual([minted.session.id]);
   });
 
   it('refuses a cap that is not a positive integer, writing nothing', async () => {
