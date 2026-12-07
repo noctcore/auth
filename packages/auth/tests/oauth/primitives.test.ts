@@ -666,6 +666,31 @@ describe('oauth options', () => {
     ...overrides,
   });
 
+  it('does nothing when the secureAccount hook runs on an instance no createAuth set up', async () => {
+    const store = new MemoryProviderAccountStore();
+    const plugin = oauth(options({ store }));
+
+    await store.link({
+      provider: 'acme',
+      subject: 's',
+      userId: 'u1',
+      issuer: ISSUER,
+      createdAt: 0,
+      accessToken: null,
+      refreshToken: null,
+      accessTokenExpiresAt: null,
+    });
+
+    const hook = plugin.hooks?.secureAccount as (context: {
+      userId: string;
+      reason: 'password-reset';
+    }) => Promise<void>;
+
+    await hook({ userId: 'u1', reason: 'password-reset' });
+
+    expect(await store.listByUser('u1')).toHaveLength(1);
+  });
+
   it('refuses a missing store or providers, an empty or duplicate list, and a bad provider', () => {
     expect(() => oauth(options({ store: undefined as never }))).toThrow('oauth: store is required');
 
