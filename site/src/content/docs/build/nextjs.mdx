@@ -11,6 +11,7 @@ import accountActionsTs from '../../../../snippets/build/nextjs/app/account/acti
 import accountPageTsx from '../../../../snippets/build/nextjs/app/account/page.tsx?raw';
 import meRouteTs from '../../../../snippets/build/nextjs/app/api/me/route.ts?raw';
 import loginActionsTs from '../../../../snippets/build/nextjs/app/login/actions.ts?raw';
+import secondFactorActionsTs from '../../../../snippets/build/nextjs/two-factor/app/login/second-factor/actions.ts?raw';
 import libAuthTs from '../../../../snippets/build/nextjs/lib/auth.ts?raw';
 import proxyTs from '../../../../snippets/build/nextjs/proxy.ts?raw';
 
@@ -90,6 +91,12 @@ bun add @noctcore/auth-nextjs @noctcore/auth next react
    - **The two-factor challenge.** With the two-factor plugin, `auth.login` answers `{ kind: 'challenge' }` instead of a session for an account with a second factor; nothing is written yet, and the page asks for the code. See [Two-factor](/auth/build/two-factor/).
    - **`setSession(issued)`** writes the session cookie, the trusted-device cookie and a CSRF cookie bound to the new session, with the core's attributes as they are (`__Host-`, `Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/`), and returns the new token. The pre-session's token stops verifying the moment the new cookie lands. Hand every flow that issues a session to it: sign-in, `reauthenticate`, `changePassword`, `sessions.revokeOthers` and the email verification flows.
    - **`redirect()` passes through.** An error the body throws, Next's `redirect()` included, is not caught by the wrapper. A refusal is returned, never thrown, so the form decides what to show.
+
+   With the two-factor plugin, the second screen is one more action. Its form carries the challenge in a hidden field:
+
+   <Code code={secondFactorActionsTs} lang="ts" title="app/login/second-factor/actions.ts" />
+
+   `verifyChallenge` spends the challenge and issues the session; a wrong code, a spent challenge or an expired one writes nothing. `setSession(issued, { trustedDevice })` writes the session cookie and its CSRF cookie as above, plus the remembered device's cookie (`two-factor-device`, `__Host-` when secure) when the user asked for it; on the next sign-in that cookie answers the challenge in place of a code. Here `auth` comes from the Two-factor guide's `buildAuth`, wired into `createNextAuth` as in `lib/auth.ts`.
 
    The login page renders the same form component as the account page below, with `csrfToken()` read on the server: the proxy handed the pre-session and its token out on the `GET` that rendered the page.
 
