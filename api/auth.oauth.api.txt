@@ -121,7 +121,7 @@ ProviderAccountStore [interface]
     link(account: StoredProviderAccount): Promise<boolean>
     listByUser(userId: string): Promise<StoredProviderAccount[]>
     setTokens(provider: string, subject: string, tokens: StoredProviderTokens): Promise<void>
-    unlink(input: { readonly userId: string; readonly provider: string; readonly requireAnother: boolean; }): Promise<UnlinkResult>
+    unlink(input: { readonly userId: string; readonly provider: string; readonly requireAnother: boolean; /** Remove the account only when it is this subject's. */ readonly subject?: string; }): Promise<UnlinkResult>
     unlinkAll(userId: string): Promise<string[]>
 ProviderContext [interface]
     readonly http: OAuthHttp
