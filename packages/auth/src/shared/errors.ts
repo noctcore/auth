@@ -47,7 +47,25 @@ export type AuthErrorCode =
   /** The membership plugin: an admin action aimed at the acting user. */
   | 'self_target'
   /** The membership plugin: the change would leave the scope without an admin. */
-  | 'last_admin';
+  | 'last_admin'
+  /**
+   * The OAuth plugin: the sign-in through the provider failed (state missing,
+   * wrong, spent or expired, a provider error, a token that did not check
+   * out). One code for every cause; the provider's own error text never
+   * reaches it.
+   */
+  | 'oauth_failed'
+  /**
+   * The OAuth plugin: an account with the provider's address exists, and the
+   * linking rules do not let this sign-in attach to it. Ask the user to sign
+   * in with their own method (or reset their password) and link the
+   * provider from inside the session.
+   */
+  | 'oauth_link_required'
+  /** The OAuth plugin: this provider account is linked to another user, or the user already holds an account of this provider. */
+  | 'oauth_account_in_use'
+  /** The OAuth plugin: unlinking would leave the account with no way to sign in. */
+  | 'last_sign_in_method';
 
 export interface AuthFailure {
   readonly ok: false;

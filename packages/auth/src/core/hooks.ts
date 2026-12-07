@@ -41,6 +41,8 @@ export type IssueVia =
   | 'email-changed'
   | 'revoke-others'
   | 'reauthenticate'
+  /** The OAuth plugin's sign-in through an identity provider. */
+  | 'oauth'
   | (string & {});
 
 export type RevocationReason =
@@ -201,6 +203,15 @@ export interface AuthHooks<U extends AuthUser, A> {
     epoch: number;
     meta: RequestMeta;
   }) => MaybePromise<{ challenge: string; methods: readonly string[] } | null | undefined>;
+  /**
+   * Whether the user has a second factor turned on (the two-factor plugin
+   * answers for a confirmed factor; an app with a factor of its own answers
+   * for that). Any `true` wins, and a hook that throws counts as `true`. The
+   * OAuth plugin never links a provider account to such a user by matching
+   * addresses: the user signs in with their own method and links from inside
+   * the session. Read only.
+   */
+  secondFactorActive: (context: { user: U }) => MaybePromise<boolean>;
   /** Whether a reset may be sent to this account. A refusal is silent (the request answers the same). */
   beforePasswordResetRequest: (context: { user: U }) => MaybePromise<HookResult>;
   /**
@@ -306,6 +317,7 @@ const HOOK_NAMES: readonly HookName[] = [
   'onSessionValidate',
   'sessionStanding',
   'loginChallenge',
+  'secondFactorActive',
   'beforePasswordResetRequest',
   'passwordResetRequirements',
   'beforePasswordReset',

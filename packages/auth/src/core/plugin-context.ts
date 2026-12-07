@@ -217,6 +217,13 @@ export interface PluginContext<U extends AuthUser, A> {
   /** Policy, breach check and hash for a NEW password. */
   hashNewPassword(password: string, meta: RequestMeta | undefined): Promise<AuthResult<string>>;
   /**
+   * For a sign-in a plugin authenticated itself (an identity provider), before
+   * it runs the `loginChallenge` hooks: the `beforeSessionCreate` hooks with
+   * `beforeChallenge: true`, so an account they refuse gets no challenge. The
+   * refusal, or null when every hook lets it through. Issues nothing.
+   */
+  refuseBeforeChallenge(user: U, options: IssueOptions<A>): Promise<AuthFailure | null>;
+  /**
    * THE seam: every session is minted here. A session issued `via:
    * 'password'` or `via: 'second-factor'` without `inherit` is a completed
    * sign-in: it starts the count toward the permanent lockout tier over, so
