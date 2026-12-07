@@ -13,6 +13,10 @@
   - changed-files:
       - any-glob-to-any-file: ['packages/auth-prisma/**']
 
+'pkg: auth-drizzle':
+  - changed-files:
+      - any-glob-to-any-file: ['packages/auth-drizzle/**']
+
 'pkg: auth-nestjs':
   - changed-files:
       - any-glob-to-any-file: ['packages/auth-nestjs/**']
@@ -63,6 +67,7 @@
           - 'packages/auth-redis/src/**'
           - 'packages/auth-prisma/src/**'
           - 'packages/auth-prisma/prisma/**'
+          - 'packages/auth-drizzle/src/**'
 
 'area: testing':
   - changed-files:
