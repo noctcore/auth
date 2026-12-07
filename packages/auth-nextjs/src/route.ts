@@ -11,7 +11,9 @@
  *   bound to the request's binding), as the other adapters do.
  * - Then the session and the guards, as on a Server Action: 401
  *   `session_expired` without a session, 403 with the guard's code, 500
- *   `internal` (logged by the error's name only) on a store failure.
+ *   `internal` (logged by the error's name only) on a store failure, and on
+ *   a `signOut` that failed after clearing the cookies (the handler's own
+ *   other errors pass through).
  *
  * Every response the wrapper returns, the handler's included, is marked
  * `Cache-Control: private, no-store`, so an authenticated answer is never
@@ -21,6 +23,7 @@
  */
 import { isSafeMethod, serializeCookie, type AuthUser, type CookieSpec } from '@noctcore/auth';
 import {
+  answersFailedSignOut,
   assertEntryOptions,
   checkEntry,
   clearRefusedCookie,
@@ -97,7 +100,15 @@ export function createRoute<U extends AuthUser, A>(options: ResolvedOptions) {
         A
       >;
 
-      const response = await handler(request, context, segment);
+      let response: Response;
+
+      try {
+        response = await handler(request, context, segment);
+      } catch (error) {
+        if (!answersFailedSignOut(options, checked.state, error)) throw error;
+
+        response = refusal('internal');
+      }
 
       return finish(response, scope.written);
     };

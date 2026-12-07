@@ -208,6 +208,99 @@ describe('action()', () => {
     expect((await auth.validateRequest({ token: issued.token, meta: META })).ok).toBe(false);
   });
 
+  it('signs out when the store cannot delete the session: the core fences it', async () => {
+    const { auth, next, stores } = setup();
+    const issued = await issue(auth);
+    const browser = await visited(next);
+
+    browser.hold(issued);
+    await browser.fetch(next.route(() => new Response('page')));
+
+    const failing = vi.spyOn(stores.sessions, 'delete').mockRejectedValue(new Error('down'));
+    const logout = next.action(async (ctx, _form: FormData) => ctx.signOut());
+    const result = await browser.act(logout, [browser.form()] as const);
+
+    expect(result).toEqual({ csrfToken: browser.cookie('csrf') });
+    expect(browser.cookies.has(auth.cookieName)).toBe(false);
+    expect((await auth.validateRequest({ token: issued.token, meta: META })).ok).toBe(false);
+
+    failing.mockRestore();
+    expect((await auth.validateRequest({ token: issued.token, meta: META })).ok).toBe(false);
+  });
+
+  it('clears the session and CSRF cookies when the sign-out fails, and answers internal', async () => {
+    const { auth, next, stores } = setup();
+    const issued = await issue(auth);
+    const browser = await visited(next);
+
+    browser.hold(issued);
+    await browser.fetch(next.route(() => new Response('page')));
+
+    const before = { presession: browser.cookie('presession'), csrf: browser.cookie('csrf') };
+    const error = vi.spyOn(auth.context.logger, 'error');
+
+    vi.spyOn(stores.sessions, 'delete').mockRejectedValue(new Error('down'));
+    vi.spyOn(stores.sessions, 'bumpEpoch').mockRejectedValue(new Error('down'));
+
+    const after = vi.fn();
+
+    const logout = next.action(async (ctx, _form: FormData) => {
+      const out = await ctx.signOut();
+
+      after();
+
+      return out;
+    });
+
+    expect(await browser.act(logout, [browser.form()] as const)).toEqual({
+      ok: false,
+      code: 'internal',
+    });
+
+    expect(after).not.toHaveBeenCalled();
+    expect(browser.cookies.has(auth.cookieName)).toBe(false);
+    expect(browser.cookie('presession')).not.toBe(before.presession);
+    expect(browser.cookie('csrf')).not.toBe(before.csrf);
+
+    expect(error).toHaveBeenCalledWith('Could not sign out; the cookies were cleared', {
+      error: 'Error',
+    });
+
+    // Documented: with the fence failed too, the session itself stays valid.
+    expect((await auth.validateRequest({ token: issued.token, meta: META })).ok).toBe(true);
+  });
+
+  it('lets an action catch a failed sign-out itself, and passes its other errors through', async () => {
+    const { auth, next, stores } = setup();
+    const issued = await issue(auth);
+    const browser = await visited(next);
+
+    browser.hold(issued);
+    await browser.fetch(next.route(() => new Response('page')));
+
+    vi.spyOn(stores.sessions, 'delete').mockRejectedValue(new Error('down'));
+    vi.spyOn(stores.sessions, 'bumpEpoch').mockRejectedValue(new Error('down'));
+
+    const caught = next.action(async (ctx, _form: FormData) =>
+      ctx.signOut().then(
+        () => 'signed out',
+        () => 'kept trying',
+      ),
+    );
+
+    expect(await browser.act(caught, [browser.form()] as const)).toBe('kept trying');
+    expect(browser.cookies.has(auth.cookieName)).toBe(false);
+
+    const other = next.action(
+      async (_ctx, _form: FormData) => {
+        throw new Error('the body failed');
+      },
+      { session: 'optional' },
+    );
+
+    await expect(browser.act(other, [browser.form()] as const)).rejects.toThrow('the body failed');
+  });
+
   it('clears a session cookie the core refused for good, even when refusing', async () => {
     const { auth, next } = setup();
     const issued = await issue(auth);
