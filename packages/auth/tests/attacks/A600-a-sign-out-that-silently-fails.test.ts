@@ -15,7 +15,7 @@
 // Learn: Sessions and expiry (/auth/learn/sessions-and-expiry/)
 import { describe, expect, it, vi } from 'vitest';
 
-import { EMAIL, meta, setup } from './support';
+import { EMAIL, meta, PASSWORD, setup } from './support';
 
 describe('A600: keeping a session usable through a sign-out that silently fails', () => {
   it('refuses the cookie after a sign-out whose delete failed', async () => {
@@ -48,5 +48,75 @@ describe('A600: keeping a session usable through a sign-out that silently fails'
     await t.auth.logout({ token: owner.token, meta: meta() }).catch(() => null);
 
     expect(await t.sessionOf(owner.token)).toBeNull();
+  });
+
+  /** Signs `EMAIL` in again, as a second device, and returns its token. */
+  async function signIn(t: ReturnType<typeof setup>) {
+    const login = await t.auth.login({ email: EMAIL, password: PASSWORD, meta: meta() });
+
+    if (!login.ok || login.value.kind !== 'session') throw new Error('login failed');
+
+    return login.value.session.token;
+  }
+
+  /** Makes every delete that names `id` fail, as a foreign key on that one row would. */
+  function stuckRow(t: ReturnType<typeof setup>, id: string) {
+    const original = t.stores.sessions.delete.bind(t.stores.sessions);
+
+    vi.spyOn(t.stores.sessions, 'delete').mockImplementation(async (userId, ids) => {
+      if (ids.includes(id)) throw new Error('row still referenced');
+
+      return original(userId, ids);
+    });
+  }
+
+  it('does not let a dead token whose row cannot be deleted sign the owner out again and again', async () => {
+    const t = setup();
+    const owner = await t.signedInUser(EMAIL);
+    const stolen = await signIn(t);
+    const stolenSession = await t.sessionOf(stolen);
+
+    if (!stolenSession) throw new Error('no session');
+
+    stuckRow(t, stolenSession.id);
+
+    // The owner signs out everywhere: the epoch moves, the stuck row stays stored.
+    await t.auth.sessions
+      .revokeAll({ session: owner.session, meta: meta() })
+      .catch(() => undefined);
+
+    expect(await t.stores.sessions.get(stolenSession.id)).not.toBeNull();
+
+    // A new sign-in still works while the stale row cannot be reaped.
+    const fresh = await signIn(t);
+    const epoch = await t.stores.sessions.getEpoch(owner.session.userId);
+
+    for (let i = 0; i < 3; i += 1)
+      await t.auth.logout({ token: stolen, meta: meta() }).catch(() => null);
+
+    expect(await t.stores.sessions.getEpoch(owner.session.userId)).toBe(epoch);
+    expect(await t.sessionOf(fresh)).not.toBeNull();
+  });
+
+  it('does not let an idle token whose row cannot be deleted sign the owner out', async () => {
+    const t = setup();
+
+    await t.signedInUser(EMAIL);
+    const stolen = await signIn(t);
+    const stolenSession = await t.sessionOf(stolen);
+
+    if (!stolenSession) throw new Error('no session');
+
+    // Unused past the idle timeout (30 minutes by default); its row is still stored.
+    t.clock.advance(31 * 60_000);
+    stuckRow(t, stolenSession.id);
+
+    const fresh = await signIn(t);
+    const epoch = await t.stores.sessions.getEpoch(stolenSession.userId);
+
+    await t.auth.logout({ token: stolen, meta: meta() }).catch(() => null);
+
+    expect(await t.stores.sessions.getEpoch(stolenSession.userId)).toBe(epoch);
+    expect(await t.sessionOf(fresh)).not.toBeNull();
   });
 });
