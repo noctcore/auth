@@ -98,6 +98,7 @@ async function main() {
     prefix: 'bench',
     scopes: ['read'],
     permits: () => true,
+    isActive: 'no-disabled-accounts',
     perIp: UNLIMITED,
     perKey: UNLIMITED,
   });

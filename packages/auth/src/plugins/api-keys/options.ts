@@ -1,12 +1,7 @@
 import type { RevocationReason } from '../../core/hooks';
 import type { ApiKeyStore } from '../../ports/api-keys';
 import type { AuthUser } from '../../ports/stores';
-import {
-  assertCount,
-  assertFunction,
-  assertStringList,
-  configMilliseconds,
-} from '../../shared/config-checks';
+import { assertCount, assertStringList, configMilliseconds } from '../../shared/config-checks';
 import type { Duration } from '../../shared/duration';
 import { AuthConfigError } from '../../shared/errors';
 
@@ -25,6 +20,14 @@ export interface AttemptRule {
 
 /** The value `allowNonExpiring` must hold to let keys live forever. */
 export const NON_EXPIRING_OPT_IN = 'keys-never-expire';
+
+/**
+ * The value `isActive` takes in an app that never disables an account: every
+ * user the store finds may use keys. Spelled out, so an app that disables
+ * users (through a hook refusal the plugin cannot see) does not get it by
+ * leaving the option out.
+ */
+export const NO_DISABLED_ACCOUNTS = 'no-disabled-accounts';
 
 export interface ApiKeysOptions {
   /** The keys. `@noctcore/auth-prisma` ships one (`PrismaApiKeyStore`). */
@@ -55,10 +58,12 @@ export interface ApiKeysOptions {
    * Whether the owner may use keys at all, asked on every verification after
    * the secret matched. Return false for a user your app disabled: every key
    * of theirs stops at once. A deleted (or soft-deleted) user is refused
-   * before this, since the user store no longer finds them. Default: every
-   * user the store finds. Throwing refuses.
+   * before this, since the user store no longer finds them. Required: an app
+   * that disables accounts does it in its own hooks, which the plugin cannot
+   * see, so pass the same check here, or `'no-disabled-accounts'` when your
+   * app never disables one. Throwing refuses.
    */
-  readonly isActive?: (user: AuthUser) => boolean | Promise<boolean>;
+  readonly isActive: ((user: AuthUser) => boolean | Promise<boolean>) | typeof NO_DISABLED_ACCOUNTS;
   /** The longest expiry a key may be given. Default 365 days. */
   readonly maxTtl?: Duration;
   /**
@@ -100,7 +105,7 @@ export interface ApiKeysSettings {
   readonly prefix: string;
   readonly scopes: ReadonlySet<string>;
   readonly permits: ApiKeysOptions['permits'];
-  readonly isActive: NonNullable<ApiKeysOptions['isActive']>;
+  readonly isActive: (user: AuthUser) => boolean | Promise<boolean>;
   readonly maxTtlMs: number;
   readonly allowNonExpiring: boolean;
   readonly revokeWithSessions: ReadonlySet<string>;
@@ -155,7 +160,12 @@ export function resolveSettings(options: ApiKeysOptions): ApiKeysSettings {
   if (typeof options.permits !== 'function')
     throw new AuthConfigError('apiKeys: permits is required, so a key never outranks its owner');
 
-  assertFunction('apiKeys: isActive', options.isActive);
+  const isActive: unknown = options.isActive;
+
+  if (typeof isActive !== 'function' && isActive !== NO_DISABLED_ACCOUNTS)
+    throw new AuthConfigError(
+      `apiKeys: isActive is required: your check for a disabled account, or '${NO_DISABLED_ACCOUNTS}'`,
+    );
 
   const scopes = resolveScopes(options.scopes);
   const maxTtlMs = configMilliseconds('apiKeys: maxTtl', options.maxTtl, '365d');
@@ -193,7 +203,8 @@ export function resolveSettings(options: ApiKeysOptions): ApiKeysSettings {
     prefix: options.prefix,
     scopes,
     permits: options.permits,
-    isActive: options.isActive ?? (() => true),
+    isActive:
+      typeof isActive === 'function' ? (isActive as ApiKeysSettings['isActive']) : () => true,
     maxTtlMs,
     allowNonExpiring: allowNonExpiring === NON_EXPIRING_OPT_IN,
     revokeWithSessions: new Set(reasons),

@@ -15,7 +15,7 @@
  * ```ts
  * const auth = createAuth({
  *   ...config,
- *   plugins: [apiKeys({ store, prefix: 'acme', scopes: ['repo:read'], permits })],
+ *   plugins: [apiKeys({ store, prefix: 'acme', scopes: ['repo:read'], permits, isActive })],
  * });
  * const created = await auth.apiKeys.create({ session, name: 'CI', scopes: ['repo:read'], expiresIn: '90d', meta });
  * // Node: pass req.headersDistinct, so a header sent twice is seen as twice.
@@ -47,7 +47,7 @@ import type { RequestMeta } from '../../shared/meta';
 export { CREATE_ACTION } from './create';
 export type { CreateApiKeyInput, CreatedApiKey, CreationGrant } from './create';
 export type { RevokeApiKeyInput } from './manage';
-export { NON_EXPIRING_OPT_IN } from './options';
+export { NO_DISABLED_ACCOUNTS, NON_EXPIRING_OPT_IN } from './options';
 export type { ApiKeyPermission, ApiKeysOptions, AttemptRule } from './options';
 export type { ApiKeyView } from './runtime';
 export type { HeaderSource, VerifiedApiKey, VerifyApiKeyInput } from './verify';

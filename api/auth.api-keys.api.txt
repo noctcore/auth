@@ -3,6 +3,7 @@
 ## runtime exports
 CREATE_ACTION
 NON_EXPIRING_OPT_IN
+NO_DISABLED_ACCOUNTS
 apiKeys
 
 ## declarations
@@ -13,7 +14,7 @@ apiKeys [function]: <A = Record<string, never>>(options: ApiKeysOptions) => Auth
 ApiKeysOptions [interface]
     readonly allowNonExpiring?: typeof NON_EXPIRING_OPT_IN
     readonly grantTtl?: Duration
-    readonly isActive?: (user: AuthUser) => boolean | Promise<boolean>
+    readonly isActive: ((user: AuthUser) => boolean | Promise<boolean>) | typeof NO_DISABLED_ACCOUNTS
     readonly lastUsedInterval?: Duration
     readonly maxPerUser?: number
     readonly maxTtl?: Duration
@@ -59,6 +60,7 @@ CreationGrant [interface]
     readonly grant: string
     readonly key: { readonly id: string; readonly name: string; readonly scopes: readonly string[]; }
 HeaderSource [type] = { get(name: string): string | null | undefined; } | Readonly<Record<string, string | readonly string[] | undefined>>
+NO_DISABLED_ACCOUNTS [const]: "no-disabled-accounts"
 NON_EXPIRING_OPT_IN [const]: "keys-never-expire"
 RevokeApiKeyInput [interface]<A>
     readonly id: string
