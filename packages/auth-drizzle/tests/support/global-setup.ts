@@ -15,7 +15,7 @@ export const MIGRATION_UP = readFileSync(
 );
 
 export const MIGRATION_DOWN = readFileSync(
-  new URL('../../migrations/0000_auth_tables.down.sql', import.meta.url),
+  new URL('../../migrations/down/0000_auth_tables.down.sql', import.meta.url),
   'utf8',
 );
 
