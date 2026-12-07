@@ -76,6 +76,7 @@ export {
 export {
   appendSetCookie,
   bindCsrfToSession,
+  csrfOriginAllowed,
   csrfRequestAllowed,
   handOutCsrfToken,
   readCsrfCookies,
@@ -84,6 +85,7 @@ export {
   type CsrfContext,
   type CsrfCookies,
   type CsrfHandout,
+  type CsrfOriginPolicy,
   type CsrfSessionRef,
   type CsrfSettings,
   type CsrfSettingsInput,

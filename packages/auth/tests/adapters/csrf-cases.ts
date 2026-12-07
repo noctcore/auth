@@ -114,7 +114,186 @@ const get = (
   expected: { sets, keeps: sets.length === 0 },
 });
 
+/**
+ * A row of the token-free check (`csrfOriginAllowed`): the `Origin` and
+ * `Sec-Fetch-Site` of one request and its answer under each missing-Origin
+ * policy. The core runs every row through `csrfOriginAllowed` and, with a
+ * valid token, through `csrfRequestAllowed`; auth-trpc runs every row through
+ * its WebSocket upgrade under both policies; and each row is also a POST row
+ * of `CSRF_CASES` (its own token attached), so both adapters' HTTP paths
+ * answer it too.
+ */
+export interface OriginCase {
+  readonly name: string;
+  /** Default `default`. */
+  readonly config?: ParityConfig;
+  /** The `Origin` header, exactly as the adapter reads it; null sends none. Default the allowed origin. */
+  readonly origin?: string | null;
+  /** The `Sec-Fetch-Site` header; null sends none. Default `same-origin`. */
+  readonly secFetchSite?: string | null;
+  /** The answer with a missing Origin refused: the HTTP path and the default WebSocket upgrade. */
+  readonly allowed: boolean;
+  /** The answer under `allowMissingOrigin`. Default `allowed`: it differs only when Origin is missing. */
+  readonly allowedWithMissingOrigin?: boolean;
+}
+
+const pass = (name: string, fields: Partial<OriginCase> = {}): OriginCase => ({
+  name,
+  ...fields,
+  allowed: true,
+});
+
+const refuse = (name: string, fields: Partial<OriginCase> = {}): OriginCase => ({
+  name,
+  ...fields,
+  allowed: false,
+});
+
+export const ORIGIN_CASES: readonly OriginCase[] = [
+  // The Origin allowlist: scheme, host and port, compared case-insensitively.
+  pass('passes the allowed origin, same-origin'),
+  pass('passes the allowed origin in upper case', { origin: 'HTTP://APP.TEST' }),
+  pass('passes the allowed origin with its default port spelled out', {
+    origin: 'http://app.test:80',
+  }),
+  pass('passes the allowed origin with a trailing slash', { origin: 'http://app.test/' }),
+  refuse('refuses the allowed host on another port', { origin: 'http://app.test:8080' }),
+  refuse('refuses the allowed host on another scheme', { origin: 'https://app.test' }),
+  refuse('refuses a subdomain of the allowed origin', { origin: 'http://admin.app.test' }),
+  refuse('refuses an origin that only starts with the allowed host', {
+    origin: 'http://app.test.evil.example',
+  }),
+  refuse('refuses an origin outside the allowlist', { origin: 'https://evil.example' }),
+  refuse('refuses an Origin that is not a URL', { origin: 'not a url' }),
+  // Never treated as missing, whatever the policy.
+  refuse('refuses the null Origin under either policy', { origin: 'null' }),
+  refuse('refuses an empty Origin under either policy', { origin: '' }),
+  // Two Origin headers reach the adapter joined with a comma (Node and fetch both).
+  refuse('refuses two Origin headers, one of them allowed', {
+    origin: 'http://app.test, https://evil.example',
+  }),
+  refuse('refuses the allowed origin sent twice', { origin: 'http://app.test, http://app.test' }),
+  refuse('refuses two Origin headers joined without a space', {
+    origin: 'http://app.test,https://evil.example',
+  }),
+  // A missing Origin: refused, unless the policy lets it through on Sec-Fetch-Site.
+  refuse('refuses a missing Origin unless the policy allows it', {
+    origin: null,
+    allowedWithMissingOrigin: true,
+  }),
+  refuse('refuses a missing Origin and Sec-Fetch-Site unless the policy allows it', {
+    origin: null,
+    secFetchSite: null,
+    allowedWithMissingOrigin: true,
+  }),
+  refuse('refuses a missing Origin sent cross-site under either policy', {
+    origin: null,
+    secFetchSite: 'cross-site',
+  }),
+  refuse('refuses a missing Origin sent cross-site, even with crossSiteOrigins', {
+    config: 'desktop',
+    origin: null,
+    secFetchSite: 'cross-site',
+  }),
+  refuse('refuses a missing Origin sent same-site when allowSameSite is off', {
+    origin: null,
+    secFetchSite: 'same-site',
+  }),
+  refuse('refuses a missing Origin sent same-site unless the policy allows it', {
+    config: 'sameSite',
+    origin: null,
+    secFetchSite: 'same-site',
+    allowedWithMissingOrigin: true,
+  }),
+  refuse('refuses a missing Origin with Sec-Fetch-Site none under either policy', {
+    origin: null,
+    secFetchSite: 'none',
+  }),
+  // Sec-Fetch-Site, whenever the browser sends it.
+  pass('passes no Sec-Fetch-Site on the Origin rule alone', { secFetchSite: null }),
+  refuse('refuses no Sec-Fetch-Site from an origin outside the allowlist', {
+    origin: 'https://evil.example',
+    secFetchSite: null,
+  }),
+  refuse('refuses Sec-Fetch-Site cross-site from the allowed origin', {
+    secFetchSite: 'cross-site',
+  }),
+  refuse('refuses Sec-Fetch-Site same-site when allowSameSite is off', {
+    secFetchSite: 'same-site',
+  }),
+  pass('passes Sec-Fetch-Site same-site when allowSameSite is on', {
+    config: 'sameSite',
+    secFetchSite: 'same-site',
+  }),
+  refuse('refuses same-site from a sibling outside the allowlist', {
+    config: 'sameSite',
+    origin: 'http://admin.app.test',
+    secFetchSite: 'same-site',
+  }),
+  refuse('refuses Sec-Fetch-Site none', { secFetchSite: 'none' }),
+  refuse('refuses Sec-Fetch-Site none when allowSameSite is on', {
+    config: 'sameSite',
+    secFetchSite: 'none',
+  }),
+  refuse('refuses an empty Sec-Fetch-Site', { secFetchSite: '' }),
+  refuse('refuses Sec-Fetch-Site in another case', { secFetchSite: 'Same-Origin' }),
+  refuse('refuses two Sec-Fetch-Site headers', { secFetchSite: 'same-origin, cross-site' }),
+  // crossSiteOrigins: the one origin whose cross-site requests pass.
+  pass('passes cross-site from a crossSiteOrigins entry', {
+    config: 'desktop',
+    origin: DESKTOP_ORIGIN,
+    secFetchSite: 'cross-site',
+  }),
+  pass('passes cross-site from a crossSiteOrigins entry in upper case', {
+    config: 'desktop',
+    origin: 'APP://DESKTOP',
+    secFetchSite: 'cross-site',
+  }),
+  pass('passes a crossSiteOrigins entry that says same-origin', {
+    config: 'desktop',
+    origin: DESKTOP_ORIGIN,
+  }),
+  refuse('refuses cross-site from an allowed origin not on crossSiteOrigins', {
+    config: 'desktop',
+    secFetchSite: 'cross-site',
+  }),
+  refuse('refuses cross-site from an origin on neither list', {
+    config: 'desktop',
+    origin: 'app://other',
+    secFetchSite: 'cross-site',
+  }),
+  refuse('refuses Sec-Fetch-Site none from a crossSiteOrigins entry', {
+    config: 'desktop',
+    origin: DESKTOP_ORIGIN,
+    secFetchSite: 'none',
+  }),
+];
+
+/** The headers of an origin row as an adapter reads them: undefined when not sent. */
+export function originHeaders(row: OriginCase): {
+  origin: string | undefined;
+  secFetchSite: string | undefined;
+} {
+  const origin = row.origin === undefined ? PARITY_ORIGIN : row.origin;
+  const site = row.secFetchSite === undefined ? 'same-origin' : row.secFetchSite;
+
+  return { origin: origin ?? undefined, secFetchSite: site ?? undefined };
+}
+
+/** A row's answer under one missing-Origin policy. */
+export const originExpected = (row: OriginCase, allowMissingOrigin: boolean): boolean =>
+  allowMissingOrigin ? (row.allowedWithMissingOrigin ?? row.allowed) : row.allowed;
+
 export const CSRF_CASES: readonly CsrfCase[] = [
+  // Every origin row, as an HTTP POST that carries its own token: the HTTP
+  // path refuses a missing Origin, so the row's `allowed` is the answer.
+  ...ORIGIN_CASES.map((row) =>
+    post(`origin check: ${row.name}`, row.allowed, {
+      ...(row.config === undefined ? {} : { config: row.config }),
+      ...(row.origin === undefined ? {} : { origin: row.origin }),
+      ...(row.secFetchSite === undefined ? {} : { secFetchSite: row.secFetchSite }),
+    }),
+  ),
   post('passes a same-origin request with its own token', true),
   post('passes a request whose browser sends no Sec-Fetch-Site', true, { secFetchSite: null }),
   post('passes a token signed by the previous secret', true, { cookie: 'own-previous' }),

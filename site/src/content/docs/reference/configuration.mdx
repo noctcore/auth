@@ -469,7 +469,8 @@ Both adapters run one CSRF implementation from `@noctcore/auth`, so an adapter o
 
 - `resolveCsrfSettings(input, secure)`: the boot checks (the options present and of their type, lists without empty slots, at least one secret of 32 bytes, exact `crossSiteOrigins`, a non-empty allowlist, a valid header name) and the cookie names, `__Host-` prefixed when `secure`.
 - `readCsrfCookies(csrf, cookieHeader)`: the pre-session id and the CSRF cookie from the `Cookie` header.
-- `csrfRequestAllowed(csrf, request)`: the verdict on a request judged as unsafe (Origin allowlist, `Sec-Fetch-Site`, the signed double-submit token). Your adapter decides which requests it judges.
+- `csrfRequestAllowed(csrf, request)`: the verdict on a request judged as unsafe (`csrfOriginAllowed` with a missing Origin refused, then the signed double-submit token). Your adapter decides which requests it judges.
+- `csrfOriginAllowed(csrf, request, policy?)`: the token-free part of that verdict, the `Origin` allowlist (scheme, host and port, compared case-insensitively) and `Sec-Fetch-Site` whenever the browser sends it. A missing `Origin` is refused unless `policy.allowMissingOrigin` is set; `Origin: null` and an empty one are always refused. auth-trpc runs it alone on a WebSocket upgrade, which cannot carry the token header, so the socket and the HTTP path follow one rule.
 - `handOutCsrfToken(options, request)`: what a safe request sets, and the token to hand to a client that cannot read the cookie.
 - `bindCsrfToSession(options, session, sameSite)` and `startCsrfPreSession(options, sameSite)`: the CSRF cookie to write with a new session, and the fresh pre-session after one ends.
 - `appendSetCookie(res, spec)`: adds a `Set-Cookie` header to a Node-style response without dropping the ones already set.
