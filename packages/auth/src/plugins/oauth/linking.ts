@@ -649,16 +649,17 @@ export async function providerTokens<A>(
       ? null
       : await openToken(cipher, binding, 'refresh', account.refreshToken);
 
-  if (accessToken === null || (account.refreshToken !== null && refreshToken === null)) {
-    r.core.logger.error('oauth: a stored provider token did not open for its account', {
-      provider: account.provider,
-      userId: user.value,
-    });
+  const readable = accessToken !== null && (account.refreshToken === null || refreshToken !== null);
 
-    return refused(r, 'oauth_failed', 'token_unreadable', undefined, user.value);
-  }
+  if (readable)
+    return ok({ accessToken, refreshToken, accessTokenExpiresAt: account.accessTokenExpiresAt });
 
-  return ok({ accessToken, refreshToken, accessTokenExpiresAt: account.accessTokenExpiresAt });
+  r.core.logger.error('oauth: a stored provider token did not open for its account', {
+    provider: account.provider,
+    userId: user.value,
+  });
+
+  return refused(r, 'oauth_failed', 'token_unreadable', undefined, user.value);
 }
 
 /**
