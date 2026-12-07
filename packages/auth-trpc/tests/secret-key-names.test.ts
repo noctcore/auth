@@ -178,19 +178,20 @@ describe('words', () => {
   // The regex splitter took about 0.6 s on 32k capitals and grows with the
   // square of the length. No wall-clock limit here, because a loaded machine
   // decides those: the same call is timed on a key of n and of 4n characters in
-  // the same run, and the time must scale roughly with the length. Linear gives
-  // a ratio near 4, quadratic near 16 or more; the limit sits in between.
+  // the same run, and the cost per call must scale roughly with the length.
+  // Linear gives a ratio near 4, quadratic 16 or more; the limit sits in between.
   //
   // The clock is the process's CPU time, not the wall clock: when other test
   // files compete for the cores, a run is paused and the wall time grows, but the
-  // CPU time it used does not. Each time is the best of several runs, which drops
-  // what is left (garbage collection, a cold cache); a run over SLOW_MS is already
-  // far off linear, so the repeats stop there.
+  // CPU time it used does not. CPU time ticks coarsely (about 16 ms on Windows),
+  // so each sample repeats the call until it has used SAMPLE_MS and divides by the
+  // count; a call that is slow on its own is one repeat. The cost is the best of
+  // a few samples, which drops what is left (garbage collection, a cold cache).
   const SMALL = 20_000;
   const GROWTH = 4;
   const MAX_RATIO = 10;
-  const MIN_BASELINE_MS = 0.5;
-  const SLOW_MS = 100;
+  const SAMPLE_MS = 150;
+  const SAMPLES = 3;
 
   const cpuMs = (): number => {
     const { user, system } = process.cpuUsage();
@@ -198,19 +199,19 @@ describe('words', () => {
     return (user + system) / 1000;
   };
 
-  const bestTime = (key: string): number => {
+  const costPerCall = (key: string): number => {
     let best = Infinity;
 
-    for (let run = 0; run < 9; run++) {
+    for (let sample = 0; sample < SAMPLES; sample++) {
       const started = cpuMs();
+      let calls = 0;
 
-      isSecretKey(key);
+      do {
+        isSecretKey(key);
+        calls++;
+      } while (cpuMs() - started < SAMPLE_MS);
 
-      const took = cpuMs() - started;
-
-      best = Math.min(best, took);
-
-      if (took > SLOW_MS) break;
+      best = Math.min(best, (cpuMs() - started) / calls);
     }
 
     return best;
@@ -224,14 +225,12 @@ describe('words', () => {
   ])(
     'splits a key of %s in linear time',
     (_name, make) => {
-      bestTime(make(SMALL)); // warm up the compiler
-
-      const small = Math.max(bestTime(make(SMALL)), MIN_BASELINE_MS);
-      const large = bestTime(make(SMALL * GROWTH));
+      const small = costPerCall(make(SMALL));
+      const large = costPerCall(make(SMALL * GROWTH));
 
       expect(large / small).toBeLessThan(MAX_RATIO);
-      // The CPU time is small, but a starved process needs a long wall time to get it.
     },
-    30_000,
+    // Each test uses about a second of CPU, which a starved process needs a long wall time to get.
+    60_000,
   );
 });
