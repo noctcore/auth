@@ -125,6 +125,19 @@ describe('the migration check', () => {
       ),
     ).toEqual(['drops the column auth_token.user_id']);
   });
+
+  it('removes closed block comments and keeps what an unclosed one would hide', () => {
+    expect(reasons('/* ALTER TABLE auth_token DROP COLUMN hash; */ SELECT 1;')).toEqual([]);
+
+    expect(reasons('SELECT 1; /*\nDROP TABLE auth_token;')).toEqual(['drops the table auth_token']);
+  });
+
+  it('reads a file of many unclosed comment openers in linear time', () => {
+    const started = performance.now();
+
+    expect(reasons(`/*${'a/*'.repeat(200_000)}`)).toEqual([]);
+    expect(performance.now() - started).toBeLessThan(2_000);
+  });
 });
 
 describe('auth-drizzle-check-migrations', () => {
