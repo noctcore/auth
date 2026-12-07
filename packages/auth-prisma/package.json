@@ -49,7 +49,7 @@
   "scripts": {
     "build": "tsup",
     "typecheck": "prisma generate && tsc --noEmit",
-    "test": "vitest run --passWithNoTests",
+    "test": "prisma generate && vitest run --passWithNoTests",
     "test:integration": "prisma generate && prisma db push && vitest run --config vitest.integration.config.ts --passWithNoTests",
     "generate": "prisma generate"
   },
