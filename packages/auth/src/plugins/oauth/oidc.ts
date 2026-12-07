@@ -221,6 +221,7 @@ export function oidcProvider(
 
     if (!Array.isArray(found)) throw new OAuthError('jwks_malformed');
 
+    // Stryker disable next-line ConditionalExpression: a primitive has no kty, so candidate selection drops it as well
     const value = found.filter((key): key is Jwk => typeof key === 'object' && key !== null);
 
     keys = { value, expiresAt: now + cacheTtlMs };

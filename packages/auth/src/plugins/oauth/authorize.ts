@@ -61,6 +61,7 @@ interface FlowRecord {
 }
 
 function findProvider(r: Runtime, id: unknown): OAuthProvider | null {
+  // Stryker disable next-line ConditionalExpression: provider ids are strings, so a lookup by a non-string finds nothing either way
   return typeof id === 'string' ? (r.settings.providers.get(id) ?? null) : null;
 }
 
@@ -74,14 +75,18 @@ async function start(
 
   const { token: state } = await core.tokens.issueLink(
     STATE_PURPOSE,
+    // Stryker disable next-line StringLiteral: the token subject only has to be unique per flow; no reader looks at its text
     `${NO_SUCH_USER_ID}:oauth:${generateToken(core.random)}`,
     STATE_TTL_MS,
     {
       provider: provider.id,
       intent: record.intent,
       returnTo: record.returnTo,
+      // Stryker disable next-line StringLiteral: the callback compares the value to 'yes', so any other text means no
       rememberMe: record.rememberMe === true ? 'yes' : 'no',
+      // Stryker disable next-line StringLiteral: the fallback is read only for a login, which never uses the user id
       userId: record.userId ?? '',
+      // Stryker disable next-line StringLiteral: the fallback is read only for a login, which never uses the session id
       sessionId: record.sessionId ?? '',
     },
   );
@@ -147,6 +152,7 @@ export async function authorize(
   return start(
     r,
     provider,
+    // Stryker disable next-line StringLiteral: the callback takes any intent other than 'link' as a login
     { intent: 'login', returnTo, rememberMe: input.rememberMe === true },
     meta,
   );

@@ -167,6 +167,7 @@ export function resolveSettings(options: OAuthOptions): OAuthSettings {
     checkAllowedPath('oauth: returnTo.allowed', entry);
 
   // The fallback is a destination, never a prefix: `/` would let every path through.
+  // Stryker disable next-line ArrayDeclaration: an entry that does not start with a slash can never equal or prefix a candidate path
   const allowed = [...(options.returnTo?.allowed ?? [])];
 
   const timeoutMs = configMilliseconds('oauth: http.timeout', options.http?.timeout, '5s');

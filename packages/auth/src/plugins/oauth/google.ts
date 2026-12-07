@@ -49,7 +49,9 @@ export function google(options: GoogleProviderOptions): OAuthProvider {
     clientSecret: options.clientSecret,
     redirectUri: options.redirectUri,
     algorithms: ['RS256'],
+    // Stryker disable next-line ConditionalExpression: an undefined scopes option falls back to the same default inside oidc
     ...(options.scopes === undefined ? {} : { scopes: options.scopes }),
+    // Stryker disable next-line ConditionalExpression: an undefined cacheTtl option falls back to the same default inside oidc
     ...(options.cacheTtl === undefined ? {} : { cacheTtl: options.cacheTtl }),
   };
 
