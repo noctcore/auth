@@ -15,6 +15,9 @@
 // saying why in the pull request.
 //
 // Accepted survivors (equivalent mutants: no test can tell them apart):
+// Equivalent mutants in the oauth, api-keys and session files, and a few in
+// others, are documented inline next to the code with `// Stryker disable`
+// comments that give the reason; this list covers the older ones.
 // - crypto/random.ts: the `u` flag on TOKEN_PATTERN. The pattern is ASCII only.
 // - throttle/device-token.ts: the `= ''` defaults when destructuring the match
 //   (no coverage). Every group always matches; noUncheckedIndexedAccess needs them.

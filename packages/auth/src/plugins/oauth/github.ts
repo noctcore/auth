@@ -38,8 +38,12 @@ async function identify(accessToken: string, context: ProviderContext): Promise<
   const user = await context.http.getJson(`${API}/user`, headers);
   const id = user['id'];
 
-  // Stryker disable next-line ConditionalExpression: Number.isSafeInteger is false for a non-number, so the typeof check adds nothing
-  if (typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0)
+  if (
+    !Number.isSafeInteger(id) ||
+    // Stryker disable next-line ConditionalExpression: Number.isSafeInteger is false for a non-number, so this typeof check adds nothing
+    typeof id !== 'number' ||
+    id <= 0
+  )
     throw new OAuthError('github_user_id');
 
   const emails = await context.http.getJsonList(`${API}/user/emails`, headers);
