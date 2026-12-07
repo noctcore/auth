@@ -675,3 +675,65 @@ describe('plain data shared between a shallow and a deep path', () => {
     expect(await env.auth.validateRequest({ token, meta: meta() })).toMatchObject({ ok: true });
   });
 });
+
+describe('the invitation sign-up after the view', () => {
+  it('names the created account when it refuses it', async () => {
+    const t = invitationApp();
+    const inviter = await t.user({ canInvite: true });
+    const { token } = await t.invite(inviter, 'new@example.com');
+    const create = t.stores.users.create.bind(t.stores.users);
+    let createdId = '';
+
+    t.stores.users.create = async (input) => {
+      const created = await create(input);
+
+      createdId = created?.id ?? '';
+
+      return created && unreadable(created);
+    };
+
+    await t.auth.invitations.register({ token, password: PASSWORD, meta: meta() });
+
+    expect(createdId).not.toBe('');
+
+    expect(t.audit.events).toContainEqual(
+      expect.objectContaining({
+        type: 'invitation.refused',
+        userId: createdId,
+        reason: 'user_not_readable',
+      }),
+    );
+  });
+
+  it('issues the session from the view the hooks got, without a second view', async () => {
+    const seen: AuthUser[] = [];
+
+    const t = invitationApp(
+      {},
+      {
+        hooks: {
+          afterRegister: ({ user }) => void seen.push(user),
+          sessionAttributes: ({ user }) => {
+            seen.push(user);
+
+            return {};
+          },
+        },
+      },
+    );
+
+    const inviter = await t.user({ canInvite: true });
+    const { token } = await t.invite(inviter, 'new@example.com');
+
+    seen.length = 0;
+
+    expect(
+      await t.auth.invitations.register({ token, password: PASSWORD, meta: meta() }),
+    ).toMatchObject({ ok: true });
+
+    expect(seen).toHaveLength(2);
+    expect(seen[1]).toBe(seen[0]);
+    expect(seen[0]).toMatchObject({ email: 'new@example.com', emailVerified: true });
+    expect(Object.isFrozen(seen[0])).toBe(true);
+  });
+});
