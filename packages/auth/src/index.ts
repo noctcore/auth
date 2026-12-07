@@ -160,6 +160,7 @@ export {
 } from './session/legacy-sessions';
 export type {
   AttributeSchema,
+  EndedSession,
   MintInput,
   MintResult,
   SessionOptions,

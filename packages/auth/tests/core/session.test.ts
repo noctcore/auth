@@ -386,6 +386,177 @@ describe('SessionManager options and edges', () => {
   });
 });
 
+describe('SessionManager.endToken when the store cannot delete', () => {
+  function recordingLogger() {
+    const lines: {
+      level: string;
+      message: string;
+      context?: Record<string, unknown> | undefined;
+    }[] = [];
+
+    const logger: Logger = {
+      warn: (message, context) => void lines.push({ level: 'warn', message, ...{ context } }),
+      error: (message, context) => void lines.push({ level: 'error', message, ...{ context } }),
+    };
+
+    return { logger, lines };
+  }
+
+  function failingDeletes(times = Infinity) {
+    const original = store.delete.bind(store);
+    let left = times;
+
+    store.delete = async (userId, ids) => {
+      if (left > 0) {
+        left -= 1;
+        throw new Error('session store unavailable');
+      }
+
+      return original(userId, ids);
+    };
+
+    return () => {
+      store.delete = original;
+    };
+  }
+
+  it('answers a plain delete when it works', async () => {
+    const m = manager();
+    const minted = await mintFor(m);
+
+    if (!minted.ok) throw new Error('mint failed');
+
+    expect(await m.endToken(minted.token)).toEqual({
+      session: minted.session,
+      fenced: false,
+      ended: [minted.session.id],
+    });
+
+    expect(await store.getEpoch('u1')).toBe(0);
+  });
+
+  it('bumps the epoch instead, so the token and every other session of the user stop validating', async () => {
+    const { logger, lines } = recordingLogger();
+    const m = new SessionManager<Attrs>(store, { attributes }, clock, cryptoRandom, logger);
+    const minted = await mintFor(m);
+    const other = await mintFor(m);
+    const stranger = await mintFor(m, 'u2');
+
+    if (!minted.ok || !other.ok || !stranger.ok) throw new Error('mint failed');
+
+    const restore = failingDeletes();
+    const ending = await m.endToken(minted.token);
+
+    expect(ending?.fenced).toBe(true);
+    expect(ending?.session.id).toBe(minted.session.id);
+    expect(ending?.ended[0]).toBe(minted.session.id);
+    expect([...(ending?.ended ?? [])].sort()).toEqual([minted.session.id, other.session.id].sort());
+
+    expect(await store.getEpoch('u1')).toBe(1);
+
+    // Refused while the store still cannot delete: the refusal is not an error.
+    expect(await m.validate(minted.token)).toEqual({ ok: false, reason: 'epoch' });
+    expect(await m.validate(other.token)).toEqual({ ok: false, reason: 'epoch' });
+
+    expect(
+      lines.some((l) => l.message === 'Could not delete a refused session; it stays refused'),
+    ).toBe(true);
+
+    restore();
+
+    expect((await m.validate(minted.token)).ok).toBe(false);
+    expect(await store.get(minted.session.id)).toBeNull();
+    // Another user's sessions are untouched.
+    expect((await m.validate(stranger.token)).ok).toBe(true);
+
+    const logged = lines.find((l) => l.level === 'error');
+
+    expect(logged?.message).toBe(
+      'Sign-out could not delete the session; bumped the epoch, so every session of the user stopped validating',
+    );
+
+    expect(logged?.context).toEqual({ userId: 'u1', error: 'session store unavailable' });
+    expect(JSON.stringify(lines)).not.toContain(minted.token);
+    expect(JSON.stringify(lines)).not.toContain(minted.session.id);
+  });
+
+  it('reclaims the fenced rows when only the first delete failed', async () => {
+    const m = manager();
+    const minted = await mintFor(m);
+    const other = await mintFor(m);
+
+    if (!minted.ok || !other.ok) throw new Error('mint failed');
+
+    failingDeletes(1);
+
+    expect((await m.endToken(minted.token))?.fenced).toBe(true);
+    expect(await store.listByUser('u1')).toEqual([]);
+  });
+
+  it('still answers the fenced session when the store cannot list the others', async () => {
+    const m = manager();
+    const minted = await mintFor(m);
+
+    if (!minted.ok) throw new Error('mint failed');
+
+    failingDeletes();
+
+    store.listByUser = async () => {
+      throw new Error('list failed');
+    };
+
+    expect(await m.endToken(minted.token)).toEqual({
+      session: minted.session,
+      fenced: true,
+      ended: [minted.session.id],
+    });
+  });
+
+  it('throws the delete error, logged with the fence error, when the epoch bump fails too', async () => {
+    const { logger, lines } = recordingLogger();
+    const m = new SessionManager<Attrs>(store, { attributes }, clock, cryptoRandom, logger);
+    const minted = await mintFor(m);
+
+    if (!minted.ok) throw new Error('mint failed');
+
+    const restore = failingDeletes();
+
+    store.bumpEpoch = async () => {
+      throw new Error('epoch write failed');
+    };
+
+    await expect(m.revokeToken(minted.token)).rejects.toThrow('session store unavailable');
+
+    expect(lines).toEqual([
+      {
+        level: 'error',
+        message: 'Sign-out could not delete the session or bump the epoch; the session stays valid',
+        context: {
+          userId: 'u1',
+          error: 'session store unavailable',
+          fenceError: 'epoch write failed',
+        },
+      },
+    ]);
+
+    // Documented: with both writes failing, the session stays valid.
+    restore();
+    expect((await m.validate(minted.token)).ok).toBe(true);
+  });
+
+  it('answers null without fencing for a token another call ended first', async () => {
+    const m = manager();
+    const minted = await mintFor(m);
+
+    if (!minted.ok) throw new Error('mint failed');
+
+    await m.revokeToken(minted.token);
+
+    expect(await m.endToken(minted.token)).toBeNull();
+    expect(await store.getEpoch('u1')).toBe(0);
+  });
+});
+
 /** The store, with every delete it is asked for recorded (including empty ones). */
 function recordingDeletes() {
   const deletes: string[][] = [];

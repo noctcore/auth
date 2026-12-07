@@ -18,6 +18,7 @@ export function narrowSessions<A>(manager: SessionManager<A>): SessionAccess<A> 
     listActive: (userId) => manager.listActive(userId),
     revoke: (userId, ids) => manager.revoke(userId, ids),
     revokeToken: (token) => manager.revokeToken(token),
+    endToken: (token) => manager.endToken(token),
     revokeAll: (userId) => manager.revokeAll(userId),
   };
 }
