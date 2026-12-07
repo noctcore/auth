@@ -26,14 +26,17 @@ import { PASSWORD_PURPOSES } from './settings';
 import type { AuthCore } from '../core/auth-core';
 import type { RevocationReason } from '../core/hooks';
 import type { AuthUser } from '../ports/stores';
+import type { NormalizedEmail } from '../shared/email';
 import { describeError } from '../shared/describe-error';
 
 /**
  * Voids every password purpose, then writes the hash. False when the store
- * refused the write. With `expected` the write is a compare-and-set on the
- * hash read before (null for no password): a reset passes the hash it read
- * before redeeming its link, so a password changed or removed meanwhile is
- * not overwritten and the reset fails as a refused write.
+ * refused the write. With `options` the write is a compare-and-set on the
+ * hash read before (null for no password) and on the address: a reset passes
+ * the hash it read before redeeming its link and the address the link was
+ * mailed to, so a password changed or removed meanwhile, or an address moved
+ * meanwhile (an email revert, on an account with no password too), is not
+ * overwritten and the reset fails as a refused write.
  *
  * A write that throws may still have committed (the connection dropped after
  * the commit), so the password may have changed. The sessions are then ended
@@ -47,7 +50,7 @@ export async function writePasswordHash<U extends AuthUser, A>(
   userId: string,
   hash: string,
   reason: RevocationReason,
-  options?: { readonly expected: string | null },
+  options?: { readonly expected: string | null; readonly email: NormalizedEmail },
 ): Promise<boolean> {
   await core.tokens.revokeAll(userId, PASSWORD_PURPOSES);
 

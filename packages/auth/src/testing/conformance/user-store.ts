@@ -119,6 +119,44 @@ export function userStoreConformance(
       },
     },
     {
+      name: 'compare-and-set on no password: null matches only a user without one',
+      async run() {
+        const user = await store.create({ email: email(), passwordHash: null });
+
+        assert.ok(user);
+        assert.equal(await store.setPasswordHash(user.id, 'v1', { expected: 'some-hash' }), false);
+        assert.equal((await store.findCredentialById(user.id))?.passwordHash, null);
+        assert.equal(await store.setPasswordHash(user.id, 'v1', { expected: null }), true);
+        assert.equal((await store.findCredentialById(user.id))?.passwordHash, 'v1');
+        assert.equal(await store.setPasswordHash(user.id, 'v2', { expected: null }), false);
+        assert.equal((await store.findCredentialById(user.id))?.passwordHash, 'v1');
+      },
+    },
+    {
+      name: 'writes a password hash with `email` only while the stored email still equals it',
+      async run() {
+        const address = email();
+        const user = await store.create({ email: address, passwordHash: null });
+
+        assert.ok(user);
+
+        assert.equal(
+          await store.setPasswordHash(user.id, 'v1', { expected: null, email: email() }),
+          false,
+        );
+
+        assert.equal((await store.findCredentialById(user.id))?.passwordHash, null);
+        assert.equal(await store.setPasswordHash(user.id, 'v1', { email: email() }), false);
+
+        assert.equal(
+          await store.setPasswordHash(user.id, 'v1', { expected: null, email: address }),
+          true,
+        );
+
+        assert.equal((await store.findCredentialById(user.id))?.passwordHash, 'v1');
+      },
+    },
+    {
       name: 'marks the email verified only while it is still the same address',
       async run() {
         const address = email();

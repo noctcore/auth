@@ -72,12 +72,13 @@ export class MemoryUserStore implements UserStore<AuthUser> {
   async setPasswordHash(
     id: string,
     passwordHash: string,
-    options: { readonly expected?: string | null } = {},
+    options: { readonly expected?: string | null; readonly email?: NormalizedEmail } = {},
   ): Promise<boolean> {
     const record = this.byId.get(id);
 
     if (!this.live(record)) return false;
     if (options.expected !== undefined && record.passwordHash !== options.expected) return false;
+    if (options.email !== undefined && record.email !== options.email) return false;
 
     record.passwordHash = passwordHash;
 

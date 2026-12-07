@@ -51,11 +51,18 @@ export interface UserStore<U extends AuthUser = AuthUser> {
    * soft-deleted. With `expected` it is a compare-and-set: the write happens
    * only if the stored hash still equals `expected` (null for no password), in
    * one statement, so a rehash can never overwrite a password changed meanwhile.
+   * With `email`, the stored email must also still equal it, in the same
+   * statement: a password reset passes the address its link was mailed to, so
+   * an email change or revert that lands between the reset's checks and its
+   * write makes the write refuse, even on an account that had no password
+   * before or after (where `expected` alone cannot tell). Optional, so stores
+   * written before it still compile, but a store that ignores it loses that
+   * guard.
    */
   setPasswordHash(
     id: string,
     passwordHash: string,
-    options?: { readonly expected?: string | null },
+    options?: { readonly expected?: string | null; readonly email?: NormalizedEmail },
   ): Promise<boolean>;
   /** Guarded on the stored email still equalling `email`, so a stale link cannot verify a changed address. */
   markEmailVerified(id: string, email: NormalizedEmail): Promise<boolean>;
