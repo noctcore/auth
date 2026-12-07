@@ -664,7 +664,7 @@ export function checkMigrationSql(
 
   if (read.backslashQuote)
     rest(
-      'has a string with a backslash before a quote, which PostgreSQL reads otherwise when standard_conforming_strings is off, so the rest cannot be checked (write the quote doubled, or use an E string)',
+      "has a string with a backslash before a quote, which PostgreSQL reads otherwise when standard_conforming_strings is off, so the rest cannot be checked (write it as an E string with each backslash doubled, such as E'C:\\\\temp\\\\', or review the file and leave it out with --allow)",
     );
 
   if (read.tooDeep) rest('nests code bodies more than 3 deep, so the rest cannot be checked');
