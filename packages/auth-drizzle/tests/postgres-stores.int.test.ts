@@ -4,7 +4,12 @@
 import { eq, inArray, sql } from 'drizzle-orm';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { uniqueId } from '@noctcore/auth/testing';
-import { adoptLegacySessions, type SessionStore, type StoredSession } from '@noctcore/auth';
+import {
+  adoptLegacySessions,
+  AuthConfigError,
+  type SessionStore,
+  type StoredSession,
+} from '@noctcore/auth';
 import {
   authCounters,
   authSessions,
@@ -102,14 +107,19 @@ describe.skipIf(!databaseUrl)('postgres session and counter stores', () => {
       it('tries a create once more when its lock wait times out, and it succeeds once the lock is free', async () => {
         const holder = driver.open();
 
+        // Its own pool, so the spy counts this store's transactions only.
+        const own = driver.open();
+        const attempts = vi.spyOn(own.db, 'transaction');
+
         const bounded = new DrizzleSessionStore({
-          db: open.db,
-          transaction: { lockTimeoutMs: 500, statementTimeoutMs: 3_000 },
+          db: own.db,
+          transaction: { lockTimeoutMs: 500, statementTimeoutMs: 10_000 },
         });
 
         const s = session();
 
         await bounded.create(session({ userId: s.userId }), 60_000);
+        attempts.mockClear();
 
         const created = await holder.db.transaction(async (tx) => {
           await tx.execute(
@@ -118,17 +128,23 @@ describe.skipIf(!databaseUrl)('postgres session and counter stores', () => {
 
           const pending = bounded.create(s, 60_000);
 
-          // Past the first wait (500 ms), well before the second ends: the
-          // lock is released when this transaction commits.
-          await new Promise((resolve) => setTimeout(resolve, 750));
+          // Held until the first wait timed out and the second attempt began,
+          // however slow the runner: the lock is released when this
+          // transaction commits, early in the second 500 ms wait.
+          await vi.waitFor(() => expect(attempts).toHaveBeenCalledTimes(2), {
+            timeout: 10_000,
+            interval: 5,
+          });
 
           return { pending };
         });
 
         expect((await created.pending).fenced).not.toBe(true);
+        expect(attempts).toHaveBeenCalledTimes(2);
         await holder.close();
 
         expect((await bounded.get(s.id))?.id).toBe(s.id);
+        await own.close();
       });
 
       it('rethrows a create the database refuses for another reason, without trying again', async () => {
@@ -244,6 +260,33 @@ describe.skipIf(!databaseUrl)('postgres session and counter stores', () => {
         expect(
           () => new DrizzleSessionStore({ db: open.db, transaction: { statementTimeoutMs: 0 } }),
         ).toThrow(/transaction\.statementTimeoutMs/u);
+      });
+
+      it('refuses a statement limit that is not above the lock limit, the default included', () => {
+        for (const transaction of [
+          { lockTimeoutMs: 1_000, statementTimeoutMs: 1_000 },
+          { lockTimeoutMs: 2_000, statementTimeoutMs: 1_000 },
+          { lockTimeoutMs: 10_000 },
+          { statementTimeoutMs: 5_000 },
+        ]) {
+          const build = () => new DrizzleSessionStore({ db: open.db, transaction });
+
+          expect(build).toThrow(AuthConfigError);
+
+          expect(build).toThrow(
+            new AuthConfigError(
+              `DrizzleSessionStore: transaction.statementTimeoutMs (${transaction.statementTimeoutMs ?? 10_000}) must be greater than transaction.lockTimeoutMs (${transaction.lockTimeoutMs ?? 5_000})`,
+            ),
+          );
+        }
+
+        expect(
+          () =>
+            new DrizzleSessionStore({
+              db: open.db,
+              transaction: { lockTimeoutMs: 999, statementTimeoutMs: 1_000 },
+            }),
+        ).not.toThrow();
       });
 
       it('deletes any number of ids in one statement, bound as one array parameter', async () => {

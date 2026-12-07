@@ -12,10 +12,13 @@
  *   returned.
  * - Bounded: the transaction sets its own `lock_timeout` and
  *   `statement_timeout` (`SET LOCAL`, through `set_config`), so a create
- *   stuck behind another holder of the user's epoch row fails in seconds
- *   instead of holding a pooled connection. Both are per statement, not a
- *   cap on the whole transaction. A stricter limit already in force (set on
- *   the role, the database or the session) is kept, never raised. When the
+ *   stuck behind another holder of the user's epoch row gives up instead of
+ *   waiting without end. A create whose lock wait timed out is tried once
+ *   more, so in the worst case it holds a pooled connection for about two
+ *   lock waits (10 s on the defaults) and checks one out twice. Both limits
+ *   are per statement, not a cap on the whole transaction. A stricter limit
+ *   already in force (set on the role, the database or the session) is kept,
+ *   never raised. When the
  *   store runs inside the app's own transaction (a savepoint), the limits it
  *   set are put back after `create`, so they do not outlive it there.
  * - The epoch fence: `create` creates the user's epoch row if it is missing
@@ -35,6 +38,7 @@
  */
 import { and, asc, desc, eq, inArray, is, ne, sql, type SQL } from 'drizzle-orm';
 import { PgTransaction } from 'drizzle-orm/pg-core';
+import { AuthConfigError } from '@noctcore/auth';
 import type {
   SessionCreateOptions,
   SessionCreateResult,
@@ -122,7 +126,15 @@ export interface DrizzleSessionStoreOptions {
    * transaction the previous values are put back after `create`.
    *
    * A create whose lock wait times out (SQLSTATE 55P03) is tried once more:
-   * the transaction rolled back, so nothing was written.
+   * the transaction rolled back, so nothing was written. A create stuck
+   * behind the user's epoch row can so hold a pooled connection for about
+   * twice `lockTimeoutMs` (10 s on the defaults): leave the pool room for
+   * the logins of one user that can queue at once, or lower the limits.
+   *
+   * `statementTimeoutMs` must be greater than `lockTimeoutMs`, or the
+   * constructor throws. A `statement_timeout` set on the role or the
+   * database below the lock limit is kept, and then a long lock wait ends
+   * as a statement timeout (57014), which is not tried again.
    */
   readonly transaction?: {
     readonly lockTimeoutMs?: number;
@@ -160,6 +172,13 @@ export class DrizzleSessionStore implements SessionStore {
       10_000,
       'statementTimeoutMs',
     );
+
+    // A lock wait counts toward its statement: at or below the lock limit the
+    // statement timeout ends the wait first, and the create is never retried.
+    if (this.statementTimeoutMs <= this.lockTimeoutMs)
+      throw new AuthConfigError(
+        `DrizzleSessionStore: transaction.statementTimeoutMs (${this.statementTimeoutMs}) must be greater than transaction.lockTimeoutMs (${this.lockTimeoutMs})`,
+      );
 
     this.nested = is(options.db, PgTransaction);
   }
