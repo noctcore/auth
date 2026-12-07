@@ -9,7 +9,15 @@ import {
   sessionStoreConformance,
   uniqueId,
 } from '@noctcore/auth/testing';
-import { adoptLegacySessions, type SessionStore, type StoredSession } from '@noctcore/auth';
+import {
+  adoptLegacySessions,
+  cryptoRandom,
+  SessionManager,
+  silentLogger,
+  systemClock,
+  type SessionStore,
+  type StoredSession,
+} from '@noctcore/auth';
 import { deleteExpiredAuthRows, PrismaCounterStore, PrismaSessionStore } from '../src';
 import { databaseUrl, postgresClient } from './postgres';
 
@@ -275,6 +283,42 @@ describe.skipIf(!databaseUrl)('postgres session and counter stores', () => {
     expect(await sessions.delete(uniqueId('user'), [s.id])).toEqual([]);
     expect(await sessions.get(s.id)).toEqual(s);
     expect(await sessions.delete(s.userId, [])).toEqual([]);
+  });
+
+  it('fences a sign-out whose delete fails: the token stops validating on this store', async () => {
+    // Every call reaches the real store except the delete, which a store
+    // outage or a row another table references would refuse.
+    const refusing: SessionStore = {
+      create: (s, ttl, options) => sessions.create(s, ttl, options),
+      get: (id) => sessions.get(id),
+      touch: (s) => sessions.touch(s),
+      delete: async () => {
+        throw new Error('delete refused');
+      },
+      listByUser: (userId) => sessions.listByUser(userId),
+      getEpoch: (userId) => sessions.getEpoch(userId),
+      bumpEpoch: (userId) => sessions.bumpEpoch(userId),
+    };
+
+    const manager = new SessionManager(refusing, {}, systemClock, cryptoRandom, silentLogger);
+    const userId = uniqueId('user');
+
+    const minted = await manager.mint({
+      userId,
+      attributes: {},
+      rememberMe: false,
+      persistentCookie: false,
+      authenticatedAt: Date.now(),
+      meta: { ip: '203.0.113.7' },
+    });
+
+    if (!minted.ok) throw new Error('mint failed');
+
+    expect((await manager.endToken(minted.token))?.fenced).toBe(true);
+    expect(await manager.validate(minted.token)).toEqual({ ok: false, reason: 'epoch' });
+    // The row the delete refused is still stored, but on an old epoch: not touchable either.
+    expect(await sessions.touch(minted.session)).toBe(false);
+    expect(await sessions.delete(userId, [minted.session.id])).toEqual([minted.session.id]);
   });
 
   it('lives on the database clock: an injected app clock far off changes nothing', async () => {
