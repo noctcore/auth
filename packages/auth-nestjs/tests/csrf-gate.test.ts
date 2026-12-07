@@ -254,4 +254,73 @@ describe('csrfGate with a method override behind it', () => {
     expect(answer.status).toBe(500);
     expect(answer.body).not.toHaveProperty('csrfToken');
   });
+
+  describe('a POST rewritten to GET behind the gate', () => {
+    const overrideToGet = (
+      app: Parameters<NonNullable<Parameters<typeof boot>[0]>['beforeInit'] & object>[0],
+    ) => {
+      app.use(csrfGate(app));
+
+      app.use(
+        (
+          req: { method: string; headers: Record<string, string | undefined> },
+          _res: unknown,
+          next: () => void,
+        ) => {
+          if (req.headers['x-http-method-override'] === 'GET') req.method = 'GET';
+
+          next();
+        },
+      );
+    };
+
+    it('answers the token route with 403 and no token, never a 500', async () => {
+      t = await boot({ beforeInit: overrideToGet });
+
+      const page = new Browser(t.app);
+
+      await page.send('GET', '/api/health');
+
+      const answer = await page.send(
+        'POST',
+        '/api/csrf-token',
+        {},
+        { 'x-http-method-override': 'GET' },
+      );
+
+      expect(answer.status).toBe(403);
+      expect(answer.body).toEqual({ error: { code: 'forbidden' } });
+      expect(answer.setCookies).toEqual([]);
+    });
+
+    it('still refuses the gate-failing POST before the rewrite', async () => {
+      t = await boot({ beforeInit: overrideToGet });
+
+      const page = new Browser(t.app);
+
+      await page.send('GET', '/api/health');
+
+      const answer = await page.send(
+        'POST',
+        '/api/csrf-token',
+        {},
+        { 'x-http-method-override': 'GET', 'x-csrf-token': null },
+      );
+
+      expect(answer).toMatchObject({ status: 403, body: { error: { code: 'forbidden' } } });
+      expect(answer.body).not.toHaveProperty('csrfToken');
+    });
+
+    it('leaves a rewritten request on an ordinary route to its handler', async () => {
+      t = await boot({ beforeInit: overrideToGet });
+
+      const page = new Browser(t.app);
+
+      await page.send('GET', '/api/health');
+
+      expect(
+        (await page.send('POST', '/api/health', {}, { 'x-http-method-override': 'GET' })).status,
+      ).toBe(200);
+    });
+  });
 });

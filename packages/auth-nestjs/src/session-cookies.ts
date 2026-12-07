@@ -19,7 +19,7 @@
  * whatever the token. This library configures no CORS, and a
  * permissive `cors({ origin: true, credentials: true })` does not change that.
  */
-import { Inject, Injectable } from '@nestjs/common';
+import { HttpException, Inject, Injectable } from '@nestjs/common';
 import {
   AuthConfigError,
   bindCsrfToSession,
@@ -29,6 +29,7 @@ import {
 import type { ResolvedOptions } from './options';
 import {
   appendCookie,
+  csrfRewrittenToSafe,
   handedCsrfToken,
   principalOf,
   rawRequest,
@@ -79,10 +80,19 @@ export class SessionCookies {
    * sets `Cache-Control` after the handler replaces the `no-store`: keep it
    * off this route too. Throws an `AuthConfigError` on a request the
    * middleware handed no token: an exempt path (which mints nothing) or an
-   * unsafe method.
+   * unsafe method. A request judged unsafe and then rewritten to GET by a
+   * method override is answered 403, like a refusal, and gets no token.
    */
   csrfToken(request: unknown, response: unknown): { csrfToken: string } {
-    const token = handedCsrfToken(rawRequest(request));
+    const req = rawRequest(request);
+    const token = handedCsrfToken(req);
+
+    // Judged as an unsafe request and rewritten to GET behind the gate (a
+    // method override): it passed the unsafe check, so it is not refused
+    // as a forgery, but it is no safe request either, and the handout is
+    // for those. A refusal like the gate's, not a setup error.
+    if (token === undefined && csrfRewrittenToSafe(req))
+      throw new HttpException({ error: { code: 'forbidden' } }, 403);
 
     if (token === undefined) {
       throw new AuthConfigError(
