@@ -221,12 +221,17 @@ describe('words', () => {
     ['run-together lower case', (n: number) => 'a'.repeat(n)],
     ['alternating case', (n: number) => 'aB'.repeat(n / 2)],
     ['capital runs before lower case', (n: number) => 'ABCd'.repeat(n / 4)],
-  ])('splits a key of %s in linear time', (_name, make) => {
-    bestTime(make(SMALL)); // warm up the compiler
+  ])(
+    'splits a key of %s in linear time',
+    (_name, make) => {
+      bestTime(make(SMALL)); // warm up the compiler
 
-    const small = Math.max(bestTime(make(SMALL)), MIN_BASELINE_MS);
-    const large = bestTime(make(SMALL * GROWTH));
+      const small = Math.max(bestTime(make(SMALL)), MIN_BASELINE_MS);
+      const large = bestTime(make(SMALL * GROWTH));
 
-    expect(large / small).toBeLessThan(MAX_RATIO);
-  });
+      expect(large / small).toBeLessThan(MAX_RATIO);
+      // The CPU time is small, but a starved process needs a long wall time to get it.
+    },
+    30_000,
+  );
 });
