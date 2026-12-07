@@ -80,6 +80,14 @@ export interface DeviceCodeOptions {
   readonly approvalsPerUser?: AttemptRule;
   /** User code lookups and decisions per client IP, right or wrong. Default 20 per 15 minutes. */
   readonly approvalsPerIp?: AttemptRule;
+  /**
+   * Wrong user codes across the whole site. Once the window is full, every
+   * lookup and decision is refused until it resets, and one
+   * `rate_limit.exceeded` row (reason `device-wrong-codes`) is written: the
+   * bound on guessing with many accounts and addresses, at the price that a
+   * guesser can pause approvals for the window. Default 1000 per 15 minutes.
+   */
+  readonly wrongCodesSiteWide?: AttemptRule;
 }
 
 export interface DeviceCodeSettings {
@@ -94,6 +102,7 @@ export interface DeviceCodeSettings {
   readonly startsPerIp: AttemptRule;
   readonly approvalsPerUser: AttemptRule;
   readonly approvalsPerIp: AttemptRule;
+  readonly wrongCodesSiteWide: AttemptRule;
 }
 
 /** The longest a device code may live (the issue's cap, and a creation grant's). */
@@ -150,6 +159,10 @@ export function resolveSettings(options: DeviceCodeOptions): DeviceCodeSettings 
     approvalsPerIp: resolveRule(
       'approvalsPerIp',
       options.approvalsPerIp ?? { limit: 20, window: '15m' },
+    ),
+    wrongCodesSiteWide: resolveRule(
+      'wrongCodesSiteWide',
+      options.wrongCodesSiteWide ?? { limit: 1000, window: '15m' },
     ),
   };
 }

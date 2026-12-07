@@ -7,7 +7,8 @@
 //
 // Stopped by: plugins/device-code/approve.ts (every lookup, approve and deny
 //   counts against `approvalsPerUser` and `approvalsPerIp` before the code
-//   is compared, right or wrong; a wrong, expired or decided code answers the
+//   is compared, right or wrong, and wrong codes fill a site-wide window
+//   that refuses every lookup once full; a wrong, expired or decided code answers the
 //   same `invalid_token`), plugins/device-code/codes.ts (9 characters from 31,
 //   over 40 bits, stored only as an HMAC under the server secret),
 //   ports/device-logins.ts (the lookup is by that HMAC).
@@ -111,5 +112,44 @@ describe('A400: guessing a device user code', () => {
 
     for (const answer of answers)
       expect(answer).toEqual({ ok: false, code: 'invalid_token', reason: 'user_code_invalid' });
+  });
+
+  it('caps wrong codes site-wide, across many accounts and addresses, with one alert row', async () => {
+    const t = deviceApp({ plugin: { wrongCodesSiteWide: { limit: 3, window: '1m' } } });
+    const owner = await t.user();
+    const { userCode } = await t.start();
+
+    // A right code does not count.
+    expect(
+      await t.auth.deviceCode.lookup({ session: owner.session, userCode, meta: meta() }),
+    ).toMatchObject({ ok: true });
+
+    // Each guesser is a fresh account on a fresh address: within its own windows.
+    for (let i = 0; i < 3; i++) {
+      const guesser = await t.user();
+
+      expect(await t.approve(guesser, 'ABC-DEF-GHJ', { ip: `192.0.2.${i + 10}` })).toMatchObject({
+        ok: false,
+        code: 'invalid_token',
+      });
+    }
+
+    const alerts = t.audit.events.filter(
+      (e) => e.type === 'rate_limit.exceeded' && e.reason === 'device-wrong-codes',
+    );
+
+    expect(alerts).toHaveLength(1);
+
+    // Now every lookup is refused, the right code included, until the window resets.
+    const late = await t.user();
+
+    expect(await t.approve(late, userCode, { ip: '192.0.2.99' })).toMatchObject({
+      ok: false,
+      code: 'rate_limited',
+    });
+
+    t.clock.advance(60_000);
+
+    expect(await t.approve(late, userCode, { ip: '192.0.2.99' })).toMatchObject({ ok: true });
   });
 });
