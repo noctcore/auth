@@ -23,10 +23,10 @@
  *   (the epoch fence), the caller's is re-issued, and the old address is
  *   mailed the revert link.
  * - Revert: the link (32 random bytes, SHA-256 at rest, 7 days by default)
- *   restores the old address and removes the password in one write (the next
- *   sign-in needs a reset), revokes every session (and with them the
- *   two-factor plugin's trusted devices), voids every outstanding reset,
- *   verification and change token, blocks the lost address for this account
+ *   voids every outstanding reset, verification and change token, restores
+ *   the old address and removes the password in one write (the next sign-in
+ *   needs a reset), revokes every session (and with them the two-factor
+ *   plugin's trusted devices), voids the tokens again, blocks the lost address for this account
  *   for a while, and writes an audit row flagged for review. Second factors
  *   stay: a revert cannot tell the owner's factor from one an intruder added,
  *   and whoever holds the old mailbox must not be able to strip the owner's. The link is spent only
@@ -447,13 +447,20 @@ async function issueRevert<U extends AuthUser, A>(
  * unspent link runs it all again. A run that fails after moving the address
  * back (in its address write or after it) files a retry marker under the
  * link, expiring with the link, so the retry finds the account at the
- * restored address and runs every step again: removing the password,
- * revoking sessions, running `secureAccount`, voiding tokens. It removes any
- * password set since the failed run, the owner's too: a reset link the
- * intruder asked for may have outlived the failed run's token sweep, and
- * nothing tells their password from the owner's. The owner resets it again
- * from the restored address. A retry leaves the marker as it is (a failed
- * write cannot drop it). The link is spent only when a run gets through.
+ * restored address and runs every step again: voiding tokens, removing the
+ * password, revoking sessions, running `secureAccount`, voiding tokens once
+ * more. It removes any password set since the failed run, the owner's too: a
+ * reset link the intruder asked for may have outlived the failed run's token
+ * sweep, and nothing tells their password from the owner's. The owner resets
+ * it again from the restored address. A retry leaves the marker as it is (a
+ * failed write cannot drop it). The link is spent only when a run gets
+ * through.
+ *
+ * Every run voids the tokens before its address write as well as after, so a
+ * reset link cannot be redeemed between the write that removes the password
+ * and the sweep. A reset that redeemed its link before the first
+ * sweep and is still writing its hash is not fenced: the store has no
+ * compare-and-set on the password.
  */
 export async function revertEmailChange<U extends AuthUser, A>(
   core: AuthCore<U, A>,
@@ -532,10 +539,11 @@ async function secureAndFinish<U extends AuthUser, A>(
 
   // Right after the write that removed the password (and the lockout): a
   // session signed in before it is ended here, and none can start after it.
-  // The revocation throws when a `secureAccount` hook fails (after the
-  // sessions are gone): the tokens are voided all the same, so a reset link
-  // the intruder asked for never outlives the revert, and the unspent revert
-  // link runs it all again.
+  // The tokens were voided before the write; they are voided again here, for
+  // one a reset request minted while the write ran. The revocation throws
+  // when a `secureAccount` hook fails (after the sessions are gone): the
+  // tokens are voided all the same, so a reset link the intruder asked for
+  // never outlives the revert, and the unspent revert link runs it all again.
   try {
     await core.revokeAllSessions(user.id, 'email-reverted');
   } finally {
@@ -707,6 +715,12 @@ async function restoreAddress<U extends AuthUser, A>(
       return fail('invalid_token', 'email_revert_address_moved');
 
     const lost = restoredEarlier ? (change.from as NormalizedEmail) : current;
+
+    // The tokens die before the write that removes the password, not only
+    // after the revocation: a reset link redeemed between the two would set
+    // a password the revert never removes, and the revert would answer ok.
+    // A sweep that throws stops the run before the write.
+    await core.tokens.revokeAll(user.id, VOIDED_BY_REVERT);
 
     const written = await support.changeEmail(user.id, {
       from: current,
