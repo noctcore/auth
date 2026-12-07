@@ -81,13 +81,16 @@ export interface DeviceCodeOptions {
   /** User code lookups and decisions per client IP, right or wrong. Default 20 per 15 minutes. */
   readonly approvalsPerIp?: AttemptRule;
   /**
-   * Wrong user codes across the whole site. Once the window is full, every
-   * lookup and decision is refused until it resets, and one
-   * `rate_limit.exceeded` row (reason `device-wrong-codes`) is written: the
-   * bound on guessing with many accounts and addresses, at the price that a
-   * guesser can pause approvals for the window. Default 1000 per 15 minutes.
+   * User code lookups and decisions across the whole site, right or wrong,
+   * counted atomically before the code is compared. Once the window is full,
+   * every lookup and decision is refused until it resets, and the first
+   * refusal writes one `rate_limit.exceeded` row (reason
+   * `device-approve-site`). The bound on guessing with many accounts and
+   * addresses, at the price that a guesser can pause approvals for the
+   * window; leave room for your real approvals (each takes a lookup and a
+   * decision). Default 3000 per 15 minutes.
    */
-  readonly wrongCodesSiteWide?: AttemptRule;
+  readonly approvalsSiteWide?: AttemptRule;
 }
 
 export interface DeviceCodeSettings {
@@ -102,7 +105,7 @@ export interface DeviceCodeSettings {
   readonly startsPerIp: AttemptRule;
   readonly approvalsPerUser: AttemptRule;
   readonly approvalsPerIp: AttemptRule;
-  readonly wrongCodesSiteWide: AttemptRule;
+  readonly approvalsSiteWide: AttemptRule;
 }
 
 /** The longest a device code may live (the issue's cap, and a creation grant's). */
@@ -160,9 +163,9 @@ export function resolveSettings(options: DeviceCodeOptions): DeviceCodeSettings 
       'approvalsPerIp',
       options.approvalsPerIp ?? { limit: 20, window: '15m' },
     ),
-    wrongCodesSiteWide: resolveRule(
-      'wrongCodesSiteWide',
-      options.wrongCodesSiteWide ?? { limit: 1000, window: '15m' },
+    approvalsSiteWide: resolveRule(
+      'approvalsSiteWide',
+      options.approvalsSiteWide ?? { limit: 3000, window: '15m' },
     ),
   };
 }
