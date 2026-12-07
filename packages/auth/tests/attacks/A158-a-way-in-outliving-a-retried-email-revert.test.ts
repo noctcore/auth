@@ -128,20 +128,27 @@ describe('A158: a way in that outlives a retried email revert', () => {
     const { session } = await t.signedInUser();
     const moved = await changed(t, session, 'mallory@evil.example');
 
-    // The intruder asks for a reset at the address they moved the account to.
-    await t.auth.requestPasswordReset({ email: 'mallory@evil.example', meta: meta() });
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    const users = t.stores.users;
+    const write = users.changeEmail.bind(users);
+    let reset = '';
 
-    const reset = (t.mailer.last('password-reset')?.url ?? '').split('#')[1] ?? '';
+    // The intruder asks for a reset at their address just before the revert
+    // moves it back (after the sweep that runs before the write), and the
+    // sweep after the revocation fails: the reset link survives the run.
+    vi.spyOn(users, 'changeEmail').mockImplementationOnce(async (...args) => {
+      await t.auth.requestPasswordReset({ email: 'mallory@evil.example', meta: meta() });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      reset = (t.mailer.last('password-reset')?.url ?? '').split('#')[1] ?? '';
+      vi.spyOn(t.auth.context.tokens, 'revokeAll').mockRejectedValueOnce(new Error('store down'));
 
-    expect(reset).not.toBe('');
-
-    // The revert moves the address back, then its token sweep fails: the reset link survives.
-    vi.spyOn(t.auth.context.tokens, 'revokeAll').mockRejectedValueOnce(new Error('store down'));
+      return write(...args);
+    });
 
     await expect(t.auth.revertEmailChange({ token: moved.revert, meta: meta() })).rejects.toThrow(
       'store down',
     );
+
+    expect(reset).not.toBe('');
 
     expect(
       await t.auth.resetPassword({ token: reset, password: NEW_PASSWORD, meta: meta() }),
