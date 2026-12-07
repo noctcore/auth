@@ -1,4 +1,4 @@
-// A125: redeeming a stolen authorization code without the PKCE verifier.
+// A129: redeeming a stolen authorization code without the PKCE verifier.
 //
 // An authorization code leaks (a log, a referrer, a malicious app on the
 // device). The attacker replays it through their own browser, with a flow of
@@ -17,7 +17,7 @@ import { describe, expect, it } from 'vitest';
 
 import { oauthApp } from '../oauth/setup';
 
-describe('A125: a stolen authorization code without the PKCE verifier', () => {
+describe('A129: a stolen authorization code without the PKCE verifier', () => {
   it("refuses the victim's code redeemed in the attacker's flow", async () => {
     const app = await oauthApp();
 

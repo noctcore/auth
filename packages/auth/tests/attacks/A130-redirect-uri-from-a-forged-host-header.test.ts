@@ -1,4 +1,4 @@
-// A126: sending the authorization code to the attacker through a
+// A130: sending the authorization code to the attacker through a
 // `redirect_uri` built from a forged `Host` header.
 //
 // An app that builds its `redirect_uri` from the request would let whoever
@@ -18,7 +18,7 @@ import type { OAuthProvider } from '../../src/plugins/oauth';
 import { REDIRECT_URI } from '../oauth/fixture-idp';
 import { meta, oauthApp } from '../oauth/setup';
 
-describe('A126: a redirect_uri from a forged Host header', () => {
+describe('A130: a redirect_uri from a forged Host header', () => {
   it('sends the configured redirect_uri whatever the request says about its host', async () => {
     const app = await oauthApp();
 

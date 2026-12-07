@@ -1,4 +1,4 @@
-// A133: locking an account out for good by unlinking its last sign-in
+// A137: locking an account out for good by unlinking its last sign-in
 // method.
 //
 // An account created through a provider has no password. Unlinking its only
@@ -17,7 +17,7 @@ import { describe, expect, it } from 'vitest';
 
 import { meta, oauthApp } from '../oauth/setup';
 
-describe('A133: unlinking the last sign-in method', () => {
+describe('A137: unlinking the last sign-in method', () => {
   it('refuses to unlink the only provider of an account without a password', async () => {
     const app = await oauthApp();
 

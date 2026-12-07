@@ -1,4 +1,4 @@
-// A135: a hook pointing a provider sign-in at another account.
+// A139: a hook pointing a provider sign-in at another account.
 //
 // The OAuth plugin hands the user it signs in to hooks of its own
 // (`afterRegister`, `secondFactorActive`, `loginChallenge`) and then uses the
@@ -25,7 +25,7 @@ function retarget(user: AuthUser, victimId: string): void {
   }
 }
 
-describe('A135: a hook pointing a provider sign-in at another account', () => {
+describe('A139: a hook pointing a provider sign-in at another account', () => {
   it('keeps a new account and its link when afterRegister writes the user id', async () => {
     const box = { victimId: '' };
 

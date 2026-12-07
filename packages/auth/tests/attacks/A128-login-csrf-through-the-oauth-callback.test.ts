@@ -1,4 +1,4 @@
-// A124: login CSRF through the OAuth callback.
+// A128: login CSRF through the OAuth callback.
 //
 // The attacker starts a flow, signs in at the provider as themselves, and
 // stops before the callback. They send the victim the callback URL (or make
@@ -15,7 +15,7 @@ import { describe, expect, it } from 'vitest';
 
 import { oauthApp } from '../oauth/setup';
 
-describe('A124: login CSRF through the OAuth callback', () => {
+describe('A128: login CSRF through the OAuth callback', () => {
   it("refuses the attacker's callback in the victim's browser, with no cookie or with the victim's own", async () => {
     const app = await oauthApp();
 

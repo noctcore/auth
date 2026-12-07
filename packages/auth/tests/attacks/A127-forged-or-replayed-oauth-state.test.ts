@@ -1,4 +1,4 @@
-// A123: finishing an OAuth flow with a state that is missing, forged,
+// A127: finishing an OAuth flow with a state that is missing, forged,
 // replayed or expired.
 //
 // The state is what ties the provider's answer to a flow this server started.
@@ -16,7 +16,7 @@ import { describe, expect, it } from 'vitest';
 
 import { oauthApp } from '../oauth/setup';
 
-describe('A123: forged or replayed OAuth state', () => {
+describe('A127: forged or replayed OAuth state', () => {
   it('refuses a callback without the state cookie, and never calls the provider', async () => {
     const app = await oauthApp();
 

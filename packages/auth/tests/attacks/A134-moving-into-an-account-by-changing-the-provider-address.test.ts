@@ -1,4 +1,4 @@
-// A130: moving into another account by changing the address at the
+// A134: moving into another account by changing the address at the
 // provider.
 //
 // The attacker already has a provider account linked here. They change its
@@ -16,7 +16,7 @@ import { describe, expect, it } from 'vitest';
 
 import { oauthApp } from '../oauth/setup';
 
-describe('A130: moving into an account by changing the provider address', () => {
+describe('A134: moving into an account by changing the provider address', () => {
   it("keeps signing the attacker in to their own account after the address becomes the victim's", async () => {
     const app = await oauthApp();
     const victim = await app.passwordUser('victim@example.com');

@@ -1,4 +1,4 @@
-// A127: taking over an account by signing in at a provider that does not
+// A131: taking over an account by signing in at a provider that does not
 // vouch for the address.
 //
 // Many providers let anyone put any address on an account without proving
@@ -15,7 +15,7 @@ import { describe, expect, it } from 'vitest';
 
 import { oauthApp } from '../oauth/setup';
 
-describe('A127: auto-linking through an unverified provider address', () => {
+describe('A131: auto-linking through an unverified provider address', () => {
   it("refuses to link the victim's account to a provider account with the address unverified", async () => {
     const app = await oauthApp();
     const victim = await app.passwordUser('ada@example.com');
