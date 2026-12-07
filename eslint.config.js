@@ -130,7 +130,7 @@ function layerBoundaries() {
 
 export default tseslint.config(
   {
-    ignores: ['**/dist/**', '**/node_modules/**', '**/generated/**', 'site/**', '**/*.d.ts'],
+    ignores: ['**/dist/**', '**/node_modules/**', '**/generated/**', '**/.next/**', 'site/**', '**/*.d.ts'],
   },
   {
     linterOptions: { reportUnusedDisableDirectives: 'error' },
