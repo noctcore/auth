@@ -159,6 +159,25 @@ export class Throttle {
   }
 
   /**
+   * Whether a fixed window `hit` counts on is already full, without counting:
+   * for a door that counts only failures, which peeks before the check and
+   * hits after a failure. Refused once the window holds `limit` hits. Throws
+   * when the store fails (fail closed).
+   */
+  async peek(
+    scope: string,
+    rule: RateLimitRule,
+  ): Promise<{ readonly allowed: boolean; readonly retryAfterSeconds: number }> {
+    const window = await this.counters.get(keys.rateLimit(scope));
+
+    if (!window || window.count < rule.limit) return { allowed: true, retryAfterSeconds: 0 };
+
+    const secondsLeft = Math.ceil((window.resetAt - this.clock.now()) / 1000);
+
+    return { allowed: false, retryAfterSeconds: Math.max(1, secondsLeft) };
+  }
+
+  /**
    * Call BEFORE verifying the password: checks the lock and reserves one
    * attempt. `deviceId` is the id from a device token the caller has already
    * verified for this account. It is used only while the account is locked:

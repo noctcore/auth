@@ -32,7 +32,29 @@ describe('fixed-window rate limit', () => {
     expect((await throttle.hit('login:192.0.2.34', rule)).allowed).toBe(true);
   });
 
+  it('peeks without counting: refused once the window holds the limit, until it ends', async () => {
+    const rule = { limit: 2, window: '1m' } as const;
+
+    expect(await throttle.peek('k', rule)).toEqual({ allowed: true, retryAfterSeconds: 0 });
+    await throttle.hit('k', rule);
+    expect(await throttle.peek('k', rule)).toEqual({ allowed: true, retryAfterSeconds: 0 });
+    expect(await throttle.peek('k', rule)).toEqual({ allowed: true, retryAfterSeconds: 0 });
+    await throttle.hit('k', rule);
+    clock.advance(30_000);
+    expect(await throttle.peek('k', rule)).toEqual({ allowed: false, retryAfterSeconds: 30 });
+    clock.advance(29_999);
+    expect(await throttle.peek('k', rule)).toEqual({ allowed: false, retryAfterSeconds: 1 });
+    clock.advance(1);
+    expect(await throttle.peek('k', rule)).toEqual({ allowed: true, retryAfterSeconds: 0 });
+  });
+
   it('fails closed when the store throws', async () => {
+    counters.get = async () => {
+      throw new Error('redis down');
+    };
+
+    await expect(throttle.peek('x', { limit: 1, window: '1m' })).rejects.toThrow('redis down');
+
     counters.increment = async () => {
       throw new Error('redis down');
     };
