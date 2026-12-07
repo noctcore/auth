@@ -16,6 +16,7 @@
 }
 
 ## runtime exports
+PrismaApiKeyStore
 PrismaCounterStore
 PrismaInvitationStore
 PrismaMembershipStore
@@ -36,6 +37,21 @@ DeleteExpiredOptions [interface]
     readonly batchSize?: number
     readonly graceMs?: number
     readonly tables?: readonly ('sessions' | 'counters')[]
+PrismaApiKeyDelegate [interface]
+    create(args: any): PromiseLike<any>
+    deleteMany(args: any): PromiseLike<{ count: number; }>
+    findMany(args: any): PromiseLike<any[]>
+    findUnique(args: any): PromiseLike<any>
+    updateMany(args: any): PromiseLike<{ count: number; }>
+PrismaApiKeyStore [class]
+    (new) (delegate: PrismaApiKeyDelegate): PrismaApiKeyStore
+    create(key: StoredApiKey): Promise<boolean>
+    find(id: string): Promise<StoredApiKey | null>
+    listByUser(userId: string): Promise<StoredApiKey[]>
+    private readonly delegate
+    revoke(userId: string, id: string): Promise<boolean>
+    revokeAll(userId: string): Promise<string[]>
+    touchLastUsed(id: string, at: number, staleBefore: number): Promise<boolean>
 PrismaAuthTokenDelegate [interface]
     delete(args: any): PromiseLike<any>
     deleteMany(args: any): PromiseLike<{ count: number; }>
