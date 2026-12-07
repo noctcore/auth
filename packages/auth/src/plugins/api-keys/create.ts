@@ -47,7 +47,8 @@ import { firstRefusal } from '../../core/hooks';
 import type { StoredApiKey } from '../../ports/api-keys';
 import type { AuthUser, StoredSession } from '../../ports/stores';
 import { toMilliseconds, type Duration } from '../../shared/duration';
-import { ok, type AuthFailure, type AuthResult } from '../../shared/errors';
+import { fail, ok, type AuthFailure, type AuthResult } from '../../shared/errors';
+import { frozenUser, tryFrozenView } from '../../shared/frozen';
 import type { RequestMeta } from '../../shared/meta';
 
 /** The action name the `beforeSensitiveAction` hooks and the audit rows see. */
@@ -249,14 +250,20 @@ async function prepare<A>(r: Runtime, input: CreateApiKeyInput<A>): Promise<Auth
 
   if (!owner.ok) return owner;
 
-  const user = owner.value;
+  // Frozen views, id and email pinned: no hook can steer a later hook's
+  // check, or the key minted after them, at another account or session.
+  const views = handedOver(r, owner.value, live);
+
+  if (!views.ok) return refused(r, views.code, views.reason, live.userId, meta);
+
+  const { user, session } = views.value;
   const limited = await limit(r, 'user', user.id, r.settings.perUser, meta);
 
   if (limited) return limited;
 
   const refusal = await firstRefusal(r.core.hooks.beforeSensitiveAction, {
     user,
-    session: live,
+    session,
     action: CREATE_ACTION,
     secondFactor: input.secondFactor,
     meta,
@@ -264,7 +271,7 @@ async function prepare<A>(r: Runtime, input: CreateApiKeyInput<A>): Promise<Auth
 
   if (refusal) return refused(r, refusal.code, refusal.reason, user.id, meta);
 
-  const owed = await factorOwed(r, live, meta);
+  const owed = await factorOwed(r, session, meta);
 
   if (owed)
     return refused(
@@ -284,6 +291,36 @@ async function prepare<A>(r: Runtime, input: CreateApiKeyInput<A>): Promise<Auth
   if (full) return full;
 
   return ok({ owner: user, id: newKeyId(r.core.random), sessionId: live.id, ...request.value });
+}
+
+/** The session as the hooks take it. */
+type HookSession = Parameters<Runtime['core']['hooks']['sessionStanding'][number]>[0]['session'];
+
+/** Frozen views of the owner and the session for the hooks; a refusal is logged. */
+function handedOver(
+  r: Runtime,
+  owner: AuthUser,
+  session: StoredSession<unknown>,
+): AuthResult<{ readonly user: AuthUser; readonly session: HookSession }> {
+  const user = frozenUser(owner);
+
+  if (!user.ok) return unfrozen(r, user.reason);
+
+  // The hooks type attributes as the app's own; the view is of this session.
+  const view = tryFrozenView(session as HookSession);
+
+  if (!view.ok) return unfrozen(r, `session_${view.reason}`);
+
+  return ok({ user: user.value, session: view.value });
+}
+
+function unfrozen(r: Runtime, reason: string): AuthFailure {
+  r.core.logger.error('A user or session handed to the hooks could not be frozen; refused', {
+    context: 'api-key-create',
+    reason,
+  });
+
+  return fail('forbidden', reason);
 }
 
 /** The name, the scopes and the expiry asked for, checked. */
@@ -361,9 +398,9 @@ async function activeOwner(
  * says its user owes a factor (the two-factor plugin's enforcement): in the
  * grace window or already confined to enrollment. Null when none does.
  */
-async function factorOwed<A>(
+async function factorOwed(
   r: Runtime,
-  session: StoredSession<A>,
+  session: HookSession,
   meta: RequestMeta,
 ): Promise<'grace' | 'enrollment-only' | null> {
   let owed: 'grace' | 'enrollment-only' | null = null;
