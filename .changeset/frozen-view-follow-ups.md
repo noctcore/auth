@@ -2,7 +2,7 @@
 '@noctcore/auth': minor
 ---
 
-The frozen user and session views read a store's objects more carefully: credential getters are pinned, a field that throws refuses before anything is written, shared plain data counts as deep as its deepest path, and a refused sign-up names the account it left.
+The frozen hook views pin credential getters, refuse a throwing field before any write, and count shared plain data at its deepest path.
 
 Behaviour change: session attributes holding one plain object on both a shallow and a deep path are now refused at issue (`session_too_deep`, answered `invalid_credentials` on a password login) when its deepest level, counted from the deep path, is beyond 64 levels. The JSON session stores write such an object out on every path, so before this the session was minted and then revoked on its first validation with an `onSessionValidate` or `sessionStanding` hook. An email verification whose stored user has a field whose getter throws is now refused (`verification_user_not_readable`, audited as `email.verification_failed` with `user_not_readable`) before the address is marked verified and before any session is revoked, where it used to throw after both.
 
