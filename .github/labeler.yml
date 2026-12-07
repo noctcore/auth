@@ -21,10 +21,20 @@
   - changed-files:
       - any-glob-to-any-file: ['packages/auth-trpc/**']
 
+'pkg: auth-nextjs':
+  - changed-files:
+      - any-glob-to-any-file: ['packages/auth-nextjs/**', 'examples/nextjs/**']
+
 'area: integrations':
   - changed-files:
       - any-glob-to-any-file:
-          ['packages/auth-nestjs/**', 'examples/nestjs/**', 'packages/auth-trpc/**']
+          [
+            'packages/auth-nestjs/**',
+            'examples/nestjs/**',
+            'packages/auth-trpc/**',
+            'packages/auth-nextjs/**',
+            'examples/nextjs/**',
+          ]
 
 'area: core':
   - changed-files:
