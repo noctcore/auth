@@ -125,7 +125,7 @@ The poll that receives the approval consumes it atomically, and the device code 
 
 **The credential is minted at that poll, never at the approval.** The approving browser gets a confirmation and nothing it could keep, and audit rows and logs never carry the credential ([A408](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A408-a-device-login-credential-in-the-approving-browser.test.ts)).
 
-- **A session** is issued as a re-issue of the approving session, so its epoch fences it and a sign out everywhere ends it.
+- **A session** is issued as a re-issue of the approving session, so its epoch fences it and a sign out everywhere ends it. It keeps the approving session's sign-in time: the CLI never authenticated, so it is only as fresh as the approval was, and cannot approve another login or pass another fresh-auth gate once the approver's sign-in goes stale ([A410](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A410-a-device-code-session-passing-for-fresh-authentication.test.ts)).
 - **An API key** is made from the grant the approval obtained, by `createFromGrant`, which checks the session, the owner, the scopes and the cap again.
 
 <Aside type="caution" title="With the two-factor plugin, the approving session may need a step-up">
@@ -178,6 +178,7 @@ RFC 8628 is the guide. The package follows its names and its flow, and is strict
 | [A407](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A407-racing-an-approval-against-a-denial.test.ts) | Racing an approval against a denial of one login | `ports/device-logins.ts` |
 | [A408](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A408-a-device-login-credential-in-the-approving-browser.test.ts) | A device login's credential reaching the approving browser, an audit row or a log line | `plugins/device-code/approve.ts`, `plugins/device-code/poll.ts` |
 | [A409](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A409-a-device-login-outliving-the-owner-taking-the-account-back.test.ts) | A device login, or the credential it produced, outliving the owner taking the account back | `plugins/device-code/poll.ts`, `plugins/api-keys/index.ts` |
+| [A410](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A410-a-device-code-session-passing-for-fresh-authentication.test.ts) | A device-code session passing for fresh authentication | `plugins/device-code/poll.ts` |
 
 </div>
 
