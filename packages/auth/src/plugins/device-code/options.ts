@@ -48,7 +48,7 @@ export interface DeviceCodeOptions {
   readonly store: TokenStore;
   /**
    * The page where a signed-in user types the code (https, or http on
-   * localhost for development). The start answer hands it to the CLI to show.
+   * localhost, `.localhost` and `.test` names for development). The start answer hands it to the CLI to show.
    */
   readonly verificationUri: string;
   /**
@@ -189,10 +189,16 @@ function resolveUri(value: unknown): string {
     throw new AuthConfigError('deviceCode: verificationUri must be an absolute URL');
   }
 
-  const local = url.hostname === 'localhost' || url.hostname === '127.0.0.1';
+  // Names that never resolve on the internet (RFC 6761): development and tests.
+  const local =
+    url.hostname === 'localhost' ||
+    url.hostname === '127.0.0.1' ||
+    /\.(?:localhost|test)$/u.test(url.hostname);
 
   if (url.protocol !== 'https:' && !(url.protocol === 'http:' && local))
-    throw new AuthConfigError('deviceCode: verificationUri must be https (http only on localhost)');
+    throw new AuthConfigError(
+      'deviceCode: verificationUri must be https (http only on localhost, .localhost and .test)',
+    );
 
   if (url.username || url.password || url.hash)
     throw new AuthConfigError('deviceCode: verificationUri must carry no credentials or fragment');
