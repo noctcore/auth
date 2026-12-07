@@ -130,7 +130,13 @@ export class DeviceLogins {
    * first (the device-code plugin's start does).
    */
   async open(login: PendingLogin, device: string, userCode: string): Promise<boolean> {
-    if (await this.store.find(USER_CODE_ROW_PURPOSE, userCode)) return false;
+    const held = await this.store.find(USER_CODE_ROW_PURPOSE, userCode);
+
+    if (this.live(held)) return false;
+
+    // An expired login the store has not purged yet still holds the row:
+    // remove it, so the put below is no second row for one hash.
+    if (held) await this.store.consume(USER_CODE_ROW_PURPOSE, userCode);
 
     const base = { userId: ownerOf(login.id), expiresAt: login.expiresAt, attempts: 0 };
 

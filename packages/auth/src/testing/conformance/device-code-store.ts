@@ -94,6 +94,18 @@ export function deviceCodeStoreConformance(store: TokenStore): ConformanceCase[]
       },
     },
     {
+      name: 'opens a new login over an expired one that held the same user code',
+      async run() {
+        const stale = await opened(logins, { expiresAt: systemClock.now() - 1 });
+        const fresh = sampleLogin();
+        const device = uniqueId('device');
+
+        assert.equal(await logins.open(fresh, device, stale.userCode), true);
+        assert.equal((await logins.byUserCode([stale.userCode]))?.login.id, fresh.id);
+        assert.equal((await logins.byDevice(device))?.login.id, fresh.id);
+      },
+    },
+    {
       name: 'finds no expired login',
       async run() {
         const { device, userCode } = await opened(logins, {
