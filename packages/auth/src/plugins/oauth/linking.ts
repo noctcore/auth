@@ -230,14 +230,13 @@ async function sealTokens(
   };
 }
 
-/** Writes the link. `mail`: tell the owner of an existing account. */
+/** Writes the link, with its audit row. The owner's mail is `mailLinked`, once the link stands. */
 async function link(
   r: Runtime,
   provider: ProviderRef,
   identity: ProviderIdentity,
   user: AuthUser,
   meta: RequestMeta,
-  options: { readonly mail: boolean },
 ): Promise<boolean> {
   const binding = { userId: user.id, provider: provider.id, subject: identity.subject };
 
@@ -257,35 +256,47 @@ async function link(
     meta,
   );
 
-  if (options.mail)
-    r.core.mail({
-      type: 'provider-linked',
-      to: user.email,
-      userId: user.id,
-      provider: provider.id,
-      at: new Date(r.core.clock.now()),
-      ...mailMeta(meta),
-    });
-
   return true;
 }
 
+/** Tells the owner a sign-in method was added to their account (`provider-linked`). */
+function mailLinked(r: Runtime, provider: ProviderRef, user: AuthUser, meta: RequestMeta): void {
+  r.core.mail({
+    type: 'provider-linked',
+    to: user.email,
+    userId: user.id,
+    provider: provider.id,
+    at: new Date(r.core.clock.now()),
+    ...mailMeta(meta),
+  });
+}
+
+/** The revocation a link takeback ends the user's sessions with. */
+export const LINK_RACED_REVOCATION = 'oauth-link-raced';
+
 /**
- * Takes back a link written while the account was being secured (its
- * sessions revoked after the checks that let the link through), and refuses.
+ * Takes back a link written while the account's sessions were revoked (after
+ * the checks that let the link through), and refuses. The row goes first,
+ * only if it is still this subject's, then every session of the user: the
+ * epoch moves after the row is gone, so a sign-in through the link that read
+ * its epoch before is fenced out of the mint (or its session ends here), and
+ * one that read it after finds no link.
  */
 async function undoLink(
   r: Runtime,
   provider: ProviderRef,
+  subject: string,
   userId: string,
   meta: RequestMeta,
 ): Promise<AuthFailure> {
-  await r.store.unlink({ userId, provider: provider.id, requireAnother: false });
+  await r.store.unlink({ userId, provider: provider.id, subject, requireAnother: false });
 
   await r.core.emit(
     { type: 'oauth.unlinked', userId, reason: 'link_raced', data: { provider: provider.id } },
     meta,
   );
+
+  await r.core.revokeAllSessions(userId, LINK_RACED_REVOCATION);
 
   return refused(r, 'session_expired', 'link_raced', meta, userId, 'oauth.link_refused');
 }
@@ -502,12 +513,7 @@ export async function loginWithIdentity<A>(
 
     if (!admitted.ok) return admitted;
 
-    // The owner hears of a method added to an account that had one; an
-    // account with none yet (left by this provider's own sign-up whose link
-    // failed) has no earlier owner to warn.
-    const hadMethod = Boolean(passwordHash) || linked.length > 0;
-
-    if (!(await link(r, provider, identity, user, meta, { mail: hadMethod })))
+    if (!(await link(r, provider, identity, user, meta)))
       return refused(
         r,
         'oauth_account_in_use',
@@ -517,9 +523,18 @@ export async function loginWithIdentity<A>(
         'oauth.link_refused',
       );
 
-    // A recovery that revoked after the checks above: the link goes again.
+    // Every session of the account was revoked after the checks above (the
+    // epoch moved): the link goes again. The epoch does not say why it moved,
+    // so any revocation of every session (a recovery, a password change, a
+    // sign-out everywhere, a new second factor) takes it back; the cost is
+    // one repeated sign-in, and only for a sign-in racing that revocation.
     if ((await core.sessions.readEpoch(user.id)) !== admitted.value.epoch)
-      return undoLink(r, provider, user.id, meta);
+      return undoLink(r, provider, identity.subject, user.id, meta);
+
+    // The owner hears of a method added to an account that had one, once the
+    // link stands; an account with none yet (left by this provider's own
+    // sign-up whose link failed) has no earlier owner to warn.
+    if (passwordHash || linked.length > 0) mailLinked(r, provider, user, meta);
 
     return signIn(r, user, { ...input, created: false, admitted: admitted.value });
   }
@@ -558,7 +573,7 @@ export async function loginWithIdentity<A>(
   );
 
   // A new account: there is no earlier owner to warn, so no mail.
-  if (!(await link(r, provider, identity, user, meta, { mail: false })))
+  if (!(await link(r, provider, identity, user, meta)))
     return refused(r, 'oauth_account_in_use', 'link_conflict', meta, user.id, 'oauth.link_refused');
 
   return signIn(r, user, { ...input, created: true });
@@ -647,13 +662,16 @@ export async function linkIdentity<A>(
     );
   }
 
-  if (!(await link(r, provider, identity, user, meta, { mail: true })))
+  if (!(await link(r, provider, identity, user, meta)))
     return refused(r, 'oauth_account_in_use', 'link_conflict', meta, user.id, 'oauth.link_refused');
 
   // The session was checked before the write: if the account was secured in
   // between (its sessions revoked), the link goes again. A securing that
   // revokes after this check drops the link itself.
-  if (!(await core.confirmLiveSession(live.value))) return undoLink(r, provider, user.id, meta);
+  if (!(await core.confirmLiveSession(live.value)))
+    return undoLink(r, provider, identity.subject, user.id, meta);
+
+  mailLinked(r, provider, user, meta);
 
   return ok({ kind: 'linked', provider: provider.id, returnTo: input.returnTo });
 }
