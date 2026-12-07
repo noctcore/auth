@@ -188,6 +188,37 @@ describe('github', () => {
     }
   });
 
+  it.each([403, 500])(
+    'refuses a sign-in when /user answers and /user/emails answers %i, also for a linked account',
+    async (status) => {
+      const app = await providersApp();
+      const emails = [{ email: 'octo@example.com', primary: true, verified: true }];
+
+      app.githubApi.user('77', { id: 77, emails });
+
+      const first = await app.signInWith('github', '77');
+
+      expect(first.ok && first.value.kind).toBe('session');
+
+      // A new person and the linked one: neither goes on without the address check.
+      app.githubApi.user('78', { id: 78, emails, emailsStatus: status });
+      app.githubApi.user('77', { id: 77, emails, emailsStatus: status });
+
+      for (const subject of ['78', '77'])
+        expect(await app.signInWith('github', subject), subject).toMatchObject({
+          ok: false,
+          code: 'oauth_failed',
+          reason: `status_${status}`,
+        });
+
+      expect(await app.store.find('github', '78')).toBeNull();
+
+      expect(
+        app.githubApi.requests.filter((r) => r.url === 'https://api.github.com/user').length,
+      ).toBe(3);
+    },
+  );
+
   it('refuses a sign-in when the emails API refuses, and a token answer that is an error with a 200', async () => {
     const app = await providersApp();
     const request = await app.start({ provider: 'github' });
