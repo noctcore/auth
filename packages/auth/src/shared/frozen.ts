@@ -83,7 +83,7 @@ function copyFields(
  * frozen; any other value, a class instance or an object of another realm
  * included, is returned as it is, shared.
  */
-function frozenPlain(value: unknown, seen: Copies, depth: number): unknown {
+function frozenPlain(value: unknown, seen: Copies, depth: number, depthOf: DepthRule): unknown {
   if (typeof value !== 'object' || value === null) return value;
 
   const prototype = Object.getPrototypeOf(value) as object | null;
@@ -93,10 +93,12 @@ function frozenPlain(value: unknown, seen: Copies, depth: number): unknown {
 
   const known = seen.get(value);
 
-  // An object reached again is copied once and shared, but the JSON stores
-  // write it out on every path: its deepest level counts from here too.
+  // An object reached again is copied once and shared. Under the `json` rule
+  // (a session, which the stores write as JSON, every path spelled out) its
+  // deepest level counts from here too; under `path` (a user, never
+  // serialised) only the path it was first reached on counts.
   if (known) {
-    if (depth + known.height > MAX_VIEW_DEPTH) throw new ViewTooDeepError();
+    if (depthOf === 'json' && depth + known.height > MAX_VIEW_DEPTH) throw new ViewTooDeepError();
 
     return known.copy;
   }
@@ -104,7 +106,10 @@ function frozenPlain(value: unknown, seen: Copies, depth: number): unknown {
   if (depth > MAX_VIEW_DEPTH) throw new ViewTooDeepError();
 
   const copy: object = isArray ? [] : (Object.create(prototype) as object);
-  // Height 0 while the copy is in progress: a cycle, which no JSON store writes.
+  // Height 0 while the copy is in progress, so a back reference of a cycle
+  // adds nothing: a user may hold one (the `path` rule never counts it), and
+  // a session holding one cannot be written as JSON at all, which the store
+  // reports when it writes it.
   const entry = { copy, height: 0 };
   let height = 0;
 
@@ -115,7 +120,7 @@ function frozenPlain(value: unknown, seen: Copies, depth: number): unknown {
     copy,
     () => false,
     (field) => {
-      const copied = frozenPlain(field, seen, depth + 1);
+      const copied = frozenPlain(field, seen, depth + 1, depthOf);
       const below = typeof field === 'object' && field !== null ? seen.get(field) : undefined;
 
       if (below) height = Math.max(height, below.height + 1);
@@ -133,6 +138,13 @@ function frozenPlain(value: unknown, seen: Copies, depth: number): unknown {
 type Copies = WeakMap<object, { readonly copy: object; height: number }>;
 
 /**
+ * How deep shared plain data counts: `path`, at the depth it is first reached
+ * (a user, which is never serialised); `json`, at its deepest path, as a JSON
+ * store writes it out (a session).
+ */
+export type DepthRule = 'path' | 'json';
+
+/**
  * A frozen copy of `value` with the same prototype, for an object the core
  * does not own and that may be a class instance (the user, a session). Its
  * own fields (string and symbol keys, enumerable or not) are read once and
@@ -145,11 +157,12 @@ type Copies = WeakMap<object, { readonly copy: object; height: number }>;
  * or method of the prototype that reads one throws on the view. `pins` are
  * defined last, over any field of the same name, so a getter of the
  * prototype cannot answer for them. Plain data nested deeper than
- * `MAX_VIEW_DEPTH` throws `ViewTooDeepError`.
+ * `MAX_VIEW_DEPTH`, counted by `depthOf`, throws `ViewTooDeepError`.
  */
 export function frozenView<T extends object>(
   value: T,
   pins: Readonly<Record<string, unknown>> = {},
+  depthOf: DepthRule = 'path',
 ): T {
   const view = Object.create(Object.getPrototypeOf(value) as object | null) as T;
   const seen: Copies = new WeakMap([[value, { copy: view, height: 0 }]]);
@@ -158,7 +171,7 @@ export function frozenView<T extends object>(
     value,
     view,
     (key) => typeof key === 'string' && Object.hasOwn(pins, key),
-    (field) => frozenPlain(field, seen, 1),
+    (field) => frozenPlain(field, seen, 1, depthOf),
   );
 
   for (const [key, pinned] of Object.entries(pins)) pin(view, key, pinned);
@@ -178,11 +191,12 @@ const views = new WeakSet<object>();
 export function tryFrozenView<T extends object>(
   value: T,
   pins?: Readonly<Record<string, unknown>>,
+  depthOf?: DepthRule,
 ): AuthResult<T> {
   if (views.has(value)) return ok(value);
 
   try {
-    const view = frozenView(value, pins);
+    const view = frozenView(value, pins, depthOf);
 
     views.add(view);
 
@@ -219,4 +233,28 @@ export function frozenUser<U extends { readonly id: string; readonly email: stri
   const view = tryFrozenView(user, { id, email });
 
   return view.ok ? view : fail('forbidden', `user_${view.reason}`);
+}
+
+/**
+ * A view with `fields` set over it: frozen, and known to this module as a
+ * view, so it is not viewed again. `view` must be one this module made (its
+ * fields are data, so the spread cannot throw); `fields` must be plain values.
+ */
+export function viewWith<T extends object>(view: T, fields: Partial<T>): T {
+  const next = Object.freeze({ ...view, ...fields });
+
+  views.add(next);
+
+  return next;
+}
+
+/** The id of a user object, when it reads as text without throwing. */
+export function readableId(user: { readonly id: string }): string | undefined {
+  try {
+    const { id } = user;
+
+    return typeof id === 'string' ? id : undefined;
+  } catch {
+    return undefined;
+  }
 }
