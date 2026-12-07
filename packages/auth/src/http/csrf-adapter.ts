@@ -267,10 +267,13 @@ function csrfCookie(
  */
 export interface CsrfOriginPolicy {
   /**
-   * Let a request with no `Origin` through on `Sec-Fetch-Site` alone.
-   * Default false, as over HTTP, where every unsafe request must name an
-   * allowed origin. A WebSocket upgrade may set it for native clients, as no
-   * browser opens a socket without an `Origin`.
+   * Let a request with no `Origin` through on `Sec-Fetch-Site` alone, and
+   * one that sends neither header through with no check at all. Default
+   * false, as over HTTP, where every unsafe request must name an allowed
+   * origin. A WebSocket upgrade may set it for native clients, as no browser
+   * opens a socket without an `Origin`. Never set it for an HTTP verdict
+   * without the double-submit token: an old browser that sends neither
+   * header would then pass a forged request.
    */
   readonly allowMissingOrigin?: boolean | undefined;
 }
@@ -286,6 +289,10 @@ export interface CsrfOriginPolicy {
  * before the double-submit token, and a WebSocket upgrade runs it on its own
  * (a browser socket cannot send the token header), so tightening the rule
  * here tightens both. `policy` says what a missing `Origin` gets.
+ *
+ * Pass `csrf` as `resolveCsrfSettings` returned it, never hand-built: that
+ * function runs the boot checks and adds `crossSiteOrigins` to
+ * `allowedOrigins`, which the Origin rule here relies on.
  */
 export function csrfOriginAllowed(
   csrf: Pick<CsrfSettings, 'allowedOrigins' | 'crossSiteOrigins' | 'allowSameSite'>,
@@ -293,7 +300,7 @@ export function csrfOriginAllowed(
     readonly origin: string | undefined;
     readonly secFetchSite: string | undefined;
   },
-  policy: CsrfOriginPolicy = {},
+  policy?: CsrfOriginPolicy,
 ): boolean {
   // The checks below read the method only to tell safe from unsafe.
   const method = 'POST';
@@ -312,7 +319,8 @@ export function csrfOriginAllowed(
   // The allowlist runs on every request, and refuses a missing Origin; only
   // the policy can let an absent header (never `null` or empty) through.
   const listed = verifyRequestOrigin({ method, origin, allowedOrigins: csrf.allowedOrigins });
-  const missingOk = origin === undefined && policy.allowMissingOrigin === true;
+  // A null policy, from a JS caller, counts as none.
+  const missingOk = origin === undefined && policy?.allowMissingOrigin === true;
 
   return (listed || missingOk) && siteOk;
 }
