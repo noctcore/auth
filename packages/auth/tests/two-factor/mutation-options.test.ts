@@ -51,6 +51,12 @@ describe('two-factor options refusals', () => {
   it('reads the live standing as no stamp and refuses an unknown one', () => {
     expect(resolveSettings({ ...base(), enforcementStanding: 'live' }).standing).toBeNull();
 
+    expect(
+      resolveSettings(base()).required({
+        user: { id: 'u1', email: 'ada@example.com', emailVerified: true },
+      }),
+    ).toBe(false);
+
     expect(refusal({ enforcementStanding: 'later', enforcement })).toBe(
       "twoFactor: enforcementStanding must be 'live', 'at-issue' or { mode: 'at-issue', version?, maxAge? }",
     );
