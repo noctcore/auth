@@ -1,4 +1,4 @@
-// A600: keeping a session usable through a sign-out that silently fails.
+// A177: keeping a session usable through a sign-out that silently fails.
 //
 // The owner signs out of a shared or lost device. The session store cannot
 // delete the row at that moment: an outage, or a row another table still
@@ -20,7 +20,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { EMAIL, meta, PASSWORD, setup } from './support';
 
-describe('A600: keeping a session usable through a sign-out that silently fails', () => {
+describe('A177: keeping a session usable through a sign-out that silently fails', () => {
   it('refuses the cookie after a sign-out whose delete failed', async () => {
     const t = setup();
     const owner = await t.signedInUser(EMAIL);
