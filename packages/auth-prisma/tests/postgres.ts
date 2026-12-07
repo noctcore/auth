@@ -28,12 +28,15 @@ if (!databaseUrl && (inject('requireServices') as boolean | undefined) === true)
 /**
  * A Prisma client on its own pool. `options` reaches the server as the libpq
  * `options` string (`-c default_transaction_isolation=serializable`, say).
+ * `applicationName` names its connections in `pg_stat_activity`, so a test
+ * can find exactly the connection it opened.
  */
-export function postgresClient(options?: string): PrismaClient {
+export function postgresClient(options?: string, applicationName?: string): PrismaClient {
   return new PrismaClient({
     adapter: new PrismaPg({
       connectionString: databaseUrl ?? '',
       ...(options === undefined ? {} : { options }),
+      ...(applicationName === undefined ? {} : { application_name: applicationName }),
     }),
   });
 }
