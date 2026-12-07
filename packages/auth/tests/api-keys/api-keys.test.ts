@@ -903,7 +903,14 @@ describe('api keys: startup warnings and settling a new key', () => {
     const t = apiKeyApp({ plugin: { maxPerUser: 1 } });
     const owner = await t.user();
     const create = t.store.create.bind(t.store);
-    const input = { session: owner.session, name: 'CI', scopes: [], expiresIn: '1d', meta: meta() };
+
+    const input = {
+      session: owner.session,
+      name: 'CI',
+      scopes: [],
+      expiresIn: '1d' as const,
+      meta: meta(),
+    };
 
     t.store.create = async (key) => {
       await create({ ...key, id: `${key.id}x`, name: 'parallel' });
