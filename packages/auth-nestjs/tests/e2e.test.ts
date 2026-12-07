@@ -324,13 +324,13 @@ describe('shutting down', () => {
 
     await t.auth.requestPasswordReset({ email: EMAIL, meta: { ip: '203.0.113.9' } });
 
-    // No clock assertion: with the 50 ms option ignored the close waits for the 10 s
-    // default, which runs past the test's own timeout, so a regression still fails
-    // and a loaded machine cannot fail a fast close.
+    // No elapsed-time assertion: the limit is this test's own 8 s timeout (the last
+    // argument below). With the 50 ms option ignored the close waits for the 10 s
+    // default and the test fails; a loaded machine cannot fail a fast close.
     await t.app.close();
 
     t = { ...t, app: { close: async () => undefined } as never };
-  });
+  }, 8_000);
 });
 
 describe('session handles', () => {
