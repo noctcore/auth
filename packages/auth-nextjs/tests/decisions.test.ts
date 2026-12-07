@@ -265,6 +265,21 @@ describe('the presence proxy', () => {
     ).toThrow('signIn must be a path on this site, such as `/login`');
   });
 
+  it('refuses a RegExp rule whose g or y flag would carry lastIndex from one request to the next', () => {
+    const { next } = setup();
+
+    for (const rule of [/^\/account/gu, /\/account/uy])
+      expect(() => next.presenceProxy({ protect: [rule], signIn: '/login' })).toThrow(
+        'A protect RegExp cannot use the g or y flag: test() would resume from the last match',
+      );
+
+    // Without the check the second request on the same path would slip past the rule.
+    const proxy = next.presenceProxy({ protect: [/^\/account/iu], signIn: '/login' });
+
+    expect(proxy(get('/account')).status).toBe(307);
+    expect(proxy(get('/account')).status).toBe(307);
+  });
+
   it('sends a form post to the sign-in page as a GET, and keeps the redirect out of caches', () => {
     const { next } = setup();
     const proxy = next.presenceProxy({ protect: ['/account'], signIn: '/login' });

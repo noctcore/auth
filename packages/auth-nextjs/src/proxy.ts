@@ -26,8 +26,9 @@ export interface PresenceProxyOptions {
   /**
    * Paths that send a browser without a session cookie to `signIn`. A string
    * matches the path and everything under it (`/account` matches
-   * `/account/sessions`, not `/accounts`); a RegExp is tested against the
-   * path. Only a convenience for the user: the page itself still checks.
+   * `/account/sessions`, not `/accounts`); a RegExp (without the g or y flag)
+   * is tested against the path. Only a convenience for the user: the page
+   * itself still checks.
    */
   readonly protect: readonly (string | RegExp)[];
   /** Where to send them: a path on this site, such as `/login`. */
@@ -72,6 +73,14 @@ export function createPresenceProxy(
     )
   ) {
     throw new AuthConfigError('protect must be a list of paths starting with `/` and RegExps');
+  }
+
+  // A global or sticky RegExp keeps lastIndex between test() calls, so the
+  // same path would match on one request and miss on the next.
+  if (protect.some((rule) => rule instanceof RegExp && (rule.global || rule.sticky))) {
+    throw new AuthConfigError(
+      'A protect RegExp cannot use the g or y flag: test() would resume from the last match',
+    );
   }
 
   // A plain path on this site only: `//host` and `/\host` would leave it,
