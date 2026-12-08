@@ -2,7 +2,7 @@
 
 # @noctcore/auth-redis
 
-Redis session, counter, two-factor and membership stores for [`@noctcore/auth`](https://github.com/noctcore/auth).
+Redis session, counter, two-factor, membership and invitation stores for [`@noctcore/auth`](https://github.com/noctcore/auth): `RedisSessionStore`, `RedisCounterStore` (both from `redisStores`), `RedisTwoFactorStore`, `RedisMembershipStore` and `RedisInvitationStore`.
 
 ```ts
 import { Redis } from 'ioredis';
@@ -87,7 +87,7 @@ Set `maxmemory-policy noeviction` on the Redis that holds these keys (and give i
 maxmemory-policy noeviction
 ```
 
-All three stores pass the conformance suite from `@noctcore/auth/testing` on a real Redis in CI.
+All five stores (session, counter, two-factor, membership and invitation) pass the conformance suite from `@noctcore/auth/testing` on a real Redis in CI.
 
 ## Bound the client so an outage fails fast
 
@@ -99,3 +99,5 @@ Create the ioredis client with the options above; ioredis's defaults are not saf
 - `retryStrategy` sets how long the client waits before it reconnects in the background; it does not delay a request. The client reconnects on its own when Redis comes back, with no restart, because this strategy never returns `null`. Do not return `null` from it: that ends reconnection for good, and every later command fails until the process restarts. The default backs off to 5 seconds.
 
 What the app sees: the store call rejects with the ioredis error, and the core does not catch it. A flow such as `validateRequest`, sign-in or a rate-limit hit rejects instead of returning a refusal, so no request is let through on a failed check (it fails closed). `@noctcore/auth-nestjs` turns the rejection into a 500 and `@noctcore/auth-trpc` into an internal error, both logging only the error's name. In your own handler, catch the rejection, answer 503 and log `error.name` (a store error can carry a key name).
+
+There is no Redis store for API keys or OAuth provider accounts: use [`@noctcore/auth-prisma`](https://github.com/noctcore/auth/tree/main/packages/auth-prisma) (or your own store) for those plugins. A full app: [`examples/basic`](https://github.com/noctcore/auth/tree/main/examples/basic).

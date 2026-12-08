@@ -2,7 +2,7 @@
 
 # @noctcore/auth-prisma
 
-Prisma 7 user, one-time token, two-factor, membership, invitation and API key stores for [`@noctcore/auth`](https://github.com/noctcore/auth), and PostgreSQL session and counter stores for apps without Redis.
+Prisma 7 user, one-time token, two-factor, membership, invitation, API key and OAuth provider account stores for [`@noctcore/auth`](https://github.com/noctcore/auth), and PostgreSQL session and counter stores for apps without Redis. `prismaStores` returns the `PrismaUserStore` and `PrismaTokenStore`; the other stores are named in the sections below.
 
 1. Copy the `AuthToken` model from `node_modules/@noctcore/auth-prisma/prisma/auth.prisma` into your schema and migrate.
 2. Hand the stores your client's delegates:
@@ -111,4 +111,25 @@ const store = new PrismaApiKeyStore(prisma.authApiKey);
 - The last-use write is one update guarded on the old value (null or older than the interval), so concurrent requests write it at most once and never recreate a revoked key.
 - Expired rows stay until they are revoked. Sweep them with `prisma.authApiKey.deleteMany({ where: { expiresAt: { lte: new Date() } } })` if the table grows.
 
+## Provider account store
+
+For the OAuth plugin (`@noctcore/auth/oauth`), copy the `AuthProviderAccount` and `AuthProviderAccountOwner` models (including the `issuer` column), migrate, and hand the store its delegates and your client:
+
+```ts
+import { PrismaProviderAccountStore } from '@noctcore/auth-prisma';
+
+const providerAccounts = new PrismaProviderAccountStore({
+  client: prisma,
+  account: prisma.authProviderAccount,
+  owner: prisma.authProviderAccountOwner,
+});
+```
+
+- An account is identified by `(provider, subject)`, and a user holds at most one account of each provider.
+- `issuer` is the issuer the provider was configured with when the account was linked; a sign-in after the configuration moved to another issuer is refused.
+- An unlink bumps the owner row's `version` in the same transaction, so two unlinks decided on the same rows cannot both commit and an account without a password always keeps one provider.
+- Access and refresh token columns hold only what your `SecretCipher` wrote, never a token in the clear. Delete both tables' rows with the user (or add relations with `onDelete: Cascade`).
+
 Every store passes the conformance suite from `@noctcore/auth/testing` on PostgreSQL in CI.
+
+A full app with its tests: [`examples/basic`](https://github.com/noctcore/auth/tree/main/examples/basic).

@@ -32,6 +32,8 @@ export class AppModule {}
 
 - **Contradictions refused at boot.** A route that is `@Public()` and also requires a role or fresh auth, or uses `@RequireRole()` without the `roles` option, stops the app at startup with the route's name.
 
+The module does not translate flow results: your controllers send `toPublicError(result)`. The OAuth plugin adds four public codes to that vocabulary, `oauth_failed`, `oauth_link_required`, `oauth_account_in_use` and `last_sign_in_method`, which a controller maps to a status of its own (the example app's `examples/nestjs/src/errors.ts` maps a few codes and sends every other code as 400).
+
 Needs NestJS 11 or 12 on the Express platform, and `experimentalDecorators` in your `tsconfig.json`. HTTP controllers only: GraphQL resolvers, WebSocket gateways and microservice handlers are not supported yet and are refused unless `@Public()`. Fastify is not supported yet.
 
 The guide, with the guard order and the trust-proxy rule: [Use with NestJS](https://noctcore.github.io/auth/build/nestjs/). A full app with its tests: [`examples/nestjs`](https://github.com/noctcore/auth/tree/main/examples/nestjs).

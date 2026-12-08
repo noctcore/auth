@@ -2,7 +2,7 @@
 
 # @noctcore/auth-drizzle
 
-[Drizzle ORM](https://orm.drizzle.team/) user and one-time token stores for [`@noctcore/auth`](https://github.com/noctcore/auth), PostgreSQL session and counter stores for apps without Redis, and the OAuth plugin's provider account store. PostgreSQL only, on node-postgres or postgres.js. Drizzle `>=0.44.4 <1` is a peer dependency.
+[Drizzle ORM](https://orm.drizzle.team/) user and one-time token stores for [`@noctcore/auth`](https://github.com/noctcore/auth), PostgreSQL session and counter stores for apps without Redis, and the OAuth plugin's provider account store. `drizzleStores` returns the `DrizzleUserStore` and `DrizzleTokenStore`. PostgreSQL only, on node-postgres or postgres.js. Drizzle `>=0.44.4 <1` is a peer dependency.
 
 1. Export the library's tables from your schema file and migrate (drizzle-kit picks them up), or apply the files in `node_modules/@noctcore/auth-drizzle/migrations/` in order:
 
@@ -110,3 +110,5 @@ A file stops being read, and is refused, at a `U&"..."` name (not decoded), at a
 In a folder with drizzle-kit's `meta/_journal.json`, the command checks exactly the files the journal lists, and a listed file that is missing is an error (exit 2). In a folder without one, it checks every `.sql` file except those under a `down/` folder. A file given by name is always checked. Pass `--user-columns id,email,email_verified,password_hash,deleted_at` (in that order) for a mapped table's names and `--user-keys` for a key under a name of your own; both need `--user-table`, which may carry a schema prefix, and a flag without its value is an error too. `checkMigrationSql(text)` is the same check as a function.
 
 Guide: [Drizzle stores](https://noctcore.github.io/auth/build/drizzle/).
+
+Example app: [`examples/basic`](https://github.com/noctcore/auth/tree/main/examples/basic).

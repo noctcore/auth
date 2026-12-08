@@ -52,6 +52,9 @@ results instead of throwing HTTP errors, and plugins add flows (functions), neve
 | CSRF | Cross-site requests riding the user's cookies: `Sec-Fetch-Site`, an Origin allowlist and a signed double-submit token bound to the session |
 | Client IP | Spoofed `X-Forwarded-For`: trust exactly as many proxy hops as you run, counted from the right |
 | Captcha | Bots on the login, register and reset doors: a Turnstile verifier that checks hostname and action, and treats an outage as a failure, never a pass |
+| OAuth and OIDC | Account takeover through a provider: the identity is the provider and its subject, never the address; state, PKCE and nonce in one `__Host-` cookie; an existing account is linked only when the provider vouches for the address and the account has no second factor |
+| API keys | Leaked or over-powered machine credentials: a public prefix, only the SHA-256 stored, a required expiry, the `Authorization` header only, and never more than the owner may do |
+| Device codes | A phished approval on a CLI login: counted user-code guesses, a server-enforced poll interval and a credential minted once, at the poll |
 | Flows | Account enumeration: register, login and the reset request answer the same way whether or not the address has an account |
 
 ## Security defaults
@@ -72,6 +75,13 @@ the stricter value wins.
 - **Two-factor (optional plugin):** TOTP with one step of drift and replay protection, 5 code
   attempts per account in 15 minutes from every IP, ten single-use recovery codes stored as HMACs,
   and a 10-minute step-up for sensitive actions. A reset of a two-factor account asks for the code.
+- **OAuth and OIDC (optional plugin):** one `__Host-` state cookie of 10 minutes, PKCE S256, link only
+  by a provider-vouched address into an account with no second factor, fresh authentication to link
+  or unlink, and a `returnTo` allowlist.
+- **API keys (optional plugin):** 256-bit secrets stored as a SHA-256, an expiry of 365 days at most,
+  accepted only from the `Authorization` header and capped at the owner's current rights.
+- **Device codes (optional plugin):** 9-character user codes, every attempt counted before the
+  comparison, a 5 second poll interval and a credential that goes to exactly one poll.
 - **Registration:** enumeration safe by default. A taken address gets the same answer plus an
   "account exists" mail to its owner.
 
@@ -121,10 +131,10 @@ verify.
 
 | Package | What it holds |
 |---|---|
-| [`@noctcore/auth`](packages/auth) | The framework-free core: primitives, sessions, tokens, throttle, flows and plugin seams. `@noctcore/auth/argon2` holds the Argon2id hasher (optional native peer `@node-rs/argon2`); `@noctcore/auth/two-factor` holds the two-factor plugin (TOTP, recovery codes, trusted devices, step-up); `@noctcore/auth/membership` holds the membership guards (self-target, last admin, revocation on a role change); `@noctcore/auth/invitations` holds the invitations plugin (single-use tokens bound to a verified address); `@noctcore/auth/api-keys` holds the API keys plugin (hashed, scoped, expiring machine credentials shown once); `@noctcore/auth/testing` holds in-memory stores, fakes and the store conformance suite |
-| [`@noctcore/auth-redis`](packages/auth-redis) | `SessionStore`, `CounterStore` and the two-factor, membership and invitations plugins' stores on ioredis |
-| [`@noctcore/auth-prisma`](packages/auth-prisma) | `UserStore`, `TokenStore` and the two-factor, membership, invitations and API keys plugins' stores on Prisma 7, `SessionStore` and `CounterStore` on PostgreSQL for apps without Redis, plus the schema to merge into yours |
-| [`@noctcore/auth-drizzle`](packages/auth-drizzle) | `UserStore` and `TokenStore` on Drizzle ORM, `SessionStore` and `CounterStore` on PostgreSQL, table definitions, a column map for your own user table and a migration check |
+| [`@noctcore/auth`](packages/auth) | The framework-free core: primitives, sessions, tokens, throttle, flows and plugin seams. `@noctcore/auth/argon2` holds the Argon2id hasher (optional native peer `@node-rs/argon2`); `@noctcore/auth/two-factor` holds the two-factor plugin (TOTP, recovery codes, trusted devices, step-up); `@noctcore/auth/membership` holds the membership guards (self-target, last admin, revocation on a role change); `@noctcore/auth/invitations` holds the invitations plugin (single-use tokens bound to a verified address); `@noctcore/auth/api-keys` holds the API keys plugin (hashed, scoped, expiring machine credentials shown once); `@noctcore/auth/oauth` holds the OAuth and OIDC plugin (`oidc()` for any OpenID Connect provider and `google()`, `github()` and `discord()`, with account linking rules); `@noctcore/auth/device-code` holds the device-code login plugin (a CLI signs in through the browser and receives a session or an API key); `@noctcore/auth/testing` holds in-memory stores, fakes and the store conformance suite |
+| [`@noctcore/auth-redis`](packages/auth-redis) | `SessionStore`, `CounterStore` and the two-factor, membership and invitations plugins' stores on ioredis (no API key or provider account store: use Prisma or your own) |
+| [`@noctcore/auth-prisma`](packages/auth-prisma) | `UserStore`, `TokenStore` and the two-factor, membership, invitations, API keys and OAuth provider account (`PrismaProviderAccountStore`) plugins' stores on Prisma 7, `SessionStore` and `CounterStore` on PostgreSQL for apps without Redis, plus the schema to merge into yours |
+| [`@noctcore/auth-drizzle`](packages/auth-drizzle) | `UserStore` and `TokenStore` on Drizzle ORM, `SessionStore` and `CounterStore` on PostgreSQL, the OAuth plugin's `DrizzleProviderAccountStore` (no other plugin stores), table definitions, a column map for your own user table and a migration check |
 | [`@noctcore/auth-nestjs`](packages/auth-nestjs) | A NestJS module: a closed-by-default session guard, CSRF middleware, decorators and trust-proxy setup |
 | [`@noctcore/auth-trpc`](packages/auth-trpc) | tRPC middlewares: a session context, guarded procedures, CSRF on mutations, safe error mapping and Zod schemas, for plain tRPC and nestjs-trpc |
 | [`@noctcore/auth-nextjs`](packages/auth-nextjs) | Next.js App Router helpers: the session in Server Components, Server Actions and Route Handlers guarded by CSRF and the session check, cookie writes and a presence-only proxy |
@@ -136,6 +146,8 @@ and counters in PostgreSQL too ([Running without Redis](https://noctcore.github.
 ```sh
 bun add @noctcore/auth @node-rs/argon2   # 0.x: pre-1.0, the API may change in any release
 bun add @noctcore/auth-redis @noctcore/auth-prisma   # the store adapters, as you need them
+# or @noctcore/auth-drizzle for Drizzle, plus an adapter for your framework:
+bun add @noctcore/auth-nestjs @noctcore/auth-trpc @noctcore/auth-nextjs
 ```
 
 ## Quick look
@@ -190,9 +202,13 @@ const session = await auth.validateRequest({ token: auth.readSessionToken(req.he
 ```
 
 [`examples/basic`](examples/basic) is a complete JSON API on `node:http` with register, login,
-email verification, sessions, logout and CSRF protection, plus an end-to-end test against real
-Redis and PostgreSQL. [`examples/nestjs`](examples/nestjs) is the same on NestJS, with a compile
-test that boots the whole app and pins the routes open without a session.
+email verification, sessions, logout and CSRF protection, organisations with the membership guards,
+sign-in through an OpenID Connect provider and through Google, GitHub and Discord, API keys and a
+device-code CLI login, plus end-to-end tests against real Redis and PostgreSQL.
+[`examples/nestjs`](examples/nestjs) is the same core flows on NestJS, with a compile test that
+boots the whole app and pins the routes open without a session.
+[`examples/nextjs`](examples/nextjs) is a Next.js 16 App Router app on `@noctcore/auth-nextjs`
+(Server Actions, a Route Handler and the presence-only proxy) with a Playwright suite.
 
 ## Docs
 

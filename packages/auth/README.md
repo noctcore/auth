@@ -9,7 +9,7 @@ bun add @noctcore/auth @node-rs/argon2
 # or: npm install @noctcore/auth @node-rs/argon2
 ```
 
-`@node-rs/argon2` is an optional peer dependency, needed only for the Argon2id hasher in `@noctcore/auth/argon2`. The stores come from [`@noctcore/auth-prisma`](https://github.com/noctcore/auth/tree/main/packages/auth-prisma) and [`@noctcore/auth-redis`](https://github.com/noctcore/auth/tree/main/packages/auth-redis), or from your own adapters.
+`@node-rs/argon2` is an optional peer dependency, needed only for the Argon2id hasher in `@noctcore/auth/argon2`. The stores come from [`@noctcore/auth-prisma`](https://github.com/noctcore/auth/tree/main/packages/auth-prisma), [`@noctcore/auth-drizzle`](https://github.com/noctcore/auth/tree/main/packages/auth-drizzle) and [`@noctcore/auth-redis`](https://github.com/noctcore/auth/tree/main/packages/auth-redis), or from your own adapters.
 
 ```ts
 import { createAuth, pwnedPasswords } from '@noctcore/auth';
@@ -33,6 +33,10 @@ Membership guards are a plugin too: `membership` from `@noctcore/auth/membership
 Invitations are a plugin as well: `invitations` from `@noctcore/auth/invitations` mails a single-use link bound to an address, lets its verified owner accept into their account or create one, never issues a session that skips a second factor, and refuses to start without the app's `authorize` check, with its flows under `auth.invitations`.
 
 API keys are a plugin too: `apiKeys` from `@noctcore/auth/api-keys` creates machine credentials (`<prefix>_<key id>_<secret>`, the secret shown once and stored only as a SHA-256) with scopes from your allowlist and a required expiry, reads them only from the `Authorization` header, caps every use at the owner's current permissions, and needs a fresh session and the second factor to create one, with its flows under `auth.apiKeys`.
+
+Sign-in through an identity provider is a plugin: `oauth` from `@noctcore/auth/oauth`, with `oidc()` for any OpenID Connect provider and `google()`, `github()` and `discord()` with their vouching rules built in. The identity is the provider and its subject, an existing account is linked only when the provider vouches for the address and the account has no second factor, and linking or unlinking from inside a session needs fresh authentication, with its flows under `auth.oauth`. Its store is the provider account store of `auth-prisma` or `auth-drizzle`.
+
+A device-code login is a plugin: `deviceCode` from `@noctcore/auth/device-code` lets a CLI sign in through the browser. The user types a code that is counted before it is compared, a signed-in user approves it, and the credential (a session, or an API key through the API keys plugin) is minted at the one poll that receives it, with its flows under `auth.deviceCode`.
 
 Flows return results instead of throwing HTTP errors, and your app keeps its own routes. The root README has a complete wiring example and the list of modules.
 
