@@ -1,6 +1,72 @@
 {
   "versions": [
     {
+      "version": "0.14.0",
+      "date": "2026-12-08",
+      "entries": [
+        {
+          "kind": "behaviour",
+          "packages": ["@noctcore/auth", "@noctcore/auth-trpc"],
+          "bump": "minor",
+          "summary": "Per-IP rate limits now count one canonical address, and group IPv6 by a /64 (`throttle.ipv6Prefix`), so respelling an address or rotating inside one network no longer gives a fresh budget.",
+          "behaviourChange": "per-IP counter keys change spelling, so every per-IP counter (the door limits keyed by IP, the lockout's `perAccountIp`, the plugins' per-IP windows and the tRPC adapter's `rateLimited` for an anonymous caller) starts from zero once on upgrade. Account locks, the permanent tier and every per-account, per-user and per-address counter are keyed as before and carry over unchanged. IPv6 callers inside one /64 now share one per-IP budget, the lockout's `perAccountIp` included: a correct password from one address in a /64 clears that budget for every address in it, so another caller in the same /64 guessing at that account gets its `perAccountIp` slots back; the account-wide `perAccount` budget still bounds that guessing.",
+          "actionNeeded": null,
+          "docs": "/reference/configuration/#per-ip-keys",
+          "body": "Every per-IP key used the client address exactly as written: `::1` and `0:0:0:0:0:0:0:1`, `::ffff:203.0.113.9` and `203.0.113.9`, and every address of one IPv6 /64 (the usual allocation of one home line or server) each got a budget of their own, which opened the doors limited only per IP (register, the reset request, the OAuth callback and the API key window). Password and code guessing stayed bounded by the per-account budgets.\n\nKeys now use the canonical form: IPv4 in dotted decimal, an IPv4-mapped address as the IPv4 address, any other IPv6 address in RFC 5952 form with its zone id dropped and cut to its first `throttle.ipv6Prefix` bits (64 by default, a whole number from 32 to 128, checked at startup). Text that is not an address is keyed on its hash, apart from every address. Audit rows, session records, the session list and `maskIp` keep the full address. `rateLimitIpKey` and `canonicalIp` are exported for an app's own per-IP limits, and `auth.context.throttle.ipKey` applies the configured prefix.",
+          "pr": 389,
+          "issues": [349],
+          "commit": "71cdeaa2528e0ed98bc1496dd73dfc6af4d28af4"
+        },
+        {
+          "kind": "fix",
+          "packages": [
+            "@noctcore/auth",
+            "@noctcore/auth-drizzle",
+            "@noctcore/auth-nestjs",
+            "@noctcore/auth-nextjs",
+            "@noctcore/auth-prisma",
+            "@noctcore/auth-redis",
+            "@noctcore/auth-trpc"
+          ],
+          "bump": "patch",
+          "summary": "The package READMEs now describe the OAuth and OIDC, API keys and device-code plugins, every shipped store and the public error codes of the OAuth plugin.",
+          "behaviourChange": null,
+          "actionNeeded": null,
+          "docs": null,
+          "body": "",
+          "pr": 346,
+          "issues": [337],
+          "commit": "0c07aae016260a4d7c3f6782c78ed2e81428ee39"
+        },
+        {
+          "kind": "fix",
+          "packages": ["@noctcore/auth-redis"],
+          "bump": "patch",
+          "summary": "The auth-redis README now names Drizzle as a shipped store for OAuth provider accounts.",
+          "behaviourChange": null,
+          "actionNeeded": null,
+          "docs": null,
+          "body": "",
+          "pr": 351,
+          "issues": [342],
+          "commit": "805898bed73cc53c193772597e49338344f04358"
+        },
+        {
+          "kind": "docs",
+          "packages": [],
+          "bump": null,
+          "summary": "The core's suites now run in CI on Bun, Deno and Cloudflare workerd, with a new runtime support page.",
+          "behaviourChange": null,
+          "actionNeeded": null,
+          "docs": "/start/runtime-support/",
+          "body": "No code changed. On Cloudflare Workers the OAuth plugin needs the `fetch_redirect_error` compatibility flag, because its HTTP client sends `redirect: 'error'`; the page says how to set it.",
+          "pr": 393,
+          "issues": [280],
+          "commit": "01f6b1228edf54aa405d886df2448629aedc2571"
+        }
+      ]
+    },
+    {
       "version": "0.13.0",
       "date": "2026-12-07",
       "entries": [

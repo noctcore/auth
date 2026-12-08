@@ -108,7 +108,7 @@
     },
     "packages/auth": {
       "name": "@noctcore/auth",
-      "version": "0.13.0",
+      "version": "0.14.0",
       "devDependencies": {
         "@cloudflare/vitest-plugin": "1.10.3",
         "@node-rs/argon2": "^2.2.2",
@@ -134,12 +134,12 @@
     },
     "packages/auth-drizzle": {
       "name": "@noctcore/auth-drizzle",
-      "version": "0.13.0",
+      "version": "0.14.0",
       "bin": {
         "auth-drizzle-check-migrations": "./dist/check-migrations-cli.js",
       },
       "dependencies": {
-        "@noctcore/auth": "0.13.0",
+        "@noctcore/auth": "0.14.0",
       },
       "devDependencies": {
         "@types/node": "^22.20.7",
@@ -158,9 +158,9 @@
     },
     "packages/auth-nestjs": {
       "name": "@noctcore/auth-nestjs",
-      "version": "0.13.0",
+      "version": "0.14.0",
       "dependencies": {
-        "@noctcore/auth": "0.13.0",
+        "@noctcore/auth": "0.14.0",
       },
       "devDependencies": {
         "@nestjs/common": "12.6.3",
@@ -184,9 +184,9 @@
     },
     "packages/auth-nextjs": {
       "name": "@noctcore/auth-nextjs",
-      "version": "0.13.0",
+      "version": "0.14.0",
       "dependencies": {
-        "@noctcore/auth": "0.13.0",
+        "@noctcore/auth": "0.14.0",
         "server-only": "0.0.1",
       },
       "devDependencies": {
@@ -210,9 +210,9 @@
     },
     "packages/auth-prisma": {
       "name": "@noctcore/auth-prisma",
-      "version": "0.13.0",
+      "version": "0.14.0",
       "dependencies": {
-        "@noctcore/auth": "0.13.0",
+        "@noctcore/auth": "0.14.0",
       },
       "devDependencies": {
         "@prisma/adapter-pg": "7.10.1",
@@ -231,9 +231,9 @@
     },
     "packages/auth-redis": {
       "name": "@noctcore/auth-redis",
-      "version": "0.13.0",
+      "version": "0.14.0",
       "dependencies": {
-        "@noctcore/auth": "0.13.0",
+        "@noctcore/auth": "0.14.0",
       },
       "devDependencies": {
         "@types/node": "^22.20.7",
@@ -248,9 +248,9 @@
     },
     "packages/auth-trpc": {
       "name": "@noctcore/auth-trpc",
-      "version": "0.13.0",
+      "version": "0.14.0",
       "dependencies": {
-        "@noctcore/auth": "0.13.0",
+        "@noctcore/auth": "0.14.0",
       },
       "devDependencies": {
         "@nestjs/common": "12.6.3",
