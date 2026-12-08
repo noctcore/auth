@@ -102,6 +102,8 @@ const LAYERS = {
   plugins: ['shared', 'crypto', 'ports', 'http', 'core'],
   // The test kit builds on the stores and primitives, never on the flows.
   testing: ['shared', 'crypto', 'ports', 'password', 'session'],
+  // Data only, its own entry point: nothing else imports it, so the core stays small.
+  'disposable-domains': [],
 };
 
 function layerBoundaries() {
