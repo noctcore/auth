@@ -39,6 +39,7 @@ import type { Runtime } from './runtime';
 import type { SessionStanding, TwoFactorStanding } from '../../core/hooks';
 import type { AuthUser, StoredSession } from '../../ports/stores';
 import { hexDigestsEqual } from '../../crypto/hash';
+import { KEYED_HASH_PURPOSE } from '../../crypto/purposes';
 import { ok, type AuthResult } from '../../shared/errors';
 
 /** The session attribute that carries the `'at-issue'` stamp. */
@@ -132,7 +133,7 @@ export async function assessUser(runtime: Runtime, user: AuthUser): Promise<Asse
 }
 
 /** The key purpose of the stamp's keyed hash. */
-const STANDING_PURPOSE = 'two-factor-standing';
+const STANDING_PURPOSE = KEYED_HASH_PURPOSE.twoFactorStanding;
 
 /**
  * A stamp as stored: the issue time (no leading zeros, so one time has one

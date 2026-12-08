@@ -1,31 +1,10 @@
 /** The resolved, validated settings the flows read. Built once by `createAuth`. */
 import type { PasswordResetJob } from '../core/config';
+import { TOKEN_PURPOSE } from '../crypto/purposes';
 import type { AuthUser, WithPasswordHash } from '../ports/stores';
 
-export const PURPOSE = {
-  emailVerification: 'email-verification',
-  passwordReset: 'password-reset',
-  passwordResetTicket: 'password-reset-ticket',
-  /** The code or link that proves a new address. One per user: a new request replaces it. */
-  emailChange: 'email-change',
-  /** The revert link mailed to the old address. One per user; while it is live the user cannot start another change. */
-  emailRevert: 'email-revert',
-  /**
-   * Not a secret: holds the old address for its owner while the revert link
-   * lives. Filed under the owner, found by the address (email-reservation.ts).
-   */
-  emailReserved: 'email-reserved',
-  /** Not a secret: the lockout after a revert that could not restore the address (email-lockout.ts). */
-  emailRevertLockout: 'email-revert-lockout',
-  /**
-   * Not a secret: filed under a revert link (found by the link) when a run
-   * failed after moving the address back, so a retry of the link runs every
-   * step again (email-change.ts). It holds no data; it expires with the link.
-   */
-  emailRevertRetry: 'email-revert-retry',
-  /** Not a secret: remembers, after a revert, the address the account may not change to for a while. */
-  emailChangeBlock: 'email-change-block',
-} as const;
+/** The token purposes the flows use, under the name they read them by (`crypto/purposes.ts`). */
+export const PURPOSE = TOKEN_PURPOSE;
 
 export const RESET_PURPOSES: readonly string[] = [
   PURPOSE.passwordReset,

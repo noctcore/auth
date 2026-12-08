@@ -3,6 +3,7 @@
  * checked once when the plugin is created. Where published guidance disagrees
  * on a default, the stricter value wins.
  */
+import { TOKEN_PURPOSE } from '../../crypto/purposes';
 import type { AuthUser } from '../../ports/stores';
 import type { SecretCipher, TwoFactorStore } from '../../ports/two-factor';
 import { assertFunction, configMilliseconds } from '../../shared/config-checks';
@@ -194,7 +195,7 @@ export interface TwoFactorSettings {
 }
 
 /** The token purpose of a login challenge: never a session, a reset link or a reset ticket. */
-export const CHALLENGE_PURPOSE = 'two-factor-challenge';
+export const CHALLENGE_PURPOSE = TOKEN_PURPOSE.twoFactorChallenge;
 /** Lifetime of a login challenge: long enough to open the app and type a code. */
 export const CHALLENGE_TTL_MS = 5 * 60_000;
 /** Codes one challenge accepts before it is spent. */

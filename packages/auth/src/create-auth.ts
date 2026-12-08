@@ -12,6 +12,7 @@ import { mergeHooks } from './core/hooks';
 import type { PluginContext } from './core/plugin-context';
 import { checkPlugins, namespacePluginFlows, type PluginFlows } from './core/plugins';
 import { deriveKeys, toPreviousSecrets, toSecret } from './crypto/keys';
+import { ROOT_KEY_PURPOSE } from './crypto/purposes';
 import { cryptoRandom } from './crypto/random';
 import * as emailChange from './flows/email-change';
 import { clearEmailRevertLockout, lockoutHooks } from './flows/email-lockout';
@@ -200,10 +201,10 @@ export function createAuth<
 
   const plugins = (config.plugins ?? []) as readonly AuthPlugin[];
   // One secret, a separate key per use: a code HMAC can never double as a device token.
-  const codeKeys = deriveKeys(secrets, 'codes');
-  const deviceKeys = deriveKeys(secrets, 'device');
-  const pluginKeys = deriveKeys(secrets, 'plugins');
-  const handleKeys = deriveKeys(secrets, 'session-handles');
+  const codeKeys = deriveKeys(secrets, ROOT_KEY_PURPOSE.codes);
+  const deviceKeys = deriveKeys(secrets, ROOT_KEY_PURPOSE.device);
+  const pluginKeys = deriveKeys(secrets, ROOT_KEY_PURPOSE.plugins);
+  const handleKeys = deriveKeys(secrets, ROOT_KEY_PURPOSE.sessionHandles);
 
   checkPlugins(plugins, { captcha: Boolean(config.captcha) });
 

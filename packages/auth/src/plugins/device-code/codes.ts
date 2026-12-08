@@ -15,6 +15,7 @@
  */
 import { sha256Hex } from '../../crypto/hash';
 import { generateToken, isTokenShape, type RandomSource } from '../../crypto/random';
+import { KEYED_HASH_PURPOSE } from '../../crypto/purposes';
 
 /** Digits 2 to 9 and the letters without I, L and O. */
 export const USER_CODE_ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
@@ -22,7 +23,7 @@ export const USER_CODE_ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
 export const USER_CODE_LENGTH = 9;
 
 /** The keyed-hash purpose of user codes: no other secret is hashed under it. */
-export const USER_CODE_PURPOSE = 'device-user-code';
+export const USER_CODE_PURPOSE = KEYED_HASH_PURPOSE.deviceUserCode;
 
 /** The largest multiple of the alphabet size below 256: bytes above it are drawn again. */
 const UNBIASED = 256 - (256 % USER_CODE_ALPHABET.length);

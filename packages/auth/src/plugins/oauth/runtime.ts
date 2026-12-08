@@ -5,6 +5,7 @@
 import type { OAuthSettings } from './options';
 import type { ProviderContext } from './provider';
 import type { PluginContext } from '../../core/plugin-context';
+import { KEYED_HASH_PURPOSE, TOKEN_PURPOSE } from '../../crypto/purposes';
 import type { AuthEventType } from '../../ports/audit';
 import type { ProviderAccountStore } from '../../ports/provider-accounts';
 import type { AuthUser } from '../../ports/stores';
@@ -22,9 +23,9 @@ export interface Runtime {
 }
 
 /** The token store purpose of a flow's state. */
-export const STATE_PURPOSE = 'oauth-state';
+export const STATE_PURPOSE = TOKEN_PURPOSE.oauthState;
 /** The keyed-hash purpose of the per-account throttle key, so no provider subject is a counter key. */
-const ACCOUNT_PURPOSE = 'oauth-account';
+const ACCOUNT_PURPOSE = KEYED_HASH_PURPOSE.oauthAccount;
 
 export type LimitDoor = 'authorize-ip' | 'callback-ip' | 'account';
 

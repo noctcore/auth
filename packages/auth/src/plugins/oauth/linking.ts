@@ -41,6 +41,7 @@ import type { ProviderIdentity, ProviderTokens } from './provider';
 import { refused, type Runtime } from './runtime';
 import type { SecuringReason } from '../../core/hooks';
 import type { IssuedSession } from '../../core/plugin-context';
+import { SEALED_PURPOSE } from '../../crypto/purposes';
 import { mailMeta } from '../../ports/mail';
 import type { StoredProviderAccount, StoredProviderTokens } from '../../ports/provider-accounts';
 import type { AuthUser, StoredSession } from '../../ports/stores';
@@ -137,7 +138,7 @@ async function hasSecondFactor(r: Runtime, user: AuthUser): Promise<boolean> {
 }
 
 /** The purpose a sealed provider token names, so no other ciphertext of the app passes for one. */
-const TOKEN_PURPOSE = 'oauth-token';
+const TOKEN_PURPOSE = SEALED_PURPOSE.oauthToken;
 
 type TokenField = 'access' | 'refresh';
 

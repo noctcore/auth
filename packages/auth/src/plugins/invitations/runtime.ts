@@ -8,6 +8,7 @@ import type { AuthEventType } from '../../ports/audit';
 import type { InvitationStore, StoredInvitation } from '../../ports/invitations';
 import type { AuthUser } from '../../ports/stores';
 import { sha256Hex } from '../../crypto/hash';
+import { KEYED_HASH_PURPOSE } from '../../crypto/purposes';
 import { describeError } from '../../shared/describe-error';
 import { fail, type AuthErrorCode, type AuthFailure } from '../../shared/errors';
 import type { RequestMeta } from '../../shared/meta';
@@ -38,9 +39,9 @@ export function tokenHash(token: string): string {
  * the upgrade still works. Invitations live at most 30 days, so the fallback
  * can go once every older one has expired.
  */
-export const LEGACY_TOKEN_PURPOSE = 'invitation';
+export const LEGACY_TOKEN_PURPOSE = KEYED_HASH_PURPOSE.invitationLegacyToken;
 /** The keyed-hash purpose of the per-address throttle key, so no raw address is a counter key. */
-const ADDRESS_PURPOSE = 'invitation-address';
+const ADDRESS_PURPOSE = KEYED_HASH_PURPOSE.invitationAddress;
 
 /** An invitation as the flows hand it out: never its hash. */
 export interface InvitationView {
