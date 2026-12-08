@@ -38,19 +38,23 @@ export class DoorRules<D extends string> {
   readonly #perAddress = new Map<D, ReadonlyMap<string, number>>();
 
   constructor({ defaults, doors, perAddressDoors, ipKey }: DoorRulesInput<D>) {
+    // Every rule the app set is checked, under a key that names no door (a
+    // misspelling, never read) too. Left out or null: nothing to check.
+    for (const [door, set] of Object.entries(doors) as [D, DoorRule | null | undefined][]) {
+      if (set !== undefined && set !== null) checkRule(door, set, perAddressDoors);
+    }
+
     for (const door of Object.keys(defaults) as D[]) {
       const fallback = defaults[door];
       // Left out or null: the door reads its default.
       const set = doors[door] ?? undefined;
-
-      if (set !== undefined) checkRule(door, set, perAddressDoors);
 
       const rule = set ?? fallback;
 
       this.#rules.set(door, {
         limit: rule.limit,
         window: rule.window,
-        mode: set?.mode ?? fallback.mode ?? 'enforce',
+        mode: set?.mode ?? 'enforce',
       });
 
       if (set?.perAddress !== undefined && set.perAddress !== null)
