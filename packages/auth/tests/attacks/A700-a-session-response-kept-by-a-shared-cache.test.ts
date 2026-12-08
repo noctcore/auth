@@ -94,7 +94,7 @@ describe('A700: a session response kept by a shared cache, on a plain Node serve
         res.end('{}');
       });
 
-      expect(headers['cache-control']).toBe(NO_STORE);
+      expect(headers['cache-control']).toBe('private, no-store');
       expect(headers['cdn-cache-control']).toBeUndefined();
       expect(headers['surrogate-control']).toBeUndefined();
       expect(headers['set-cookie']).toHaveLength(1);
