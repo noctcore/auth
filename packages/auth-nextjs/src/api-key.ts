@@ -119,6 +119,7 @@ function refusal(code: string, retryAfterSeconds?: number): Response {
   const known: ApiKeyRefusalCode = Object.hasOwn(STATUS, code)
     ? (code as ApiKeyRefusalCode)
     : 'invalid_token';
+
   const headers = new Headers();
 
   if (known === 'invalid_token') headers.set('www-authenticate', 'Bearer');
