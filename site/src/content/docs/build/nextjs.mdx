@@ -83,6 +83,8 @@ bun add @noctcore/auth-nextjs @noctcore/auth next react
      page, action and route checks the session itself, as the next steps do.
    </Aside>
 
+   A string rule compares `request.nextUrl.pathname` as text, so other spellings of a protected path can pass the proxy. With `protect: ['/account']`, it redirects `/account/`, `/account//sessions`, dot segments such as `/x/../account` (the URL parser resolves them) and the `_next/data` form of the page, but not a doubled leading slash (`//account`, or `/\account`, which parses to it), an encoded slash or letter (`/account%2fsessions`, `/%2faccount`, `/%61ccount`) or another letter case (`/Account`). Whether Next.js routes such a spelling to the page is up to its router; either way the page's own `requireSession` reads no path and still demands a session, and a wrapped route refuses before its body runs ([A189](https://github.com/noctcore/auth/blob/main/packages/auth-nextjs/tests/attacks/A189-a-protected-path-the-nextjs-proxy-does-not-recognize.test.ts)). A page that checks nothing is open under every spelling, the plain one included.
+
    The matcher should cover every page that renders a form, so the CSRF cookie is there when the form is posted. A page the proxy missed renders `csrfToken()` as `null`, and its form is refused, never let through.
 
 3. ### Sign-in
