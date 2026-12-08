@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 
@@ -179,13 +179,16 @@ describe('manifest rewrites', () => {
   };
 
   test('--tarballs points @noctcore dependencies and an override per package at the tarballs', () => {
-    const rewritten = onTarballs(manifest, packages, '/t');
+    // An absolute folder on this system, written with forward slashes as npm takes it on Windows too.
+    const tarballs = resolve('/t');
+    const prefix = `file:${tarballs.replaceAll('\\', '/')}/`;
+    const rewritten = onTarballs(manifest, packages, tarballs);
     const auth = packages.find((pkg) => pkg.name === '@noctcore/auth');
 
     expect(auth).toBeDefined();
 
     expect(rewritten.dependencies).toEqual({
-      '@noctcore/auth': `file:/t/${tarballName(auth ?? { name: '', version: '' })}`,
+      '@noctcore/auth': `${prefix}${tarballName(auth ?? { name: '', version: '' })}`,
       pg: '8.23.1',
     });
 
@@ -195,9 +198,9 @@ describe('manifest rewrites', () => {
       packages.map((pkg) => pkg.name).sort(),
     );
 
-    expect(
-      Object.values(rewritten.overrides ?? {}).every((spec) => spec.startsWith('file:/t/')),
-    ).toBe(true);
+    expect(Object.values(rewritten.overrides ?? {}).every((spec) => spec.startsWith(prefix))).toBe(
+      true,
+    );
   });
 
   test('--latest moves every dependency to latest', () => {
