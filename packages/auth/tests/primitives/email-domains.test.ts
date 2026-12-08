@@ -15,6 +15,7 @@ import {
   type EmailPolicy,
 } from '../../src/shared/email';
 import { AuthConfigError } from '../../src/shared/errors';
+import { disposableDomainRules } from '../../src/disposable-domains';
 
 const quiet = () => undefined;
 
@@ -258,6 +259,79 @@ describe('a custom normaliser that keeps case and accepts both IDN spellings', (
       [BUCHER_ASCII],
       ['evil.com'],
     ]);
+  });
+
+  // Each ends in a dot only once the URL parser has converted it: the
+  // ideographic, fullwidth and halfwidth full stops map to `.`, and a soft
+  // hyphen after a dot is dropped.
+  const DOTTED = ['evil.com。', 'evil.com．', 'evil.com｡', 'evil.com.­'];
+
+  it('a deny rule matches a domain that ends in a dot only after conversion', () => {
+    const admits = policy({ deny: ['evil.com', '*.evil.com'] }, keeping);
+
+    for (const domain of [...DOTTED, 'mail.evil.com。'])
+      expect(admits(`u@${domain}`), domain).toBe(false);
+
+    expect(admits('u@good.com。')).toBe(true);
+  });
+
+  it('an allow rule lets in its domain with such a dot, and nothing else', () => {
+    const admits = policy({ allow: ['acme.com', '*.acme.com'] }, keeping);
+
+    for (const domain of ['acme.com。', 'acme.com．', 'acme.com｡', 'acme.com.­', 'mail.acme.com。'])
+      expect(admits(`u@${domain}`), domain).toBe(true);
+
+    for (const domain of [...DOTTED, 'mail.evil.com。'])
+      expect(admits(`u@${domain}`), domain).toBe(false);
+  });
+
+  it('a policy function gets the domain without the converted dot', () => {
+    const decide = vi.fn(() => 'allow' as const);
+    const admits = policy(decide, keeping);
+
+    for (const domain of [...DOTTED, 'mail.evil.com。']) admits(`u@${domain}`);
+
+    expect(decide.mock.calls).toEqual([
+      ['evil.com'],
+      ['evil.com'],
+      ['evil.com'],
+      ['evil.com'],
+      ['mail.evil.com'],
+    ]);
+  });
+
+  it('the disposable-domain list denies such a spelling of a listed domain', () => {
+    const admits = policy({ deny: [...disposableDomainRules] }, keeping);
+
+    for (const domain of [
+      'mailinator.com。',
+      'mailinator.com．',
+      'mailinator.com｡',
+      'mailinator.com.­',
+      'a.mailinator.com。',
+    ])
+      expect(admits(`u@${domain}`), domain).toBe(false);
+
+    expect(admits('u@acme.com。')).toBe(true);
+  });
+
+  it('refuses a domain with nothing left once its dots are removed, without asking a function', () => {
+    const decide = vi.fn(() => 'allow' as const);
+
+    expect(policy(decide, keeping)('u@。')).toBe(false);
+    expect(decide).not.toHaveBeenCalled();
+    expect(policy({ deny: ['evil.com'] }, keeping)('u@。')).toBe(false);
+    expect(policy({ deny: ['evil.com'] }, keeping)('u@good.com')).toBe(true);
+  });
+
+  it('refuses at startup an entry with nothing left once its dots are removed', () => {
+    expect(() => policy({ deny: ['。'] }, keeping)).toThrow(AuthConfigError);
+  });
+
+  it('fully lowercases a name the URL parser refuses, non-ASCII letters included', () => {
+    const admits = policy({ deny: ['xn--zzzzzzzzzzzzzz.dé'] }, keeping);
+
+    expect(admits('u@XN--ZZZZZZZZZZZZZZ.DÉ')).toBe(false);
   });
 
   it('a policy function gets punycode under the unicode policy too', () => {
