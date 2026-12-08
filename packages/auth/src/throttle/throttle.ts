@@ -174,6 +174,18 @@ export class Throttle {
   }
 
   /**
+   * Takes back one hit from a fixed window: for a door that counts only
+   * failures, which hits before the check (reserving a slot, so a parallel
+   * burst cannot get past the limit) and refunds the slot when the check
+   * passes. The store never takes the count below zero and keeps the
+   * window's end; a window that has lapsed stays lapsed. Throws when the
+   * store fails.
+   */
+  async refund(scope: string): Promise<void> {
+    await this.counters.decrement(keys.rateLimit(scope));
+  }
+
+  /**
    * Whether a fixed window `hit` counts on is already full, without counting:
    * for a door that counts only failures, which peeks before the check and
    * hits after a failure. Refused once the window holds `limit` hits. Throws

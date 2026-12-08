@@ -180,6 +180,8 @@ export { OneTimeTokens, type TokenRedemption } from './tokens/one-time-tokens';
 export { Throttle } from './throttle/throttle';
 export { accountKey } from './throttle/counter-keys';
 export type {
+  DoorMode,
+  DoorRule,
   FactorGate,
   Hit,
   LockoutOptions,

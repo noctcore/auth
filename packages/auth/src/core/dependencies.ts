@@ -21,7 +21,8 @@ import type { SessionManager } from '../session/session-manager';
 import type { AttributeSchema } from '../session/session-types';
 import type { NormalizedEmail, ResolvedEmailNormalizer } from '../shared/email';
 import type { RequestMeta } from '../shared/meta';
-import type { NewLock, RateLimitRule } from '../throttle/rules';
+import type { DoorRules } from '../throttle/door-rules';
+import type { NewLock } from '../throttle/rules';
 import type { Throttle } from '../throttle/throttle';
 import type { OneTimeTokens } from '../tokens/one-time-tokens';
 
@@ -37,7 +38,7 @@ export interface CoreDependencies<U extends AuthUser, A> {
   readonly mailer: Mailer;
   readonly audit: AuditSink | undefined;
   readonly hooks: HookLists<U, A>;
-  readonly doors: Readonly<Partial<Record<Door, RateLimitRule>>>;
+  readonly doors: DoorRules<Door>;
   readonly cookie: SessionCookieConfig;
   readonly attributeSchema: AttributeSchema<A> | undefined;
   /** The normaliser resolved from `email.normalize`: every address goes through it. */

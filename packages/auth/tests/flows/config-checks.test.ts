@@ -159,6 +159,144 @@ describe('door rules', () => {
       setup({ throttle: { doors: { login: { limit: 1, window: '1s' } } } }),
     ).not.toThrow();
   });
+
+  it('refuses a door mode that is not enforce or log', () => {
+    for (const mode of ['off', 'LOG', true, 1]) {
+      expect(() =>
+        setup({ throttle: { doors: { login: { limit: 3, window: '1m', mode } as never } } }),
+      ).toThrow("throttle.doors.login.mode must be 'enforce' or 'log'");
+    }
+
+    for (const mode of ['enforce', 'log', undefined, null])
+      expect(() =>
+        setup({ throttle: { doors: { login: { limit: 3, window: '1m', mode } as never } } }),
+      ).not.toThrow();
+  });
+
+  it('puts every door in enforce mode by default but the two daily budgets, which log', () => {
+    const modes = Object.entries(DEFAULT_DOOR_LIMITS)
+      .filter(([, rule]) => rule.mode !== undefined)
+      .map(([door, rule]) => [door, rule.mode]);
+
+    expect(modes).toEqual([
+      ['login-daily', 'log'],
+      ['register-daily', 'log'],
+    ]);
+  });
+
+  it('keeps a daily door in log mode when the app sets only its limit and window', async () => {
+    const { auth, audit } = setup({
+      throttle: { doors: { 'login-daily': { limit: 1, window: '24h' } } },
+    });
+
+    for (const ip of ['203.0.113.9', '203.0.113.9'])
+      expect(
+        await auth.login({ email: 'u@example.com', password: PASSWORD, meta: meta(ip) }),
+      ).toMatchObject({ ok: false, reason: 'unknown_user' });
+
+    expect(audit.types()).toContain('rate_limit.logged');
+  });
+
+  it('enforces a door the app puts in enforce mode, and logs one it puts in log mode', async () => {
+    const enforced = setup({ throttle: { doors: { register: { limit: 1, window: '1m' } } } });
+
+    const logged = setup({
+      throttle: { doors: { register: { limit: 1, window: '1m', mode: 'log' } } },
+    });
+
+    const twice = async (t: ReturnType<typeof setup>) => {
+      await t.auth.register({ email: 'a@example.com', password: PASSWORD, meta: meta() });
+
+      const second = await t.auth.register({
+        email: 'b@example.com',
+        password: PASSWORD,
+        meta: meta(),
+      });
+
+      return second.ok || second.reason;
+    };
+
+    expect(await twice(enforced)).toBe('rate_limited:register');
+    expect(await twice(logged)).toBe(true);
+
+    expect(logged.audit.events.find((e) => e.type === 'rate_limit.logged')?.reason).toBe(
+      'register',
+    );
+  });
+
+  it('refuses perAddress on a door other than the two daily budgets', () => {
+    expect(() =>
+      setup({
+        throttle: {
+          doors: { login: { limit: 3, window: '1m', perAddress: { '203.0.113.9': 5 } } },
+        },
+      }),
+    ).toThrow('throttle.doors.login.perAddress is only for login-daily and register-daily');
+
+    // Left out as null, it is no entry at all.
+    expect(() =>
+      setup({
+        throttle: { doors: { login: { limit: 3, window: '1m', perAddress: null } as never } },
+      }),
+    ).not.toThrow();
+  });
+
+  it('refuses a perAddress entry that is not an address, or whose limit is not a count', () => {
+    const daily = (perAddress: unknown) => () =>
+      setup({
+        throttle: {
+          doors: { 'login-daily': { limit: 3, window: '24h', perAddress } as never },
+        },
+      });
+
+    expect(daily({ 'office.example': 5 })).toThrow(
+      "throttle.doors.login-daily.perAddress: 'office.example' is not an IP address",
+    );
+
+    expect(daily({ '2001:db8::/64': 5 })).toThrow('is not an IP address');
+
+    for (const limit of [...NOT_COUNTS, null])
+      expect(daily({ '203.0.113.9': limit })).toThrow(
+        "throttle.doors.login-daily.perAddress['203.0.113.9'] must be a whole number of at least 1",
+      );
+
+    expect(daily('203.0.113.9')).toThrow(
+      'throttle.doors.login-daily.perAddress must map client addresses to limits',
+    );
+
+    expect(daily({ '203.0.113.9': 5, '2001:db8::1': 7 })).not.toThrow();
+    expect(daily(null)).not.toThrow();
+  });
+
+  it('refuses two perAddress entries that name one caller', () => {
+    const daily = (perAddress: Record<string, number>) => () =>
+      setup({ throttle: { doors: { 'register-daily': { limit: 3, window: '24h', perAddress } } } });
+
+    // Two addresses of one /64, and two spellings of one address.
+    for (const pair of [
+      { '2001:db8:1:2::1': 5, '2001:db8:1:2::ffff': 9 },
+      { '203.0.113.9': 5, '::ffff:203.0.113.9': 9 },
+    ]) {
+      expect(daily(pair)).toThrow("throttle.doors.register-daily.perAddress: '");
+      expect(daily(pair)).toThrow('names a caller another entry already names');
+    }
+
+    // With `ipv6Prefix: 128` the two /64 neighbours are two callers.
+    expect(() =>
+      setup({
+        throttle: {
+          ipv6Prefix: 128,
+          doors: {
+            'register-daily': {
+              limit: 3,
+              window: '24h',
+              perAddress: { '2001:db8:1:2::1': 5, '2001:db8:1:2::ffff': 9 },
+            },
+          },
+        },
+      }),
+    ).not.toThrow();
+  });
 });
 
 describe('password policy lengths', () => {

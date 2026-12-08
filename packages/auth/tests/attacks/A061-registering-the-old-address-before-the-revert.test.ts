@@ -98,7 +98,7 @@ describe('A061: registering the old address so the revert has nowhere to go', ()
     const existing = await trace('eve@example.com');
 
     expect(held).toEqual(existing);
-    expect(held.count).toBe(4);
+    expect(held.count).toBe(5);
   });
 
   it('a held address answers after a read of the holder in the insert place, without waiting on the owner lookup', async () => {
@@ -116,7 +116,12 @@ describe('A061: registering the old address so the revert has nowhere to go', ()
     );
 
     expect(answer).toEqual({ ok: true, value: { session: null } });
-    expect(calls.slice(0, 3)).toEqual(['counters.increment', 'tokens.find', 'users.findById']);
+    expect(calls.slice(0, 4)).toEqual([
+      'counters.increment',
+      'counters.increment',
+      'tokens.find',
+      'users.findById',
+    ]);
   });
 
   it('an invitation to the old address cannot create an account on it, and the revert still restores it', async () => {

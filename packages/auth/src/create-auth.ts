@@ -6,8 +6,14 @@
  */
 import { AuthCore } from './core/auth-core';
 import { BackgroundTasks } from './core/background';
-import { toMilliseconds, type Duration } from './shared/duration';
-import type { AuthConfig, AuthPlugin, Door, PasswordResetJob } from './core/config';
+import type { Duration } from './shared/duration';
+import {
+  DEFAULT_DOOR_LIMITS,
+  PER_ADDRESS_DOORS,
+  type AuthConfig,
+  type AuthPlugin,
+  type PasswordResetJob,
+} from './core/config';
 import { mergeHooks } from './core/hooks';
 import type { PluginContext } from './core/plugin-context';
 import { checkPlugins, namespacePluginFlows, type PluginFlows } from './core/plugins';
@@ -57,7 +63,7 @@ import { resolveEmailNormalizer } from './shared/email';
 import { AuthConfigError } from './shared/errors';
 import type { RequestMeta } from './shared/meta';
 import { DEVICE_CLOCK_SKEW_MS } from './shared/clock-skew';
-import { assertWindowRule, type RateLimitRule } from './throttle/rules';
+import { DoorRules } from './throttle/door-rules';
 import { Throttle } from './throttle/throttle';
 import { OneTimeTokens } from './tokens/one-time-tokens';
 
@@ -140,30 +146,6 @@ function definedKeys<T extends object>(options: T | undefined): Partial<T> {
   return Object.fromEntries(
     Object.entries(options ?? {}).filter(([, value]) => value !== undefined && value !== null),
   ) as Partial<T>;
-}
-
-/** Each configured door rule, checked now rather than on the first request at that door. */
-function checkedDoors(
-  doors: Partial<Record<Door, RateLimitRule>>,
-): Partial<Record<Door, RateLimitRule>> {
-  for (const [door, rule] of Object.entries(doors) as [Door, RateLimitRule | null | undefined][]) {
-    // Left out or null: the door reads its default (`DEFAULT_DOOR_LIMITS`).
-    if (rule === undefined || rule === null) continue;
-
-    const name = `throttle.doors.${door}`;
-    let windowMs: number;
-
-    try {
-      windowMs = toMilliseconds(rule.window);
-    } catch {
-      throw new AuthConfigError(`${name}.window must be a duration`);
-    }
-
-    // A door rule has no default limit to fall back on: a missing one is refused too.
-    assertWindowRule(name, { limit: rule.limit ?? Number.NaN, windowMs });
-  }
-
-  return doors;
 }
 
 /**
@@ -291,7 +273,12 @@ export function createAuth<
     mailer: config.mailer,
     audit: config.audit,
     hooks: mergeHooks<U, A>([...coreHooks, ...plugins.map((p) => p.hooks), config.hooks]),
-    doors: checkedDoors(config.throttle?.doors ?? {}),
+    doors: new DoorRules({
+      defaults: DEFAULT_DOOR_LIMITS,
+      doors: config.throttle?.doors ?? {},
+      perAddressDoors: PER_ADDRESS_DOORS,
+      ipKey: (ip) => throttle.ipKey(ip),
+    }),
     cookie,
     attributeSchema: config.session?.attributes,
     emails,

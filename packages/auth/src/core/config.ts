@@ -19,7 +19,7 @@ import type { AuthUser, CounterStore, SessionStore, TokenStore, UserStore } from
 import type { SessionOptions } from '../session/session-types';
 import type { Duration } from '../shared/duration';
 import type { EmailNormalizer, EmailPolicy } from '../shared/email';
-import type { LockoutOptions, RateLimitRule } from '../throttle/rules';
+import type { DoorRule, LockoutOptions } from '../throttle/rules';
 
 /** Doors with their own rate limit. Keyed by client IP unless noted. */
 export type Door =
@@ -54,9 +54,18 @@ export type Door =
   /** Confirming an email change with a code or a link. */
   | 'email-change'
   /** Using a revert link. */
-  | 'email-change-revert';
+  | 'email-change-revert'
+  /**
+   * Failed sign-ins from one client IP across every account, over a long
+   * window (24 h by default). Only failures spend it: a correct password
+   * hands its slot back. When it refuses, login answers exactly as for a
+   * wrong password. `'log'` mode by default.
+   */
+  | 'login-daily'
+  /** Sign-up attempts from one client IP over a long window (24 h by default). `'log'` mode by default. */
+  | 'register-daily';
 
-export const DEFAULT_DOOR_LIMITS: Readonly<Record<Door, RateLimitRule>> = {
+export const DEFAULT_DOOR_LIMITS: Readonly<Record<Door, DoorRule>> = {
   login: { limit: 10, window: '1m' },
   register: { limit: 10, window: '1m' },
   'password-reset-request': { limit: 10, window: '1m' },
@@ -72,7 +81,12 @@ export const DEFAULT_DOOR_LIMITS: Readonly<Record<Door, RateLimitRule>> = {
   'email-change-address': { limit: 3, window: '1h' },
   'email-change': { limit: 10, window: '1m' },
   'email-change-revert': { limit: 10, window: '1m' },
+  'login-daily': { limit: 100, window: '24h', mode: 'log' },
+  'register-daily': { limit: 50, window: '24h', mode: 'log' },
 };
+
+/** The doors whose rule takes `perAddress`: the long per-IP budgets, where one shared address can need more. */
+export const PER_ADDRESS_DOORS: readonly Door[] = ['login-daily', 'register-daily'];
 
 export interface PasswordResetJob {
   readonly email: string;
@@ -235,7 +249,7 @@ export interface AuthConfig<U extends AuthUser, A, P extends readonly AuthPlugin
   };
   readonly throttle?: {
     readonly lockout?: LockoutOptions;
-    readonly doors?: Partial<Record<Door, RateLimitRule>>;
+    readonly doors?: Partial<Record<Door, DoorRule>>;
     /**
      * The IPv6 network every per-IP counter groups by, in bits: 64 (a /64,
      * the usual allocation of one home line or server) by default, from 32
