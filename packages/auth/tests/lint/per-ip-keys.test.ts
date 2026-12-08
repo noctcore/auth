@@ -8,16 +8,21 @@
 // address on purpose (a record shown to people, the captcha check) or hand
 // it to the throttle, which keys it itself. It catches `meta.ip`, `meta?.ip`,
 // `meta!.ip`, `meta['ip']` and `meta["ip"]` behind any receiver
-// (`input.meta.ip`), also parenthesised or doubly non-null (`(meta).ip`,
-// `(meta)!.ip`, `meta!!.ip`) or read through a cast (`(<RequestMeta>x).ip`,
-// `(x as RequestMeta).ip`), and `ip` destructured from a meta object
-// (`const { ip } = meta`, also `(meta)`, `meta!!` or a cast of any value to
-// `RequestMeta`), from a `meta` key of any destructuring pattern
-// (`{ meta: { ip }, body } = input`, with a default, as a function or callback
-// parameter, typed or not), or from a parameter whose type mentions
-// `RequestMeta`: qualified (`Types.RequestMeta`), in a generic
-// (`Readonly<Types.RequestMeta>`, `Pick<RequestMeta, 'ip'>`) or composed
-// (`Record<string, string> & RequestMeta`).
+// (`input.meta.ip`), also doubly non-null (`meta!!.ip`), in any number of
+// parentheses (`(meta).ip`, `((meta))!.ip`) or cast to `RequestMeta`
+// (`(<RequestMeta>x).ip`, `(f() as RequestMeta).ip`, `(x satisfies
+// RequestMeta).ip`; a `<...>`, `as` or `satisfies` cast of any expression to a
+// type that mentions `RequestMeta`), and `ip` destructured from a meta object
+// (`const { ip } = meta`, also `(meta)`, `meta!!`, or any cast of an expression
+// to a type that mentions `RequestMeta`, such as `foo() as RequestMeta`), from
+// a `meta` key of any destructuring pattern (`{ meta: { ip }, body } = input`,
+// with a default, as a function or callback parameter, typed or not), or from
+// a parameter whose type mentions `RequestMeta`: qualified
+// (`Types.RequestMeta`), in a generic (`Readonly<Types.RequestMeta>`,
+// `Pick<RequestMeta, 'ip'>`) or composed (`Record<string, string> &
+// RequestMeta`). The parenthesis, cast and type reads look at most 160
+// characters from the token they start at, so a cast or a type longer than
+// that is not seen, and they end an unparenthesised source at its line break.
 // `rateLimitIpKey(...)`, which ignores the app's `throttle.ipv6Prefix`, is
 // allowed only as the auth-trpc stand-in fallback; in the core a call to it
 // outside the throttle fails. It reads text, not types: the IP read through
@@ -61,27 +66,21 @@ const KEPT: readonly (readonly [string, RegExp])[] = [
 /** `meta.ip`, `meta?.ip`, `meta!.ip`, `meta['ip']`, `meta?.["ip"]`, behind any receiver. */
 const MEMBER = /\bmeta\s*!?\s*(?:\?\.|\.)\s*ip\b|\bmeta\s*!?\s*(?:\?\.)?\s*\[\s*(['"`])ip\1\s*\]/gu;
 
-/** The same read with the `meta` parenthesised, doubly non-null, or cast to `RequestMeta`. */
+/** The same read with the `meta` doubly non-null: `meta!!.ip`, `meta!!['ip']`. The parenthesised and cast receivers are found by `wrappedReads`. */
 const MEMBER_WRAPPED = [
-  // `(meta).ip`, `(input.meta)!.ip`, `(meta)!!['ip']`, `meta!!.ip`
-  /(?:(?<![\w$)\]]\s*)|(?<=\b(?:return|await|typeof|void|yield|case|in|of|throw|delete)\s*))\(\s*[\w$.?!]*\bmeta\s*(?:!\s*)*\)\s*(?:!\s*)*(?:\?\.\s*ip\b|\.\s*ip\b|(?:\?\.)?\s*\[\s*(['"`])ip\1\s*\])/gu,
   /\bmeta\s*!\s*!\s*(?:!\s*)*(?:\?\.\s*ip\b|\.\s*ip\b|(?:\?\.)?\s*\[\s*(['"`])ip\1\s*\])/gu,
-  // `(<RequestMeta>x).ip`, `(<Readonly<Types.RequestMeta>>x)!.ip`, `(x as RequestMeta).ip`
-  /(?:(?<![\w$)\]]\s*)|(?<=\b(?:return|await|typeof|void|yield|case|in|of|throw|delete)\s*))\(\s*(?:<[^;()]*?\bRequestMeta\b[^;()]*?>[^;()]*|[^;()]*\bas\s+[^;()]*\bRequestMeta\b[^;()]*)\)\s*(?:!\s*)*(?:\?\.\s*ip\b|\.\s*ip\b|(?:\?\.)?\s*\[\s*(['"`])ip\1\s*\])/gu,
 ];
 
 /**
  * `ip` destructured from a meta object, or from a parameter typed
  * `RequestMeta` (alone or inside a generic such as `Readonly<RequestMeta>`).
- * A `meta` key of a larger pattern is found by `nestedMetaReads`.
+ * A `meta` key of a larger pattern is found by `nestedMetaReads`; a source
+ * behind parentheses or a cast, and a type that only mentions `RequestMeta`
+ * (qualified, composed), by `wrappedReads`.
  */
 const DESTRUCTURED = [
   /\{[^{}]*\bip\b[^{}]*\}\s*=\s*[\w.?!]*\bmeta\b/gu,
   /\{[^{}]*\bip\b[^{}]*\}\s*:\s*(?:[A-Za-z]+<\s*)*RequestMeta\b/gu,
-  // The source parenthesised or doubly non-null: `= (meta)`, `= meta!!`.
-  /\{[^{}]*\bip\b[^{}]*\}\s*=\s*\(+\s*[\w.?!]*\bmeta\b/gu,
-  // The source cast to `RequestMeta`: `= <RequestMeta>x`, `= (x as Types.RequestMeta)`.
-  /\{[^{}]*\bip\b[^{}]*\}\s*=\s*\(*\s*(?:<[^;()]*?\bRequestMeta\b[^;()]*?>|[\w$.?!]+\s+as\s+[^;()]*\bRequestMeta\b)/gu,
   // A `meta` key of a pattern that ends in `= value` or a type annotation. The
   // bracket scanner (`nestedMetaReads`) goes further; this regex stays as the
   // floor it can never fall below.
@@ -412,36 +411,211 @@ function nestedMetaReads(code: string, raw: string): number[] {
   return offsets;
 }
 
-/** A destructuring pattern that reads `ip`, up to the `:` that starts its type annotation. */
-const TYPED_PATTERN = /\{[^{}]*\bip\b[^{}]*\}\s*:/gu;
+/** How far the wrapped-read scanners look from the token they start at: every scan is bounded, so the cost is linear in the source. */
+const SPAN = 160;
 
-/** The type annotation starting at `from`: up to the `,`, `)`, `=`, `;` or closer that ends it. */
-function typeText(code: string, from: number): string {
+/** The `(` that matches the `)` at `close`, looking back at most `SPAN` characters, or -1. */
+function openingParen(code: string, close: number): number {
   let depth = 0;
 
-  for (let i = from; i < code.length; i += 1) {
+  for (let i = close; i >= 0 && i > close - SPAN; i -= 1) {
     const char = code.charAt(i);
-    const next = code.charAt(i + 1);
 
-    if (char === '=' && next === '>') i += 1;
-    else if ('<([{'.includes(char)) depth += 1;
-    else if ('>)]}'.includes(char)) {
+    if (char === ')') depth += 1;
+    else if (char === '(') {
       depth -= 1;
 
-      if (depth < 0) return code.slice(from, i);
-    } else if (depth === 0 && (char === ',' || char === ';' || char === '=')) {
-      return code.slice(from, i);
+      if (depth === 0) return i;
     }
   }
 
-  return code.slice(from);
+  return -1;
 }
 
-/** The offsets of `ip` destructured from a parameter whose type mentions `RequestMeta`, however it is qualified or composed. */
-function typedReads(code: string): number[] {
-  return [...code.matchAll(TYPED_PATTERN)]
-    .filter((match) => /\bRequestMeta\b/u.test(typeText(code, match.index + match[0].length)))
-    .map((match) => match.index);
+/** The `{` of the flat (brace-free) pattern that ends at the `}` at `close`, or -1. */
+function openingBrace(code: string, close: number): number {
+  for (let i = close - 1; i >= 0 && i > close - SPAN; i -= 1) {
+    const char = code.charAt(i);
+
+    if (char === '{') return i;
+    if (char === '}') return -1;
+  }
+
+  return -1;
+}
+
+/**
+ * The expression or type that starts at `from`: up to the `,`, `;`, `=` (not
+ * `=>`), line break or closer that ends it at its own level, and never past
+ * `SPAN` characters. Brackets count as openers, `<` too (a comparison only makes
+ * it read further, which finds more).
+ */
+function operandText(code: string, from: number, lineEnds: boolean, limit = from + SPAN): string {
+  let depth = 0;
+  let started = false;
+
+  for (let i = from; i < code.length && i < limit; i += 1) {
+    const char = code.charCodeAt(i);
+
+    // Character codes: this loop runs for every candidate token, so it avoids string work.
+    if (char === 61 && code.charCodeAt(i + 1) === 62)
+      i += 1; // `=>`
+    else if (char === 60 || char === 40 || char === 91 || char === 123)
+      depth += 1; // < ( [ {
+    else if (char === 62 || char === 41 || char === 93 || char === 125) {
+      // > ) ] }
+      depth -= 1;
+
+      if (depth < 0) return code.slice(from, i);
+    } else if (depth === 0 && (char === 44 || char === 59 || char === 61)) {
+      return code.slice(from, i); // , ; =
+    } else if (depth === 0 && lineEnds && char === 10 && started) {
+      return code.slice(from, i);
+    }
+
+    if (char > 32) started = true;
+  }
+
+  return code.slice(from, limit);
+}
+
+const REQUEST_META = /\bRequestMeta\b/u;
+
+/** Whether the expression is cast to a type that mentions `RequestMeta`: `<T>x`, `x as T`, `x satisfies T`. */
+function castsToRequestMeta(text: string): boolean {
+  const angle = /^\s*</u.exec(text);
+
+  if (angle) {
+    let depth = 0;
+
+    for (let i = angle[0].length - 1; i < text.length; i += 1) {
+      if (text.charAt(i) === '<') depth += 1;
+      else if (text.charAt(i) === '>') {
+        depth -= 1;
+
+        if (depth === 0) return REQUEST_META.test(text.slice(0, i));
+      }
+    }
+  }
+
+  let depth = 0;
+
+  for (let i = 0; i < text.length; i += 1) {
+    const char = text.charAt(i);
+
+    if ('([{'.includes(char)) depth += 1;
+    else if (')]}'.includes(char)) depth -= 1;
+    else if (depth === 0 && /\s/u.test(char)) {
+      const keyword = /^\s+(?:as|satisfies)\s/u.exec(text.slice(i));
+
+      if (keyword && REQUEST_META.test(text.slice(i + keyword[0].length))) return true;
+    }
+  }
+
+  return false;
+}
+
+/** Whether the expression is `meta` (also behind a receiver, `!`s or any number of parentheses) or a cast to `RequestMeta`. */
+function isMetaOrCast(text: string): boolean {
+  let rest = text.trim();
+
+  for (;;) {
+    rest = rest.replace(/(?:!\s*)+$/u, '').trimEnd();
+
+    if (!rest.endsWith(')')) break;
+
+    const open = openingParen(rest, rest.length - 1);
+
+    if (open !== 0) break;
+
+    rest = rest.slice(1, -1).trim();
+  }
+
+  return /(?:^|[^\w$])meta$/u.test(rest) || castsToRequestMeta(rest);
+}
+
+/** The words after which a `(` opens a parenthesised expression, not the arguments of a call. */
+const BEFORE_PAREN =
+  /(?:^|[^\w$.])(?:return|await|typeof|void|yield|case|in|of|throw|delete|new|else|do|instanceof)$/u;
+
+/** A `)` followed by `.ip`, `?.ip`, `['ip']`, with any `!` between. */
+const CLOSE_THEN_IP = /\)\s*(?:!\s*)*(?:(?:\?\.|\.)\s*ip\b|(?:\?\.)?\s*\[\s*(['"`])ip\1\s*\])/gu;
+
+/** A `}` followed by `=` (not `==` or `=>`) or `:`. */
+const CLOSE_THEN_TYPE_OR_VALUE = /\}\s*(?:=(?![=>])|:)/gu;
+
+/**
+ * The offsets of the reads the plain patterns cannot see, found by looking back
+ * or forward a bounded distance from a token: a parenthesised receiver
+ * (`(meta).ip`, `((meta))!.ip`, `(x as RequestMeta).ip`, `(<RequestMeta>x).ip`),
+ * and `ip` destructured from `meta` behind parentheses, or from a cast to
+ * `RequestMeta`, or from a parameter whose type mentions `RequestMeta`.
+ */
+function wrappedReads(code: string): number[] {
+  const offsets: number[] = [];
+
+  // Every read needs a `meta` or `RequestMeta` within reach, so a token with none
+  // near it is skipped without a scan.
+  const mentions = [...code.matchAll(/[mM]eta\b/gu)].map((match) => match.index);
+  const requests = [...code.matchAll(/\bRequestMeta\b/gu)].map((match) => match.index);
+
+  /** The first of the sorted `positions` at or after `from`, or Infinity. */
+  const firstFrom = (positions: readonly number[], from: number): number => {
+    let low = 0;
+    let high = positions.length;
+
+    while (low < high) {
+      const mid = (low + high) >> 1;
+
+      if ((positions[mid] ?? 0) < from) low = mid + 1;
+      else high = mid;
+    }
+
+    return positions[low] ?? Infinity;
+  };
+
+  const mentioned = (from: number, to: number): boolean => firstFrom(mentions, from) < to;
+
+  for (const match of code.matchAll(CLOSE_THEN_IP)) {
+    const open = openingParen(code, match.index);
+
+    if (open === -1 || !mentioned(open, match.index)) continue;
+
+    const head = code.slice(Math.max(0, open - 12), open).trimEnd();
+
+    // `parse(meta).ip` is a call, not a read of `meta`.
+    if (/[\w$)\]]$/u.test(head) && !BEFORE_PAREN.test(head)) continue;
+
+    if (isMetaOrCast(code.slice(open + 1, match.index))) offsets.push(open);
+  }
+
+  for (const match of code.matchAll(CLOSE_THEN_TYPE_OR_VALUE)) {
+    const open = openingBrace(code, match.index);
+
+    if (open === -1 || !/\bip\b/u.test(code.slice(open, match.index))) continue;
+
+    const from = match.index + match[0].length;
+    const typed = match[0].endsWith(':');
+
+    if (!mentioned(from, from + SPAN)) continue;
+
+    // A type is read only as far as the first `RequestMeta` after it: if the
+    // scan gets there before the type ends, the type mentions it.
+    const request = firstFrom(requests, from);
+
+    if (typed && request >= from + SPAN) continue;
+
+    const operand = operandText(
+      code,
+      from,
+      !typed,
+      typed ? request + 'RequestMeta'.length : from + SPAN,
+    );
+
+    if (typed ? REQUEST_META.test(operand) : isMetaOrCast(operand)) offsets.push(open);
+  }
+
+  return offsets;
 }
 
 /** Blanks every read passed straight to a key function, so it is not counted as a raw read. */
@@ -502,7 +676,7 @@ export function rawReads(file: string, source: string): Read[] {
       ...[MEMBER, ...MEMBER_WRAPPED, ...DESTRUCTURED].flatMap((pattern) =>
         [...unkeyed.matchAll(pattern)].map((match) => match.index),
       ),
-      ...typedReads(unkeyed),
+      ...wrappedReads(unkeyed),
     ];
   });
 
@@ -630,6 +804,35 @@ describe('the per-IP key guard', () => {
     ['a parenthesised non-null receiver', "await core.rateLimit('d', (meta)!.ip, meta);"],
     ['a parenthesised optional receiver', "await core.rateLimit('d', (meta)?.ip, meta);"],
     ['a parenthesised bracket read', "await core.rateLimit('d', (meta)['ip'], meta);"],
+    ['a doubled parenthesised receiver', "await core.rateLimit('d', ((meta)).ip, meta);"],
+    ['a spaced doubled parenthesised receiver', "await core.rateLimit('d', ( (meta) ).ip, meta);"],
+    [
+      'a tripled parenthesised non-null receiver',
+      "await core.rateLimit('d', (((meta)))!.ip, meta);",
+    ],
+    ['a doubled parenthesised cast', "await core.rateLimit('d', ((x as RequestMeta)).ip, meta);"],
+    ['a cast of a parenthesised value', "await core.rateLimit('d', (<RequestMeta>(x)).ip, meta);"],
+    ['a read after else', 'if (a) {} else (meta).ip;'],
+    ['a read after new', 'const a = new (meta).ip();'],
+    ['a receiver with a bracket key', "await core.rateLimit('d', (input['a'].meta).ip, meta);"],
+    ['a call result cast with as', "await core.rateLimit('d', (foo() as RequestMeta).ip, meta);"],
+    [
+      'a call result cast with an angle bracket',
+      "await core.rateLimit('d', (<RequestMeta>getMeta()).ip, meta);",
+    ],
+    ['a satisfies read', "await core.rateLimit('d', (x satisfies RequestMeta).ip, meta);"],
+    ['a destructure of a satisfies', 'const { ip } = x satisfies RequestMeta;'],
+    ['a destructure of a call result cast', 'const { ip } = foo() as RequestMeta;'],
+    ['a destructure of an index cast', 'const { ip } = obj[k] as RequestMeta;'],
+    ['a destructure of a parenthesised cast', 'const { ip } = (x) as RequestMeta;'],
+    ['a destructure of an awaited cast', 'const { ip } = (await get()) as RequestMeta;'],
+    ['a destructure of a double cast', 'const { ip } = (<any>x) as RequestMeta;'],
+    ['a destructure of a doubly parenthesised meta', 'const { ip } = ((input.meta));'],
+    [
+      'a destructure of a cast to a qualified type',
+      'const { ip } = foo() as Readonly<Types.RequestMeta>;',
+    ],
+    ['a destructure of a cast without a semicolon', 'const { ip } = foo() as RequestMeta\nrun();'],
     ['a doubled non-null read', "await core.rateLimit('d', meta!!.ip, meta);"],
     ['a doubled non-null bracket read', "await core.rateLimit('d', meta!!['ip'], meta);"],
     ['a tripled non-null read', "await core.rateLimit('d', ctx.meta!!!.ip, meta);"],
@@ -826,6 +1029,32 @@ describe('the per-IP key guard', () => {
     ['a braces string before a literal', "const t = '{'; flow({ meta: { ip: address } });"],
   ])('leaves %s alone', (_, source) => {
     expect(caught(source)).toBe(0);
+  });
+
+  // Every wrapped-read scan is bounded: adversarial inputs of about 1 MB finish in seconds (a catastrophic pattern does not finish in minutes).
+  it.each([
+    ['unbalanced casts', () => `(${'x as RequestMeta as y '.repeat(50_000)}`],
+    ['unbalanced angle casts', () => `(${'<RequestMeta> '.repeat(80_000)}`],
+    ['many open parentheses', () => '(x as RequestMeta b '.repeat(50_000)],
+    ['typed patterns without a type', () => '{ip}: '.repeat(170_000)],
+    ['typed patterns that open a block', () => '{ ip }: { '.repeat(90_000)],
+    ['patterns with a nested source', () => '{ ip } = (((((( '.repeat(60_000)],
+    ['patterns with comparison openers', () => `{ ip } = ${'<RequestMeta '.repeat(80_000)}`],
+    ['rows of casts', () => '{ meta: input.a as RequestMeta },\n'.repeat(30_000)],
+    ['non-null runs', () => `meta${'! '.repeat(500_000)}`],
+    ['a long run of spaces', () => `(${' '.repeat(1_000_000)}meta).ip`],
+    ['close parentheses', () => ')!.'.repeat(300_000)],
+    ['close braces', () => '} ='.repeat(300_000)],
+    ['typed patterns with a mention in reach', () => '{ip}: Meta '.repeat(90_000)],
+    ['patterns with a mention in reach', () => '{ ip } = ((((((meta '.repeat(50_000)],
+    ['casts with a mention in reach', () => '(x as Meta '.repeat(90_000)],
+  ])('reads %s in linear time', (_, make) => {
+    const text = make();
+    const started = performance.now();
+
+    rawReads(door, text);
+
+    expect(performance.now() - started).toBeLessThan(5000);
   });
 
   it('allows the rateLimitIpKey fallback only in auth-trpc', () => {
