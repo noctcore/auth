@@ -49,6 +49,7 @@ import type { SecretCipher } from '../../ports/two-factor';
 import { describeError } from '../../shared/describe-error';
 import { ok, type AuthFailure, type AuthResult } from '../../shared/errors';
 import type { RequestMeta } from '../../shared/meta';
+import { isStorableText } from '../../shared/text';
 
 /** What a finished callback did. Redirect to `returnTo` in every case. */
 export type OAuthOutcome<A> =
@@ -698,6 +699,10 @@ export async function unlink<A>(r: Runtime, input: UnlinkInput<A>): Promise<Auth
   if (!live.ok) return live;
 
   const userId = live.value.userId;
+
+  // A provider id a database could not hold names no linked account.
+  if (!isStorableText(input.provider)) return refused(r, 'forbidden', 'not_linked', meta, userId);
+
   const credential = await core.users.findCredentialById(userId);
 
   if (!credential) return refused(r, 'session_expired', 'user_missing', meta, userId);

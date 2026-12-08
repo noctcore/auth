@@ -42,6 +42,7 @@ import type { SessionStore, StoredSession } from '../ports/stores';
 import { configMilliseconds } from '../shared/config-checks';
 import { toMilliseconds } from '../shared/duration';
 import { AuthConfigError } from '../shared/errors';
+import { storableText } from '../shared/text';
 
 export class SessionManager<A> {
   readonly absoluteTtlMs: number;
@@ -148,7 +149,8 @@ export class SessionManager<A> {
       rememberMe: input.rememberMe,
       persistentCookie: input.persistentCookie,
       ip: input.meta.ip,
-      userAgent: input.meta.userAgent ?? '',
+      // As sent, but storable: a NUL or a lone surrogate would make a database write throw.
+      userAgent: storableText(input.meta.userAgent ?? ''),
       attributes: input.attributes,
     };
 

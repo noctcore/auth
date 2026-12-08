@@ -681,6 +681,13 @@ describe('api keys: revoke and audit rows', () => {
       await t.auth.apiKeys.revoke({ session: owner.session, id: 5 as never, meta: meta() }),
     ).toEqual({ ok: true, value: { revoked: false } });
 
+    // Text a database could not hold: a NUL, a lone surrogate.
+    for (const id of ['f'.repeat(23) + '\u0000', 'f'.repeat(23) + '\uD800'])
+      expect(await t.auth.apiKeys.revoke({ session: owner.session, id, meta: meta() })).toEqual({
+        ok: true,
+        value: { revoked: false },
+      });
+
     expect(revoke).toHaveBeenCalledTimes(1);
     expect(t.audit.events.filter((e) => e.type === 'api_key.revoked')).toHaveLength(0);
   });

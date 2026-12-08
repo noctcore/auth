@@ -140,6 +140,8 @@ describe('api keys: create', () => {
     [{ name: '   ' }, 'invalid_name'],
     [{ name: 'x'.repeat(101) }, 'invalid_name'],
     [{ name: 'line\nbreak' }, 'invalid_name'],
+    [{ name: 'CI \uD800' }, 'invalid_name'],
+    [{ name: '\uDC00CI' }, 'invalid_name'],
     [{ name: 42 }, 'invalid_name'],
     [{ scopes: 'repo:read' }, 'invalid_scopes'],
     [{ scopes: [1] }, 'invalid_scopes'],
