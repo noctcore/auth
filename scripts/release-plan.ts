@@ -14,7 +14,7 @@
  * else (a network error, a registry outage, unexpected output) fails the run:
  * guessing "published" would skip a release and guessing "unpublished" would prompt
  * for an approval that does nothing. On an E404 the release tag on origin
- * (`git ls-remote --tags origin`: `<name>@<version>` or `v<version>`) also counts as
+ * (`git ls-remote --tags origin`: `<name>@<version>`) also counts as
  * published, because npm shows a trusted publish a few minutes after the job ends. The name
  * and version read from each manifest must look like a package name and a semver
  * version before they reach the command.
@@ -77,9 +77,13 @@ const runCommand: Runner = (command, args) => {
   };
 };
 
-/** The tags the release workflow pushes for a version: one per package and the combined release. */
-export function releaseTags({ name, version }: Manifest): string[] {
-  return [`${name}@${version}`, `v${version}`];
+/**
+ * The tag the release workflow pushes for a version of one package. The combined
+ * `v<version>` tag is not used: it is created only after the per-package tags
+ * exist, and it could hide a package that was never part of that release.
+ */
+export function releaseTag({ name, version }: Manifest): string {
+  return `${name}@${version}`;
 }
 
 /** Parses `git ls-remote --tags` output into tag names (peeled `^{}` lines folded in). */
@@ -124,10 +128,9 @@ export function isPublished(
   if (!result.stderr.includes('E404'))
     throw new Error(`npm view failed for ${name}@${version}: ${result.stderr}`);
 
-  const tags = remoteTags();
-  const tag = releaseTags(manifest).find((candidate) => tags.has(candidate));
+  const tag = releaseTag(manifest);
 
-  if (tag === undefined) return false;
+  if (!remoteTags().has(tag)) return false;
 
   log(`npm does not show ${name}@${version} yet, but the tag ${tag} exists: counted as published`);
 
@@ -174,4 +177,4 @@ function main(): void {
   if (output) appendFileSync(output, `${lines.join('\n')}\n`);
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) main();
+if (import.meta.main) main();
