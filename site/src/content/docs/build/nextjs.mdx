@@ -13,6 +13,15 @@ import meRouteTs from '../../../../snippets/build/nextjs/app/api/me/route.ts?raw
 import loginActionsTs from '../../../../snippets/build/nextjs/app/login/actions.ts?raw';
 import secondFactorActionsTs from '../../../../snippets/build/nextjs/two-factor/app/login/second-factor/actions.ts?raw';
 import libAuthTs from '../../../../snippets/build/nextjs/lib/auth.ts?raw';
+import oauthLibAuthTs from '../../../../snippets/build/nextjs/oauth/lib/auth.ts?raw';
+import oauthStartTs from '../../../../snippets/build/nextjs/oauth/app/auth/[provider]/route.ts?raw';
+import oauthCallbackTs from '../../../../snippets/build/nextjs/oauth/app/auth/[provider]/callback/route.ts?raw';
+import oauthLinkTs from '../../../../snippets/build/nextjs/oauth/app/account/providers/link/route.ts?raw';
+import oauthUnlinkTs from '../../../../snippets/build/nextjs/oauth/app/account/providers/actions.ts?raw';
+import deviceLibAuthTs from '../../../../snippets/build/nextjs/device-code/lib/auth.ts?raw';
+import deviceStartTs from '../../../../snippets/build/nextjs/device-code/app/api/device/code/route.ts?raw';
+import deviceTokenTs from '../../../../snippets/build/nextjs/device-code/app/api/device/token/route.ts?raw';
+import deviceActionsTs from '../../../../snippets/build/nextjs/device-code/app/device/actions.ts?raw';
 import proxyTs from '../../../../snippets/build/nextjs/proxy.ts?raw';
 
 <GuideSummary>
@@ -139,6 +148,50 @@ bun add @noctcore/auth-nextjs @noctcore/auth next react
    - **Never cached.** Every response the wrapper returns, the handler's included, is `Cache-Control: private, no-store`, over a handler's own value. A response that may be cached belongs in a route that is not wrapped.
 
 </Steps>
+
+## OAuth and device codes
+
+The plugins add flows, never routes, so each one is a Route Handler or a Server Action of yours. The wrappers apply as before: a sign-in that issues a session calls `setSession`, and a guarded entry asks for the session and the CSRF token. Each plugin has its own guide for the options ([Generic OIDC](/auth/build/oidc/), [Device-code login](/auth/build/device-code/)); this section is the wiring.
+
+### Sign in through a provider
+
+`lib/auth.ts` is the one from the Generic OIDC guide (`buildAuth` with the `oauth` plugin) wrapped in `createNextAuth`, plus a small `redirectWith` helper for a redirect that sets cookies.
+
+<Code code={oauthLibAuthTs} lang="ts" title="lib/auth.ts" />
+
+The start is a `GET` Route Handler with an optional session. It keeps nothing on the server: the state, the PKCE verifier and the nonce go into the flow's `__Host-` cookie, which the handler sets on the redirect.
+
+<Code code={oauthStartTs} lang="ts" title="app/auth/[provider]/route.ts" />
+
+The callback is the provider sending the browser back with a top-level `GET`. The `SameSite=Lax` cookies arrive and no CSRF token can exist, so the flow's state cookie is the check. Set `clearStateCookie` on every answer, success or refusal. A session that started a link arrives as `signedIn`, and `setSession` writes a new session's cookies together with a CSRF cookie bound to it.
+
+<Code code={oauthCallbackTs} lang="ts" title="app/auth/[provider]/callback/route.ts" />
+
+A `challenge` outcome means the account has a second factor: send the browser to your second-factor page with the challenge in the URL fragment, as for a password sign-in (the second-factor action above).
+
+### Link and unlink
+
+Linking has to set the state cookie on its response, so it is a Route Handler the account page calls with the CSRF header; the page then sends the browser to the returned `url`. Both link and unlink ask for `freshAuth`.
+
+<Code code={oauthLinkTs} lang="ts" title="app/account/providers/link/route.ts" />
+
+Unlinking sets no cookie, so it is a Server Action. It answers `last_sign_in_method` when the account has no password and no other provider.
+
+<Code code={oauthUnlinkTs} lang="ts" title="app/account/providers/actions.ts" />
+
+### Device codes
+
+The CLI's two routes read no cookie and send no `Origin`, so `nextAuth.route` would refuse them on its CSRF check, and there is no session to protect. Leave them unwrapped, compute the request metadata yourself with the core's `clientIp` and the same trusted hops (Next.js writes the peer address into `X-Forwarded-For` when no proxy did, so it counts as one hop), and rely on what protects them instead: the start throttle, the device code's binding to its client, the poll interval and the lifetime of the code. Never read a cookie or a session in them.
+
+<Code code={deviceLibAuthTs} lang="ts" title="lib/auth.ts" />
+
+<Code code={deviceStartTs} lang="ts" title="app/api/device/code/route.ts" />
+
+<Code code={deviceTokenTs} lang="ts" title="app/api/device/token/route.ts" />
+
+The approval page is the opposite: the user is signed in and sends a cookie, so lookup, approve and deny are wrapped Server Actions behind the session and CSRF checks, and approve asks for fresh authentication. The checkbox that says the login started on the user's own device is its own, unchecked field.
+
+<Code code={deviceActionsTs} lang="ts" title="app/device/actions.ts" />
 
 ## Options
 

@@ -124,7 +124,7 @@ The hooks see the action `device_code_approve` with the session credential, and 
 
 ### The CLI's routes and CSRF
 
-Start and poll are unauthenticated JSON routes: the CLI sends no cookie and no `Origin`, and the routes read no session, so there is nothing for CSRF to protect and its check has to skip them. In NestJS, list them in `csrf.exempt` and mark them `@Public()`; in tRPC, build them on a bare procedure, not on `publicProcedure`, `authed` or another builder that runs the session and CSRF steps. What protects them instead is the start throttle, the per-client binding of the device code, the poll interval and the lifetime of the code.
+Start and poll are unauthenticated JSON routes: the CLI sends no cookie and no `Origin`, and the routes read no session, so there is nothing for CSRF to protect and its check has to skip them. In NestJS, list them in `csrf.exempt` and mark them `@Public()`; in tRPC, build them on a bare procedure, not on `publicProcedure`, `authed` or another builder that runs the session and CSRF steps; in Next.js, export them as plain Route Handlers, not through `nextAuth.route`, which would refuse a request with no `Origin` ([Use with Next.js](/auth/build/nextjs/#device-codes)). What protects them instead is the start throttle, the per-client binding of the device code, the poll interval and the lifetime of the code.
 
 Lookup, approve and deny are the opposite: the browser is signed in and sends its cookie, so they sit behind the CSRF check like any state-changing route, and an approval is never accepted from a request that carries only a device code or an API key.
 
