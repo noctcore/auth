@@ -86,6 +86,14 @@ the same way, e.g. `bun scripts/run-example.ts nestjs test:integration`, not fro
   `--ignore-scripts`, with the repo's `bunfig.toml` cooldown, and with every peer and tool pinned to
   the version `bun.lock` records; only the transitive tree below those pins can float.
 
+- `bun run --filter @noctcore/auth-docs docs:build` builds the docs site and fails on a broken
+  internal link or anchor, twice. The `starlight-links-validator` plugin (in `site/astro.config.mjs`)
+  checks the built pages, none excluded (the generated API reference and the changelog page
+  included), and also rejects a relative link such as `../csrf/`: write site links as
+  `/auth/learn/csrf/`. Then
+  `site/scripts/check-build.ts` reads the emitted HTML for links, assets and ids. Only internal
+  links are checked, not external URLs.
+
 ## Conventions
 
 - Commits are `type(scope): lowercase summary`, one logical change each.
