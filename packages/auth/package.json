@@ -131,10 +131,14 @@
     "build": "tsup",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --coverage",
+    "test:runtimes:bun": "AUTH_EXPECT_RUNTIME=bun bun --bun vitest run",
+    "test:runtimes:deno": "AUTH_EXPECT_RUNTIME=deno deno run -A node_modules/vitest/vitest.mjs run",
+    "test:runtimes:workerd": "vitest run --config vitest.workerd.config.ts",
     "test:integration": "vitest run --config vitest.integration.config.ts --passWithNoTests",
     "test:mutation": "stryker run"
   },
   "devDependencies": {
+    "@cloudflare/vitest-plugin": "1.10.3",
     "@node-rs/argon2": "^2.2.2",
     "@oslojs/crypto": "1.0.1",
     "@oslojs/encoding": "1.1.0",
