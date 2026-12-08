@@ -112,13 +112,17 @@ and `changeset publish` publishes them under the `rc` dist-tag, never `latest`, 
 `--tag` in pre mode, so the dist-tag always equals the pre tag.
 
 The soak plan names the `next` dist-tag. To have `next` point at the newest candidate as well,
-run this after each candidate is published (it is an owner step, because trusted publishing only
-covers `npm publish`):
+run this after each candidate is published, once per package: all seven share one version, so
+leave none behind (it is an owner step, because trusted publishing only covers `npm publish`):
 
 ```sh
 npm dist-tag add @noctcore/auth@1.0.0-rc.1 next
 npm dist-tag add @noctcore/auth-redis@1.0.0-rc.1 next
 npm dist-tag add @noctcore/auth-prisma@1.0.0-rc.1 next
+npm dist-tag add @noctcore/auth-drizzle@1.0.0-rc.1 next
+npm dist-tag add @noctcore/auth-nestjs@1.0.0-rc.1 next
+npm dist-tag add @noctcore/auth-trpc@1.0.0-rc.1 next
+npm dist-tag add @noctcore/auth-nextjs@1.0.0-rc.1 next
 ```
 
 If you would rather not move tags by hand, enter pre mode with `bun run changeset pre enter next`
