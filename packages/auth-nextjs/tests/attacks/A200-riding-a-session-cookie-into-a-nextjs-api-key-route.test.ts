@@ -15,7 +15,9 @@
 //   session or device cookie: `readSessionToken`, `readDeviceToken` and
 //   `validateRequest` are never called; the only credential is the key from
 //   the `Authorization` header, checked by the plugin's `verify` and
-//   `requireScope`; every failure is the same 401 `invalid_token`), and
+//   `requireScope`; a verify failure outside a full failure window answers
+//   401 `invalid_token`, while 403 `forbidden` and 429 `rate_limited` also
+//   exist), and
 //   src/route.ts (a key route sets no cookie and runs no CSRF handout);
 //   core plugins/api-keys/verify.ts (a key in a cookie refuses the request,
 //   even beside a valid key in the header; the route hands it the cookie
