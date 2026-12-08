@@ -21,6 +21,7 @@ import { randomBytes } from '../../crypto/random';
 import { describeError } from '../../shared/describe-error';
 import { ok, type AuthResult } from '../../shared/errors';
 import type { RequestMeta } from '../../shared/meta';
+import { LONE_SURROGATE, storableText, truncateText } from '../../shared/text';
 
 export interface StartDeviceLoginInput {
   /** A client id from your `clients`. */
@@ -81,7 +82,8 @@ export async function startDeviceLogin(
     typeof deviceName !== 'string' ||
     deviceName.trim() === '' ||
     deviceName.length > MAX_NAME_LENGTH ||
-    CONTROL.test(deviceName)
+    CONTROL.test(deviceName) ||
+    LONE_SURROGATE.test(deviceName)
   )
     return refused(r, 'forbidden', 'invalid_device_name', null, meta);
 
@@ -104,7 +106,9 @@ export async function startDeviceLogin(
     scopes,
     deviceName: deviceName.trim(),
     ip: meta.ip,
-    userAgent: (meta.userAgent ?? '').slice(0, 256),
+    // Kept for the approval screen: a lone surrogate or a NUL (which the
+    // token row's JSON data cannot hold) reads as U+FFFD.
+    userAgent: truncateText(storableText(meta.userAgent ?? ''), 256),
     location: await locate(r, meta.ip),
     createdAt: now,
     expiresAt: now + r.settings.ttlMs,
@@ -161,7 +165,8 @@ async function locate(r: Runtime, ip: string): Promise<string | null> {
     return typeof found === 'string' &&
       found.trim() !== '' &&
       found.length <= MAX_LOCATION_LENGTH &&
-      !CONTROL.test(found)
+      !CONTROL.test(found) &&
+      !LONE_SURROGATE.test(found)
       ? found.trim()
       : null;
   } catch (error) {

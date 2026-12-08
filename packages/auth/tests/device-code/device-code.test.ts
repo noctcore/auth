@@ -171,6 +171,14 @@ describe('device code: start', () => {
       reason: 'invalid_device_name',
     });
 
+    // A lone surrogate is not text: the login row's JSON data cannot hold it.
+    for (const deviceName of ['box\uD800', '\uDC00box', 'b\uDBFFo\uDBFFx'])
+      expect(await go({ deviceName })).toMatchObject({ reason: 'invalid_device_name' });
+
+    expect(await go({ deviceName: 'box \u{1F600}', meta: cliMeta('198.51.100.98') })).toMatchObject(
+      { ok: true },
+    );
+
     expect(await go({ scopes: ['deploy'] })).toMatchObject({ reason: 'unknown_scope' });
     expect(await go({ scopes: 'repo:read' })).toMatchObject({ reason: 'invalid_scopes' });
     expect(await go({ scopes: ['repo:read', 'repo:read'] })).toMatchObject({ ok: true });
@@ -241,17 +249,19 @@ describe('device code: start', () => {
       expect.objectContaining({ message: 'deviceCode: locate failed' }),
     );
 
-    const junk = deviceApp({ plugin: { locate: () => 'a\nb' } });
-    const other = await junk.user();
-    const started = await junk.start();
+    for (const answer of ['a\nb', 'Lisbon\uD800']) {
+      const junk = deviceApp({ plugin: { locate: () => answer } });
+      const other = await junk.user();
+      const started = await junk.start();
 
-    expect(
-      await junk.auth.deviceCode.lookup({
-        session: other.session,
-        userCode: started.userCode,
-        meta: meta(),
-      }),
-    ).toMatchObject({ value: { startedFrom: { location: null } } });
+      expect(
+        await junk.auth.deviceCode.lookup({
+          session: other.session,
+          userCode: started.userCode,
+          meta: meta(),
+        }),
+      ).toMatchObject({ value: { startedFrom: { location: null } } });
+    }
   });
 });
 

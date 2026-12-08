@@ -40,6 +40,7 @@ import type { StoredSession } from '../../ports/stores';
 import { ok, type AuthFailure, type AuthResult } from '../../shared/errors';
 import { tryFrozenView } from '../../shared/frozen';
 import type { RequestMeta } from '../../shared/meta';
+import { truncateText } from '../../shared/text';
 
 /** The action name the `beforeSensitiveAction` hooks and the audit rows see. */
 export const APPROVE_ACTION = 'device_code_approve';
@@ -259,7 +260,8 @@ async function grantFor<A>(
   const grant = await keys.grants.authorizeCreation(
     {
       session: live,
-      name: `${client} on ${login.deviceName}`.slice(0, 100),
+      // Cut by whole characters: a split surrogate pair is not a name the key accepts.
+      name: truncateText(`${client} on ${login.deviceName}`, 100),
       scopes: login.scopes,
       expiresIn: keys.expiresIn,
       ...(input.secondFactor === undefined ? {} : { secondFactor: input.secondFactor }),

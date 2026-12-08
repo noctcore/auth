@@ -41,6 +41,7 @@ import type { AuthUser, StoredSession } from '../../ports/stores';
 import { hexDigestsEqual } from '../../crypto/hash';
 import { KEYED_HASH_PURPOSE } from '../../crypto/purposes';
 import { ok, type AuthResult } from '../../shared/errors';
+import { LONE_SURROGATE } from '../../shared/text';
 
 /** The session attribute that carries the `'at-issue'` stamp. */
 export const STANDING_ATTRIBUTE = 'twoFactorStanding';
@@ -142,9 +143,6 @@ const STANDING_PURPOSE = KEYED_HASH_PURPOSE.twoFactorStanding;
 const STAMP_SHAPE = /^(0|[1-9][0-9]{0,15})\.([0-9a-f]{64})$/u;
 
 type StandingSettings = NonNullable<Runtime['settings']['standing']>;
-
-/** A lone surrogate: UTF-8 encodes it as U+FFFD, so two such strings can share one encoding. */
-const LONE_SURROGATE = /\p{Cs}/u;
 
 /**
  * What the stamp's keyed hash covers: an unrestricted issue of this user,
