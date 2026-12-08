@@ -38,6 +38,8 @@ Sign-in through an identity provider is a plugin: `oauth` from `@noctcore/auth/o
 
 A device-code login is a plugin: `deviceCode` from `@noctcore/auth/device-code` lets a CLI sign in through the browser. The user types a code that is counted before it is compared, a signed-in user approves it, and the credential (a session, or an API key through the API keys plugin) is minted at the one poll that receives it, with its flows under `auth.deviceCode`.
 
+`email.domainPolicy` denies domains (or allows only yours) at every door that brings an address in: sign-up, an email change, invitations and a first OAuth sign-in, answered with one neutral code before anything is looked up. A list of disposable mail domains ships separately as `@noctcore/auth/disposable-domains`, so the core stays small and nothing is fetched at runtime. The list is the [disposable-email-domains](https://github.com/disposable-email-domains/disposable-email-domains) blocklist, dedicated to the public domain under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/); its commit, date and count are in `disposableDomainsSource` and in the header of the shipped file.
+
 Flows return results instead of throwing HTTP errors, and your app keeps its own routes. A response that sets a session or CSRF cookie, or answers for a session, must never be cached: `appendSetCookie` and `enforceNoStore(res)` keep a Node response `Cache-Control: private, no-store` over any cache header set later, and `markNoStore(headers)` does the same to a fetch `Headers`. The root README has a complete wiring example and the list of modules.
 
 - [Root README](https://github.com/noctcore/auth#readme)

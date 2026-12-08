@@ -294,6 +294,12 @@ export const email: readonly ConfigRow[] = [
     default: "`'standard'`",
     does: 'How every address is normalised before it is compared, stored or used as a counter key. An unknown name is refused at startup.',
   },
+  {
+    key: 'email.domainPolicy',
+    type: "{ allow?: string[]; deny?: string[] } | (domain) => 'allow' | 'deny'",
+    default: 'none',
+    does: 'Which domains may bring an address in, at sign-up, email change, invitations and a first OAuth sign-in. `example.com` is that domain only, `*.example.com` its subdomains; `deny` wins. Refused with `email_domain_not_allowed`. An invalid rule is refused at startup.',
+  },
 ];
 
 export const registration: readonly ConfigRow[] = [

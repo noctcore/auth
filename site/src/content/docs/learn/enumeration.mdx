@@ -92,6 +92,14 @@ Measured with Postgres and Redis on one laptop (`bun run bench:timing:stores`):
   gets.
 </Aside>
 
+### A denied email domain
+
+**`email.domainPolicy` answers one neutral code**, `email_domain_not_allowed`, at every door that introduces an address: sign-up, an email change request, creating, accepting and signing up through an invitation, and an account a first OAuth sign-in would create.
+
+**It is decided from the domain alone, before anything is looked up by the address**, so a denied address with an account and one without get the same answer after the same store calls, and sign-up does not hash the password for either: the same work an invalid address costs.
+
+**What the code does reveal is the rule itself**: anyone can learn which domains are denied by trying them. That is the point of the code (the user needs to hear "use another address"), and a list of throwaway domains is public anyway. Answering like a taken address instead would hide the rule, but it would tell a real user at a denied domain to check a mailbox that never gets mail. The details are in [Email domains](/auth/build/email-domains/).
+
 ### Errors carry two fields
 
 Every failure has a public `code` and an internal `reason` (`unknown_user`, `wrong_password`, `locked`). Only `toPublicError` output goes to the client; the reason goes to the audit trail and metrics.
@@ -130,6 +138,7 @@ The guide argues against hiding whether an account exists: full protection is ha
 | [A085](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A085-learning-lock-state-from-the-locked-answer.test.ts) | Learning account state from the explicit locked answer | `throttle/rules.ts`, `flows/login.ts` |
 | [A089](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A089-another-spelling-under-a-configured-email-policy.test.ts) | Another spelling of the victim's address under a configured email policy | `shared/email.ts`, `create-auth.ts` |
 | [A161](https://github.com/noctcore/auth/blob/main/packages/auth-drizzle/tests/attacks/A161-registering-one-address-twice-at-once-on-drizzle.test.ts) | Registering one address twice at once on the Drizzle user store | `auth-drizzle/user-store.ts`, `auth-drizzle/tables.ts` |
+| [A189](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A189-slipping-a-denied-email-domain-past-a-door.test.ts) | Slipping a denied email domain past a door, or learning accounts from the refusal | `shared/email-domains.ts`, `core/auth-core.ts` |
 
 </div>
 
