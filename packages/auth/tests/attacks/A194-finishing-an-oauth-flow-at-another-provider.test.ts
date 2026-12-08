@@ -115,44 +115,58 @@ describe('A194: finishing an OAuth flow at another provider', () => {
     expect(b.exchanged).toEqual([]);
   });
 
-  it('refuses a link flow started for A at B, so no identity at B is linked', async () => {
+  it.each([
+    ['acme', 'other'],
+    ['other', 'acme'],
+  ])('refuses a link flow started for %s at %s, so no identity is linked', async (from, at) => {
     const { app, b } = await twoProviders();
     const owner = await app.passwordUser('owner@example.com');
 
     const started = await app.auth.oauth.authorizeLink({
       session: owner.session,
-      provider: 'acme',
+      provider: from,
       meta: meta(),
     });
 
     if (!started.ok) throw new Error(started.reason);
 
-    const params = app.idp.approve(started.value.url, 's');
+    const params =
+      from === 'acme'
+        ? app.idp.approve(started.value.url, 's')
+        : new URLSearchParams({ state: started.value.state, code: 'code-from-b' });
+
     const cookie = app.cookieHeader(started.value);
+    const before = app.idp.requests.length;
+    const result = await app.finish(params, cookie, { provider: at, session: owner.session });
 
-    expect(
-      await app.finish(params, cookie, { provider: 'other', session: owner.session }),
-    ).toMatchObject({ ok: false, reason: 'provider_mismatch' });
-
+    expect(result).toMatchObject({ ok: false, reason: 'provider_mismatch' });
+    expect(result.clearStateCookie).toMatchObject({ value: '', attributes: { maxAge: 0 } });
     expect(b.exchanged).toEqual([]);
+    expect(app.idp.requests.length).toBe(before);
     expect(await app.store.listByUser(owner.userId)).toEqual([]);
-    await expectSpent(app, params, cookie, 'acme');
+    await expectSpent(app, params, cookie, from);
+    expect(b.exchanged).toEqual([]);
   });
 
   it('refuses a callback for a provider id the app does not have, and spends the flow', async () => {
-    const { app } = await twoProviders();
+    const { app, b } = await twoProviders();
 
     for (const provider of ['nope', 'ACME', 'acme ', '__proto__', 'constructor']) {
       const request = await app.start();
       const params = app.idp.approve(request.url, 's');
       const cookie = app.cookieHeader(request);
 
-      expect(await app.finish(params, cookie, { provider })).toMatchObject({
-        ok: false,
-        reason: 'provider_mismatch',
-      });
+      const before = app.idp.requests.length;
+      const result = await app.finish(params, cookie, { provider });
+
+      expect(result).toMatchObject({ ok: false, reason: 'provider_mismatch' });
+      expect(result.clearStateCookie).toMatchObject({ value: '', attributes: { maxAge: 0 } });
+      expect(app.idp.requests.length).toBe(before);
 
       await expectSpent(app, params, cookie, 'acme');
+      expect(app.idp.requests.length).toBe(before);
     }
+
+    expect(b.exchanged).toEqual([]);
   });
 });
