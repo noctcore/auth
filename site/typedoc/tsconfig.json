@@ -5,6 +5,7 @@
     "experimentalDecorators": true,
     "paths": {
       "@noctcore/auth": ["../../packages/auth/src/index.ts"],
+      "@noctcore/auth/api-keys": ["../../packages/auth/src/plugins/api-keys/index.ts"],
       "@noctcore/auth/argon2": ["../../packages/auth/src/password/argon2.ts"],
       "@noctcore/auth/testing": ["../../packages/auth/src/testing/index.ts"],
       "@noctcore/auth/two-factor": ["../../packages/auth/src/plugins/two-factor/index.ts"]
