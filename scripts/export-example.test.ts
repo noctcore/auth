@@ -260,11 +260,11 @@ describe('registryInstalls', () => {
 
 describe('exampleDatabaseUrl', () => {
   test('gives each example its schema unless the URL names one', () => {
-    expect(exampleDatabaseUrl('nestjs', 'postgresql://u:p@h:1/db')).toBe(
-      'postgresql://u:p@h:1/db?schema=example_nestjs',
+    expect(exampleDatabaseUrl('nestjs-drizzle', 'postgresql://u:p@h:1/db')).toBe(
+      'postgresql://u:p@h:1/db?schema=example_nestjs_drizzle',
     );
 
-    expect(exampleDatabaseUrl('nestjs', 'postgresql://u:p@h:1/db?schema=mine')).toBe(
+    expect(exampleDatabaseUrl('nestjs-drizzle', 'postgresql://u:p@h:1/db?schema=mine')).toBe(
       'postgresql://u:p@h:1/db?schema=mine',
     );
 
