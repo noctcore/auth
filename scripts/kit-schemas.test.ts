@@ -5,13 +5,17 @@ import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
+  declaredMigrationCheck,
   kitDrift,
   kitFolders,
   migrationDrift,
+  missingStoreModels,
   prismaDrift,
   prismaModels,
   SHIPPED_PRISMA,
+  stripComment,
   shippedMigrations,
+  storeModels,
 } from './kit-schemas.js';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
@@ -30,7 +34,8 @@ describe('the kits hold the schema the packages ship', () => {
     expect(kits.length).toBeGreaterThanOrEqual(3);
   });
 
-  // One test per kit, so a kit added later (a Drizzle kit) is covered with no edit here.
+  // One test per kit, so a kit added later is checked with no edit here: a Drizzle kit must hold
+  // the shipped migrations or declare a check of its own (see kit-schemas.ts).
   for (const kit of kits) {
     test(`examples/${relative(join(ROOT, 'examples'), kit)}`, () => {
       expect(kitDrift(kit, ROOT)).toEqual([]);
@@ -137,5 +142,205 @@ describe('migrationDrift', () => {
 
   test('the shipped migrations are found', () => {
     expect([...shippedMigrations(ROOT).keys()]).toContain('0000_auth_tables.sql');
+  });
+
+  test('a required kit with no copy fails closed, whatever its own migrations are called', () => {
+    kit({ 'drizzle/0000_brave_wolf.sql': 'x' }, (dir, found) => {
+      const problems = migrationDrift(up, dir, found, true);
+
+      expect(problems).toHaveLength(1);
+      expect(problems[0]).toContain('holds no copy of the shipped migrations');
+      expect(problems[0]).toContain('migrationCheck');
+    });
+  });
+
+  test('a renumbered copy of the shipped files does not count', () => {
+    kit({ 'drizzle/0003_a.sql': 'one\n', 'drizzle/0004_b.sql': 'two\n' }, (dir, found) => {
+      expect(migrationDrift(up, dir, found, true)).toHaveLength(1);
+    });
+  });
+
+  test('a required kit with verbatim copies passes', () => {
+    kit({ 'drizzle/0000_a.sql': 'one\n', 'drizzle/0001_b.sql': 'two\n' }, (dir, found) => {
+      expect(migrationDrift(up, dir, found, true)).toEqual([]);
+    });
+  });
+});
+
+describe('declaredMigrationCheck', () => {
+  test('accepts a script that the test script runs', () => {
+    expect(
+      declaredMigrationCheck({
+        noctcoreKit: { migrationCheck: 'check:migrations' },
+        scripts: { 'check:migrations': 'bun check.ts', test: 'npm run check:migrations && vitest' },
+      }),
+    ).toEqual({ script: 'check:migrations' });
+  });
+
+  test('refuses a bare flag, a missing script and a script nothing runs', () => {
+    expect(declaredMigrationCheck({ noctcoreKit: { migrationCheck: true } }).problem).toContain(
+      'not a script',
+    );
+
+    expect(
+      declaredMigrationCheck({ noctcoreKit: { migrationCheck: 'x' }, scripts: { test: 'vitest' } })
+        .problem,
+    ).toContain('not a script');
+
+    expect(
+      declaredMigrationCheck({
+        noctcoreKit: { migrationCheck: 'x' },
+        scripts: { x: 'true', test: 'vitest' },
+      }).problem,
+    ).toContain('not run by the test script');
+  });
+
+  test('declares nothing by default', () => {
+    expect(declaredMigrationCheck({})).toEqual({});
+  });
+});
+
+describe('kitDrift on a Drizzle kit', () => {
+  function drizzleKit(
+    manifest: Record<string, unknown>,
+    sql: Record<string, string>,
+    run: (dir: string) => void,
+  ): void {
+    const dir = mkdtempSync(join(tmpdir(), 'kit-drizzle-'));
+
+    try {
+      writeFileSync(join(dir, 'package.json'), JSON.stringify(manifest));
+
+      for (const [name, text] of Object.entries(sql)) {
+        mkdirSync(dirname(join(dir, name)), { recursive: true });
+        writeFileSync(join(dir, name), text);
+      }
+
+      run(dir);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  const depends = { dependencies: { '@noctcore/auth-drizzle': '^1.0.0' } };
+
+  const copies = Object.fromEntries(
+    [...shippedMigrations(ROOT)].map(([name, text]) => [`drizzle/${name}`, text]),
+  );
+
+  test('fails a kit that only generates its own migrations', () => {
+    drizzleKit(depends, { 'drizzle/0000_brave_wolf.sql': 'x' }, (dir) => {
+      const problems = kitDrift(dir, ROOT);
+
+      expect(problems).toHaveLength(1);
+      expect(problems[0]).toContain('holds no copy of the shipped migrations');
+    });
+  });
+
+  test('passes a kit that holds the shipped migrations, and fails one that edited a file', () => {
+    drizzleKit(depends, copies, (dir) => expect(kitDrift(dir, ROOT)).toEqual([]));
+
+    const edited = { ...copies, 'drizzle/0000_auth_tables.sql': 'edited' };
+
+    drizzleKit(depends, edited, (dir) => expect(kitDrift(dir, ROOT)).toHaveLength(1));
+  });
+
+  test('passes a kit that declares a check its test script runs, fails a bare flag', () => {
+    const own = {
+      ...depends,
+      noctcoreKit: { migrationCheck: 'check:db' },
+      scripts: { 'check:db': 'true', test: 'npm run check:db' },
+    };
+
+    drizzleKit(own, {}, (dir) => expect(kitDrift(dir, ROOT)).toEqual([]));
+
+    drizzleKit({ ...own, scripts: { 'check:db': 'true', test: 'vitest' } }, {}, (dir) => {
+      const problems = kitDrift(dir, ROOT);
+
+      expect(problems).toHaveLength(2);
+      expect(problems[0]).toContain('not run by the test script');
+      expect(problems[1]).toContain('holds no copy');
+    });
+  });
+
+  test('does not apply to a kit that does not depend on the package', () => {
+    drizzleKit({ dependencies: {} }, {}, (dir) => expect(kitDrift(dir, ROOT)).toEqual([]));
+  });
+});
+
+describe('stores need their models', () => {
+  const stores = storeModels(ROOT);
+
+  test('the models of each store are derived from the package source', () => {
+    expect(stores.get('PrismaSessionStore')).toEqual(['AuthSession', 'AuthSessionEpoch']);
+    expect(stores.get('PrismaCounterStore')).toEqual(['AuthCounter']);
+    expect(stores.get('PrismaTokenStore')).toEqual(['AuthToken']);
+    expect(stores.get('PrismaMembershipStore')).toEqual(['AuthMember', 'AuthMemberScope']);
+    expect(stores.get('PrismaApiKeyStore')).toEqual(['AuthApiKey']);
+    expect(stores.get('PrismaInvitationStore')).toEqual(['AuthInvitation']);
+
+    expect(stores.get('PrismaProviderAccountStore')).toEqual([
+      'AuthProviderAccount',
+      'AuthProviderAccountOwner',
+    ]);
+
+    expect(stores.get('PrismaTwoFactorStore')).toEqual([
+      'AuthRecoveryCodes',
+      'AuthStepUp',
+      'AuthTrustedDevice',
+      'AuthTwoFactor',
+    ]);
+  });
+
+  test('every shipped model belongs to a store', () => {
+    const owned = new Set([...stores.values()].flat());
+
+    expect([...prismaModels(shipped).keys()].filter((name) => !owned.has(name))).toEqual([]);
+  });
+
+  test('fails when a used store lacks a model, including a companion table', () => {
+    const source = 'new PrismaSessionStore(prisma); prismaStores({})';
+
+    expect(missingStoreModels(stores, source, new Set(['AuthToken', 'AuthSession']))).toEqual([
+      "PrismaSessionStore is used but model AuthSessionEpoch is not in the kit's schema",
+    ]);
+
+    expect(missingStoreModels(stores, source, new Set())).toHaveLength(3);
+    expect(missingStoreModels(stores, 'nothing', new Set())).toEqual([]);
+
+    expect(
+      missingStoreModels(stores, source, new Set(['AuthToken', 'AuthSession', 'AuthSessionEpoch'])),
+    ).toEqual([]);
+  });
+});
+
+describe('prisma parsing', () => {
+  test('keeps a // inside a string literal', () => {
+    expect(stripComment('url String @default("http://x") // note')).toBe(
+      'url String @default("http://x") ',
+    );
+  });
+
+  test('a changed default with // in it is drift', () => {
+    const base = 'model AuthA {\n  u String @default("http://a")\n}';
+
+    expect(prismaDrift(base, base.replace('http://a', 'http://b'))).toHaveLength(1);
+  });
+
+  test('reads indented models and compares enums', () => {
+    const base = 'model AuthA {\n  id String @id\n}\nenum AuthKind {\n  A\n  B\n}';
+    const kit = '  model AuthA {\n    id Int @id\n  }\n  enum AuthKind {\n    A\n  }';
+
+    expect(prismaDrift(base, kit)).toHaveLength(2);
+
+    expect(prismaDrift(base, 'enum AuthGone {\n  A\n}')).toEqual([
+      'enum AuthGone is not in the shipped schema',
+    ]);
+  });
+
+  test('a model of the kit named Authors is its own', () => {
+    expect(prismaDrift('model AuthA {\n  id String\n}', 'model Authors {\n  id String\n}')).toEqual(
+      [],
+    );
   });
 });
