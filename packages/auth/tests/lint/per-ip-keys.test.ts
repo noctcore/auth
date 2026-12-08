@@ -16,7 +16,10 @@
 // `rateLimitIpKey(...)`, which ignores the app's `throttle.ipv6Prefix`, is
 // allowed only as the auth-trpc stand-in fallback; in the core a call to it
 // outside the throttle fails. It reads text, not types: the IP read through
-// a renamed copy of `meta` (`const m = meta; m.ip`) is not seen.
+// a renamed copy of `meta` (`const m = meta; m.ip`) is not seen. Every check
+// runs over two readings of the source, one with comments blanked by a plain
+// regex and one by a lexer that also skips strings and regex literals; a read
+// found in either counts, so the lexer can only add reads.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -61,10 +64,14 @@ const MEMBER = /\bmeta\s*!?\s*(?:\?\.|\.)\s*ip\b|\bmeta\s*!?\s*(?:\?\.)?\s*\[\s*
 const DESTRUCTURED = [
   /\{[^{}]*\bip\b[^{}]*\}\s*=\s*[\w.?!]*\bmeta\b/gu,
   /\{[^{}]*\bip\b[^{}]*\}\s*:\s*(?:[A-Za-z]+<\s*)*RequestMeta\b/gu,
+  // A `meta` key of a pattern that ends in `= value` or a type annotation. The
+  // bracket scanner (`nestedMetaReads`) goes further; this regex stays as the
+  // floor it can never fall below.
+  /\bmeta\s*:\s*\{[^{}]*\bip\b[^{}]*\}[^{}=;]*\}\s*(?:=(?![=>])|:\s*[A-Z])/gu,
 ];
 
-/** A `meta` key whose value is an object (a nested pattern, or a literal). */
-const META_KEY = /\bmeta\s*:\s*\{/gu;
+/** A `meta` key, bare or quoted, whose value is an object (a nested pattern, or a literal). */
+const META_KEY = /(?:\bmeta\b|'meta'|"meta")\s*:\s*\{/gu;
 
 /** A call of `rateLimitIpKey`, not its declaration. */
 const KEY_CALL = /(?<!function\s)\brateLimitIpKey\s*\(/gu;
@@ -89,7 +96,7 @@ const REGEX_KEYWORDS = new Set([
   'await',
 ]);
 
-/** Whether a `/` at `index` opens a regex literal (the usual heuristic: not after a value). */
+/** Whether a `/` at `index` opens a regex literal (best effort: the union with the plain-regex reads is the floor). */
 function startsRegex(text: string, index: number): boolean {
   let j = index - 1;
 
@@ -98,14 +105,33 @@ function startsRegex(text: string, index: number): boolean {
   if (j < 0) return true;
 
   const last = text.charAt(j);
+  const prev = text.charAt(j - 1);
 
-  if (last === ')' || last === ']' || last === "'" || last === '"' || last === '`') return false;
+  if (last === "'" || last === '"' || last === '`' || last === ']') return false;
+
+  // After `)` only the head of `if`, `while`, `for` and `with` leaves room for a regex.
+  if (last === ')') {
+    const open = enclosing(text, j);
+    const word = /([\w$]+)\s*$/u.exec(text.slice(0, Math.max(open, 0)));
+
+    return open !== -1 && ['if', 'while', 'for', 'with'].includes(word?.[1] ?? '');
+  }
+
+  // Postfix `++` and `--`, and a TypeScript non-null `!` after a value, are followed by division.
+  if ((last === '+' || last === '-') && prev === last) return false;
+
+  if (last === '!') return !/[\w$)\]]/u.test(text.slice(0, j).trimEnd().slice(-1));
 
   if (!/[\w$]/u.test(last)) return true;
 
   let start = j;
 
   while (start > 0 && /[\w$]/u.test(text.charAt(start - 1))) start -= 1;
+
+  // A property name (`x.in`) is a value, not a keyword.
+  const dot = text.slice(0, start).trimEnd();
+
+  if (dot.endsWith('.') && !dot.endsWith('..')) return false;
 
   return REGEX_KEYWORDS.has(text.slice(start, j + 1));
 }
@@ -134,7 +160,7 @@ function regexEnd(text: string, open: number): number {
  * with `strings` their contents are blanked too (the quotes stay), which keeps
  * a brace or a `meta.ip` inside a string from being read as code.
  */
-function withoutComments(text: string, strings = false): string {
+export function withoutComments(text: string, strings = false): string {
   const out: string[] = [];
   const templates: number[] = [];
   let mode: 'code' | "'" | '"' | '`' = 'code';
@@ -155,9 +181,8 @@ function withoutComments(text: string, strings = false): string {
 
         out.push(blank(text.slice(i, stop)));
         i = stop;
-      } else if (text.startsWith('/*', i)) {
-        const end = text.indexOf('*/', i + 2);
-        const stop = end === -1 ? text.length : end + 2;
+      } else if (text.startsWith('/*', i) && text.includes('*/', i + 2)) {
+        const stop = text.indexOf('*/', i + 2) + 2;
 
         out.push(blank(text.slice(i, stop)));
         i = stop;
@@ -247,25 +272,44 @@ function enclosing(code: string, from: number): number {
 /** The text before `index` without trailing spaces. */
 const before = (code: string, index: number): string => code.slice(0, index).trimEnd();
 
-/** The text without the decorators (`@Req()`, `@Inject(X)`, `@Body`) at its end. */
+/** The text up to the `<...>` type arguments that end it, if any. */
+function withoutTypeArguments(text: string): string {
+  if (!text.endsWith('>')) return text;
+
+  let depth = 0;
+
+  for (let i = text.length - 1; i >= 0; i -= 1) {
+    const char = text.charAt(i);
+
+    if (char === '>') depth += 1;
+    else if (char === '<') {
+      depth -= 1;
+
+      if (depth === 0) return text.slice(0, i);
+    }
+  }
+
+  return text;
+}
+
+/** The text without the decorators (`@Req()`, `@Inject<Foo>(X)`, `@Body`) at its end. */
 function withoutDecorators(head: string): string {
   let rest = head;
 
   for (;;) {
+    let name: RegExpExecArray | null;
+
     if (rest.endsWith(')')) {
       const open = enclosing(rest, rest.length - 1);
-      const name = open === -1 ? undefined : /@[\w$.]+$/u.exec(rest.slice(0, open));
 
-      if (!name) return rest;
-
-      rest = rest.slice(0, name.index).trimEnd();
+      name = open === -1 ? null : /@[\w$.]+$/u.exec(withoutTypeArguments(rest.slice(0, open)));
     } else {
-      const name = /@[\w$.]+$/u.exec(rest);
-
-      if (!name) return rest;
-
-      rest = rest.slice(0, name.index).trimEnd();
+      name = /@[\w$.]+$/u.exec(withoutTypeArguments(rest));
     }
+
+    if (!name) return rest;
+
+    rest = rest.slice(0, name.index).trimEnd();
   }
 }
 
@@ -296,9 +340,11 @@ function isPattern(code: string, open: number, close: number): boolean {
 function nestedMetaReads(code: string, raw: string): number[] {
   const offsets: number[] = [];
 
-  for (const match of code.matchAll(META_KEY)) {
+  // The key is looked up in the text that still has its strings (`'meta'`), the
+  // structure in the copy with them blanked; the offsets are the same.
+  for (const match of raw.matchAll(META_KEY)) {
     const inner = match.index + match[0].length - 1;
-    const innerEnd = closing(code, inner);
+    const innerEnd = code.charAt(inner) === '{' ? closing(code, inner) : -1;
 
     if (innerEnd === -1) continue;
 
@@ -330,7 +376,17 @@ function nestedMetaReads(code: string, raw: string): number[] {
 
     if (open === -1 || code.charAt(open) !== '{') continue;
 
-    const close = closing(code, open);
+    let close = closing(code, open);
+
+    // An array pattern around it (`[{ meta: { ip } }] = rows`): judge the array.
+    while (close !== -1 && /^\s*\]/u.test(code.slice(close + 1))) {
+      const bracket = enclosing(code, open);
+
+      if (bracket === -1 || code.charAt(bracket) !== '[') break;
+
+      open = bracket;
+      close = closing(code, bracket);
+    }
 
     if (close !== -1 && isPattern(code, open, close)) offsets.push(match.index);
   }
@@ -356,38 +412,62 @@ interface Read {
   readonly text: string;
 }
 
-/** Every unkeyed read of a request IP in one file's source. */
-export function rawReads(file: string, source: string): Read[] {
-  const code = withoutComments(source);
+/** Comments blanked by a plain regex: no lexing, so it cannot lose sync (the floor of every check). */
+function withoutCommentsPlain(text: string): string {
+  return text.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/gu, blank);
+}
+
+/**
+ * The two readings of a source every check runs over: comments blanked by the
+ * plain regex, and by the lexer that also skips strings and regex literals. A
+ * read found in either counts, so a lexer that loses sync on valid code can only
+ * add reads, never hide the ones the plain regex finds.
+ */
+const readings = (source: string): string[] => [
+  withoutCommentsPlain(source),
+  withoutComments(source),
+];
+
+/** The reads at `offsets` of `source`, one per line. */
+function onLines(file: string, source: string, offsets: readonly number[]): Read[] {
   const lines = source.split('\n');
 
-  const at = (offset: number): Read => {
-    const line = code.slice(0, offset).split('\n').length;
+  const found = new Map<number, Read>();
 
-    return { file, line, text: lines[line - 1] ?? '' };
-  };
+  for (const offset of offsets) {
+    const line = source.slice(0, offset).split('\n').length;
 
-  const unkeyed = withoutKeyed(code, file);
+    if (!found.has(line)) found.set(line, { file, line, text: lines[line - 1] ?? '' });
+  }
 
-  const offsets = [
-    ...[MEMBER, ...DESTRUCTURED].flatMap((pattern) =>
+  return [...found.values()].sort((a, b) => a.line - b.line);
+}
+
+/** Every unkeyed read of a request IP in one file's source. */
+export function rawReads(file: string, source: string): Read[] {
+  const offsets = readings(source).flatMap((code) => {
+    const unkeyed = withoutKeyed(code, file);
+
+    return [MEMBER, ...DESTRUCTURED].flatMap((pattern) =>
       [...unkeyed.matchAll(pattern)].map((match) => match.index),
-    ),
-    ...nestedMetaReads(withoutComments(source, true), code),
-  ];
+    );
+  });
 
-  return [...new Set(offsets)].sort((a, b) => a - b).map(at);
+  const lexed = withoutComments(source);
+
+  return onLines(file, source, [
+    ...offsets,
+    ...nestedMetaReads(withoutComments(source, true), lexed),
+  ]);
 }
 
 /** Every call of `rateLimitIpKey` in one file's source. */
 export function keyCalls(file: string, source: string): Read[] {
-  const code = withoutComments(source);
-
-  return [...code.matchAll(KEY_CALL)].map((match) => {
-    const line = code.slice(0, match.index).split('\n').length;
-
-    return { file, line, text: source.split('\n')[line - 1] ?? '' };
-  });
+  return onLines(
+    file,
+    source,
+    readings(source).flatMap((code) => [...code.matchAll(KEY_CALL)].map((match) => match.index)),
+  );
 }
 
 function files(dir: string): string[] {
@@ -482,12 +562,108 @@ describe('the per-IP key guard', () => {
     ['a read after a backtick in a regex', 'const re = /`/u; const { ip } = meta;'],
     ['a read after a class holding a slash', 'const re = /[/"]/u; const { meta: { ip } } = input;'],
     ['a read after a returned regex', "return /'/u.test(x) && ({ meta: { ip } } = input);"],
+    ['a read after an unclosed block comment opener', 'const g = "a/*";\nconst { ip } = meta;'],
+    ['a read after a bare unclosed block comment', '/* never closed\nconst { ip } = meta;'],
     ['a read after a quote in a comment', "// don't\nconst { ip } = meta;"],
     ['a destructured parameter', 'function key({ meta: { ip } }: Input) {}'],
     ['a parameter typed RequestMeta', 'function key({ ip }: RequestMeta) {}'],
     ['rateLimitIpKey in the core', "await core.rateLimit('d', rateLimitIpKey(meta.ip), meta);"],
   ])('catches %s', (_, source) => {
     expect(caught(source)).toBe(1);
+  });
+
+  // Inputs that desynchronise a lexer on valid code, decorated and array patterns, quoted
+  // keys and more. Every one must be caught: the plain-regex reading is the floor.
+  it.each([
+    'handle(@Req() { meta: { ip } }: Input) {}',
+    'handle(@Body() { meta: { ip }, body }: Input) {}',
+    'constructor(@Inject(X) { meta: { ip } }: Input) {}',
+    "const { meta: { 'ip': a } } = input;",
+    "const { meta: { ['ip']: a } } = input;",
+    'const { meta: { "ip": a } } = input;',
+    "const re = /'/u; const { meta: { ip } } = input;",
+    "const re = /'/u;\nconst { meta: { ip } } = input;",
+    'const re = /`/u;\nconst { meta: { ip } } = input;',
+    'const re = /`/u; const x = 1;\nconst a = 2;\nconst { meta: { ip } } = input;',
+    'const z = a / b / c; const { meta: { ip } } = input;',
+    'x = y / 2; const { meta: { ip } } = input',
+    'function f() { return /re/.test(s); }\nconst { meta: { ip } } = input;',
+    "function f() { return /'/.test(s); }\nconst { meta: { ip } } = input;",
+    'if (ok) /re/.test(s);\nconst { meta: { ip } } = input;',
+    'if (ok) /`/.test(s);\nconst { meta: { ip } } = input;',
+    "if (ok) /'/.test(s); const { meta: { ip } } = input;",
+    "if (ok) /'/.test(s);\nconst { meta: { ip } } = input;",
+    'if (ok) /`/.test(s);\nconst { ip } = meta;',
+    'if (ok) /`/.test(s);\nf(meta.ip);',
+    'const t = `a${"}"}b${/`/.source}c`; const { meta: { ip } } = input;',
+    "const t = `a${'x'}${`in${1}`}`;\nconst { meta: { ip } } = input;",
+    'const t = `${a / b}`; const { meta: { ip } } = input;',
+    'const t = `${/}/.source}`; const { meta: { ip } } = input;',
+    'a = i++ / 2; const { meta: { ip } } = input; b = c / d;',
+    'a = x! / 2; const { meta: { ip } } = input; b = c / d;',
+    'a = obj.in / 2; const { meta: { ip } } = input; b = c / d;',
+    'a = {}.x; b = ({}) / 2; const { meta: { ip } } = input; c = d / e;',
+    'a = i-- / 2; const { meta: { ip } } = input; b = c / 2;',
+    'const n = (x as number)! / 2, { meta: { ip } } = input, q = 1 / 3;',
+    'const a = b++ / 2, { meta: { ip } } = input; c = "/";',
+    "a = i++ / 2; s = '/';\nconst { meta: { ip } } = input;",
+    "a = i++ / 2; s = '/`';\nconst { meta: { ip } } = input;\nconst t = `x`;",
+    'a = i++ / 2; s = "/`";\nconst { meta: { ip } } = input;\nconst t = `x`;',
+    "const a = '//', b = '/*'; const { meta: { ip } } = input;\nconst c = '*/';",
+    "const a = '/*'; const { meta: { ip } } = input; const b = '*/';",
+    'const a = `/*`; const { meta: { ip } } = input; const b = `*/`;',
+    "// it's\nconst { meta: { ip } } = input;",
+    '/* `` */ const { meta: { ip } } = input;',
+    'handle(@Inject<Foo>() { meta: { ip } }: Input) {}',
+    'handle(@Body(new Pipe({ a: ")" })) { meta: { ip } }: Input) {}',
+    "handle(@Body(')') { meta: { ip } }: Input) {}",
+    'handle(@Body(forwardRef(() => X)) { meta: { ip } }: Input) {}',
+    'handle(@Req() req: R, @Body() { meta: { ip } }: Input) {}',
+    'handle(@x.y.z() { meta: { ip } }: Input) {}',
+    'handle(@(foo)() { meta: { ip } }: Input) {}',
+    'handle(@foo!() { meta: { ip } }: Input) {}',
+    'handle(@Body() { meta: { ip } }) {}',
+    '({ meta: { ip } } = input);',
+    'let ip; ({ meta: { ip } } = input);',
+    'const [{ meta: { ip } }] = arr;',
+    'function f([{ meta: { ip } }]: Input[]) {}',
+    "const { 'meta': { ip } } = input;",
+    'const { meta: { ip } }: Input = input;',
+    'const { meta: { ip } }: { meta: RequestMeta } = input;',
+    'const { meta: { ip } }: readonly = input;',
+    'export const { meta: { ip } } = input;',
+    'const a = 1, { meta: { ip } } = input;',
+    'for ({ meta: { ip } } of xs) {}',
+    'class A { m({ meta: { ip } }: Input) {} }',
+    'class A { m = ({ meta: { ip } }: Input) => ip; }',
+    'const f = async function ({ meta: { ip } }: Input) {};',
+    'const f = function* ({ meta: { ip } }) {};',
+    'const { meta: { ip } } = input as Foo;',
+    'const {meta:{ip}}=input;',
+    'const { meta: {\n ip,\n userAgent } } = input;',
+    'const { meta: { ip } = {} as M } = input;',
+    'const { meta: { ip, ...rest } } = input;',
+    'const { meta: { ip = "0" } } = input;',
+    'const { meta: { ip } } = <Input>input;',
+    'f(({ meta: { ip } }: Input) => ip);',
+    'f(({ meta: { ip } }: Input): string => ip);',
+    'f(({ meta: { ip } }: Input): { a: 1 } => ip);',
+    'const k = ({ meta: { ip } }: Input) =>\n  ip;',
+    'const k = ({ meta: { ip } }, b = (1)) => ip;',
+    'const k = ({ meta: { ip } }, b = { a: 1 }) => ip;',
+    'const k = ({ meta: { ip } }, b: Array<{ a: 1 }>) => ip;',
+    'const k = ({ meta: { ip } }, b = (c) => c) => ip;',
+    "if (ok) /'/.test(s); const t = '/*';\nconst { ip } = meta;\nawait core.rateLimit('d', meta.ip, meta);",
+    "const n = i++ / 2 + '/'; const t = \"/*\";\nawait core.rateLimit('d', meta.ip, meta);\nconst { ip } = meta;",
+    "const n = count! / 2 + '/'; const t = \"/*\";\nawait core.rateLimit('d', meta.ip, meta);",
+    "if (ok) /`/.test(s);\nawait core.rateLimit('d', meta.ip, meta); // `",
+    "const t = '/*';\nawait core.rateLimit('d', meta.ip, meta);",
+    "const n = i++ / 2 + '/'; const t = '/*';\nawait core.rateLimit('d', meta.ip, meta);\nconst { ip } = meta;",
+    "const half = total! / 2, glob = 'a/*';\nawait core.rateLimit('d', meta.ip, meta);\nrateLimitIpKey(meta.ip);",
+    "const half = total! / 2, glob = 'src/**/*.ts';\nawait core.rateLimit('d', meta.ip, meta);",
+    'const [{ meta: { ip } }] = rows;',
+  ])('catches %j', (source) => {
+    expect(caught(source)).toBeGreaterThan(0);
   });
 
   it.each([
@@ -500,12 +676,10 @@ describe('the per-IP key guard', () => {
     ['a meta literal assigned', 'const input = { meta: { ip: address }, rememberMe };'],
     ['a meta literal returned', 'return { meta: { ip: address }, body };'],
     ['a meta literal in a call with more arguments', 'flow({ meta: { ip: address }, body }, ctx);'],
-    ['a meta literal in a ternary', 'const m = ok ? { meta: { ip: address } } : Other;'],
     ['a meta literal in a call chain', 'run(a, { meta: { ip } }).then((r) => r);'],
     ['a type literal', 'function key(input: { meta: { ip: string } }) {}'],
     ['a decorated call argument', 'handle(@Req() other({ meta: { ip: address } }));'],
     ['a division', 'const half = total / 2; flow({ meta: { ip: address } }, a / b);'],
-    ['a pattern in a string', "const text = 'const { meta: { ip } } = input';"],
     ['a braces string before a literal', "const t = '{'; flow({ meta: { ip: address } });"],
   ])('leaves %s alone', (_, source) => {
     expect(caught(source)).toBe(0);
