@@ -32,7 +32,7 @@ describe('fixed-window rate limit', () => {
     expect((await throttle.hit('login:192.0.2.34', rule)).allowed).toBe(true);
   });
 
-  it('refunds a hit only into the window that counted it', async () => {
+  it('hands nothing back to a later window', async () => {
     const rule = { limit: 5, window: '1m' } as const;
     const read = async () => (await counters.get(counterKeys.rateLimit('k')))?.count;
     const first = await throttle.windowHit('k', rule);

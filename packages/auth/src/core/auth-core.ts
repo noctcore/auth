@@ -297,8 +297,10 @@ export class AuthCore<U extends AuthUser, A> implements PluginContext<U, A> {
    * The answer to a hit: none while the window has room or the door only
    * logs, a `rate_limited` failure otherwise. A full window writes one audit
    * row (`rate_limit.logged` in log mode, else `rate_limit.exceeded`) per
-   * window, even when a refund lets the count cross the limit again. A
-   * marker the store cannot write is logged and the row written anyway: it
+   * window, even when a refund lets the count cross the limit again, except
+   * in the window's final second (the marker lapses 1 s early), where a
+   * refund followed by a re-cross can write one more row. A marker the store
+   * cannot write is logged and the row written anyway: it
    * never blocks a request in log mode, and an enforced door still refuses.
    */
   private async refusal(
