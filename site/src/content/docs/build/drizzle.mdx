@@ -82,6 +82,16 @@ export const providerAccounts = new DrizzleProviderAccountStore({ db });
 
 The rows have no foreign key to your user table: when you delete a user, call `providerAccounts.unlinkAll(userId)`. The user's owner row stays after the last account goes (a user id and a number): delete it with the user if you want none left. The token columns hold what your cipher wrote, and only when you ask the plugin to keep tokens.
 
+## What the package does not include
+
+`@noctcore/auth-drizzle` ships the user, token, session, counter and provider account stores, and nothing for the other plugins (`packages/auth-drizzle/src/index.ts` exports no more). With Drizzle you have these ways out:
+
+- **Two-factor, membership and invitations:** use `RedisTwoFactorStore`, `RedisMembershipStore` and `RedisInvitationStore` from `@noctcore/auth-redis` beside the Drizzle stores, or write your own store.
+- **API keys:** write an `ApiKeyStore` on your tables and run it through `apiKeyStoreConformance` from `@noctcore/auth/testing`; `PrismaApiKeyStore` is the only shipped one ([API keys](/auth/build/api-keys/#the-store)).
+- **Device-code login and OAuth:** covered. The device-code plugin runs on the token store above, and `DrizzleProviderAccountStore` is the OAuth store.
+
+[Pick your stack](/auth/start/choose-a-stack/) has the full table, and [Writing a store adapter](/auth/build/store-adapter/) says what a store of your own must guarantee.
+
 ## The cleanup job
 
 Expired session and counter rows are invisible but take space until `deleteExpiredAuthRows` deletes them, in batches on each table's `valid_until` index. It repeats the expiry test on each outer `DELETE`, so a counter restarted while the job waited for its lock is kept. Leave a table out with `tables: ['sessions']` when you keep counters in Redis.

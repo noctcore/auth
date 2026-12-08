@@ -26,6 +26,8 @@ import providersTs from '../../../../snippets/build/oidc/providers.ts?raw';
 | `redirectUri` | required | The authorization callback URL, exactly. |
 | `scopes` | `['read:user', 'user:email']` | Must include `user:email` (or `user`, which contains it): the address comes from the emails API. |
 
+The plugin's `store` option takes a provider account store: `PrismaProviderAccountStore` from `@noctcore/auth-prisma` or `DrizzleProviderAccountStore` from `@noctcore/auth-drizzle` ([the store](/auth/build/oidc/#the-store)).
+
 ## What GitHub vouches for
 
 - **The identity is the numeric user id** from `GET /user`, as a string. Never the login: a login can be renamed, and someone else can then take the old one.
