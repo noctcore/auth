@@ -348,6 +348,8 @@ describe('nestjs-trpc', () => {
       })),
     );
 
+    // The first visit is handed its cookies, so it is private: the next one is not.
+    await call(browser, url, 'account.health');
     await call(browser, url, 'account.health');
     expect(browser.lastHeaders.get('cache-control')).toBe(rule);
 
@@ -355,7 +357,7 @@ describe('nestjs-trpc', () => {
       csrfToken: browser.csrf,
     });
 
-    expect(browser.lastHeaders.get('cache-control')).toBe('no-store');
+    expect(browser.lastHeaders.get('cache-control')).toBe('private, no-store');
     expect(browser.lastHeaders.get('cdn-cache-control')).toBeNull();
   });
 });

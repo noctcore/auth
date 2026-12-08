@@ -8,9 +8,11 @@
  *   `rateLimited` and `writesCookies`, plus `publicProcedure` (CSRF on mutations) and
  *   `protectedProcedure` (CSRF and a valid session).
  * - `assertProceduresGuarded(router)` fails on a procedure built with neither.
- * - `authResponseMeta(responseMeta)` keeps `Cache-Control: no-store` on a
- *   response that handed out a CSRF token, whatever the app's own
- *   `responseMeta` sets.
+ * - A response that carries a session or a cookie is marked `Cache-Control:
+ *   private, no-store`, over the app's own cache headers: on the Node
+ *   adapters as the headers go out, on the fetch adapter through
+ *   `authResponseMeta(responseMeta)`, which drops the cache headers the
+ *   app's `responseMeta` returns on such a response.
  * - The nestjs-trpc classes run the same bodies; `AuthGuardMiddleware` is the
  *   closed-by-default global for nestjs-trpc.
  * - `toTRPCError` and `authErrorFormatter` map refusals to tRPC errors
