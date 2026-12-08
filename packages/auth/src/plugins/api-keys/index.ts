@@ -131,7 +131,15 @@ export function apiKeys<A = Record<string, never>>(options: ApiKeysOptions) {
           {},
         );
 
+      const allowedScopes: readonly string[] = Object.freeze([...settings.scopes]);
+
       return {
+        /**
+         * The scopes the allowlist holds, read only: a route that asks for a
+         * scope outside it can be refused where it is defined, because
+         * `requireScope` refuses such a scope on every request.
+         */
+        allowedScopes,
         /**
          * Creates a key for the session's owner and returns it once. Needs a
          * fresh session and the second factor (a step-up, or `secondFactor`).

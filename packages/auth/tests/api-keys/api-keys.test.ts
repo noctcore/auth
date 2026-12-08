@@ -85,6 +85,18 @@ describe('api keys: startup checks', () => {
   });
 });
 
+describe('api keys: allowedScopes', () => {
+  it('lists the allowlist, read only, and ignores later changes to the options list', () => {
+    const scopes = ['repo:read', 'repo:write'];
+    const { auth } = apiKeyApp({ plugin: { scopes } });
+
+    scopes.push('admin');
+
+    expect(auth.apiKeys.allowedScopes).toEqual(['repo:read', 'repo:write']);
+    expect(Object.isFrozen(auth.apiKeys.allowedScopes)).toBe(true);
+  });
+});
+
 describe('api keys: create', () => {
   it('returns the key once, in the documented format, and stores only its hash', async () => {
     const t = apiKeyApp();
