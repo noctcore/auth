@@ -15,8 +15,9 @@
 //   src/session-cookies.ts (the token route and every cookie write); core
 //   http/no-store.ts (`private, no-store` held until the headers go out:
 //   `setHeader` ignores cache headers from then on and `writeHead` sets the
-//   mark again). Fastify writes its `reply.header` values through the raw
-//   response's `writeHead`, which drops them the same way.
+//   mark again, keeping a `no-transform` the app asked for, as `@Sse()`
+//   does). Fastify is expected to work through its raw response the same
+//   way; not tested.
 // Learn: Trust proxy and client IPs, "Caches in front of the app"; Build, "Use with NestJS"
 import {
   Controller,
@@ -27,12 +28,13 @@ import {
   Post,
   Req,
   Res,
+  Sse,
   type CallHandler,
   type ExecutionContext,
   type NestInterceptor,
 } from '@nestjs/common';
 import { NO_STORE, type AuthUser } from '@noctcore/auth';
-import { map, type Observable } from 'rxjs';
+import { map, of, type Observable } from 'rxjs';
 import { afterEach, describe, expect, it } from 'vitest';
 import { CurrentUser, Public, SessionCookies } from '../../src';
 import { AccountController, boot, Browser, EMAIL, PASSWORD, type Booted } from '../support';
@@ -71,6 +73,12 @@ class CachedController {
   @Header('Cache-Control', PUBLIC)
   token(@Req() req: unknown, @Res({ passthrough: true }) res: unknown) {
     return this.cookies.csrfToken(req, res);
+  }
+
+  /** An event stream: Nest sends its own `Cache-Control`, with `no-transform`. */
+  @Sse('events')
+  events(): Observable<{ data: string }> {
+    return of({ data: 'one' });
   }
 
   @Post('signout')
@@ -156,6 +164,31 @@ describe('A702: a session response kept by a CDN through Nest', () => {
 
     expect(exempt.body).toEqual({ user: t.userId });
     expect(exempt.headers['cache-control']).toBe(NO_STORE);
+  });
+
+  it('keeps a signed-in event stream private and keeps the no-transform it asked for', async () => {
+    t = await bootCached();
+    const browser = await signedIn();
+
+    const stream = await browser.send('GET', '/cached/events');
+
+    expect(stream.status).toBe(200);
+    expect(stream.headers['content-type']).toContain('text/event-stream');
+    expect(stream.headers['cache-control']).toBe(`${NO_STORE}, no-transform`);
+    expect(cdnRules(stream.headers)).toEqual([]);
+  });
+
+  it('keeps a signed-in request the guard never sees private, through the CSRF middleware', async () => {
+    t = await bootCached();
+    const browser = await signedIn();
+
+    // No route matches, so no guard runs: only the middleware read the session.
+    const missing = await browser.send('GET', '/nowhere');
+
+    expect(missing.status).toBe(404);
+    expect(missing.setCookies).toEqual([]);
+    expect(missing.headers['cache-control']).toBe(NO_STORE);
+    expect(cdnRules(missing.headers)).toEqual([]);
   });
 
   it('keeps the token route and a sign-out private over the route rule', async () => {
