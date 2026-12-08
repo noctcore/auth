@@ -87,6 +87,14 @@ A sign-out that cannot delete the session must not leave it usable. The store ca
 
 **Only a second failure throws.** When the epoch write fails as well, `logout` throws and the session stays valid; both failures are logged with the user id and the error's name and code, never the token or a store message. The NestJS, tRPC and Next.js sign-out helpers clear the session and CSRF cookies even then, and answer the error.
 
+### A check that fails signs no one in
+
+A session check can fail halfway: the session store, the user's epoch or the activity write throws, the user lookup throws, or an app's `onSessionValidate` or `sessionStanding` hook throws (one that reads the counter store as well). Code that caught the error and carried on would let the request through on a session nothing finished checking, one whose epoch has moved or that a hook would refuse.
+
+**The core lets the error out.** `validateRequest` rejects and never answers with a session ([A190](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A190-a-broken-store-or-hook-read-as-signed-in.test.ts)). It reads no counter store itself: a counter only enters the check through a hook that reads one.
+
+**The adapters answer `internal`.** The NestJS guard and CSRF middleware answer a fixed `500`, a `@Public()` route included ([A192](https://github.com/noctcore/auth/blob/main/packages/auth-nestjs/tests/attacks/A192-a-broken-store-or-hook-read-as-signed-in-through-nest.test.ts)). Over HTTP, tRPC answers `internal` to every procedure of the request, public ones too, and to a call whose user lookup failed ([A193](https://github.com/noctcore/auth/blob/main/packages/auth-trpc/tests/attacks/A193-a-broken-store-or-hook-read-as-signed-in-through-trpc.test.ts)). In Next.js, `requireSession` answers `internal`, `getSession` answers `null`, and a wrapped Route Handler or Server Action answers `internal` without running, `session: 'optional'` included ([A191](https://github.com/noctcore/auth/blob/main/packages/auth-nextjs/tests/attacks/A191-a-broken-store-or-hook-read-as-signed-in-through-nextjs.test.ts)). Each logs only the error's name, since a store error can carry the session key.
+
 ## Session handles
 
 A "where you're signed in" page needs a name for each session, so the user can sign one out. The store key would do, but it is the storage identity of a bearer secret: anything that reads the page (a script injected into it, a browser extension, a shared screen, a client log) would learn the key of every session on the account, and could match those keys against a leaked session store.
@@ -143,6 +151,10 @@ The defaults written out, and the two routes behind a "where you're signed in" p
 | [A118](https://github.com/noctcore/auth/blob/main/packages/auth-prisma/tests/attacks/A118-touching-an-expired-session-on-postgres.test.ts) | Bringing an expired session back to life through a touch on the Postgres store | `auth-prisma/session-store.ts` |
 | [A121](https://github.com/noctcore/auth/blob/main/packages/auth-prisma/tests/attacks/A121-cleanup-at-the-expiry-boundary-on-postgres.test.ts) | Signing a user out early through the expired-row cleanup on the Postgres stores | `auth-prisma/cleanup.ts` |
 | [A177](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A177-a-sign-out-that-silently-fails.test.ts) | Keeping a session usable through a sign-out that silently fails | `session/session-manager.ts`, `flows/session-management.ts` |
+| [A190](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A190-a-broken-store-or-hook-read-as-signed-in.test.ts) | A broken store or a throwing hook read as signed in | `flows/session-validation.ts`, `session/session-manager.ts` |
+| [A191](https://github.com/noctcore/auth/blob/main/packages/auth-nextjs/tests/attacks/A191-a-broken-store-or-hook-read-as-signed-in-through-nextjs.test.ts) | A broken store or a throwing hook read as signed in, through Next.js | `auth-nextjs/create.ts`, `auth-nextjs/action.ts` |
+| [A192](https://github.com/noctcore/auth/blob/main/packages/auth-nestjs/tests/attacks/A192-a-broken-store-or-hook-read-as-signed-in-through-nest.test.ts) | A broken store or a throwing hook read as signed in, through NestJS | `auth-nestjs/session.guard.ts`, `auth-nestjs/csrf-check.ts` |
+| [A193](https://github.com/noctcore/auth/blob/main/packages/auth-trpc/tests/attacks/A193-a-broken-store-or-hook-read-as-signed-in-through-trpc.test.ts) | A broken store or a throwing hook read as signed in, through tRPC | `auth-trpc/context.ts`, `auth-trpc/middlewares.ts` |
 
 </div>
 
