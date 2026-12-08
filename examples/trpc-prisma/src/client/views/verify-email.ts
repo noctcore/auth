@@ -20,6 +20,8 @@ const NOTES = [
   },
 ];
 
+const FILES = ['src/client/views/verify-email.ts', 'src/server/router.ts (verifyEmailLink)'];
+
 export const verifyEmailView: View = {
   access: 'any',
   render(context) {
@@ -31,10 +33,18 @@ export const verifyEmailView: View = {
         lead: 'This link is incomplete. Open the link from the mail again, or send a new one from your account.',
         body: [],
         notes: NOTES,
+        files: FILES,
       };
     }
 
+    const lead = h(
+      'p',
+      { class: 'lead' },
+      'One click and this address is confirmed for your account.',
+    );
+
     const button = h('button', { type: 'button', class: 'button' }, 'Confirm my address');
+    const actions = h('div', { class: 'form-actions' }, button);
     const result = h('div', { role: 'status', class: 'form-status' });
     const error = h('div', { role: 'alert', class: 'form-error' });
 
@@ -46,16 +56,24 @@ export const verifyEmailView: View = {
       api.verifyEmailLink
         .mutate({ token })
         .then(async ({ signedIn }) => {
-          button.remove();
           await context.refresh();
 
+          const next = signedIn
+            ? h('a', { href: ROUTES.account, 'data-route': true }, 'Go to your account')
+            : h('a', { href: ROUTES.signIn, 'data-route': true }, 'Sign in to continue');
+
+          actions.remove();
+
           replace(
-            result,
-            'Your address is confirmed. ',
+            lead,
             signedIn
-              ? h('a', { href: ROUTES.account, 'data-route': true }, 'Go to your account')
-              : h('a', { href: ROUTES.signIn, 'data-route': true }, 'Sign in to continue'),
+              ? 'Your session was renewed with the confirmed address.'
+              : 'Every session of this account was ended, so sign in again where you use it.',
           );
+
+          replace(result, 'Your address is confirmed. ', next);
+          // The button that had focus is gone: hand focus to the way on.
+          next.focus();
         })
         .catch((problem: unknown) => {
           button.disabled = false;
@@ -66,9 +84,9 @@ export const verifyEmailView: View = {
 
     return {
       title: 'Confirm your email address',
-      lead: 'One click and this address is confirmed for your account.',
-      body: [h('div', { class: 'form-actions' }, button), error, result],
+      body: [lead, actions, error, result],
       notes: NOTES,
+      files: FILES,
     };
   },
 };

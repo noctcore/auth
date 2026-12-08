@@ -60,7 +60,7 @@ export async function register(
   await form.getByLabel('Email').fill(email);
   await form.getByLabel('Password', { exact: true }).fill(options.password ?? PASSWORD);
   await form.getByRole('button', { name: 'Create account' }).click();
-  await expect(form.getByRole('status')).toContainText('you can sign in');
+  await expect(page.getByRole('status').filter({ hasText: 'you can sign in' })).toBeVisible();
 }
 
 export async function signIn(

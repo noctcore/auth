@@ -2,12 +2,18 @@ import { h, replace, uid } from '../dom';
 import { deviceName, timeAgo } from '../device';
 import { describeError } from '../errors';
 import { createForm, password } from '../form';
-import { withFreshAuth } from '../fresh-auth';
+import { withProof } from '../fresh-auth';
+import { liveRegion, type Live } from '../live';
+import { qrCode } from '../qr';
 import { currentSession, type User } from '../session';
-import { api } from '../trpc';
+import { api, authCode } from '../trpc';
 import type { View, ViewContext } from '../view';
 
 type SessionRow = Awaited<ReturnType<typeof api.sessions.query>>[number];
+
+/** Where the kit's mail goes: its demo mailer prints instead of sending. */
+export const MAIL_HINT =
+  'In this kit the mail is printed in the server terminal (or written to MAIL_OUTBOX).';
 
 /** A titled block of the account page; `body` is replaced when the block re-renders. */
 function block(title: string, description: string) {
@@ -25,32 +31,56 @@ function block(title: string, description: string) {
   return { element, body };
 }
 
+interface ActionOptions {
+  readonly label: string;
+  readonly busy: string;
+  readonly live: Live;
+  readonly action: () => Promise<void>;
+  /** Ends sessions or removes a protection: drawn in the stop color. */
+  readonly danger?: boolean;
+  readonly attributes?: Record<string, string>;
+}
+
 /** A button that runs `action`, disabled while it runs, with its answer in `live`. */
-function actionButton(
-  label: string,
-  busy: string,
-  live: HTMLElement,
-  action: () => Promise<void>,
-  attributes: Record<string, string> = {},
-): HTMLButtonElement {
-  const button = h('button', { type: 'button', class: 'button secondary', ...attributes }, label);
+function actionButton(options: ActionOptions): HTMLButtonElement {
+  const button = h(
+    'button',
+    {
+      type: 'button',
+      class: options.danger === true ? 'button secondary danger' : 'button secondary',
+      ...options.attributes,
+    },
+    options.label,
+  );
 
   button.addEventListener('click', () => {
     button.disabled = true;
     button.setAttribute('aria-busy', 'true');
-    replace(button, busy);
-    replace(live);
+    replace(button, options.busy);
+    options.live.clear();
 
-    action()
-      .catch((error: unknown) => {
-        live.setAttribute('role', 'alert');
-        replace(live, describeError(error).message);
-      })
+    options
+      .action()
+      .catch((error: unknown) => options.live.fail(describeError(error).message))
       .finally(() => {
         button.disabled = false;
         button.removeAttribute('aria-busy');
-        replace(button, label);
+        replace(button, options.label);
       });
+  });
+
+  return button;
+}
+
+/** A button that copies `text`, and says so in a status region a screen reader reads. */
+function copyButton(label: string, text: () => string, live: Live): HTMLButtonElement {
+  const button = h('button', { type: 'button', class: 'button secondary' }, label);
+
+  button.addEventListener('click', () => {
+    navigator.clipboard
+      .writeText(text())
+      .then(() => live.say('Copied.'))
+      .catch(() => live.fail('Copying did not work here: select the text and copy it instead.'));
   });
 
   return button;
@@ -82,28 +112,9 @@ function emailBlock(context: ViewContext, user: User) {
       return;
     }
 
-    const live = h('p', { class: 'form-status', role: 'status' });
+    const live = liveRegion();
     const byCode = currentSession().emailVerification === 'code';
     const confirm = h('div', { class: 'stack' });
-
-    const send = actionButton(
-      byCode ? 'Send a code' : 'Send a confirmation link',
-      'Sending…',
-      live,
-      async () => {
-        await api.requestEmailVerification.mutate();
-        live.setAttribute('role', 'status');
-
-        replace(
-          live,
-          byCode
-            ? 'A code is on its way. Enter it below.'
-            : 'A link is on its way. Open it from the mail to confirm.',
-        );
-
-        if (byCode) replace(confirm, codeForm().form);
-      },
-    );
 
     const codeForm = () =>
       createForm({
@@ -130,7 +141,22 @@ function emailBlock(context: ViewContext, user: User) {
         },
       });
 
-    replace(body, line, h('div', { class: 'row' }, send), live, confirm);
+    const send = actionButton({
+      label: byCode ? 'Send a code' : 'Send a confirmation link',
+      busy: 'Sending…',
+      live,
+      action: async () => {
+        await api.requestEmailVerification.mutate();
+
+        live.say(
+          `${byCode ? 'A code is on its way. Enter it below.' : 'A link is on its way. Open it from the mail to confirm.'} ${MAIL_HINT}`,
+        );
+
+        if (byCode) replace(confirm, codeForm().form);
+      },
+    });
+
+    replace(body, line, h('div', { class: 'row' }, send), live.element, confirm);
   };
 
   draw(user);
@@ -141,10 +167,8 @@ function emailBlock(context: ViewContext, user: User) {
 function passwordBlock() {
   const { element, body } = block(
     'Password',
-    'Changing it signs out every other device. It needs a password entered in the last few minutes.',
+    'Changing it signs out every other device and renews this session.',
   );
-
-  const gate = h('div', { class: 'gate' });
 
   const form = createForm({
     name: 'Change password',
@@ -172,19 +196,32 @@ function passwordBlock() {
       password_too_long: 'newPassword',
       breached_password: 'newPassword',
     },
-    onSubmit: (handle) =>
-      withFreshAuth(gate, async () => {
-        await api.changePassword.mutate({
-          currentPassword: password(handle, 'currentPassword'),
+    onSubmit: async (handle) => {
+      const currentPassword = password(handle, 'currentPassword');
+
+      const change = () =>
+        api.changePassword.mutate({
+          currentPassword,
           newPassword: password(handle, 'newPassword'),
         });
 
-        handle.reset();
-        handle.status('Password changed. Every other device is signed out.');
-      }),
+      try {
+        await change();
+      } catch (error) {
+        if (authCode(error) !== 'fresh_auth_required') throw error;
+
+        // The form already asked for the current password: use it as the
+        // fresh proof instead of asking for it a second time.
+        await api.reauthenticate.mutate({ password: currentPassword });
+        await change();
+      }
+
+      handle.reset();
+      handle.status('Password changed. Every other device is signed out.');
+    },
   });
 
-  replace(body, form.form, gate);
+  replace(body, form.form);
 
   return element;
 }
@@ -201,7 +238,36 @@ function twoFactorBlock(
     'After your password, a code from an authenticator app. Recovery codes cover a lost phone.',
   );
 
+  const gate = h('div', { class: 'gate' });
+
   const drawOn = (remaining: number): void => {
+    const live = liveRegion();
+
+    const fresh = actionButton({
+      label: 'New recovery codes',
+      busy: 'Making codes…',
+      live,
+      action: () =>
+        withProof(gate, 'replace your recovery codes', async () => {
+          const { recoveryCodes } = await api.twoFactorRecoveryCodes.mutate();
+
+          drawCodes(recoveryCodes);
+        }),
+    });
+
+    const off = actionButton({
+      label: 'Turn off',
+      busy: 'Turning off…',
+      live,
+      danger: true,
+      action: () =>
+        withProof(gate, 'turn off two-step sign-in', async () => {
+          await api.twoFactorDisable.mutate();
+          await context.refresh();
+          drawOff('Two-step sign-in is off. Your password alone signs you in now.');
+        }),
+    });
+
     replace(
       body,
       h(
@@ -210,13 +276,20 @@ function twoFactorBlock(
         h('span', { class: 'badge badge-ok' }, 'On'),
         `${remaining} recovery code${remaining === 1 ? '' : 's'} left.`,
       ),
+      h('div', { class: 'row' }, fresh, off),
+      gate,
+      live.element,
     );
   };
 
   const drawCodes = (codes: readonly string[]): void => {
+    const live = liveRegion();
     const done = h('button', { type: 'button', class: 'button' }, 'I have saved them');
 
-    done.addEventListener('click', () => drawOn(codes.length));
+    done.addEventListener('click', () => {
+      drawOn(codes.length);
+      body.querySelector('button')?.focus();
+    });
 
     replace(
       body,
@@ -227,17 +300,25 @@ function twoFactorBlock(
         'Save these recovery codes somewhere safe, away from your phone. Each one signs you in once. They are shown only now.',
       ),
       h(
-        'ol',
+        'ul',
         { class: 'codes', 'aria-label': 'Recovery codes', 'data-testid': 'recovery-codes' },
         ...codes.map((code) => h('li', {}, code)),
       ),
-      h('div', { class: 'form-actions' }, done),
+      h(
+        'div',
+        { class: 'form-actions' },
+        done,
+        copyButton('Copy the codes', () => codes.join('\n'), live),
+      ),
+      live.element,
     );
 
     done.focus();
   };
 
   const drawEnrollment = (enrollment: { secret: string; uri: string }): void => {
+    const live = liveRegion();
+
     const confirm = createForm({
       name: 'Turn on two-step sign-in',
       fields: [
@@ -260,6 +341,24 @@ function twoFactorBlock(
       },
     });
 
+    // Leaving setup half done throws the pending key away.
+    const cancel = h('button', { type: 'button', class: 'button secondary' }, 'Cancel setup');
+
+    cancel.addEventListener('click', () => {
+      cancel.disabled = true;
+
+      withProof(gate, 'cancel the setup', async () => {
+        await api.twoFactorDisable.mutate();
+        drawOff();
+        body.querySelector('button')?.focus();
+      }).catch((error: unknown) => {
+        cancel.disabled = false;
+        live.fail(describeError(error).message);
+      });
+    });
+
+    confirm.form.querySelector('.form-actions')?.append(cancel);
+
     replace(
       body,
       h(
@@ -268,14 +367,23 @@ function twoFactorBlock(
         h(
           'li',
           {},
+          h('p', {}, 'Scan this code with your authenticator app.'),
           h(
-            'p',
-            {},
-            'Add this key to your authenticator app, or ',
-            h('a', { href: enrollment.uri }, 'open it in the app'),
-            '.',
+            'div',
+            { class: 'enroll-key' },
+            qrCode(enrollment.uri, 'QR code of the key for your authenticator app'),
+            h(
+              'div',
+              { class: 'enroll-manual' },
+              h('p', { class: 'hint' }, 'No camera? Type this key instead:'),
+              h('p', { class: 'secret', 'data-testid': 'totp-secret' }, grouped(enrollment.secret)),
+              h(
+                'div',
+                { class: 'row' },
+                copyButton('Copy the key', () => enrollment.secret, live),
+              ),
+            ),
           ),
-          h('p', { class: 'secret', 'data-testid': 'totp-secret' }, grouped(enrollment.secret)),
         ),
         h(
           'li',
@@ -284,29 +392,37 @@ function twoFactorBlock(
           confirm.form,
         ),
       ),
+      gate,
+      live.element,
     );
   };
 
-  if (status.enabled) {
-    drawOn(status.recoveryCodesRemaining);
+  const drawOff = (message?: string): void => {
+    const live = liveRegion();
 
-    return element;
-  }
+    const start = actionButton({
+      label: 'Set up two-step sign-in',
+      busy: 'Starting…',
+      live,
+      action: () =>
+        withProof(gate, 'set up two-step sign-in', async () =>
+          drawEnrollment(await api.twoFactorEnroll.mutate()),
+        ),
+    });
 
-  const gate = h('div', { class: 'gate' });
-  const live = h('p', { class: 'form-error' });
+    replace(
+      body,
+      h('p', { class: 'email-line' }, h('span', { class: 'badge' }, 'Off')),
+      h('div', { class: 'row' }, start),
+      gate,
+      live.element,
+    );
 
-  const start = actionButton('Set up two-step sign-in', 'Starting…', live, () =>
-    withFreshAuth(gate, async () => drawEnrollment(await api.twoFactorEnroll.mutate())),
-  );
+    if (message !== undefined) live.say(message);
+  };
 
-  replace(
-    body,
-    h('p', { class: 'email-line' }, h('span', { class: 'badge' }, 'Off')),
-    h('div', { class: 'row' }, start),
-    live,
-    gate,
-  );
+  if (status.enabled) drawOn(status.recoveryCodesRemaining);
+  else drawOff();
 
   return element;
 }
@@ -318,10 +434,13 @@ function sessionsBlock() {
   );
 
   const gate = h('div', { class: 'gate' });
-  const live = h('p', { class: 'form-status', role: 'status' });
+  const live = liveRegion();
 
   const draw = async (): Promise<void> => {
-    const sessions = await api.sessions.query();
+    // This browser first, then the most recently active.
+    const sessions = [...(await api.sessions.query())].sort(
+      (a, b) => Number(b.current) - Number(a.current) || b.lastActiveAt - a.lastActiveAt,
+    );
 
     const list = h(
       'ul',
@@ -332,13 +451,18 @@ function sessionsBlock() {
     const others = sessions.some((session) => !session.current);
 
     const everyone = others
-      ? actionButton('Sign out other devices', 'Signing out…', live, () =>
-          withFreshAuth(gate, async () => {
-            await api.revokeOtherSessions.mutate();
-            await draw();
-            replace(live, 'Every other device is signed out.');
-          }),
-        )
+      ? actionButton({
+          label: 'Sign out other devices',
+          busy: 'Signing out…',
+          live,
+          danger: true,
+          action: () =>
+            withProof(gate, 'sign out every other device', async () => {
+              await api.revokeOtherSessions.mutate();
+              await draw();
+              live.say('Every other device is signed out.');
+            }),
+        })
       : null;
 
     replace(
@@ -346,7 +470,7 @@ function sessionsBlock() {
       list,
       everyone === null ? null : h('div', { class: 'row' }, everyone),
       gate,
-      live,
+      live.element,
     );
   };
 
@@ -364,19 +488,20 @@ function sessionsBlock() {
 
     const revoke = session.current
       ? null
-      : actionButton(
-          'Sign out',
-          'Signing out…',
+      : actionButton({
+          label: 'Sign out',
+          busy: 'Signing out…',
           live,
-          () =>
-            withFreshAuth(gate, async () => {
+          danger: true,
+          action: () =>
+            withProof(gate, `sign out ${name}`, async () => {
               const { revoked } = await api.revokeSession.mutate({ handle: session.handle });
 
               await draw();
-              replace(live, revoked ? `${name} is signed out.` : 'That session had already ended.');
+              live.say(revoked ? `${name} is signed out.` : 'That session had already ended.');
             }),
-          { 'aria-label': `Sign out ${name}, active ${seen}` },
-        );
+          attributes: { 'aria-label': `Sign out ${name}, active ${seen}` },
+        });
 
     return h('li', { class: 'session' }, h('div', {}, title, meta), revoke);
   };
@@ -400,7 +525,8 @@ export const accountView: View = {
 
     return {
       title: 'Your account',
-      lead: `Signed in as ${user.email}.`,
+      files: ['src/client/views/account.ts', 'src/client/fresh-auth.ts', 'src/server/router.ts'],
+      lead: 'Each change here proves something first, and renews the session when it does.',
       body: [
         emailBlock(context, user),
         passwordBlock(),
@@ -410,7 +536,15 @@ export const accountView: View = {
       notes: [
         {
           term: 'Fresh authentication',
-          text: 'Changing the password, setting up two-step sign-in and signing out devices need a password entered in the last few minutes (freshAuth). When it is older, the server answers fresh_auth_required and this page asks for it in place.',
+          text: 'Setting up two-step sign-in and signing out devices need a password entered in the last few minutes (`freshAuth`). When it is older, the server answers `fresh_auth_required` and the block asks for it in place, naming the change it is for. The password form uses the current password it already asks for.',
+        },
+        {
+          term: 'Step-up with the second factor',
+          text: 'Turning two-step sign-in off and replacing the recovery codes also need a code proved in this session. The server answers `second_factor_required`, and the code goes to `twoFactorStepUp`: a stolen password alone cannot remove the second factor.',
+        },
+        {
+          term: 'Recovery codes, once',
+          text: 'The server stores only hashes of the recovery codes, so this page can show them once, right after they are made. Cancel setup throws the pending key away.',
         },
         {
           term: 'Handles, not session keys',

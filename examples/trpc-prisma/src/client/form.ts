@@ -46,6 +46,27 @@ interface BuiltField {
   readonly hintId: string | undefined;
 }
 
+/** A password input with a Show button, so a long passphrase can be checked before it is sent. */
+function withReveal(input: HTMLInputElement): HTMLElement {
+  // A toggle button: the name stays "Show password", aria-pressed says whether it is on.
+  const toggle = h(
+    'button',
+    { type: 'button', class: 'reveal', 'aria-pressed': 'false', 'aria-controls': input.id },
+    'Show',
+    h('span', { class: 'visually-hidden' }, ' password'),
+  );
+
+  toggle.addEventListener('click', () => {
+    const shown = input.type === 'password';
+
+    input.type = shown ? 'text' : 'password';
+    toggle.setAttribute('aria-pressed', String(shown));
+    input.focus();
+  });
+
+  return h('div', { class: 'input-reveal' }, input, toggle);
+}
+
 function buildField(spec: FieldSpec): { row: HTMLElement; field: BuiltField } {
   const id = uid(spec.name);
   const hintId = spec.hint === undefined ? undefined : `${id}-hint`;
@@ -69,10 +90,12 @@ function buildField(spec: FieldSpec): { row: HTMLElement; field: BuiltField } {
   const hint = hintId === undefined ? null : h('p', { class: 'hint', id: hintId }, spec.hint);
   const label = h('label', { for: id }, spec.label);
 
+  const control = spec.type === 'password' ? withReveal(input) : input;
+
   const row =
     spec.type === 'checkbox'
       ? h('div', { class: 'field field-check' }, input, label, hint, error)
-      : h('div', { class: 'field' }, label, hint, input, error);
+      : h('div', { class: 'field' }, label, hint, control, error);
 
   return { row, field: { input, error, hintId } };
 }
@@ -151,6 +174,11 @@ export function createForm(options: FormOptions): FormHandle {
     reset() {
       form.reset();
       clear();
+
+      // A revealed password goes back to dots.
+      form
+        .querySelectorAll<HTMLButtonElement>('.reveal[aria-pressed="true"]')
+        .forEach((toggle) => toggle.click());
     },
   };
 

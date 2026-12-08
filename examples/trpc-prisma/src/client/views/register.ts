@@ -1,5 +1,5 @@
 import { ROUTES } from '../../routes';
-import { h } from '../dom';
+import { append, h } from '../dom';
 import { createForm, password } from '../form';
 import { api } from '../trpc';
 import type { View } from '../view';
@@ -35,15 +35,38 @@ export const registerView: View = {
           password: password(handle, 'password'),
         });
 
-        handle.reset();
-        handle.status(
-          'Done. If this address can be used, a confirmation mail is on its way and you can sign in now.',
+        // The form is done with: the answer and the way on take its place. The
+        // region is in the page before its text, so a screen reader reads it.
+        const signIn = h(
+          'a',
+          { class: 'button', href: ROUTES.signIn, 'data-route': true },
+          'Sign in',
         );
+
+        const done = h('div', { class: 'done', role: 'status' });
+
+        handle.form.replaceWith(done);
+
+        requestAnimationFrame(() => {
+          append(
+            done,
+            h(
+              'p',
+              {},
+              'Done. If this address can be used, a confirmation mail is on its way and you can sign in now.',
+            ),
+            h('p', { class: 'hint' }, 'In this kit the mail is printed in the server terminal.'),
+            signIn,
+          );
+
+          signIn.focus();
+        });
       },
     });
 
     return {
       title: 'Create an account',
+      files: ['src/client/views/register.ts', 'src/server/router.ts (register)'],
       lead: 'An email address and a password. You can add a second step later.',
       body: [
         form.form,
@@ -61,7 +84,11 @@ export const registerView: View = {
         },
         {
           term: 'CSRF token in a header',
-          text: 'The first query handed the page a readable csrf cookie. Every mutation copies it into x-csrf-token; a form on another site cannot set that header.',
+          text: 'The first query handed the page a readable `csrf` cookie. Every mutation copies it into `x-csrf-token`; a form on another site cannot set that header.',
+        },
+        {
+          term: 'Mail in this kit',
+          text: 'The demo mailer prints each mail in the server terminal, or appends it to the file in `MAIL_OUTBOX`: open the link or copy the code from there.',
         },
       ],
     };

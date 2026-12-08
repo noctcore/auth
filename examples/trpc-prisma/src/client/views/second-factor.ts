@@ -25,6 +25,7 @@ export const secondFactorView: View = {
     if (pending === null) {
       return {
         title: 'Two-step sign-in',
+        files: ['src/client/views/second-factor.ts', 'src/server/router.ts (secondFactor)'],
         lead: 'This step has expired. Sign in again to get a new one.',
         body: [h('a', { class: 'button', href: ROUTES.signIn, 'data-route': true }, 'Sign in')],
         notes: NOTES,
@@ -64,6 +65,12 @@ export const secondFactorView: View = {
     const input = form.form.querySelector('input');
     const label = form.form.querySelector('label');
 
+    const lead = h(
+      'p',
+      { class: 'lead' },
+      'Your password was right. Now enter the 6-digit code your authenticator app shows.',
+    );
+
     const toggle = h(
       'button',
       { type: 'button', class: 'link-button' },
@@ -75,6 +82,13 @@ export const secondFactorView: View = {
 
       if (label !== null)
         replace(label, method === 'totp' ? 'Code from your authenticator app' : 'Recovery code');
+
+      replace(
+        lead,
+        method === 'totp'
+          ? 'Your password was right. Now enter the 6-digit code your authenticator app shows.'
+          : 'Your password was right. Now enter one of the recovery codes you saved. Each works once.',
+      );
 
       if (input !== null) {
         input.inputMode = method === 'totp' ? 'numeric' : 'text';
@@ -90,8 +104,17 @@ export const secondFactorView: View = {
 
     return {
       title: 'Two-step sign-in',
-      lead: 'Your password was right. Now enter the 6-digit code your authenticator app shows.',
-      body: [form.form, h('p', { class: 'aside-link' }, toggle)],
+      files: ['src/client/views/second-factor.ts', 'src/server/router.ts (secondFactor)'],
+      lead,
+      body: [
+        form.form,
+        h('p', { class: 'aside-link' }, toggle),
+        h(
+          'p',
+          { class: 'aside-link' },
+          h('a', { href: ROUTES.signIn, 'data-route': true }, 'Start over from sign in'),
+        ),
+      ],
       notes: NOTES,
     };
   },
