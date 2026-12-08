@@ -95,9 +95,9 @@ export async function login<U extends AuthUser, A>(
   // slot is reserved here and handed back only by a correct password. Spent,
   // it refuses before the account's own budgets, so a caller past it cannot
   // lock anyone out, and answers like a wrong password after the same verify.
-  const daily = await core.rateLimit('login-daily', ipKey, meta);
+  const daily = await core.reserveRateLimit('login-daily', ipKey, meta);
 
-  const gate = daily
+  const gate = daily.refusal
     ? null
     : await core.throttle.gateLogin(account, meta.ip, deviceId, credential?.id);
 
@@ -164,7 +164,8 @@ export async function login<U extends AuthUser, A>(
   // password does, or the lockout's next answer would tell the two apart.
   const credit = async (): Promise<void> => {
     await core.throttle.loginSucceeded(account, meta.ip, gate.viaDevice ? deviceId : null);
-    await core.refundRateLimit('login-daily', ipKey);
+    // Never throws: a refund the store cannot take leaves the slot counted.
+    await daily.refund();
 
     if (credential.passwordHash && core.hasher.needsRehash(credential.passwordHash))
       await rehash(core, credential.id, credential.passwordHash, input.password, meta);

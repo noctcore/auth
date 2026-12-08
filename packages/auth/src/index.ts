@@ -190,6 +190,7 @@ export type {
   NewLock,
   PermanentLockOptions,
   RateLimitRule,
+  WindowHit,
 } from './throttle/rules';
 export type { AuthConfig, AuthPlugin, Door, PasswordResetJob } from './core/config';
 export { DEFAULT_DOOR_LIMITS } from './core/config';

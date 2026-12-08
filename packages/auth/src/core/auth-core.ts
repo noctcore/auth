@@ -42,7 +42,7 @@ import { frozenCopy, frozenUser, tryFrozenView } from '../shared/frozen';
 import type { RequestMeta } from '../shared/meta';
 import { accountKey } from '../throttle/counter-keys';
 import { createDeviceToken, verifyDeviceToken } from '../throttle/device-token';
-import type { LockTarget, NewLock } from '../throttle/rules';
+import type { LockTarget, NewLock, WindowHit } from '../throttle/rules';
 import type { Throttle } from '../throttle/throttle';
 import type { OneTimeTokens } from '../tokens/one-time-tokens';
 
@@ -257,34 +257,68 @@ export class AuthCore<U extends AuthUser, A> implements PluginContext<U, A> {
     key: string,
     meta: RequestMeta | undefined,
   ): Promise<AuthFailure | null> {
-    const rule = this.#deps.doors.for(door, key);
-    const hit = await this.throttle.hit(`${door}:${key}`, rule);
+    return (await this.reserveRateLimit(door, key, meta)).refusal;
+  }
 
+  /**
+   * One hit on a door's window, as `rateLimit`, with a `refund` that hands
+   * the hit back: for a door that counts only failures, which takes the hit
+   * before the check (so a parallel burst cannot overrun the limit) and
+   * refunds it when the check passes. The refund lands only in the window
+   * that counted the hit, and never throws: a store that cannot take it
+   * back leaves the hit counted (it only over-counts) and is logged.
+   */
+  async reserveRateLimit(
+    door: Door,
+    key: string,
+    meta: RequestMeta | undefined,
+  ): Promise<{ readonly refusal: AuthFailure | null; readonly refund: () => Promise<void> }> {
+    const scope = `${door}:${key}`;
+    const rule = this.#deps.doors.for(door, key);
+    const hit = await this.throttle.windowHit(scope, rule);
+
+    const refund = async (): Promise<void> => {
+      try {
+        await this.throttle.refund(scope, rule, hit.resetAt);
+      } catch (error) {
+        this.logger.error('Rate limit refund failed; the attempt stays counted', {
+          door,
+          error: describeError(error),
+        });
+      }
+    };
+
+    return { refusal: await this.refusal(door, rule.mode, hit, scope, meta), refund };
+  }
+
+  /**
+   * The answer to a hit: none while the window has room or the door only
+   * logs, a `rate_limited` failure otherwise. A full window writes one audit
+   * row (`rate_limit.logged` in log mode, else `rate_limit.exceeded`) per
+   * window, even when a refund lets the count cross the limit again.
+   */
+  private async refusal(
+    door: Door,
+    mode: 'enforce' | 'log',
+    hit: WindowHit,
+    scope: string,
+    meta: RequestMeta | undefined,
+  ): Promise<AuthFailure | null> {
     if (hit.allowed) return null;
 
-    // A door in log mode lets the request through: one row per window says
-    // it would have refused, so the limit can be measured before it bites.
-    if (rule.mode === 'log') {
-      if (hit.firstRefusal) await this.emit({ type: 'rate_limit.logged', reason: door }, meta);
+    if (hit.firstRefusal && (await this.throttle.noticeOnce(scope, hit.resetAt))) {
+      const type = mode === 'log' ? 'rate_limit.logged' : 'rate_limit.exceeded';
 
-      return null;
+      await this.emit({ type, reason: door }, meta);
     }
 
-    if (hit.firstRefusal) await this.emit({ type: 'rate_limit.exceeded', reason: door }, meta);
+    // A door in log mode lets the request through: the row says it would
+    // have refused, so the limit can be measured before it bites.
+    if (mode === 'log') return null;
 
     return fail('rate_limited', `rate_limited:${door}`, {
       retryAfterSeconds: hit.retryAfterSeconds,
     });
-  }
-
-  /**
-   * Hands back the hit a `rateLimit` call counted on `door` for `key`, for a
-   * door that counts only failures: the hit is taken before the check (so a
-   * parallel burst cannot overrun the limit) and refunded when the check
-   * passes. Never takes the window below zero; a lapsed window stays lapsed.
-   */
-  async refundRateLimit(door: Door, key: string): Promise<void> {
-    await this.throttle.refund(`${door}:${key}`);
   }
 
   async checkCaptcha(

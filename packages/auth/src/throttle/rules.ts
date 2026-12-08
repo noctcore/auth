@@ -19,8 +19,9 @@ export type DoorMode = 'enforce' | 'log';
 /** A door's rate limit (`throttle.doors`). */
 export interface DoorRule extends RateLimitRule {
   /**
-   * `'enforce'` or `'log'`. Left out, the door's default mode: `'log'` for
-   * `login-daily` and `register-daily`, `'enforce'` for every other door.
+   * `'enforce'` (the default for every door) or `'log'`, which refuses
+   * nothing and only reports a full window, for measuring a limit before
+   * it refuses anyone.
    */
   readonly mode?: DoorMode;
   /**
@@ -188,6 +189,11 @@ export interface Hit {
   readonly retryAfterSeconds: number;
   /** True only on the first refused hit of a window: emit one audit row per window, not one per request. */
   readonly firstRefusal: boolean;
+}
+
+/** A `Hit` with the end of the window it was counted in, in ms since the epoch. */
+export interface WindowHit extends Hit {
+  readonly resetAt: number;
 }
 
 export type LoginGate =

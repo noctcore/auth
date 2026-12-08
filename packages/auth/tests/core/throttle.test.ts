@@ -32,6 +32,64 @@ describe('fixed-window rate limit', () => {
     expect((await throttle.hit('login:192.0.2.34', rule)).allowed).toBe(true);
   });
 
+  it('refunds a hit only into the window that counted it', async () => {
+    const rule = { limit: 5, window: '1m' } as const;
+    const read = async () => (await counters.get(counterKeys.rateLimit('k')))?.count;
+    const first = await throttle.windowHit('k', rule);
+
+    await throttle.windowHit('k', rule);
+    expect(first.resetAt).toBe(clock.now() + MIN);
+
+    // Same window, read with a store clock a few ms apart: the slot comes back.
+    await throttle.refund('k', rule, first.resetAt + 5);
+    expect(await read()).toBe(1);
+
+    // Half a window off is another window: nothing comes back.
+    await throttle.refund('k', rule, first.resetAt + MIN / 2);
+    await throttle.refund('k', rule, first.resetAt - MIN / 2);
+    expect(await read()).toBe(1);
+
+    // The window ends and another opens: the old hit's refund takes nothing from it.
+    clock.advance(MIN);
+    await throttle.windowHit('k', rule);
+    await throttle.refund('k', rule, first.resetAt);
+    expect(await read()).toBe(1);
+
+    // A lapsed window stays lapsed.
+    clock.advance(MIN);
+    await throttle.refund('k', rule, first.resetAt + MIN);
+    expect(await read()).toBeUndefined();
+  });
+
+  it('keeps hit and windowHit to the same count, hit without the window end', async () => {
+    const rule = { limit: 1, window: '1m' } as const;
+
+    expect(await throttle.hit('k', rule)).toEqual({
+      allowed: true,
+      count: 1,
+      retryAfterSeconds: 60,
+      firstRefusal: false,
+    });
+
+    expect(await throttle.windowHit('k', rule)).toEqual({
+      allowed: false,
+      count: 2,
+      retryAfterSeconds: 60,
+      firstRefusal: true,
+      resetAt: clock.now() + MIN,
+    });
+  });
+
+  it('notices a window once, until the window ends', async () => {
+    const resetAt = clock.now() + MIN;
+
+    expect(await throttle.noticeOnce('k', resetAt)).toBe(true);
+    expect(await throttle.noticeOnce('k', resetAt)).toBe(false);
+    expect(await throttle.noticeOnce('other', resetAt)).toBe(true);
+    clock.advance(MIN);
+    expect(await throttle.noticeOnce('k', clock.now() + MIN)).toBe(true);
+  });
+
   it('peeks without counting: refused once the window holds the limit, until it ends', async () => {
     const rule = { limit: 2, window: '1m' } as const;
 

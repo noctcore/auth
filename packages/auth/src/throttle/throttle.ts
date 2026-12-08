@@ -67,6 +67,7 @@ import {
   type LoginGate,
   type NewLock,
   type RateLimitRule,
+  type WindowHit,
   type WindowRule,
 } from './rules';
 import type { Clock } from '../ports/clock';
@@ -161,6 +162,17 @@ export class Throttle {
 
   /** One hit on a fixed window. Throws when the store fails (fail closed). */
   async hit(scope: string, rule: RateLimitRule): Promise<Hit> {
+    const { allowed, count, retryAfterSeconds, firstRefusal } = await this.windowHit(scope, rule);
+
+    return { allowed, count, retryAfterSeconds, firstRefusal };
+  }
+
+  /**
+   * One hit on a fixed window, with the window's end (`resetAt`, ms since
+   * the epoch) for `refund` and `noticeOnce`. Throws when the store fails
+   * (fail closed).
+   */
+  async windowHit(scope: string, rule: RateLimitRule): Promise<WindowHit> {
     const windowMs = toMilliseconds(rule.window);
     const window = await this.counters.increment(keys.rateLimit(scope), windowMs);
     const secondsLeft = Math.ceil((window.resetAt - this.clock.now()) / 1000);
@@ -170,19 +182,51 @@ export class Throttle {
       count: window.count,
       retryAfterSeconds: Math.max(1, secondsLeft),
       firstRefusal: window.count === rule.limit + 1,
+      resetAt: window.resetAt,
     };
+  }
+
+  /**
+   * True for the first caller per window, false for every later one (an
+   * atomic increment on a marker that lapses with the window ending at
+   * `resetAt`): for the one audit row a full window writes, which must stay
+   * one even when a refund takes the count back under the limit and the
+   * next hit crosses it again. Throws when the store fails.
+   */
+  async noticeOnce(scope: string, resetAt: number): Promise<boolean> {
+    const marker = await this.counters.increment(
+      keys.rateLimitNotice(scope),
+      this.msUntil(resetAt),
+    );
+
+    return marker.count === 1;
   }
 
   /**
    * Takes back one hit from a fixed window: for a door that counts only
    * failures, which hits before the check (reserving a slot, so a parallel
    * burst cannot get past the limit) and refunds the slot when the check
-   * passes. The store never takes the count below zero and keeps the
-   * window's end; a window that has lapsed stays lapsed. Throws when the
-   * store fails.
+   * passes. `reserved` is the end of the window the hit was counted in
+   * (`windowHit`): the slot comes back only into that window, never into a
+   * later one, so refunds in a window never outnumber the reservations it
+   * counted. The store never takes the count below zero and keeps the
+   * window's end; a window that has lapsed stays lapsed.
+   *
+   * Two windows of one key end at least a window apart, so a window whose
+   * end is within half a window of `reserved` is the same one (a store
+   * reports the end from its own clock, a few ms apart between calls). Not
+   * atomic: a window that ends between the read and the decrement, with a
+   * new one opened by another request in that gap, can lose one slot.
+   * Throws when the store fails.
    */
-  async refund(scope: string): Promise<void> {
-    await this.counters.decrement(keys.rateLimit(scope));
+  async refund(scope: string, rule: RateLimitRule, reserved: number): Promise<void> {
+    const key = keys.rateLimit(scope);
+    const window = await this.counters.get(key);
+
+    if (window === null || Math.abs(window.resetAt - reserved) * 2 >= toMilliseconds(rule.window))
+      return;
+
+    await this.counters.decrement(key);
   }
 
   /**
