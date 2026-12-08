@@ -21,6 +21,7 @@
 //   considered), src/route.ts (500 for `internal`), core `validateRequest`
 //   letting the error out (A190).
 // Learn: Build, "Use with Next.js"; Sessions and expiry
+import { inspect } from 'node:util';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Browser, issue, setup } from '../support';
 
@@ -156,7 +157,8 @@ describe('A191: a broken store or a throwing hook read as signed in, through Nex
 
       expect(ran).toEqual([]);
       expect(logged).not.toEqual([]);
-      expect(JSON.stringify(logged)).not.toContain('10.0.0.5');
+      // `inspect` shows a logged Error's message, stack and cause, which JSON drops.
+      expect(inspect(logged, { depth: null })).not.toContain('10.0.0.5');
     });
   }
 });
