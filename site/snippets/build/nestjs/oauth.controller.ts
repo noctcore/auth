@@ -1,19 +1,27 @@
 import { Body, Controller, Get, Inject, Param, Post, Query, Req, Res } from '@nestjs/common';
 import {
   serializeCookie,
-  toPublicError,
   type CookieSpec,
   type RequestMeta,
   type StoredSession,
 } from '@noctcore/auth';
-import { AUTH, AuthMeta, CurrentSession, Public, RequireFreshAuth } from '@noctcore/auth-nestjs';
+import {
+  AUTH,
+  AuthMeta,
+  CurrentSession,
+  Public,
+  RequireFreshAuth,
+  SessionCookies,
+} from '@noctcore/auth-nestjs';
 import type { AppAuth } from '../oidc/auth';
+import { oauthRefusal } from '../oidc/status';
 
 type Session = StoredSession<Record<string, never>>;
 
 /** The part of the Express response used here. */
 interface Reply {
   append(name: string, value: string): unknown;
+  status(code: number): unknown;
   redirect(status: number, url: string): unknown;
 }
 
@@ -25,7 +33,10 @@ function redirect(res: Reply, location: string, cookies: readonly CookieSpec[]) 
 
 @Controller('auth')
 export class OAuthController {
-  constructor(@Inject(AUTH) private readonly auth: AppAuth) {}
+  constructor(
+    @Inject(AUTH) private readonly auth: AppAuth,
+    @Inject(SessionCookies) private readonly cookies: SessionCookies,
+  ) {}
 
   // @Public(): a visitor with no session starts the flow. The guard still
   // resolves a session when there is one, and a GET also hands out the CSRF
@@ -52,7 +63,9 @@ export class OAuthController {
   @Get(':provider/callback')
   async callback(
     @Param('provider') provider: string,
-    @Query() query: Record<string, string>,
+    // Express's parsed query as it is: a parameter sent twice arrives as an
+    // array, which the plugin refuses (each parameter must appear once).
+    @Query() query: Record<string, unknown>,
     @Req() req: { headers: { cookie?: string } },
     @CurrentSession() session: Session | null,
     @AuthMeta() meta: RequestMeta,
@@ -60,7 +73,7 @@ export class OAuthController {
   ) {
     const result = await this.auth.oauth.callback({
       provider,
-      params: new URLSearchParams(query),
+      params: query,
       cookieHeader: req.headers.cookie,
       session,
       meta,
@@ -75,10 +88,11 @@ export class OAuthController {
 
     switch (outcome.kind) {
       case 'session': {
-        // The session cookie, the device cookie and a CSRF cookie bound to the session.
-        const { cookie, deviceCookie } = outcome.session;
+        // The session cookie, the device cookie and a CSRF cookie bound to the
+        // session, as a sign-in route sets them.
+        this.cookies.set(res, outcome.session);
 
-        return redirect(res, outcome.returnTo, [clear, cookie, deviceCookie]);
+        return redirect(res, outcome.returnTo, [clear]);
       }
       case 'challenge':
         return redirect(
@@ -107,7 +121,13 @@ export class ProvidersController {
   ) {
     const result = await this.auth.oauth.authorizeLink({ session, provider, meta });
 
-    if (!result.ok) return { error: toPublicError(result) };
+    if (!result.ok) {
+      const refusal = oauthRefusal(result);
+
+      res.status(refusal.status);
+
+      return refusal.body;
+    }
 
     res.append('set-cookie', serializeCookie(result.value.cookie));
 
@@ -121,10 +141,17 @@ export class ProvidersController {
     @Body() _body: unknown,
     @CurrentSession() session: Session,
     @AuthMeta() meta: RequestMeta,
+    @Res({ passthrough: true }) res: Reply,
   ) {
     const result = await this.auth.oauth.unlink({ session, provider, meta });
 
     // `last_sign_in_method`: no password and no other provider would be left.
-    return result.ok ? { unlinked: true } : { error: toPublicError(result) };
+    if (result.ok) return { unlinked: true };
+
+    const refusal = oauthRefusal(result);
+
+    res.status(refusal.status);
+
+    return refusal.body;
   }
 }

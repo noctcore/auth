@@ -159,7 +159,7 @@ The plugins add flows, never routes, so each one is a Route Handler or a Server 
 
 <Code code={oauthLibAuthTs} lang="ts" title="lib/auth.ts" />
 
-The start is a `GET` Route Handler with an optional session. It keeps nothing on the server: the state, the PKCE verifier and the nonce go into the flow's `__Host-` cookie, which the handler sets on the redirect.
+The start is a `GET` Route Handler with an optional session. It needs no session and no CSRF token because it only makes a flow: a `__Host-` state cookie plus a one-time row in the token store. That row is worthless without this browser's cookie and is spent once at the callback.
 
 <Code code={oauthStartTs} lang="ts" title="app/auth/[provider]/route.ts" />
 
