@@ -112,6 +112,7 @@ merge until each one passes, and none is `continue-on-error`.
 | Attack suite index (files, rows and numbering agree) | `test`, `test · windows` | `bun run test` |
 | Conformance and end to end on Redis and Postgres | `integration · redis + postgres` | `bun run services:up && bun run test:integration` |
 | A changeset on every package change | `changeset status` | `bun run changeset` |
+| Release plan, release notes format and publish dry run (only on PRs that touch release files) | `release dry run and notes check` | `bun run release:dry-run` |
 | CodeQL (security-extended) | `codeql · javascript-typescript` | CI only |
 | Dependency review (high severity, licence allowlist) | `dependency review` | CI only |
 

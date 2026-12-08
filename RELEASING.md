@@ -18,7 +18,8 @@ milestone come release candidates during a soak, then 1.0.0.
    `bun run changeset`; a PR that releases nothing runs `bun run changeset --empty`. The
    `changeset status` check enforces it, and checks each changeset's text against the entry format
    in [.changeset/README.md](.changeset/README.md) (`bun run check:changesets`).
-2. **Merging to `main` opens or updates the "Version Packages" PR.** The workflow runs
+2. **Merging to `main` opens or updates the "Version Packages" PR.** A `plan` job reads the tree
+   (`bun scripts/release-plan.ts`); with changesets pending, the `version` job runs
    `bun run version-packages`, which:
    - reads the pending changesets, and looks up the PR that added each one and the issues that PR
      closes (GitHub API, with the workflow token);
@@ -40,7 +41,9 @@ milestone come release candidates during a soak, then 1.0.0.
      why) and that `Docs:` links point at pages that exist.
 
    Edit a changeset on `main` if the wording is wrong, and the PR updates itself.
-4. **Merging the Version Packages PR publishes.** With no changesets pending, the workflow builds
+4. **Merging the Version Packages PR publishes, after an approval.** With no changesets pending and a
+   version that npm does not have, the `publish` job starts and waits for the `release`
+   environment's required reviewer (see "The release approval"). Once approved it builds
    and tests, then runs `bun run release` (`changeset publish`). Each package that has a new
    version goes to npm with provenance, and the workflow pushes a `@noctcore/<name>@<version>` tag
    for it. Then it creates one GitHub release, tagged `v<version>`, for all the packages, with the
@@ -48,8 +51,23 @@ milestone come release candidates during a soak, then 1.0.0.
    (`bun run release-notes render <version>` prints them locally; `bun run release-notes check` checks
    the pending changesets).
 
-The release job runs only on `main`: dispatching the workflow from any other branch does nothing, so
+The release jobs run only on `main`: dispatching the workflow from any other branch does nothing, so
 a manual dispatch is only for re-running a release from `main`.
+
+## The release approval
+
+`release.yml` has three jobs. `plan` (read only) picks the path. `version` (write token, no OIDC)
+opens or updates the Version Packages PR whenever changesets are pending, with no approval, so a push
+to `main` never waits on anyone. `publish` is the only job with `id-token: write` and the only one in
+`environment: release`: it runs only when no changesets are pending and a public package's version is
+not on npm (the push that merged the Version Packages PR), or on a manual dispatch from `main`, and it
+stops until the environment's required reviewer approves the run in the Actions UI. A push that has
+nothing to publish skips the job, so nobody is asked to approve a no-op. A manual dispatch (for a
+missing GitHub release, see above) asks for the approval as well.
+
+The pull request check `release check` (`.github/workflows/release-check.yml`) runs
+`bun run check:changesets`, `bun scripts/release-plan.ts` and `bun run release:dry-run` when a PR
+touches `.changeset/`, `changelog/`, this file, `scripts/release-*` or the release workflows.
 
 Never run `npm publish` by hand and never push release tags by hand. If a run fails halfway,
 re-run the failed workflow: `changeset publish` skips versions that already exist on npm, and the
@@ -88,7 +106,13 @@ the seven packages, the pre-1.0 warning). The command's guide is on the
 
 ## Owner-only steps
 
-- Merge the Version Packages PR. Nothing else publishes.
+- Merge the Version Packages PR, then approve the `publish` run waiting on the `release`
+  environment. Nothing else publishes.
+- One-time repository setting (an agent never changes it): the `release` environment with the owner
+  as required reviewer and deployment branches limited to `main`. A job that names an environment
+  that does not exist makes GitHub create it with no protection, so keep it in place.
+- Optional, only after the first gated publish has worked: bind each npm trusted publisher to the
+  environment name `release` (npm package settings, trusted publisher, "Environment name").
 - Register a trusted publisher on npmjs.com for every new package name (repository
   `noctcore/auth`, workflow `release.yml`) before its first release. npm only allows this on a
   package that exists, so a new name is first created from the npm website or with a placeholder
