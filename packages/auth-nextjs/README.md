@@ -69,3 +69,5 @@ Needs Next.js 16.4.5 or later (within 16) and React 19. The floor is the first r
 Never put `getSession` or anything that reads it inside `'use cache'`: Next.js refuses `cookies()` there, and a cached result would be shared.
 
 The guide, with the proxy, a page, an action, a route, sign-in, sign-out and the checks to run: [Use with Next.js](https://noctcore.github.io/auth/build/nextjs/).
+
+A full app with its Playwright suite: [`examples/nextjs`](https://github.com/noctcore/auth/tree/main/examples/nextjs).
