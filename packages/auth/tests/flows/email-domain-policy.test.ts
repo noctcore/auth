@@ -121,6 +121,73 @@ describe('email change', () => {
       await t.auth.requestEmailChange({ session, newEmail: 'ada@example.org', meta: meta() }),
     ).toMatchObject({ ok: true });
   });
+
+  it('refuses a code confirm for a domain denied after the request, and spends the code', async () => {
+    const { denied, domainPolicy } = switchable();
+    const t = setup({ email: { domainPolicy } });
+    const { session } = await t.signedInUser('ada@example.com');
+
+    await t.auth.requestEmailChange({ session, newEmail: 'ada@new.example', meta: meta() });
+
+    const code = t.mailer.last('email-change-confirm')?.code ?? '';
+
+    denied.add('new.example');
+
+    expect(await t.auth.confirmEmailChangeCode({ session, code, meta: meta() })).toEqual(DENIED);
+    expect((await t.stores.users.findById(session.userId))?.email).toBe('ada@example.com');
+
+    expect(t.audit.events.at(-1)).toMatchObject({
+      type: 'email.change_failed',
+      userId: session.userId,
+      reason: 'email_domain_denied',
+    });
+
+    denied.clear();
+
+    expect(await t.auth.confirmEmailChangeCode({ session, code, meta: meta() })).toMatchObject({
+      ok: false,
+      code: 'invalid_token',
+    });
+  });
+
+  it('refuses a link confirm for a domain denied after the request', async () => {
+    const { denied, domainPolicy } = switchable();
+    const t = setup({ email: { domainPolicy }, emailChange: { kind: 'link' } });
+    const { session } = await t.signedInUser('ada@example.com');
+
+    await t.auth.requestEmailChange({ session, newEmail: 'ada@new.example', meta: meta() });
+
+    const token = (t.mailer.last('email-change-confirm')?.url ?? '').split('#')[1] ?? '';
+
+    denied.add('new.example');
+
+    expect(await t.auth.confirmEmailChangeLink({ session, token, meta: meta() })).toEqual(DENIED);
+    expect((await t.stores.users.findById(session.userId))?.email).toBe('ada@example.com');
+  });
+
+  it('a revert restores the old address even when its domain was denied since', async () => {
+    const { denied, domainPolicy } = switchable();
+    const t = setup({ email: { domainPolicy } });
+    const { session } = await t.signedInUser('ada@old.example');
+
+    await t.auth.requestEmailChange({ session, newEmail: 'ada@new.example', meta: meta() });
+
+    const code = t.mailer.last('email-change-confirm')?.code ?? '';
+
+    expect(await t.auth.confirmEmailChangeCode({ session, code, meta: meta() })).toMatchObject({
+      ok: true,
+    });
+
+    const revert = (t.mailer.last('email-changed')?.revertUrl ?? '').split('#')[1] ?? '';
+
+    denied.add('old.example');
+
+    expect(await t.auth.revertEmailChange({ token: revert, meta: meta() })).toMatchObject({
+      ok: true,
+    });
+
+    expect((await t.stores.users.findById(session.userId))?.email).toBe('ada@old.example');
+  });
 });
 
 describe('invitations', () => {
