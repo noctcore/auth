@@ -2,6 +2,7 @@ import type { TokenStore } from '../../ports/stores';
 import { assertFunction, assertStringList, configMilliseconds } from '../../shared/config-checks';
 import type { Duration } from '../../shared/duration';
 import { AuthConfigError } from '../../shared/errors';
+import { LONE_SURROGATE } from '../../shared/text';
 
 export interface AttemptRule {
   readonly limit: number;
@@ -238,7 +239,13 @@ function resolveClients(clients: unknown): ReadonlyMap<string, string> {
 
     const name = (client as { name?: unknown } | null)?.name;
 
-    if (typeof name !== 'string' || name.trim() === '' || name.length > 64 || CONTROL.test(name))
+    if (
+      typeof name !== 'string' ||
+      name.trim() === '' ||
+      name.length > 64 ||
+      CONTROL.test(name) ||
+      LONE_SURROGATE.test(name)
+    )
       throw new AuthConfigError(`deviceCode: client ${id} needs a name of 1 to 64 characters`);
 
     map.set(id, name);

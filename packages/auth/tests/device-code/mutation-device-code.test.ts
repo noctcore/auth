@@ -161,6 +161,46 @@ describe('device code: start answers and refusals', () => {
     expect(view.ok && view.value.startedFrom.userAgent).toBe('a'.repeat(256));
   });
 
+  it('keeps the user agent storable: a lone surrogate or a NUL reads as U+FFFD, a cut drops a split pair', async () => {
+    const t = deviceApp();
+    const owner = await t.user();
+
+    const view = async (userAgent: string) => {
+      const started = await t.start({ meta: { ip: '198.51.100.20', userAgent } });
+
+      const found = await t.auth.deviceCode.lookup({
+        session: owner.session,
+        userCode: started.userCode,
+        meta: meta(),
+      });
+
+      return found.ok ? found.value.startedFrom.userAgent : null;
+    };
+
+    expect(await view('cli\uD800/1\u0000')).toBe('cli\uFFFD/1\uFFFD');
+    // 255 letters, then a pair across the 256th code unit: the pair goes whole.
+    expect(await view(`${'a'.repeat(255)}\u{1F600}`)).toBe('a'.repeat(255));
+  });
+
+  it('names the key by whole characters when the client and device names run past 100', async () => {
+    const t = deviceApp({
+      plugin: { clients: { [CLIENT]: { name: 'c'.repeat(60) } } },
+    });
+
+    const owner = await t.user();
+    // 60 + ' on ' + 35 letters puts an emoji across code units 99 and 100.
+    const deviceName = `${'d'.repeat(35)}${'\u{1F600}'.repeat(10)}`;
+    const started = await t.start({ deviceName });
+
+    expect(await t.approve(owner, started.userCode)).toMatchObject({ ok: true });
+
+    const polled = await t.poll(started.deviceCode);
+
+    if (!polled.ok || polled.value.kind !== 'api-key') throw new Error('no key');
+
+    expect(polled.value.key.name).toBe(`${'c'.repeat(60)} on ${'d'.repeat(35)}`);
+  });
+
   it('logs the error of a failed locate with its text', async () => {
     const t = deviceApp({
       plugin: {
@@ -679,6 +719,7 @@ describe('device code: configuration messages and edges', () => {
     refuses({ cli: { name: 5 } }, 'needs a name');
     refuses({ cli: { name: '   ' } }, 'needs a name');
     refuses({ cli: { name: 'n'.repeat(65) } }, 'needs a name');
+    refuses({ cli: { name: 'CLI \uD800' } }, 'needs a name');
   });
 
   it('holds scopes to their pattern and names the option in a list that is none', () => {
