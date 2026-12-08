@@ -1,6 +1,6 @@
 /**
  * Injection tokens. Symbols registered with `Symbol.for`, so two copies of the
- * package in one app (an ESM and a CommonJS load) still agree on them.
+ * package in one app (for example two installed versions) still agree on them.
  */
 
 /** The `createAuth(...)` result, for `@Inject(AUTH)` in your own providers. */

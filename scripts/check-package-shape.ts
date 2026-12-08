@@ -2,8 +2,9 @@
  * Checks what each published package would look like on npm, from the packed
  * tarball rather than the source tree.
  *
- * Every package is a tsup dual build (ESM plus CommonJS, each with its own
- * declarations), and the manifest is what decides which file a consumer gets.
+ * Every package is a tsup build, ESM plus CommonJS with its own declarations
+ * (`@noctcore/auth-nestjs` is ES module only, with no `require` condition), and
+ * the manifest is what decides which file a consumer gets.
  * A manifest that pointed one `types` entry at both conditions handed CommonJS
  * TypeScript consumers ESM declarations for a `.cjs` file, and nothing in the
  * build or the tests noticed, because both only read the source.
