@@ -118,6 +118,7 @@ describe('A194: finishing an OAuth flow at another provider', () => {
   it('refuses a link flow started for A at B, so no identity at B is linked', async () => {
     const { app, b } = await twoProviders();
     const owner = await app.passwordUser('owner@example.com');
+
     const started = await app.auth.oauth.authorizeLink({
       session: owner.session,
       provider: 'acme',
