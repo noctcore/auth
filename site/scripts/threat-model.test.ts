@@ -30,7 +30,18 @@ function attackIds(): string[] {
 
 describe('the threat model', () => {
   test('names every attack test in the suite', () => {
-    const named = new Set(threatModel.match(/\bA\d{3}\b/g));
+    // The id has to sit in the Test column (the last cell) of a table row.
+    const named = new Set<string>();
+
+    for (const line of threatModel.split('\n')) {
+      if (!line.startsWith('|')) continue;
+
+      const cells = line.split('|').slice(1, -1);
+      const test = cells[cells.length - 1] ?? '';
+
+      for (const id of test.match(/\bA\d{3}\b/g) ?? []) named.add(id);
+    }
+
     const missing = attackIds().filter((id) => !named.has(id));
     expect(missing).toEqual([]);
   });
