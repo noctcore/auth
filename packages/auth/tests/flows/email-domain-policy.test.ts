@@ -163,6 +163,14 @@ describe('email change', () => {
 
     expect(await t.auth.confirmEmailChangeLink({ session, token, meta: meta() })).toEqual(DENIED);
     expect((await t.stores.users.findById(session.userId))?.email).toBe('ada@example.com');
+
+    denied.clear();
+
+    expect(await t.auth.confirmEmailChangeLink({ session, token, meta: meta() })).toMatchObject({
+      ok: false,
+      code: 'invalid_token',
+    });
+    expect((await t.stores.users.findById(session.userId))?.email).toBe('ada@example.com');
   });
 
   it('a revert restores the old address even when its domain was denied since', async () => {
