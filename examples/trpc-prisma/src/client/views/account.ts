@@ -388,7 +388,7 @@ function twoFactorBlock(
         h(
           'li',
           {},
-          h('p', {}, 'Enter the 6-digit code the app shows for this account.'),
+          h('p', {}, 'Enter the 6‑digit code the app shows for this account.'),
           confirm.form,
         ),
       ),

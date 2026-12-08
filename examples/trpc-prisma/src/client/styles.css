@@ -526,6 +526,7 @@ main {
 }
 
 .form-status {
+  max-width: 26rem;
   color: var(--text-strong);
   font-weight: 600;
 }
