@@ -89,6 +89,20 @@ the same sequence and indexed in the same file.
 - Each file starts with a header naming the attack, the module that stops it and its Learn page.
   `tests/attacks/index.test.ts` fails when the files, the index or the numbering disagree.
 
+## Trying an unmerged change
+
+Every pull request from a branch of this repository (not a fork, not Dependabot) gets preview
+packages from [pkg.pr.new](https://pkg.pr.new): the `preview packages` workflow builds the seven
+packages and a bot comment on the PR lists an install command per package, for example:
+
+```sh
+bun add https://pkg.pr.new/noctcore/auth/@noctcore/auth@<pr-number>
+```
+
+Install the packages you use from the same comment, so they all come from one build. The URL keeps
+working after the PR closes only while pkg.pr.new retains it, so do not depend on one in a release.
+Forks do not get previews: check the branch out and run `bun run build` instead.
+
 ## Production readiness
 
 The site page [How this library is tested](https://noctcore.github.io/auth/security/testing/)
