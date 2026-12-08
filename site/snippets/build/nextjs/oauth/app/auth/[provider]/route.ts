@@ -1,9 +1,11 @@
 import { serializeCookie } from '@noctcore/auth';
 import { auth, nextAuth, redirectWith } from '../../../lib/auth';
 
-// GET /auth/acme?returnTo=/settings: sends the browser to the provider. A GET
-// that keeps no state on the server, so it needs no session and no token; the
-// wrapper still hands out the pre-session and CSRF cookies on a GET.
+// GET /auth/acme?returnTo=/settings: sends the browser to the provider. It
+// needs no session and no CSRF token: all it makes is a flow (a state cookie
+// and a one-time row in the token store) that is worth nothing without this
+// browser's cookie and is spent once at the callback. The wrapper still hands
+// out the pre-session and CSRF cookies on a GET.
 export const GET = nextAuth.route(
   async (request, { meta }, segment: { params: Promise<{ provider: string }> }) => {
     const { provider } = await segment.params;

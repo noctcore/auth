@@ -5,6 +5,7 @@ description: The NestJS module, with the guard order, the CSRF middleware, the t
 
 import { Code } from '@astrojs/starlight/components';
 import accountControllerTs from '../../../../snippets/build/nestjs/account.controller.ts?raw';
+import apiKeysControllerTs from '../../../../snippets/build/nestjs/api-keys.controller.ts?raw';
 import appModuleTs from '../../../../snippets/build/nestjs/app.module.ts?raw';
 import appTestTs from '../../../../snippets/build/nestjs/app.test.ts?raw';
 import authControllerTs from '../../../../snippets/build/nestjs/auth.controller.ts?raw';
@@ -120,6 +121,8 @@ The plugins add flows, never routes, so each is a controller of yours. The guard
 <Code code={deviceCodeControllerTs} lang="ts" title="src/device-code.controller.ts" />
 
 **API keys.** A key route is the same shape as the CLI's: `@Public()` plus an entry in `csrf.exempt`, then `withKey` from the [API keys guide](/auth/build/api-keys/#key-routes-and-the-csrf-check) in the handler. Exempt only routes that take a key and nothing else.
+
+<Code code={apiKeysControllerTs} lang="ts" title="src/api-keys.controller.ts" />
 
 ## The trust-proxy rule
 

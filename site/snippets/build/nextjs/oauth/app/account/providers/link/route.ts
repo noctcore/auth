@@ -1,4 +1,5 @@
 import { serializeCookie } from '@noctcore/auth';
+import { oauthRefusal } from '../../../../../../oidc/status';
 import { auth, nextAuth } from '../../../../lib/auth';
 
 // POST /account/providers/link { provider }, called by the account page with
@@ -14,7 +15,12 @@ export const POST = nextAuth.route(
       meta,
     });
 
-    if (!result.ok) return Response.json({ error: { code: result.code } }, { status: 403 });
+    // The status follows the code: 403 without fresh authentication, 409 for an account in use.
+    if (!result.ok) {
+      const refusal = oauthRefusal(result);
+
+      return Response.json(refusal.body, { status: refusal.status });
+    }
 
     return Response.json(
       { url: result.value.url },

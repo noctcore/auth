@@ -218,7 +218,7 @@ Some of these answers are not procedures. The provider's redirect back is a `GET
 
 - **OAuth.** Serve the start and the callback as plain HTTP routes next to the tRPC handler, with the core's `start` and `callback` flows from the [Generic OIDC guide](/auth/build/oidc/). The flow's state cookie is their check. Unlinking from a signed-in user can be a procedure on the `freshAuth` builder. Linking has to set the flow's state cookie on its response, so serve `authorizeLink` as a plain route too.
 - **API keys.** Build key procedures on a bare procedure of their own that runs `verify` and `requireScope` (`withKey` in the [API keys guide](/auth/build/api-keys/#key-routes-and-the-csrf-check)), served by a handler of their own so they share no context with the cookie routes. `assertProceduresGuarded` flags a bare procedure as open, so run it on the cookie router and test the key router on its own.
-- **Device codes.** The CLI's start and poll routes are bare procedures the same way (or plain routes); lookup, approve and deny are ordinary `authed` mutations ([Device-code login](/auth/build/device-code/#the-clis-routes-and-csrf)).
+- **Device codes.** The CLI's start and poll routes are bare procedures the same way (`createDeviceRouter` below, served at its own path; RFC 8628 errors such as `authorization_pending` come back as JSON in the error message); lookup, approve and deny are ordinary `authed` mutations ([Device-code login](/auth/build/device-code/#the-clis-routes-and-csrf)).
 
 <Code code={pluginsTs} lang="ts" title="src/plugins.ts" />
 

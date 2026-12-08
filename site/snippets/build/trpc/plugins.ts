@@ -4,6 +4,8 @@ import { fetchRequestHandler } from '@trpc/server/adapters/fetch';
 import type { AppAuth as KeyAuth } from '../api-keys/auth';
 import { withKey } from '../api-keys/routes';
 import type { AppAuth as OAuthAuth } from '../oidc/auth';
+import type { AppAuth as DeviceAuth } from '../device-code/auth';
+import { pollLogin, startLogin } from '../device-code/routes';
 import { callback, start } from '../oidc/routes';
 
 // The request metadata for the routes below, which sit beside the tRPC handler
@@ -104,6 +106,49 @@ export function createKeyRouter(auth: KeyAuth) {
       scopes: ctx.key.scopes,
     })),
   });
+}
+
+// Device codes ----------------------------------------------------------------
+// The CLI's start and poll calls have no cookie and no session, so they are bare
+// procedures too, in a router served at its own path. Lookup, approve and deny
+// are ordinary `authed` mutations on the cookie router (see the device-code guide).
+
+const body = (input: unknown): Record<string, unknown> =>
+  typeof input === 'object' && input !== null ? (input as Record<string, unknown>) : {};
+
+export function createDeviceRouter(auth: DeviceAuth) {
+  const refuse = (reply: { status: number; body: unknown }): never => {
+    // RFC 8628 error bodies (authorization_pending, slow_down) ride in the message.
+    throw new TRPCError({
+      code: reply.status === 429 ? 'TOO_MANY_REQUESTS' : 'BAD_REQUEST',
+      message: JSON.stringify(reply.body),
+    });
+  };
+
+  return k.router({
+    start: k.procedure.input(body).mutation(async ({ input, ctx }) => {
+      const reply = await startLogin(auth, input, ctx.meta);
+
+      return reply.status === 200 ? reply.body : refuse(reply);
+    }),
+    poll: k.procedure.input(body).mutation(async ({ input, ctx }) => {
+      const reply = await pollLogin(auth, input, ctx.meta);
+
+      return reply.status === 200 ? reply.body : refuse(reply);
+    }),
+  });
+}
+
+export function createDeviceHandler(auth: DeviceAuth, trustedHops: number) {
+  const router = createDeviceRouter(auth);
+
+  return (req: Request, remoteAddress?: string) =>
+    fetchRequestHandler({
+      endpoint: '/device',
+      req,
+      router,
+      createContext: () => ({ req, meta: metaOf(req, remoteAddress, trustedHops) }),
+    });
 }
 
 export function createKeyHandler(auth: KeyAuth, trustedHops: number) {
