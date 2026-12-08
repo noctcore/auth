@@ -7,6 +7,12 @@
  * derived from each secret, current first: signing, keyed hashing for
  * storage and new cookies use only the current key, and verification tries
  * each key in turn.
+ *
+ * One derived key per purpose, named in `crypto/purposes.ts`: the purpose is
+ * part of the message every key is derived from, so a value made under one
+ * key (a session handle, say) never verifies under another (a device
+ * cookie), under the current secret or a previous one. A shared key would
+ * make every door a door for every value it signs (attacks A740 to A743).
  */
 import { encodeHexLowerCase } from '@oslojs/encoding';
 import { hmacSha256Hex, secretsEqual } from './hash';
