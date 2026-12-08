@@ -1,9 +1,13 @@
 # zizmor configuration (https://docs.zizmor.sh/configuration/). Every ignore
-# names the workflow, the line is the reason.
+# names the workflow and line, and the comment is the reason.
 rules:
   unpinned-images:
     ignore:
-      # Test-only service containers (Postgres, Redis) that hold throwaway data and no
-      # secrets. Dependabot cannot bump a digest written in a workflow, so a pinned digest
-      # would rot; the tags are pinned to a major or minor line.
-      - ci.yml
+      # The three test-only service containers in ci.yml (postgres in drizzle-floor,
+      # redis and postgres in integration): throwaway data, no secrets. Dependabot cannot
+      # bump a digest written in a workflow, so a pinned digest would rot; the tags are
+      # pinned to a major or minor line. Line scoped, so a new unpinned image shows up.
+      # When ci.yml moves these lines, move the numbers with them.
+      - ci.yml:163
+      - ci.yml:202
+      - ci.yml:207

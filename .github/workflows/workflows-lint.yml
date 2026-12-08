@@ -7,6 +7,11 @@ name: workflows lint
 # permissions; these two jobs are the deep check. Ignores live in
 # .github/zizmor.yml, each with its reason.
 #
+# The zizmor job runs the pedantic persona, but code scanning fails a same-repo
+# pull request only on alerts of high or error severity: a low or pedantic finding
+# can show as an alert on the Security tab and an annotation while the check stays
+# green. Read the alerts, not only the check.
+#
 # Every action is pinned to a full commit SHA with its version beside it.
 on:
   push:
