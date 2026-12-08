@@ -1,4 +1,4 @@
-import { clientIp, type RequestMeta } from '@noctcore/auth';
+import { clientIp, markNoStore, type RequestMeta } from '@noctcore/auth';
 import { initTRPC, TRPCError } from '@trpc/server';
 import { fetchRequestHandler } from '@trpc/server/adapters/fetch';
 import type { AppAuth as KeyAuth } from '../api-keys/auth';
@@ -31,6 +31,9 @@ function toResponse(reply: { location: string; setCookie: string[] }): Response 
   const headers = new Headers({ location: reply.location });
 
   for (const cookie of reply.setCookie) headers.append('set-cookie', cookie);
+
+  // It sets cookies (the flow's state, the session): never kept by a shared cache.
+  markNoStore(headers);
 
   return new Response(null, { status: 302, headers });
 }

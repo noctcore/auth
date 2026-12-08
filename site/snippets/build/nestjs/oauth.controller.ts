@@ -1,8 +1,9 @@
 import { Body, Controller, Get, Inject, Param, Post, Query, Req, Res } from '@nestjs/common';
 import {
-  serializeCookie,
+  appendSetCookie,
   type CookieSpec,
   type RequestMeta,
+  type SetCookieTarget,
   type StoredSession,
 } from '@noctcore/auth';
 import {
@@ -19,14 +20,15 @@ import { oauthRefusal } from '../oidc/status';
 type Session = StoredSession<Record<string, never>>;
 
 /** The part of the Express response used here. */
-interface Reply {
-  append(name: string, value: string): unknown;
+interface Reply extends SetCookieTarget {
   status(code: number): unknown;
   redirect(status: number, url: string): unknown;
 }
 
+// `appendSetCookie` adds the cookie as the module does, and marks the response
+// `Cache-Control: private, no-store` so no shared cache keeps it.
 function redirect(res: Reply, location: string, cookies: readonly CookieSpec[]) {
-  for (const cookie of cookies) res.append('set-cookie', serializeCookie(cookie));
+  for (const cookie of cookies) appendSetCookie(res, cookie);
 
   return res.redirect(302, location);
 }
@@ -129,7 +131,7 @@ export class ProvidersController {
       return refusal.body;
     }
 
-    res.append('set-cookie', serializeCookie(result.value.cookie));
+    appendSetCookie(res, result.value.cookie);
 
     return { url: result.value.url };
   }
