@@ -517,3 +517,25 @@ describe('membership revocation order', () => {
     expect(await t.sessionOf(target.token)).toBeNull();
   });
 });
+
+describe('membership text a database cannot hold', () => {
+  it('refuses a NUL or a lone surrogate in the scope, the user id or the role before the store', async () => {
+    const t = membershipApp();
+    const admin = await t.member('admin');
+    const target = await t.member('member');
+    const find = vi.spyOn(t.store, 'findMember');
+
+    for (const [input, reason] of [
+      [{ scope: 'org\u0000' }, 'invalid_target'],
+      [{ scope: 'org\uD800' }, 'invalid_target'],
+      [{ userId: 'user\uDC00' }, 'invalid_target'],
+      [{ role: 'mem\u0000ber' }, 'invalid_role'],
+      [{ role: '\uD800' }, 'invalid_role'],
+    ] as const)
+      expect(
+        await t.auth.membership.changeRole({ ...acting(admin, target), role: 'member', ...input }),
+      ).toEqual({ ok: false, code: 'forbidden', reason });
+
+    expect(find).not.toHaveBeenCalled();
+  });
+});

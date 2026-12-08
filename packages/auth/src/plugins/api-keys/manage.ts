@@ -19,6 +19,7 @@ import type { StoredSession } from '../../ports/stores';
 import { describeError } from '../../shared/describe-error';
 import { ok, type AuthResult } from '../../shared/errors';
 import type { RequestMeta } from '../../shared/meta';
+import { isStorableText } from '../../shared/text';
 
 export interface RevokeApiKeyInput<A> {
   readonly session: StoredSession<A>;
@@ -51,7 +52,8 @@ export async function revokeApiKey<A>(
   if (!live) return refused(r, 'session_expired', 'session_not_active', null, input.meta);
 
   const id: unknown = input.id;
-  const revoked = typeof id === 'string' && (await r.store.revoke(live.userId, id));
+  // An id a database could not hold names no key, and never reaches the store.
+  const revoked = isStorableText(id) && (await r.store.revoke(live.userId, id));
 
   if (revoked)
     await r.core.emit(

@@ -1362,3 +1362,48 @@ describe('invitations after revocation', () => {
     expect(await t.store.listByScope('org_2', t.clock.now())).toEqual([]);
   });
 });
+
+describe('invitations text a database cannot hold', () => {
+  it('refuses a NUL or a lone surrogate in a scope, a payload or an id before the store', async () => {
+    const t = invitationApp();
+    const inviter = await t.user({ canInvite: true });
+
+    const calls = ['create', 'listByScope', 'revoke'].map((method) =>
+      vi.spyOn(t.store, method as 'create'),
+    );
+
+    const base = {
+      session: inviter.session,
+      scope: SCOPE,
+      email: 'guest@example.com',
+      meta: meta(),
+    };
+
+    for (const [input, reason] of [
+      [{ scope: 'org\u0000' }, 'invalid_scope'],
+      [{ scope: 'org\uD800' }, 'invalid_scope'],
+      [{ payload: { 'ro\uDC00le': 'member' } }, 'invalid_payload'],
+      [{ payload: { role: 'mem\u0000ber' } }, 'invalid_payload'],
+    ] as const)
+      expect(await t.auth.invitations.create({ ...base, ...input })).toEqual({
+        ok: false,
+        code: 'forbidden',
+        reason,
+      });
+
+    expect(
+      await t.auth.invitations.list({ session: inviter.session, scope: 'org\uD800', meta: meta() }),
+    ).toEqual({ ok: false, code: 'forbidden', reason: 'invalid_scope' });
+
+    expect(
+      await t.auth.invitations.revoke({
+        session: inviter.session,
+        scope: SCOPE,
+        id: 'id\u0000',
+        meta: meta(),
+      }),
+    ).toEqual({ ok: false, code: 'forbidden', reason: 'invitation_missing' });
+
+    for (const call of calls) expect(call).not.toHaveBeenCalled();
+  });
+});

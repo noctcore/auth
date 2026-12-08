@@ -21,6 +21,7 @@ import type { StoredInvitation } from '../../ports/invitations';
 import type { StoredSession } from '../../ports/stores';
 import { ok, type AuthResult } from '../../shared/errors';
 import type { RequestMeta } from '../../shared/meta';
+import { isStorableText } from '../../shared/text';
 
 export interface CreateInvitationInput<A> {
   readonly session: StoredSession<A>;
@@ -65,6 +66,15 @@ export async function createInvitation<A>(
   const email = parsed.value;
 
   const payload = { ...input.payload };
+
+  // Text a database could not hold (a NUL, a lone surrogate) never reaches the store.
+  if (!isStorableText(scope)) return refused(r, 'forbidden', 'invalid_scope', session.userId, meta);
+
+  if (
+    !Object.entries(payload).every(([key, value]) => isStorableText(key) && isStorableText(value))
+  )
+    return refused(r, 'forbidden', 'invalid_payload', session.userId, meta);
+
   const inviter = await r.core.users.findById(session.userId);
 
   if (!inviter) return refused(r, 'forbidden', 'inviter_missing', session.userId, meta);
@@ -144,7 +154,7 @@ export async function revokeInvitation<A>(
 
   if (!permitted.ok) return permitted;
 
-  if (!(await r.store.revoke(input.scope, input.id)))
+  if (!isStorableText(input.id) || !(await r.store.revoke(input.scope, input.id)))
     return refused(r, 'forbidden', 'invitation_missing', input.session.userId, input.meta);
 
   await r.core.emit(
@@ -166,6 +176,9 @@ async function permit<A>(
   action: 'list' | 'revoke',
 ): Promise<AuthResult<void>> {
   const { session, scope, meta } = input;
+
+  if (!isStorableText(scope)) return refused(r, 'forbidden', 'invalid_scope', session.userId, meta);
+
   const user = await r.core.users.findById(session.userId);
 
   if (!user) return refused(r, 'forbidden', 'inviter_missing', session.userId, meta);

@@ -1051,3 +1051,22 @@ describe('oauth plugin', () => {
     expect(() => flows({})).toThrow('oauth: one plugin instance per createAuth');
   });
 });
+
+describe('oauth unlink of a provider id a database cannot hold', () => {
+  it('answers not_linked for a NUL or a lone surrogate without asking the store', async () => {
+    const app = await oauthApp();
+    const ada = await app.passwordUser('ada@example.com');
+    const unlink = vi.spyOn(app.store, 'unlink');
+
+    for (const provider of ['acme\u0000', 'acme\uD800'])
+      expect(await app.auth.oauth.unlink({ session: ada.session, provider, meta: meta() })).toEqual(
+        {
+          ok: false,
+          code: 'forbidden',
+          reason: 'not_linked',
+        },
+      );
+
+    expect(unlink).not.toHaveBeenCalled();
+  });
+});

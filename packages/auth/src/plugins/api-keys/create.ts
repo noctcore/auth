@@ -52,6 +52,7 @@ import { toMilliseconds, type Duration } from '../../shared/duration';
 import { fail, ok, type AuthFailure, type AuthResult } from '../../shared/errors';
 import { frozenUser, tryFrozenView } from '../../shared/frozen';
 import type { RequestMeta } from '../../shared/meta';
+import { LONE_SURROGATE } from '../../shared/text';
 
 /** The action name the `beforeSensitiveAction` hooks and the audit rows see. */
 export const CREATE_ACTION = 'api_key_create';
@@ -404,7 +405,9 @@ async function checkRequest<A>(
     name.length > MAX_NAME_LENGTH ||
     // Control characters would break a log line or a list the name is shown in.
     // eslint-disable-next-line no-control-regex
-    /[\u0000-\u001f\u007f]/u.test(name)
+    /[\u0000-\u001f\u007f]/u.test(name) ||
+    // Not text: the grant's JSON data and the key row cannot hold it as typed.
+    LONE_SURROGATE.test(name)
   )
     return refused(r, 'forbidden', 'invalid_name', user.id, meta);
 

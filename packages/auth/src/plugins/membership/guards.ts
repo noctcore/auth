@@ -37,6 +37,7 @@ import {
   type AuthResult,
 } from '../../shared/errors';
 import type { RequestMeta } from '../../shared/meta';
+import { isStorableText } from '../../shared/text';
 
 // The plugin is written against any app's user and attribute types.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -172,7 +173,12 @@ async function authorize<A>(
   if (live?.userId !== actorId)
     return refused(r, input, 'session_expired', 'session_not_live', action);
 
-  if (to !== undefined && (typeof to !== 'string' || to.length === 0))
+  // A scope, user id or role a database could not hold (a NUL, a lone
+  // surrogate) is refused before any store call.
+  if (!isStorableText(input.scope) || !isStorableText(input.userId))
+    return refused(r, input, 'forbidden', 'invalid_target', action);
+
+  if (to !== undefined && (!isStorableText(to) || to.length === 0))
     return refused(r, input, 'forbidden', 'invalid_role', action);
 
   try {
