@@ -67,4 +67,6 @@ jobs:
       # suite quietly ran on another runtime.
       - name: packages/auth suites on ${{ matrix.runtime }}
         working-directory: packages/auth
-        run: bun run test:runtimes:${{ matrix.runtime }}
+        env:
+          RUNTIME: ${{ matrix.runtime }}
+        run: bun run "test:runtimes:$RUNTIME"
