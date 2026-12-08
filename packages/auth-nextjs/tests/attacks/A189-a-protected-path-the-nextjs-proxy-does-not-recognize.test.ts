@@ -23,12 +23,21 @@
 //   `/%2faccount`), an encoded letter (`/%61ccount`) and another letter case
 //   (`/Account`, `/ACCOUNT/sessions`).
 //
-// Whether Next.js routes a missed spelling to the protected page at all is
-// Next.js's routing, not this adapter, and is not tested here. What is tested:
-// the page's own check reads no path, so it demands a session under every
-// spelling, and a wrapped Route Handler at that URL refuses before its body
-// runs. The page check is the gate; the proxy is a convenience that sends a
-// signed-out browser to the sign-in page.
+// What the Next.js server does before the proxy, read from the router of the
+// pinned Next.js 16.5.0 (`next start`; a hosted platform may route
+// differently), not run here: a path with `//` or `\` anywhere gets a 308 to
+// the path with the slashes collapsed (resolve-routes.js), so `//account` and
+// `/\account` come back as `/account` and the proxy redirects that; the
+// filesystem matcher looks pages up by the decoded path (filesystem.js), so
+// `/%61ccount` and `/account%2fsessions` ARE served by the page while the
+// proxy does not match them, and only the page's own check stands in front of
+// them; routes are case-sensitive, so `/Account` is a 404.
+//
+// What is tested: the page's own check reads no path, so it demands a session
+// under every spelling and accepts a valid one under every spelling, and a
+// wrapped Route Handler at that URL refuses before its body runs without a
+// session and answers with one. The page check is the gate; the proxy is a
+// convenience that sends a signed-out browser to the sign-in page.
 //
 // Stopped by: auth-nextjs src/create.ts (`requireSession` validates the
 //   session cookie through the core on every call and reads no URL),
@@ -40,7 +49,7 @@
 // Learn: Build, "Use with Next.js"; A123
 import { NextRequest } from 'next/server';
 import { describe, expect, it } from 'vitest';
-import { Browser, ORIGIN, setup } from '../support';
+import { Browser, issue, ORIGIN, setup } from '../support';
 
 const RULES = { protect: ['/account'], signIn: '/login' };
 
@@ -91,9 +100,10 @@ describe('A189: a protected path the Next.js proxy does not recognize', () => {
     }
   });
 
-  it('still demands a session on the page under every spelling, with no cookie or a junk one', async () => {
+  it('still demands a session on the page under every spelling, and accepts a valid one', async () => {
     const { auth, next } = setup();
     const proxy = next.presenceProxy(RULES);
+    const issued = await issue(auth);
 
     for (const [spelling] of SPELLINGS) {
       const signedOut = new Browser();
@@ -108,6 +118,16 @@ describe('A189: a protected path the Next.js proxy does not recognize', () => {
 
       expect([spelling, passed.headers.get('location')]).toEqual([spelling, null]);
 
+      // A valid session is accepted under the same spelling: the check is not refusing everyone.
+      const signedIn = new Browser();
+
+      signedIn.hold(issued);
+
+      expect([spelling, (await signedIn.render(() => next.requireSession())).ok]).toEqual([
+        spelling,
+        true,
+      ]);
+
       for (const browser of [signedOut, junk]) {
         expect([spelling, await browser.render(() => next.requireSession())]).toEqual([
           spelling,
@@ -119,23 +139,36 @@ describe('A189: a protected path the Next.js proxy does not recognize', () => {
     }
   });
 
-  it('refuses a wrapped Route Handler under every spelling before its body runs', async () => {
-    const { next } = setup();
-    let ran = 0;
+  it('refuses a wrapped Route Handler under every spelling before its body runs, and answers a session', async () => {
+    const { auth, next } = setup();
+    const issued = await issue(auth);
+    const ran: string[] = [];
 
-    const handler = next.route(() => {
-      ran += 1;
+    const handler = next.route((_request, ctx) => {
+      ran.push(ctx.signedIn.user.id);
 
       return Response.json({ secret: 'account data' });
     });
 
-    for (const [spelling] of SPELLINGS) {
-      const response = await handler(new Request(`${ORIGIN}${spelling}`), undefined);
+    const signedIn = new Browser();
 
-      expect([spelling, response.status]).toEqual([spelling, 401]);
-      expect(await response.text()).not.toContain('account data');
+    signedIn.hold(issued);
+
+    for (const [spelling] of SPELLINGS) {
+      const refused = await handler(new Request(`${ORIGIN}${spelling}`), undefined);
+
+      expect([spelling, refused.status]).toEqual([spelling, 401]);
+      expect(await refused.text()).not.toContain('account data');
+
+      const answered = await handler(
+        new Request(`${ORIGIN}${spelling}`, { headers: signedIn.headers('GET') }),
+        undefined,
+      );
+
+      expect([spelling, answered.status]).toEqual([spelling, 200]);
     }
 
-    expect(ran).toBe(0);
+    // Only the signed-in requests ran the body, once per spelling.
+    expect(ran).toEqual(SPELLINGS.map(() => issued.session.userId));
   });
 });
