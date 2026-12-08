@@ -48,6 +48,7 @@ export { dummyHashFor, type PasswordHasher } from './password/hasher';
 export {
   pwnedPasswords,
   type BreachChecker,
+  type BreachCheckOptions,
   type BreachOutcome,
   type BreachVerdict,
   type PwnedPasswordsCacheOptions,

@@ -423,7 +423,8 @@ export class AuthCore<U extends AuthUser, A> implements PluginContext<U, A> {
 
   /**
    * The configured breach check, counted, and failing open: an `unavailable`
-   * answer is logged and audited as `password.breach_check_unavailable`.
+   * answer, or a checker that throws, is logged and audited as
+   * `password.breach_check_unavailable`.
    * `login` names the account a login check runs for. Undefined with no check
    * configured.
    */
@@ -436,18 +437,38 @@ export class AuthCore<U extends AuthUser, A> implements PluginContext<U, A> {
 
     if (!check) return undefined;
 
-    const verdict = await check(normalized);
+    let verdict: BreachVerdict;
+    // The class of what a throwing checker threw, never its message: an app's
+    // own checker may put the password or its hash prefix in one.
+    let thrown: string | undefined;
+
+    try {
+      // Only the check at login, off the response path, may answer from the
+      // checker's cache: a cached answer on a response path would be faster.
+      verdict = await check(normalized, { cached: login !== undefined });
+    } catch (error) {
+      verdict = 'unavailable';
+      thrown = error instanceof Error ? error.name : typeof error;
+    }
 
     this.metrics.count(login ? 'auth_login_breach_check' : 'auth_breach_check', { verdict });
 
     if (verdict !== 'unavailable') return verdict;
 
+    const cause = thrown === undefined ? {} : { error: thrown };
+
     if (login) {
       this.logger.warn('Breached-password check unavailable at login; the sign-in went ahead', {
         userId: login.userId,
+        ...cause,
       });
-    } else {
+    } else if (thrown === undefined) {
       this.logger.warn('Breached-password check unavailable; accepting the password unchecked');
+    } else {
+      this.logger.warn(
+        'Breached-password check unavailable; accepting the password unchecked',
+        cause,
+      );
     }
 
     const type = 'password.breach_check_unavailable';
