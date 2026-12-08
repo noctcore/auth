@@ -8,6 +8,7 @@ import { createAuth } from '../../src';
 import { apiKeys, NON_EXPIRING_OPT_IN, type ApiKeysOptions } from '../../src/plugins/api-keys';
 import { KNOWN_REASONS } from '../../src/plugins/api-keys/options';
 import { MemoryApiKeyStore } from '../../src/testing';
+import { hasLocalFilesAndSockets } from '../runtimes/runtime';
 import { apiKeyApp, bearer, meta, PREFIX, SCOPES } from './setup';
 
 const SRC = fileURLToPath(new URL('../../src/', import.meta.url));
@@ -660,33 +661,36 @@ describe('api keys: revoked with sessions', () => {
   // reason the source passes to revokeAllSessions or notifyRevoked as a
   // literal or a *_REVOCATION constant. A reason built at run time and
   // passed in a variable (a refusal's reason) is not visible to it.
-  it('knows the RevocationReason members and the reasons the source names', () => {
-    const files = readdirSync(SRC, { recursive: true, encoding: 'utf8' }).filter((f) =>
-      f.endsWith('.ts'),
-    );
+  it.skipIf(!hasLocalFilesAndSockets)(
+    'knows the RevocationReason members and the reasons the source names',
+    () => {
+      const files = readdirSync(SRC, { recursive: true, encoding: 'utf8' }).filter((f) =>
+        f.endsWith('.ts'),
+      );
 
-    const sent = new Set<string>();
+      const sent = new Set<string>();
 
-    for (const file of files) {
-      const text = readFileSync(join(SRC, file), 'utf8');
+      for (const file of files) {
+        const text = readFileSync(join(SRC, file), 'utf8');
 
-      for (const m of text.matchAll(/(?:revokeAllSessions|notifyRevoked)\([^)]*?'([a-z-]+)'/gu))
-        sent.add(m[1] ?? '');
+        for (const m of text.matchAll(/(?:revokeAllSessions|notifyRevoked)\([^)]*?'([a-z-]+)'/gu))
+          sent.add(m[1] ?? '');
 
-      for (const m of text.matchAll(/_REVOCATION = '([a-z-]+)'/gu)) sent.add(m[1] ?? '');
-    }
+        for (const m of text.matchAll(/_REVOCATION = '([a-z-]+)'/gu)) sent.add(m[1] ?? '');
+      }
 
-    const hooks = readFileSync(join(SRC, 'core/hooks.ts'), 'utf8');
-    const type = /export type RevocationReason =([^;]+);/u.exec(hooks)?.[1] ?? '';
-    const members = [...type.matchAll(/\| '([a-z-]+)'/gu)].map((m) => m[1] ?? '');
+      const hooks = readFileSync(join(SRC, 'core/hooks.ts'), 'utf8');
+      const type = /export type RevocationReason =([^;]+);/u.exec(hooks)?.[1] ?? '';
+      const members = [...type.matchAll(/\| '([a-z-]+)'/gu)].map((m) => m[1] ?? '');
 
-    expect(members.length).toBeGreaterThan(10);
+      expect(members.length).toBeGreaterThan(10);
 
-    for (const member of members) sent.add(member);
+      for (const member of members) sent.add(member);
 
-    expect(sent.size).toBeGreaterThan(5);
-    expect([...sent].filter((reason) => !KNOWN_REASONS.has(reason))).toEqual([]);
-  });
+      expect(sent.size).toBeGreaterThan(5);
+      expect([...sent].filter((reason) => !KNOWN_REASONS.has(reason))).toEqual([]);
+    },
+  );
 });
 
 describe('api keys: grants and session standing', () => {

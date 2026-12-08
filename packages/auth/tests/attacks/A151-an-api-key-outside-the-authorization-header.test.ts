@@ -27,6 +27,7 @@ import { connect, type AddressInfo } from 'node:net';
 import { describe, expect, it } from 'vitest';
 
 import { apiKeyApp, bearer, meta } from '../api-keys/setup';
+import { hasLocalFilesAndSockets } from '../runtimes/runtime';
 
 describe('A151: an API key outside the Authorization header', () => {
   it('refuses a key in the query string, plain or percent-encoded, even beside a valid header', async () => {
@@ -124,28 +125,31 @@ describe('A151: an API key outside the Authorization header', () => {
     });
   });
 
-  it('refuses a header sent twice as two spellings, and as Node parses it into headersDistinct', async () => {
-    const t = apiKeyApp();
-    const { token } = await t.key(await t.user());
+  it.skipIf(!hasLocalFilesAndSockets)(
+    'refuses a header sent twice as two spellings, and as Node parses it into headersDistinct',
+    async () => {
+      const t = apiKeyApp();
+      const { token } = await t.key(await t.user());
 
-    expect(
-      await t.auth.apiKeys.verify({
-        headers: { Authorization: `Bearer ${token}`, authorization: `Bearer ${token}` },
-        meta: meta(),
-      }),
-    ).toMatchObject({ ok: false, reason: 'invalid_api_key' });
+      expect(
+        await t.auth.apiKeys.verify({
+          headers: { Authorization: `Bearer ${token}`, authorization: `Bearer ${token}` },
+          meta: meta(),
+        }),
+      ).toMatchObject({ ok: false, reason: 'invalid_api_key' });
 
-    const parsed = await rawRequest(
-      `GET / HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer ${token}\r\nAuthorization: Bearer ${token}\r\nConnection: close\r\n\r\n`,
-    );
+      const parsed = await rawRequest(
+        `GET / HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer ${token}\r\nAuthorization: Bearer ${token}\r\nConnection: close\r\n\r\n`,
+      );
 
-    // Node keeps one Authorization in req.headers, so pass headersDistinct.
-    expect(parsed.headers['authorization']).toBe(`Bearer ${token}`);
+      // Node keeps one Authorization in req.headers, so pass headersDistinct.
+      expect(parsed.headers['authorization']).toBe(`Bearer ${token}`);
 
-    expect(
-      await t.auth.apiKeys.verify({ headers: parsed.headersDistinct, meta: meta() }),
-    ).toMatchObject({ ok: false, reason: 'invalid_api_key' });
-  });
+      expect(
+        await t.auth.apiKeys.verify({ headers: parsed.headersDistinct, meta: meta() }),
+      ).toMatchObject({ ok: false, reason: 'invalid_api_key' });
+    },
+  );
 
   it('refuses a key in the URL path, naming the exposed key', async () => {
     const t = apiKeyApp();
