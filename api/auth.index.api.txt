@@ -380,7 +380,7 @@ InvitationStore [interface]
     findByHash(hash: string): Promise<StoredInvitation | null>
     listByScope(scope: string, now: number): Promise<StoredInvitation[]>
     revoke(scope: string, id: string): Promise<boolean>
-isCacheHeader [function]: (name: string) => boolean
+isCacheHeader [function]: (name: unknown) => boolean
 isSafeMethod [function]: (method: string) => boolean
 IssuedSession [interface]<A>
     readonly cookie: CookieSpec
@@ -482,6 +482,8 @@ NormalizedEmail [type] = string & { readonly __normalizedEmail: true; }
 normalizeEmail [function]: (input: unknown) => NormalizedEmail | null
 normalizePassword [function]: (password: string) => string
 NoStoreTarget [interface]
+    appendHeader?(name: string, value: string | string[]): unknown
+    getHeader?(name: string): number | string | string[] | undefined
     getHeaderNames?(): string[]
     removeHeader?(name: string): unknown
     setHeader(name: string, value: string | string[]): unknown
@@ -709,6 +711,7 @@ SessionSummary [interface]
     readonly lastActiveAt: number
     readonly userAgent: string
 SetCookieTarget [interface]
+    appendHeader?(name: string, value: string | string[]): unknown
     getHeader(name: string): number | string | string[] | undefined
     getHeaderNames?(): string[]
     removeHeader?(name: string): unknown
