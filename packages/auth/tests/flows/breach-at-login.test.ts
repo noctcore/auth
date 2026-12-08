@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { AuthConfigError, type BreachVerdict, type Logger } from '../../src';
 import { plainHasher } from '../../src/testing';
-import { meta, PASSWORD, settled, setup } from './setup';
+import { meta, PASSWORD, setup } from './setup';
 
 const EMAIL = 'ada@example.com';
 const YEAR_MS = 365 * 24 * 60 * 60 * 1000;
@@ -81,7 +81,7 @@ describe('the breach check at login', () => {
     const env = await app({ verdict: 'clean' });
 
     expect((await env.login()).ok).toBe(true);
-    expect(env.breachCheck.mock.calls).toEqual([[PASSWORD]]);
+    expect(env.breachCheck.mock.calls).toEqual([[PASSWORD, { cached: true }]]);
     expect(env.counted).toContain('auth_login_breach_check:{"verdict":"clean"}');
     expect(env.counted.filter((c) => c.startsWith('auth_breach_check'))).toEqual([]);
   });
@@ -107,7 +107,7 @@ describe('the breach check at login', () => {
     await atLogin.auth.flush();
 
     expect(answer.ok).toBe(true);
-    expect(check.mock.calls).toEqual([[composed]]);
+    expect(check.mock.calls).toEqual([[composed, { cached: true }]]);
   });
 
   it('on a breached password: signs in, writes the row, runs the hooks and mails the owner', async () => {
@@ -137,7 +137,7 @@ describe('the breach check at login', () => {
     expect(env.counted).toContain('auth_login_breach_check:{"verdict":"breached"}');
   });
 
-  it('mails once a year per stored password, while the row and the hooks come every time', async () => {
+  it('mails and runs the hooks once a year per stored password, while the row comes every time', async () => {
     const env = await app();
 
     await env.login();
@@ -146,13 +146,14 @@ describe('the breach check at login', () => {
     await env.login();
 
     expect(breachMails(env)).toHaveLength(1);
-    expect(env.onBreachedPassword).toHaveBeenCalledTimes(3);
+    expect(env.onBreachedPassword).toHaveBeenCalledTimes(1);
     expect(env.audit.events.filter((e) => e.type === 'password.breached_at_login')).toHaveLength(3);
 
     env.clock.advance(1000);
     await env.login();
 
     expect(breachMails(env)).toHaveLength(2);
+    expect(env.onBreachedPassword).toHaveBeenCalledTimes(2);
   });
 
   it('mails again about a new password', async () => {
@@ -199,10 +200,12 @@ describe('the breach check at login', () => {
 
     expect((await env.login()).ok).toBe(true);
 
-    expect(env.logger.warn).toHaveBeenCalledWith(
-      'Breached-password check unavailable at login; the sign-in went ahead',
-      { userId: env.userId },
-    );
+    expect(env.logger.warn.mock.calls).toStrictEqual([
+      [
+        'Breached-password check unavailable at login; the sign-in went ahead',
+        { userId: env.userId },
+      ],
+    ]);
 
     expect(env.counted).toContain('auth_login_breach_check:{"verdict":"unavailable"}');
 
@@ -282,8 +285,172 @@ describe('the breach check at login', () => {
 
     await env.auth.login({ email: EMAIL, password: PASSWORD, meta: meta() });
 
-    for (let i = 0; i < 10; i++) await settled();
+    for (let i = 0; i < 5; i++) await new Promise((resolve) => setTimeout(resolve, 5));
 
+    expect(breachMails(env)).toHaveLength(1);
+  });
+
+  it('keys the marker on the hash stored after the login, so a hash upgrade sends no second mail', async () => {
+    let version = 1;
+
+    const hasher = {
+      hash: (password: string) => plainHasher(version).hash(password),
+      verify: (hash: string, password: string) => plainHasher().verify(hash, password),
+      needsRehash: (hash: string) => plainHasher(version).needsRehash(hash),
+    };
+
+    const env = await app({
+      overrides: {
+        password: {
+          hasher,
+          breachCheck: async (_password: string) => (version === 1 ? 'clean' : 'breached'),
+          breachCheckAtLogin: true,
+        },
+      },
+    });
+
+    // New parameters: the next login rehashes, then the check finds the password listed.
+    version = 2;
+    await env.login();
+    await env.login();
+
+    expect(env.audit.events.map((e) => e.type)).toContain('password.rehashed');
+    expect(breachMails(env)).toHaveLength(1);
+  });
+
+  it('keeps the hash it had when the rehash fails, and logs the failure', async () => {
+    let version = 1;
+
+    const hasher = {
+      hash: async (password: string) => {
+        if (version === 2) throw new Error('hasher down');
+
+        return plainHasher(version).hash(password);
+      },
+      verify: (hash: string, password: string) => plainHasher().verify(hash, password),
+      needsRehash: (hash: string) => plainHasher(version).needsRehash(hash),
+    };
+
+    const env = await app({
+      overrides: {
+        password: {
+          hasher,
+          breachCheck: async (_password: string) => (version === 1 ? 'clean' : 'breached'),
+          breachCheckAtLogin: true,
+        },
+      },
+    });
+
+    version = 2;
+    await env.login();
+    await env.login();
+
+    expect(env.logger.warn).toHaveBeenCalledWith('Password rehash failed', {
+      userId: env.userId,
+      error: 'hasher down',
+    });
+
+    expect(breachMails(env)).toHaveLength(1);
+  });
+
+  it('keeps the hash it had when the rehash stores nothing', async () => {
+    let version = 1;
+
+    const hasher = {
+      hash: (password: string) => plainHasher(version).hash(password),
+      verify: (hash: string, password: string) => plainHasher().verify(hash, password),
+      needsRehash: (hash: string) => plainHasher(version).needsRehash(hash),
+    };
+
+    const env = await app({
+      overrides: {
+        password: {
+          hasher,
+          breachCheck: async (_password: string) => (version === 1 ? 'clean' : 'breached'),
+          breachCheckAtLogin: true,
+        },
+      },
+    });
+
+    const stored = (await env.stores.users.findCredentialByEmail(EMAIL as never))?.passwordHash;
+    const keys: string[] = [];
+    const increment = env.stores.counters.increment.bind(env.stores.counters);
+
+    env.stores.counters.increment = async (key, windowMs) => (
+      keys.push(key),
+      increment(key, windowMs)
+    );
+
+    env.stores.users.setPasswordHash = async () => false;
+    version = 2;
+    await env.login();
+
+    const { sha256Hex } = await import('../../src/crypto/hash');
+
+    expect(keys).toContain(`bpn:${sha256Hex(`breach-notice:${env.userId}:${stored ?? ''}`)}`);
+  });
+
+  it('fails open on a checker that throws at login, logging the error class, never its message', async () => {
+    class LookupError extends Error {
+      override name = 'LookupError';
+    }
+
+    for (const [thrown, name] of [
+      [new LookupError(`98DEC ${PASSWORD}`), 'LookupError'],
+      [`98DEC ${PASSWORD}`, 'string'],
+    ] as const) {
+      const env = await app({ verdict: 'clean' });
+
+      env.breachCheck.mockImplementation(async () => {
+        // eslint-disable-next-line @typescript-eslint/only-throw-error -- a checker that throws a bare value
+        throw thrown;
+      });
+
+      expect((await env.login()).ok).toBe(true);
+
+      expect(env.logger.warn).toHaveBeenCalledWith(
+        'Breached-password check unavailable at login; the sign-in went ahead',
+        { userId: env.userId, error: name },
+      );
+
+      expect(JSON.stringify(env.logger.warn.mock.calls)).not.toContain('98DEC');
+      expect(env.counted).toContain('auth_login_breach_check:{"verdict":"unavailable"}');
+      expect(env.audit.events.map((e) => e.type)).toContain('password.breach_check_unavailable');
+    }
+  });
+
+  it('fails open on a checker that throws at write time too, with the error class', async () => {
+    const logger = recordingLogger();
+
+    const env = setup({
+      password: {
+        hasher: plainHasher(),
+        breachCheck: async () => {
+          throw new TypeError(`secret ${PASSWORD}`);
+        },
+      },
+      logger,
+    });
+
+    const answer = await env.auth.register({ email: EMAIL, password: PASSWORD, meta: meta() });
+
+    expect(answer.ok).toBe(true);
+
+    expect(logger.warn).toHaveBeenCalledWith(
+      'Breached-password check unavailable; accepting the password unchecked',
+      { error: 'TypeError' },
+    );
+  });
+
+  it('starts no hooks task when there are no hooks', async () => {
+    const waitUntil = vi.fn();
+    const env = await app({ overrides: { hooks: {}, background: { waitUntil } } });
+
+    waitUntil.mockClear();
+    await env.login();
+
+    // The breach check and its audit row; the mail is sent inside the check's task.
+    expect(waitUntil).toHaveBeenCalledTimes(2);
     expect(breachMails(env)).toHaveLength(1);
   });
 

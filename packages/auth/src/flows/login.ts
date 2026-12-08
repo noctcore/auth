@@ -24,8 +24,8 @@
  * 5. a locked account still pays for the password verify, and the lock notice
  *    (audit row and owner mail) runs off the response path;
  * 6. the opt-in breach check at login (`password.breachCheckAtLogin`) starts
- *    with the credit, so only a correct password no hook refused reaches it,
- *    and runs off the response path: it never refuses or slows a sign-in.
+ *    last, only for a login that answers with a challenge or a session, and
+ *    runs off the response path: it never refuses or slows a sign-in.
  *
  * Every issued session carries a trusted-device cookie (`session.deviceCookie`),
  * minted in `issueSession`, so never before the last factor. Presenting it on a
@@ -166,19 +166,25 @@ export async function login<U extends AuthUser, A>(
   // Only once no hook refuses the account does the correct password count as
   // one: before that, a refusal must leave the throttle exactly as a wrong
   // password does, or the lockout's next answer would tell the two apart.
+  // The hash stored once the login is done: the rehash below may replace it.
+  let storedHash = credential.passwordHash;
+
   const credit = async (): Promise<void> => {
     await core.throttle.loginSucceeded(account, meta.ip, gate.viaDevice ? deviceId : null);
     // Never throws: a refund the store cannot take leaves the slot counted.
     await daily.refund();
 
     if (credential.passwordHash && core.hasher.needsRehash(credential.passwordHash))
-      await rehash(core, credential.id, credential.passwordHash, input.password, meta);
+      storedHash = await rehash(core, credential.id, credential.passwordHash, input.password, meta);
+  };
 
-    // Off the response path, and only here: the password proved correct and
-    // no hook refused the account (flows/breach-at-login.ts).
+  // The last step of a login that answers with a challenge or a session: the
+  // password proved correct and no hook refused the account
+  // (flows/breach-at-login.ts). Off the response path.
+  const checkBreach = (): void => {
     checkBreachAtLogin(
       core,
-      { id: credential.id, email: credential.email, passwordHash: credential.passwordHash },
+      { id: credential.id, email: credential.email, passwordHash: storedHash },
       input.password,
       meta,
     );
@@ -204,6 +210,7 @@ export async function login<U extends AuthUser, A>(
     const methods = challenge.methods.join(',');
 
     await core.emit({ type: 'login.challenge', userId: user.id, data: { methods } }, meta);
+    checkBreach();
 
     return ok({ kind: 'challenge', challenge: challenge.challenge, methods: challenge.methods });
   }
@@ -214,6 +221,7 @@ export async function login<U extends AuthUser, A>(
     return issued.credited ? issued : refusedAsWrong(core, credential, account, gate, issued, meta);
 
   await core.emit({ type: 'login.success', userId: user.id }, meta);
+  checkBreach();
 
   return ok({ kind: 'session', session: issued.value });
 }

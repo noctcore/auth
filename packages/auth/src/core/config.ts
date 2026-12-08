@@ -126,11 +126,11 @@ export interface AuthConfig<U extends AuthUser, A, P extends readonly AuthPlugin
     readonly breachCheck?: BreachChecker | false;
     /**
      * Also check the password at login, once it proved correct, off the
-     * response path: a `breached` verdict writes `password.breached_at_login`,
-     * runs the `onBreachedPassword` hooks and mails the owner
-     * (`password-breached`) once a year at most per stored password hash.
-     * The sign-in is never refused or slowed by it. Needs `breachCheck`.
-     * Default false.
+     * response path: a `breached` verdict writes `password.breached_at_login`
+     * on every such login, and runs the `onBreachedPassword` hooks and mails
+     * the owner (`password-breached`) once a year at most per stored password
+     * hash. The sign-in is never refused or slowed by it. Only this check
+     * uses the checker's cache. Needs `breachCheck`. Default false.
      */
     readonly breachCheckAtLogin?: boolean;
   };
