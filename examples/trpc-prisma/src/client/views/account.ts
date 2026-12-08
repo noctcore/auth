@@ -549,7 +549,7 @@ export const accountView: View = {
         },
         {
           term: 'Step-up with the second factor',
-          text: 'Turning two-step sign-in off and replacing the recovery codes also need a code proved in this session. The server answers `second_factor_required`, and the code goes to `twoFactorStepUp`: a stolen password alone cannot remove the second factor.',
+          text: 'With two-step sign-in on, turning it off, replacing the recovery codes and changing the password also need a code proved in this session. The server answers `second_factor_required`, and the code goes to `twoFactorStepUp`: a stolen password alone cannot remove the second factor.',
         },
         {
           term: 'Recovery codes, once',
