@@ -15,7 +15,7 @@
     "db:push": "prisma db push",
     "typecheck": "prisma generate && tsc --noEmit",
     "test": "vitest run --passWithNoTests",
-    "test:integration": "prisma generate && prisma db push && vitest run --config vitest.integration.config.ts",
+    "test:integration": "prisma generate && prisma db push && tsx tests/install-browser.ts && vitest run --config vitest.integration.config.ts",
     "bench:stores": "prisma generate && prisma db push && tsx --env-file-if-exists=.env tests/store-bench.ts"
   },
   "dependencies": {
@@ -29,6 +29,7 @@
     "pg": "8.23.1"
   },
   "devDependencies": {
+    "@playwright/test": "1.65.2",
     "@types/node": "22.20.7",
     "@types/pg": "8.23.1",
     "prisma": "7.10.1",

@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { recordingMailer } from '@noctcore/auth/testing';
 import { createApp } from '../src/app';
 import { createPrisma } from '../src/db';
+import { TEST_TWO_FACTOR_KEY } from './support';
 import {
   fixtureProviders,
   NAMED_CLIENT_ID,
@@ -91,6 +92,7 @@ describe.skipIf(!databaseUrl || !redisUrl)(
         origin,
         secret: 'named-secret-that-is-at-least-32-bytes!',
         csrfSecret: 'named-csrf-secret-at-least-32-bytes-long',
+        twoFactorKey: TEST_TWO_FACTOR_KEY,
         secureCookies: false,
         redisPrefix: prefix,
         providers: {

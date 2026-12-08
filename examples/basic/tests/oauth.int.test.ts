@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { recordingMailer } from '@noctcore/auth/testing';
 import { createApp } from '../src/app';
 import { createPrisma } from '../src/db';
+import { TEST_TWO_FACTOR_KEY, totp } from './support';
 import { CLIENT_ID, CLIENT_SECRET, fixtureIdp, ISSUER } from './fixture-idp';
 
 const databaseUrl = process.env['DATABASE_URL'];
@@ -47,7 +48,8 @@ class Browser {
     }
 
     const text = await response.text();
-    const json = (text ? JSON.parse(text) : {}) as Record<string, unknown>;
+    const isJson = (response.headers.get('content-type') ?? '').includes('application/json');
+    const json = (isJson && text ? JSON.parse(text) : {}) as Record<string, unknown>;
 
     if (typeof json['csrfToken'] === 'string') this.csrf = json['csrfToken'];
     if (this.cookies.has('csrf')) this.csrf = this.cookies.get('csrf') ?? '';
@@ -64,7 +66,13 @@ describe.skipIf(!databaseUrl || !redisUrl)('example app: sign-in through an OIDC
   const prefix = `oauth-${Date.now()}:`;
   const origin = 'http://app.test';
   const stamp = Date.now();
-  const emails = [`new-${stamp}@example.com`, `ada-${stamp}@example.com`];
+
+  const emails = [
+    `new-${stamp}@example.com`,
+    `ada-${stamp}@example.com`,
+    `guarded-${stamp}@example.com`,
+  ];
+
   let base = '';
   let close: () => Promise<void> = async () => undefined;
 
@@ -76,6 +84,7 @@ describe.skipIf(!databaseUrl || !redisUrl)('example app: sign-in through an OIDC
       origin,
       secret: 'oauth-secret-that-is-at-least-32-bytes!',
       csrfSecret: 'oauth-csrf-secret-at-least-32-bytes-long',
+      twoFactorKey: TEST_TWO_FACTOR_KEY,
       secureCookies: false,
       redisPrefix: prefix,
       oidc: {
@@ -104,6 +113,9 @@ describe.skipIf(!databaseUrl || !redisUrl)('example app: sign-in through an OIDC
     await prisma.$transaction([
       prisma.authProviderAccount.deleteMany({ where: { userId: { in: ids } } }),
       prisma.authProviderAccountOwner.deleteMany({ where: { userId: { in: ids } } }),
+      prisma.authTwoFactor.deleteMany({ where: { userId: { in: ids } } }),
+      prisma.authRecoveryCodes.deleteMany({ where: { userId: { in: ids } } }),
+      prisma.authStepUp.deleteMany({ where: { userId: { in: ids } } }),
       prisma.user.deleteMany({ where: { id: { in: ids } } }),
     ]);
 
@@ -207,5 +219,58 @@ describe.skipIf(!databaseUrl || !redisUrl)('example app: sign-in through an OIDC
       status: 200,
       json: { unlinked: true },
     });
+  });
+
+  it('sends an account with a second factor to the second-factor page, with the challenge in the fragment', async () => {
+    const browser = new Browser(base, origin);
+    const email = emails[2] ?? '';
+    const subject = `sub-guarded-${stamp}`;
+
+    idp.person(subject, email);
+
+    expect((await signIn(browser, subject)).status).toBe(302);
+
+    // Turn a factor on from the signed-in session.
+    const enrolled = await browser.request('POST', '/api/2fa/enroll');
+    const secret = String(enrolled.json['secret']);
+
+    expect(
+      (await browser.request('POST', '/api/2fa/confirm', { code: totp(secret, Date.now()) }))
+        .status,
+    ).toBe(200);
+
+    await browser.request('POST', '/api/logout');
+    expect(browser.cookies.has('session')).toBe(false);
+
+    // The next provider sign-in is a challenge, never a session.
+    const challenged = await signIn(browser, subject);
+
+    expect(browser.cookies.has('session')).toBe(false);
+    expect(challenged.status).toBe(302);
+
+    const location = new URL(challenged.location ?? '', origin);
+
+    expect(location.pathname).toBe('/sign-in/second-factor');
+    expect(location.searchParams.get('returnTo')).toBe('/settings');
+    expect(location.search).not.toContain(location.hash.slice(1));
+
+    const challenge = location.hash.slice(1);
+
+    expect(challenge.length).toBeGreaterThan(20);
+
+    // The page it names serves, and the code finishes the sign-in.
+    const page = await browser.request('GET', '/sign-in/second-factor');
+
+    expect(page.status).toBe(200);
+
+    const passed = await browser.request('POST', '/api/login/second-factor', {
+      challenge,
+      // The next TOTP step: the one used to confirm is spent.
+      code: totp(secret, Date.now() + 30_000),
+    });
+
+    expect(passed.status).toBe(200);
+    expect(browser.cookies.has('session')).toBe(true);
+    expect((await browser.request('GET', '/api/me')).json['user']).toMatchObject({ email });
   });
 });

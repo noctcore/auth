@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { recordingMailer } from '@noctcore/auth/testing';
 import { createApp } from '../src/app';
 import { createPrisma } from '../src/db';
+import { TEST_TWO_FACTOR_KEY } from './support';
 import { deviceLogin } from '../src/device-cli';
 
 const databaseUrl = process.env['DATABASE_URL'];
@@ -113,6 +114,7 @@ describe.skipIf(!databaseUrl || !redisUrl)('device-code login end to end', () =>
       origin,
       secret: 'e2e-secret-that-is-at-least-32-bytes!',
       csrfSecret: 'e2e-csrf-secret-at-least-32-bytes-long',
+      twoFactorKey: TEST_TWO_FACTOR_KEY,
       secureCookies: false,
       redisPrefix: prefix,
       deviceInterval: 1,
