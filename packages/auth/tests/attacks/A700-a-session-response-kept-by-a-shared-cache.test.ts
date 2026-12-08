@@ -223,6 +223,27 @@ describe('A700: a session response kept by a shared cache, on a plain Node serve
   );
 
   it.skipIf(!hasLocalFilesAndSockets)(
+    "lets Node's own error for an odd-length header list handed to writeHead surface",
+    async () => {
+      let thrown: unknown;
+
+      await serve((res) => {
+        appendSetCookie(res, session);
+
+        try {
+          res.writeHead(200, ['x-app', '1', 'cache-control'] as unknown as string[]);
+        } catch (error) {
+          thrown = error;
+        }
+
+        res.end();
+      });
+
+      expect(thrown).toMatchObject({ code: 'ERR_INVALID_ARG_VALUE' });
+    },
+  );
+
+  it.skipIf(!hasLocalFilesAndSockets)(
     "lets Node's own error for a header name that is not a string surface",
     async () => {
       let thrown: unknown;

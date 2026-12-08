@@ -145,6 +145,9 @@ function withoutCacheHeaders(argument: unknown, dropped: Dropped): unknown {
       return argument.filter((pair: unknown[]) => keep(pair[0], pair[1]));
     }
 
+    // An odd-length list is not a header list: Node refuses it as it came.
+    if (argument.length % 2 !== 0) return argument;
+
     const kept: unknown[] = [];
 
     for (let i = 0; i < argument.length; i += 2) {
