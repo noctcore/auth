@@ -1,0 +1,14 @@
+[
+  {
+    "modes": ["node16"],
+    "file": "node_modules/@noctcore/auth-nestjs/dist/index.d.cts",
+    "code": "TS1479",
+    "reason": "NestJS 12 is an ES module only package, and node16 forbids a CommonJS declaration file from requiring one. The adapter's CommonJS build is only reachable from a Nest 11 consumer, whose packages are CommonJS. nodenext (TypeScript 5.8 and later) allows it."
+  },
+  {
+    "modes": ["node16", "nodenext"],
+    "file": "node_modules/@noctcore/auth-nextjs/dist/index.d.ts",
+    "code": "TS2307",
+    "reason": "The declarations import 'next/server', and Next.js ships no exports map, so an ES module consumer under node16 or nodenext has to write 'next/server.js'. Needs a source change in auth-nextjs (import 'next/server.js'), tracked as an owner item in the PR that added this check."
+  }
+]
