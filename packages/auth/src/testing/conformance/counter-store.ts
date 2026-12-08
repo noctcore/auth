@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import { systemClock } from '../../ports/clock';
-import type { CounterStore } from '../../ports/stores';
+import type { CounterStore, CounterWindow } from '../../ports/stores';
 import { LOCKOUT_EXPIRES_AT } from '../../shared/duration';
 import {
   advance,
@@ -20,41 +20,85 @@ export function counterStoreConformance(
   context: ConformanceContext = {},
 ): ConformanceCase[] {
   const wait = advance(context);
+  const real = context.advanceTime === undefined;
+
+  interface Timed {
+    readonly window: CounterWindow;
+    readonly took: number;
+  }
+
+  /** One call and how long it really took (0 on a fake clock, where calls cost no time). */
+  const timed = async (call: () => Promise<CounterWindow>): Promise<Timed> => {
+    const started = performance.now();
+    const window = await call();
+
+    return { window, took: real ? performance.now() - started : 0 };
+  };
+
+  /**
+   * Asserts the window end stays put across `mutate`. A store answers resetAt
+   * as its clock at the answer plus the time the backend says is left, so two
+   * answers for one window differ by call time only. A store that moves the
+   * end on a hit (a sliding window) differs by at least the gap between the
+   * first answer and the start of `mutate`. The bound is the slower of the two
+   * answered calls, so the check holds only while that bound is below the gap;
+   * when the calls were too slow to tell the two apart it waits longer and
+   * measures again, and fails after a few attempts: a too-slow run never
+   * passes unchecked. `mutate` does the later calls and returns the last
+   * answer, timed.
+   */
+  const assertEndStays = async (
+    message: string,
+    mutate: (key: string) => Promise<Timed>,
+  ): Promise<void> => {
+    let gapMs = 200;
+
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const key = uniqueId('counter');
+      const first = await timed(() => store.increment(key, 60_000));
+
+      assert.equal(first.window.count, 1);
+
+      const answered = performance.now();
+
+      await wait(gapMs);
+
+      const begun = performance.now();
+      const last = await mutate(key);
+      const gap = real ? begun - answered : gapMs;
+      // Whole-ms truncation of each answer (2 ms) plus 1 ms for clock jitter.
+      const slack = Math.max(first.took, last.took) + 3;
+
+      if (slack < gap) {
+        assert.ok(Math.abs(last.window.resetAt - first.window.resetAt) <= slack, message);
+
+        return;
+      }
+
+      gapMs = Math.max(200, 2 * slack + 50);
+    }
+
+    assert.fail(`${message}: calls were too slow to tell a moving window end from call time`);
+  };
 
   return [
     {
       name: 'counts hits and never extends the window',
       async run() {
-        const key = uniqueId('counter');
+        let lastKey = '';
 
-        const timed = async () => {
-          const started = performance.now();
-          const window = await store.increment(key, 60_000);
+        await assertEndStays('the window end must not move', async (key) => {
+          lastKey = key;
+          assert.equal((await store.increment(key, 60_000)).count, 2);
 
-          return { window, took: performance.now() - started };
-        };
+          const third = await timed(() => store.increment(key, 60_000));
 
-        const first = await timed();
+          assert.equal(third.window.count, 3);
 
-        await wait(200);
-        const second = await timed();
-        const third = await timed();
+          return third;
+        });
 
-        assert.deepEqual([first.window.count, second.window.count, third.window.count], [1, 2, 3]);
-
-        // A store reports resetAt as its clock at the answer plus the time the
-        // backend says is left, so two answers for the same window differ only
-        // by how long each call took (the time between the backend computing
-        // the remainder and the answer being read), never by the wait above.
-        // The bound is the measured call time, so a slow runner cannot fail
-        // it, while a hit that extends the window moves the end by 60 000 ms.
-        // The 2 ms cover the whole-ms truncation of each answer.
-        const slack = Math.max(first.took, third.took) + 2;
-
-        assert.ok(
-          Math.abs(third.window.resetAt - first.window.resetAt) <= slack,
-          'the window end must not move',
-        );
+        const key = lastKey;
 
         assert.equal((await store.get(key))?.count, 3);
       },
@@ -89,20 +133,24 @@ export function counterStoreConformance(
     {
       name: 'decrement takes one back, keeps the TTL, never goes below 0 and never creates a key',
       async run() {
-        const key = uniqueId('counter');
-        const first = await store.increment(key, 60_000);
+        let lastKey = '';
 
-        await store.increment(key, 60_000);
-        await store.increment(key, 60_000);
-        await store.decrement(key);
-        const after = await store.get(key);
+        await assertEndStays('decrement must not move the window end', async (key) => {
+          lastKey = key;
+          await store.increment(key, 60_000);
+          await store.increment(key, 60_000);
+          await store.decrement(key);
 
-        assert.equal(after?.count, 2);
+          const after = await timed(
+            async () => (await store.get(key)) ?? { count: -1, resetAt: 0 },
+          );
 
-        assert.ok(
-          Math.abs((after?.resetAt ?? 0) - first.resetAt) < 150,
-          'decrement must not move the window end',
-        );
+          assert.equal(after.window.count, 2);
+
+          return after;
+        });
+
+        const key = lastKey;
 
         await times(10, () => store.decrement(key));
         assert.equal((await store.get(key))?.count, 0, 'never below 0');
