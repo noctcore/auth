@@ -11,9 +11,12 @@ export interface Note {
 
 export interface ViewOutput {
   readonly title: string;
-  readonly lead?: string;
+  /** A string, or the view's own lead paragraph when it changes the text later. */
+  readonly lead?: string | HTMLElement;
   readonly body: readonly Node[];
   readonly notes: readonly Note[];
+  /** The files behind the screen, named under the notes so a reader can open them. */
+  readonly files?: readonly string[];
 }
 
 export interface ViewContext {

@@ -23,7 +23,7 @@ test.describe('flows', () => {
 
     // The page takes the token out of the address bar as soon as it reads it.
     await expect(page.getByRole('button', { name: 'Confirm my address' })).toBeVisible();
-    expect(new URL(page.url()).hash).toBe('');
+    await expect.poll(() => new URL(page.url()).hash).toBe('');
 
     await page.getByRole('button', { name: 'Confirm my address' }).click();
     await expect(page.getByRole('status').filter({ hasText: 'confirmed' })).toBeVisible();
@@ -66,24 +66,49 @@ test.describe('flows', () => {
     await expect(emailBlock.getByText('Confirmed', { exact: true })).toBeVisible();
   });
 
-  test('changing the password asks for it again once the proof is old', async ({ page }) => {
-    const email = await newAccount(page, 'fresh', { origin: CODE_ORIGIN });
+  test('an old password proof brings the prompt in place, and Cancel puts things back', async ({
+    page,
+  }) => {
+    await newAccount(page, 'fresh', { origin: CODE_ORIGIN });
+    await page.waitForTimeout((SHORT_FRESH_AUTH_SECONDS + 1) * 1000);
+
+    const block = page.getByRole('region', { name: 'Two-step sign-in' });
+    const start = block.getByRole('button', { name: 'Set up two-step sign-in' });
+
+    await start.click();
+
+    const prompt = block.getByRole('form', { name: 'Confirm your password' });
+
+    await expect(prompt.getByLabel('Current password')).toBeFocused();
+    await prompt.getByRole('button', { name: 'Cancel' }).click();
+    await expect(prompt).toHaveCount(0);
+    await expect(start).toBeFocused();
+
+    await start.click();
+    await prompt.getByLabel('Current password').fill(PASSWORD);
+    await prompt.getByRole('button', { name: 'Confirm and continue' }).click();
+    await expect(block.getByTestId('totp-secret')).toBeVisible();
+
+    // Leaving setup half done throws the pending key away.
+    await block.getByRole('button', { name: 'Cancel setup' }).click();
+    await expect(block.getByText('Off', { exact: true })).toBeVisible();
+  });
+
+  test('changing the password uses the current password as the fresh proof', async ({ page }) => {
+    const email = await newAccount(page, 'change', { origin: CODE_ORIGIN });
 
     await page.waitForTimeout((SHORT_FRESH_AUTH_SECONDS + 1) * 1000);
 
-    const block = page.getByRole('region', { name: 'Password' });
-    const change = block.getByRole('form', { name: 'Change password' });
+    const change = page.getByRole('form', { name: 'Change password' });
     const newPassword = 'a brand new long passphrase';
 
     await change.getByLabel('Current password').fill(PASSWORD);
     await change.getByLabel('New password').fill(newPassword);
+    await change.getByRole('button', { name: 'Show password' }).last().click();
+    await expect(change.getByLabel('New password')).toHaveAttribute('type', 'text');
     await change.getByRole('button', { name: 'Change password' }).click();
-
-    const prompt = block.getByRole('form', { name: 'Confirm your password' });
-
-    await prompt.getByLabel('Current password').fill(PASSWORD);
-    await prompt.getByRole('button', { name: 'Confirm and continue' }).click();
     await expect(change.getByRole('status')).toContainText('Password changed');
+    await expect(page.getByRole('form', { name: 'Confirm your password' })).toHaveCount(0);
 
     await page
       .getByRole('navigation', { name: 'Account' })
@@ -91,6 +116,39 @@ test.describe('flows', () => {
       .click();
 
     await signIn(page, email, { origin: CODE_ORIGIN, password: newPassword });
+  });
+
+  test('turning two-step sign-in off needs the password and a code', async ({ page }) => {
+    await newAccount(page, 'step-up', { origin: CODE_ORIGIN });
+
+    const block = page.getByRole('region', { name: 'Two-step sign-in' });
+    const password = block.getByRole('form', { name: 'Confirm your password' });
+
+    await block.getByRole('button', { name: 'Set up two-step sign-in' }).click();
+
+    // The sign-in may already be older than the short window here.
+    if (await password.isVisible()) {
+      await password.getByLabel('Current password').fill(PASSWORD);
+      await password.getByRole('button', { name: 'Confirm and continue' }).click();
+    }
+
+    const secret = (await block.getByTestId('totp-secret').innerText()).replace(/\s/gu, '');
+    const turnOn = block.getByRole('form', { name: 'Turn on two-step sign-in' });
+
+    await turnOn.getByLabel('Code the app shows').fill(totp(secret, nowMs()));
+    await turnOn.getByRole('button', { name: 'Turn on' }).click();
+    await block.getByRole('button', { name: 'I have saved them' }).click();
+    await page.waitForTimeout((SHORT_FRESH_AUTH_SECONDS + 1) * 1000);
+
+    await block.getByRole('button', { name: 'Turn off' }).click();
+    await password.getByLabel('Current password').fill(PASSWORD);
+    await password.getByRole('button', { name: 'Confirm and continue' }).click();
+
+    const code = block.getByRole('form', { name: 'Confirm with a code' });
+
+    await code.getByLabel(/authenticator app/u).fill(totp(secret, nowMs(), 1));
+    await code.getByRole('button', { name: 'Confirm and continue' }).click();
+    await expect(block.getByText('Two-step sign-in is off')).toBeVisible();
   });
 
   test('turn on two-step sign-in, then answer the challenge', async ({ page }) => {
@@ -151,7 +209,8 @@ test.describe('flows', () => {
     const form = page.getByRole('form', { name: 'Set the new password' });
     const newPassword = 'the reset long passphrase';
 
-    expect(new URL(page.url()).hash).toBe('');
+    await expect(form).toBeVisible();
+    await expect.poll(() => new URL(page.url()).hash).toBe('');
 
     await form.getByLabel('New password').fill(newPassword);
     await form.getByRole('button', { name: 'Set new password' }).click();

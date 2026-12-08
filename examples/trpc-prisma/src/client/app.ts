@@ -2,6 +2,7 @@
 // one screen in the page. Also watches for the session ending elsewhere.
 import { isRoutePath, ROUTES, type RoutePath } from '../routes';
 import { h, replace } from './dom';
+import { describeError } from './errors';
 import { currentSession, forgetUser, refreshSession } from './session';
 import { onOtherTab, tellOtherTabs } from './tabs';
 import { api, onSessionEnded } from './trpc';
@@ -24,6 +25,11 @@ const VIEWS: Readonly<Record<Exclude<RoutePath, '/'>, View>> = {
   [ROUTES.account]: accountView,
 };
 
+/** Note text with `identifiers` in backticks, as text and code elements. */
+function richText(text: string): (string | HTMLElement)[] {
+  return text.split('`').map((part, index) => (index % 2 === 1 ? h('code', {}, part) : part));
+}
+
 /** How often an open, visible tab asks whether its session still stands. */
 const SESSION_CHECK_MS = 30_000;
 
@@ -33,12 +39,7 @@ export function startApp(root: HTMLElement): void {
   const task = h('section', { class: 'task' });
   const notes = h('aside', { class: 'notes', 'aria-labelledby': 'notes-heading' });
 
-  const main = h(
-    'main',
-    { id: 'main', tabindex: '-1' },
-    notice,
-    h('div', { class: 'page' }, task, notes),
-  );
+  const main = h('main', { id: 'main', tabindex: '-1' }, h('div', { class: 'page' }, task, notes));
 
   replace(
     root,
@@ -64,6 +65,13 @@ export function startApp(root: HTMLElement): void {
   );
 
   let renderCount = 0;
+
+  /** The line at the top of the page; `stop` marks a failure, which reads differently. */
+  const showNotice = (text: string | undefined, tone: 'info' | 'stop' = 'info'): void => {
+    replace(notice, text ?? '');
+    notice.hidden = text === undefined;
+    notice.dataset['tone'] = tone;
+  };
 
   const signOut = async (): Promise<void> => {
     await api.logout.mutate();
@@ -96,7 +104,7 @@ export function startApp(root: HTMLElement): void {
 
       signOut().catch(() => {
         button.disabled = false;
-        replace(notice, 'Signing out did not work. Try again.');
+        showNotice('Signing out did not work. Try again.', 'stop');
       });
     });
 
@@ -140,32 +148,79 @@ export function startApp(root: HTMLElement): void {
       },
     };
 
-    const output = await view.render(context);
+    let output;
+
+    // The screen being left dims while the next one loads.
+    task.setAttribute('aria-busy', 'true');
+
+    try {
+      output = await view.render(context);
+    } catch (error) {
+      if (ticket === renderCount) {
+        task.removeAttribute('aria-busy');
+        showNotice(describeError(error).message, 'stop');
+      }
+
+      return;
+    }
 
     // A newer navigation started while this screen was loading.
     if (ticket !== renderCount) return;
 
     const heading = h('h1', { tabindex: '-1' }, output.title);
+    const notesHeading = h('h2', { id: 'notes-heading', tabindex: '-1' }, 'What this screen shows');
 
+    // On a phone the notes come after the whole task: one tap takes you there.
+    const jump = h(
+      'button',
+      { type: 'button', class: 'link-button notes-jump' },
+      'How this screen works',
+    );
+
+    jump.addEventListener('click', () => {
+      notesHeading.scrollIntoView();
+      notesHeading.focus();
+    });
+
+    task.removeAttribute('aria-busy');
+
+    // The notice comes right after the heading that takes focus, so reading on reaches it.
     replace(
       task,
       heading,
-      output.lead === undefined ? null : h('p', { class: 'lead' }, output.lead),
+      notice,
+      typeof output.lead === 'string'
+        ? h('p', { class: 'lead' }, output.lead)
+        : (output.lead ?? null),
+      jump,
       ...output.body,
     );
 
     replace(
       notes,
-      h('h2', { id: 'notes-heading' }, 'What this screen shows'),
+      notesHeading,
       h(
         'dl',
         {},
-        ...output.notes.flatMap((note) => [h('dt', {}, note.term), h('dd', {}, note.text)]),
+        ...output.notes.flatMap((note) => [
+          h('dt', {}, note.term),
+          h('dd', {}, ...richText(note.text)),
+        ]),
       ),
+      output.files === undefined
+        ? null
+        : h(
+            'p',
+            { class: 'notes-files' },
+            'In the code: ',
+            ...output.files.flatMap((file, index) => [
+              index === 0 ? '' : ', ',
+              h('code', {}, file),
+            ]),
+          ),
     );
 
-    replace(notice, pendingNotice ?? '');
-    notice.hidden = pendingNotice === undefined;
+    showNotice(pendingNotice);
     document.title = `${output.title} · noctcore tRPC kit`;
     renderNav();
     heading.focus();
@@ -179,6 +234,14 @@ export function startApp(root: HTMLElement): void {
   }
 
   document.addEventListener('click', (event) => {
+    // The skip link moves focus without a hash navigation, which would re-render the screen.
+    if ((event.target as Element | null)?.closest('a.skip')) {
+      event.preventDefault();
+      main.focus();
+
+      return;
+    }
+
     const anchor = (event.target as Element | null)?.closest('a[data-route]');
 
     if (!(anchor instanceof HTMLAnchorElement) || event.metaKey || event.ctrlKey || event.shiftKey)
@@ -238,7 +301,6 @@ export function startApp(root: HTMLElement): void {
   refreshSession()
     .then(() => render())
     .catch(() => {
-      replace(notice, 'The server could not be reached. Reload the page to try again.');
-      notice.hidden = false;
+      showNotice('The server could not be reached. Reload the page to try again.', 'stop');
     });
 }

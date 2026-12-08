@@ -41,6 +41,7 @@ export const signInView: View = {
 
     return {
       title: 'Sign in',
+      files: ['src/client/views/sign-in.ts', 'src/client/trpc.ts', 'src/server/router.ts (login)'],
       body: [
         form.form,
         h(
@@ -58,11 +59,11 @@ export const signInView: View = {
       notes: [
         {
           term: 'Mutations one per request',
-          text: 'The client sends mutations through httpLink (splitLink), never a streamed batch, so the Set-Cookie of a sign-in reaches the browser. The session cookie is HttpOnly: this page never sees it.',
+          text: 'The client sends mutations through `httpLink` (`splitLink`), never a streamed batch, so the `Set-Cookie` of a sign-in reaches the browser. The session cookie is `HttpOnly`: this page never sees it.',
         },
         {
           term: 'No account enumeration',
-          text: 'An unknown address and a wrong password get the same code, invalid_credentials, and the same sentence.',
+          text: 'An unknown address and a wrong password get the same code, `invalid_credentials`, and the same sentence.',
         },
         {
           term: 'Second factor',

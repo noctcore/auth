@@ -26,6 +26,7 @@ export const forgotPasswordView: View = {
 
     return {
       title: 'Reset your password',
+      files: ['src/client/views/forgot-password.ts', 'src/server/router.ts (requestPasswordReset)'],
       lead: 'We will mail a link that lets you choose a new password.',
       body: [
         form.form,
@@ -39,6 +40,10 @@ export const forgotPasswordView: View = {
         {
           term: 'Same answer, same time',
           text: 'Known or not, every address gets this reply. The mail is sent off the request path, so the response time does not tell either.',
+        },
+        {
+          term: 'Mail in this kit',
+          text: 'The demo mailer prints each mail in the server terminal, or appends it to the file in `MAIL_OUTBOX`: open the link or copy the code from there.',
         },
         {
           term: 'Token in the fragment',

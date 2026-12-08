@@ -1,5 +1,5 @@
 import { ROUTES } from '../../routes';
-import { h, replace } from '../dom';
+import { h } from '../dom';
 import { describeError } from '../errors';
 import { createForm, password, type FieldSpec } from '../form';
 import { takeFragmentToken } from '../fragment';
@@ -26,6 +26,11 @@ const NOTES = [
 function brokenLink(lead: string) {
   return {
     title: 'Choose a new password',
+    files: [
+      'src/client/views/reset-password.ts',
+      'src/client/fragment.ts',
+      'src/server/router.ts (resetPassword)',
+    ],
     lead,
     body: [
       h(
@@ -76,8 +81,6 @@ export const resetPasswordView: View = {
         maxlength: 64,
       });
 
-    const done = h('div', { class: 'done' });
-
     const form = createForm({
       name: 'Set the new password',
       fields,
@@ -107,12 +110,22 @@ export const resetPasswordView: View = {
       },
     });
 
-    replace(done, form.form);
-
     return {
       title: 'Choose a new password',
+      files: [
+        'src/client/views/reset-password.ts',
+        'src/client/fragment.ts',
+        'src/server/router.ts (resetPassword)',
+      ],
       lead: 'Setting it signs you out everywhere, on every device.',
-      body: [done],
+      body: [
+        form.form,
+        h(
+          'p',
+          { class: 'aside-link' },
+          h('a', { href: ROUTES.signIn, 'data-route': true }, 'Back to sign in'),
+        ),
+      ],
       notes: NOTES,
     };
   },

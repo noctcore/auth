@@ -11,7 +11,10 @@
   --bg: oklch(0.244 0.027 253);
   --bg-raised: oklch(0.285 0.03 253);
   --bg-deep: oklch(0.205 0.024 254);
-  --line: oklch(0.42 0.03 252);
+  /* One step above the raised panel, so hover shows inside it too. */
+  --bg-hover: oklch(0.34 0.033 253);
+  /* 3:1 against the page and the field fill, so a field's edge is visible (WCAG 1.4.11). */
+  --line: oklch(0.54 0.03 252);
   --line-soft: oklch(0.32 0.028 253);
   --text-strong: oklch(0.965 0.006 95);
   --text: oklch(0.89 0.012 245);
@@ -38,7 +41,8 @@
     --bg: oklch(0.97 0.005 95);
     --bg-raised: oklch(0.945 0.007 95);
     --bg-deep: oklch(0.99 0.003 95);
-    --line: oklch(0.72 0.015 250);
+    --bg-hover: oklch(0.905 0.01 95);
+    --line: oklch(0.62 0.015 250);
     --line-soft: oklch(0.88 0.01 95);
     --text-strong: oklch(0.285 0.03 255);
     --text: oklch(0.32 0.03 255);
@@ -136,7 +140,7 @@ main:focus {
   justify-content: space-between;
   gap: 1.5rem;
   width: 100%;
-  max-width: 72rem;
+  max-width: 64rem;
   height: 4rem;
   margin: 0 auto;
   padding: 0 1.5rem;
@@ -156,7 +160,7 @@ main:focus {
   display: block;
   width: 1.75rem;
   height: 1.75rem;
-  border-radius: 6px;
+  border-radius: var(--radius);
 }
 
 .brand-kit {
@@ -175,6 +179,8 @@ main:focus {
 
 .topnav a,
 .topnav .link-button {
+  /* A 44px tall target in the 64px bar. */
+  padding-block: 0.6875rem;
   color: var(--text-soft);
   font-size: 0.9375rem;
   font-weight: 600;
@@ -197,7 +203,7 @@ main:focus {
 main {
   flex: 1;
   width: 100%;
-  max-width: 72rem;
+  max-width: 64rem;
   margin: 0 auto;
   padding: 3.5rem 1.5rem 5rem;
   border-top: 1px solid var(--line-soft);
@@ -230,13 +236,21 @@ main {
   color: var(--text-soft);
 }
 
-.task h1 + .lead {
+.task > .lead {
   margin-top: 0.75rem;
 }
 
+.task[aria-busy='true'] {
+  opacity: 0.55;
+  transition: opacity 200ms var(--ease) 150ms;
+}
+
+/* On a wide screen the notes sit beside the task; the jump is for phones. */
+.notes-jump {
+  display: none;
+}
+
 .notes {
-  position: sticky;
-  top: 2rem;
   padding-left: 2rem;
   border-left: 1px solid var(--line-soft);
 }
@@ -252,7 +266,7 @@ main {
 .notes dt {
   font-family: var(--mono);
   font-size: 0.875rem;
-  color: var(--accent-strong);
+  color: var(--text-strong);
 }
 
 .notes dd {
@@ -266,9 +280,23 @@ main {
   margin-bottom: 0;
 }
 
+.notes-files {
+  margin-top: 1.75rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--line-soft);
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+
+.notes-files code {
+  font-family: var(--mono);
+  color: var(--text-soft);
+  overflow-wrap: anywhere;
+}
+
 .footer {
   width: 100%;
-  max-width: 72rem;
+  max-width: 64rem;
   margin: 0 auto;
   padding: 1.5rem;
   font-size: 0.875rem;
@@ -277,8 +305,7 @@ main {
 }
 
 .notice {
-  max-width: 34rem;
-  margin-bottom: 2.5rem;
+  max-width: 26rem;
   padding: 0.875rem 1rem;
   background: var(--accent-soft);
   color: var(--text-strong);
@@ -286,8 +313,22 @@ main {
   font-weight: 600;
 }
 
+.notice[data-tone='stop'] {
+  background: var(--stop-soft);
+  box-shadow: inset 0 0 0 1px var(--stop);
+}
+
 .notice[hidden] {
   display: none;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 @media (max-width: 860px) {
@@ -295,8 +336,13 @@ main {
     grid-template-columns: minmax(0, 1fr);
   }
 
+  .task > .notes-jump {
+    display: inline-block;
+    margin-top: 0.75rem;
+    font-size: 0.9375rem;
+  }
+
   .notes {
-    position: static;
     padding: 2rem 0 0;
     border-left: 0;
     border-top: 1px solid var(--line-soft);
@@ -320,7 +366,8 @@ main {
     gap: 1rem;
   }
 
-  main {
+  main,
+  .footer {
     padding-inline: 1rem;
   }
 
@@ -369,8 +416,44 @@ main {
   outline-offset: 1px;
 }
 
-.field input[aria-invalid='true'] {
+.field input[aria-invalid='true'],
+.field input[aria-invalid='true']:focus-visible {
   border-color: var(--stop);
+}
+
+.input-reveal {
+  position: relative;
+}
+
+.field .input-reveal input {
+  padding-right: 4.5rem;
+}
+
+.reveal {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  bottom: 1px;
+  min-width: 2.75rem;
+  padding: 0 0.75rem;
+  background: none;
+  color: var(--accent-strong);
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 650;
+  border: 0;
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .reveal:hover {
+    background: var(--bg-hover);
+  }
+}
+
+.reveal[aria-pressed='true'] {
+  color: var(--text-strong);
 }
 
 .field-check {
@@ -385,10 +468,39 @@ main {
 }
 
 .field-check input {
-  width: 1.125rem;
-  height: 1.125rem;
+  display: grid;
+  place-content: center;
+  width: 1.25rem;
+  height: 1.25rem;
   margin: 0;
-  accent-color: var(--accent);
+  appearance: none;
+  background: var(--bg-deep);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.field-check input::before {
+  content: '';
+  width: 0.625rem;
+  height: 0.625rem;
+  clip-path: polygon(14% 44%, 0 65%, 50% 100%, 100% 16%, 80% 0%, 43% 62%);
+  background: var(--on-accent);
+  transform: scale(0);
+  transition: transform 120ms var(--ease);
+}
+
+.field-check input:checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.field-check input:checked::before {
+  transform: scale(1);
+}
+
+.field-check label {
+  cursor: pointer;
 }
 
 .field-check .hint,
@@ -416,6 +528,31 @@ main {
 .form-status {
   color: var(--text-strong);
   font-weight: 600;
+}
+
+.form-status:not(:empty) {
+  padding: 0.625rem 0.875rem;
+  background: var(--accent-soft);
+  border-radius: var(--radius);
+}
+
+.live {
+  display: contents;
+}
+
+.done {
+  display: grid;
+  gap: 0.75rem;
+  justify-items: start;
+  max-width: 26rem;
+  padding: 1.25rem;
+  background: var(--accent-soft);
+  color: var(--text-strong);
+  border-radius: var(--radius);
+}
+
+.done .hint {
+  color: var(--text-soft);
 }
 
 .form-actions,
@@ -447,9 +584,11 @@ main {
     transform 150ms var(--ease);
 }
 
-.button:hover {
-  background: var(--accent-strong);
-  text-decoration: none;
+@media (hover: hover) {
+  .button:hover {
+    background: var(--accent-strong);
+    text-decoration: none;
+  }
 }
 
 .button:active {
@@ -467,9 +606,30 @@ main {
   border-color: var(--line);
 }
 
-.button.secondary:hover {
-  background: var(--bg-raised);
-  border-color: var(--muted);
+@media (hover: hover) {
+  .button.secondary:hover {
+    background: var(--bg-hover);
+    border-color: var(--muted);
+  }
+}
+
+/* Ends sessions or removes a protection. */
+.button.danger {
+  color: var(--stop);
+  border-color: var(--stop);
+}
+
+@media (hover: hover) {
+  .button.danger:hover {
+    background: var(--stop-soft);
+    border-color: var(--stop);
+  }
+}
+
+/* Held while a proof prompt for another action is open. */
+.row[inert],
+.sessions[inert] {
+  opacity: 0.5;
 }
 
 .link-button {
@@ -544,6 +704,7 @@ main {
   gap: 0.75rem;
   color: var(--text-strong);
   font-weight: 600;
+  overflow-wrap: anywhere;
 }
 
 .badge {
@@ -633,16 +794,55 @@ main {
 .steps {
   display: grid;
   gap: 1.5rem;
-  padding-left: 1.25rem;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
 }
 
-.steps li {
-  padding-left: 0.25rem;
+/* The numbers sit inside the column, not out in the page gutter. */
+.steps > li {
+  position: relative;
+  padding-left: 2rem;
+  counter-increment: step;
 }
 
-.steps li::marker {
+.steps > li::before {
+  content: counter(step) '.';
+  position: absolute;
+  left: 0;
   font-family: var(--mono);
   color: var(--muted);
+}
+
+.enroll-key {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 1.5rem;
+}
+
+.qr {
+  display: block;
+  width: 12rem;
+  height: 12rem;
+  border-radius: var(--radius);
+}
+
+/* Dark modules on a light tile in both themes: what scanners read best. */
+.qr-tile {
+  fill: oklch(0.99 0.003 95);
+}
+
+.qr-modules {
+  fill: oklch(0.2 0.02 254);
+}
+
+.enroll-manual {
+  display: grid;
+  gap: 0.625rem;
+  justify-items: start;
+  min-width: 0;
+  flex: 1 1 14rem;
 }
 
 .steps li > * + * {
@@ -665,18 +865,18 @@ main {
 
 .codes {
   display: grid;
+  width: max-content;
+  max-width: 100%;
   grid-template-columns: repeat(2, max-content);
-  gap: 0.5rem 2rem;
-  padding: 1rem 1rem 1rem 2.5rem;
+  gap: 0.5rem 3rem;
+  padding: 1rem 1.25rem;
+  list-style: none;
+  letter-spacing: 0.04em;
   font-family: var(--mono);
   color: var(--text-strong);
   background: var(--bg-deep);
   border: 1px solid var(--line-soft);
   border-radius: var(--radius);
-}
-
-.codes li::marker {
-  color: var(--muted);
 }
 
 @media (max-width: 480px) {
