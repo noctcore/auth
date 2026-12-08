@@ -22,6 +22,11 @@ on:
 
 permissions: {}
 
+# Scores queue behind each other: a result already uploading is not cut short.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   analysis:
     name: scorecard
@@ -29,7 +34,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
-      actions: read
+      actions: read # the Scorecard action reads the workflow runs it scores
       security-events: write # upload the results to code scanning
       id-token: write # sign the results published to the Scorecard API
     steps:

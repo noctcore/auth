@@ -77,8 +77,8 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     permissions:
-      pages: write
-      id-token: write
+      pages: write # publish the site to GitHub Pages
+      id-token: write # deploy-pages verifies the deployment source (OIDC)
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

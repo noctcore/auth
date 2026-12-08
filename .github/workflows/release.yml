@@ -41,7 +41,10 @@ on:
     branches: [main]
   workflow_dispatch: {}
 
-concurrency: ${{ github.workflow }}-${{ github.ref }}
+# A publish in flight is never cancelled by the next push: the newer run queues.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 
 # Nothing at the top level: each job asks for exactly what it uses.
 permissions: {}
