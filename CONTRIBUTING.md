@@ -64,6 +64,19 @@ bun run services:up && bun run test:integration
   emitted declarations) with the reports in `api/`. When a change to the API is intended, run
   `bun run api:update` after the build and commit the new reports with the change.
 
+- `bun run check:package` checks the packed tarballs twice. `scripts/check-package-shape.ts` runs
+  publint and attw on each. `scripts/check-consumer.ts` (also `bun run check:consumer`, after a
+  build, needs network for the install) installs all seven tarballs plus their peers into a scratch
+  project outside the workspace, imports every entry point from an ES module file and (under
+  `node16` and `nodenext`) a CommonJS file with `skipLibCheck: false` under `node16`, `nodenext` and
+  `bundler`, and bundles every entry point for a worker target. The type check fails on any error in
+  our declarations; errors inside third-party declarations are counted and ignored; a finding in our
+  own declarations that waits for a source change goes in `scripts/consumer-known-errors.json` with
+  its reason. The bundle fails when an entry point reaches a Node built-in (`node:*`) or the native
+  Argon2 module, unless the entry is in `scripts/node-only-entries.json` (the `argon2` and `testing`
+  entries of the core and the drizzle and redis stores). A listing that no longer applies fails too,
+  so both lists stay true.
+
 ## Conventions
 
 - Commits are `type(scope): lowercase summary`, one logical change each.
