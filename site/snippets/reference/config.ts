@@ -56,6 +56,8 @@ export function authConfig({ stores, mailer, secret, origin }: Deps) {
       },
       // One entry per door; every door is in the Door limits table.
       doors: { login: { limit: 10, window: '1m' } },
+      // IPv6 callers are counted per /64 network.
+      ipv6Prefix: 64,
     },
   } satisfies AuthConfig<AuthUser, unknown, []>;
 }

@@ -107,6 +107,11 @@ const countSuccesses = read(THROTTLE, /options\.countSuccesses \?\? (\w+);/u);
 const sessionProofs = read(THROTTLE, /options\.sessionProofs \?\? '(\w+)';/u);
 const minAfterLocks = num(THROTTLE, /afterLocks < (\d+)\)/u);
 
+const IP_KEY = 'auth/src/throttle/ip-key.ts';
+const ipv6Prefix = num(IP_KEY, /export const DEFAULT_IPV6_PREFIX = (\d+);/u);
+const minIpv6Prefix = num(IP_KEY, /export const MIN_IPV6_PREFIX = (\d+);/u);
+const maxIpv6Prefix = num(IP_KEY, /export const MAX_IPV6_PREFIX = (\d+);/u);
+
 const turnstileTimeout = num('auth/src/http/turnstile.ts', /options\.timeoutMs \?\? (\d+);/u);
 
 const OAUTH = 'auth/src/plugins/oauth/options.ts';
@@ -293,6 +298,9 @@ const EXPECTED: Record<string, Record<string, string>> = {
     'throttle-lockout-countsuccesses': lit(countSuccesses),
     'throttle-lockout-sessionproofs': str(sessionProofs),
   },
+  ipKeys: {
+    'throttle-ipv6prefix': lit(ipv6Prefix),
+  },
   doors: Object.fromEntries(
     Object.entries(DEFAULT_DOOR_LIMITS).map(([door, r]) => [
       keys.rowId(door, 'throttle-doors'),
@@ -471,6 +479,7 @@ const DOES_FACTS: Record<string, readonly string[]> = {
   'passwordreset-digits': [`Must be ${minDigits} to ${maxDigits}`],
   'emailchange-digits': [`Must be ${minDigits} to ${maxDigits}`],
   'throttle-lockout-baselock': [`multiplies it by ${lockFactor}`],
+  'throttle-ipv6prefix': ['IPv6', `from ${minIpv6Prefix} to ${maxIpv6Prefix}`],
   'argon2id-timecost': [`OWASP's ${owaspTimeCost} at this memory`],
   'adoptlegacysessions-take': ['SHA-256'],
   'apikeys-prefix': [`${Number(keyPrefix?.[1]) + 1} to ${Number(keyPrefix?.[2]) + 1} lowercase letters`],
@@ -622,6 +631,7 @@ describe('configuration reference full example', () => {
       str(lockoutDefault('quietPeriod')),
     ]);
     expect<unknown>(doors.login).toEqual(DEFAULT_DOOR_LIMITS.login);
+    expect<number>(config.throttle.ipv6Prefix).toBe(ipv6Prefix);
   });
 
   it('every value it writes equals the table row for that key', () => {
@@ -688,6 +698,7 @@ describe('configuration reference page', () => {
         '`emailVerification.maxAttempts`, `passwordReset.maxAttempts` or `emailChange.maxAttempts` is not a whole number of at least 1',
         '`throttle.doors` is not a whole number of at least 1, or its `window` is zero',
         '`throttle.lockout.revealLocked` or `throttle.lockout.permanent.trustedDevices` is not `true` or `false`',
+        `\`throttle.ipv6Prefix\` is not a whole number from ${minIpv6Prefix} to ${maxIpv6Prefix}`,
       ]),
     ).toEqual([]);
   });
