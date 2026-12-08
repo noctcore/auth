@@ -304,7 +304,7 @@ const EXPECTED: Record<string, Record<string, string>> = {
   doors: Object.fromEntries(
     Object.entries(DEFAULT_DOOR_LIMITS).map(([door, r]) => [
       keys.rowId(door, 'throttle-doors'),
-      rule(r.limit, String(r.window)),
+      `${rule(r.limit, String(r.window))}${r.mode === 'log' ? ', log only' : ''}`,
     ]),
   ),
   collaborators: {
