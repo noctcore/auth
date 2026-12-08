@@ -108,8 +108,8 @@ merge until each one passes, and none is `continue-on-error`.
 | Actions pinned to SHAs, least-privilege permissions | `build · lint · typecheck · package shape` | `bun run check:workflows` |
 | Workflow security lint (template injection, permissions, persisted credentials; ignores in `.github/zizmor.yml`) | `zizmor` | `zizmor --persona=pedantic .github/workflows` |
 | Workflow syntax, expressions and shell | `actionlint` | `actionlint` |
-| Unit, attack and property tests with coverage thresholds | `test`, `test · windows` | `bun run test` |
-| Attack suite index (files, rows and numbering agree) | `test`, `test · windows` | `bun run test` |
+| Unit, attack and property tests with coverage thresholds | `test`, `test · node 24`, `test · windows` | `bun run test` |
+| Attack suite index (files, rows and numbering agree) | `test`, `test · node 24`, `test · windows` | `bun run test` |
 | Conformance and end to end on Redis and Postgres | `integration · redis + postgres` | `bun run services:up && bun run test:integration` |
 | A changeset on every package change | `changeset status` | `bun run changeset` |
 | Release plan, release notes format and publish dry run (only on PRs that touch release files) | `release dry run and notes check` | `bun run release:dry-run` |
@@ -119,6 +119,10 @@ merge until each one passes, and none is `continue-on-error`.
 Code scanning fails a same-repository pull request only on alerts of high or error severity, so a
 low or pedantic `zizmor` finding may show only as an alert on the Security tab and an annotation
 while the `zizmor` check is green: read the alerts, not just the check.
+
+CI pins Node with `actions/setup-node` in every job, so the Node a run uses does not drift with the
+runner image: Node 22 (the `engines` floor) in every job, Node 24 (current LTS) as an extra leg of the
+unit tests on Linux (`test · node 24`), and Node 22 on Windows. Use Node 22 or later locally.
 
 **Scheduled, not required to merge.** These run on a schedule, and each can also be started by hand. A
 failure shows as a failed run on `main` to fix, not as a blocked pull request.
