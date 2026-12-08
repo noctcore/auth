@@ -43,6 +43,8 @@ create-auth.ts and index.ts   the composition root and the public barrel
 
 ## Checks
 
+A new feature or behaviour change comes with tests in the same pull request.
+
 ```sh
 bun run build && bun run format:check && bun run typecheck && bun run lint && bun run test
 bun run check:package && bun run check:api
