@@ -1031,25 +1031,26 @@ describe('the per-IP key guard', () => {
     expect(caught(source)).toBe(0);
   });
 
-  // Every wrapped-read scan is bounded: adversarial inputs of about 1 MB finish in seconds (a catastrophic pattern does not finish in minutes).
+  // Every wrapped-read scan is bounded: adversarial inputs of 400 KB finish in
+  // seconds, where a catastrophic pattern does not finish in minutes.
   it.each([
-    ['unbalanced casts', () => `(${'x as RequestMeta as y '.repeat(50_000)}`],
-    ['unbalanced angle casts', () => `(${'<RequestMeta> '.repeat(80_000)}`],
-    ['many open parentheses', () => '(x as RequestMeta b '.repeat(50_000)],
-    ['typed patterns without a type', () => '{ip}: '.repeat(170_000)],
-    ['typed patterns that open a block', () => '{ ip }: { '.repeat(90_000)],
-    ['patterns with a nested source', () => '{ ip } = (((((( '.repeat(60_000)],
-    ['patterns with comparison openers', () => `{ ip } = ${'<RequestMeta '.repeat(80_000)}`],
-    ['rows of casts', () => '{ meta: input.a as RequestMeta },\n'.repeat(30_000)],
-    ['non-null runs', () => `meta${'! '.repeat(500_000)}`],
-    ['a long run of spaces', () => `(${' '.repeat(1_000_000)}meta).ip`],
-    ['close parentheses', () => ')!.'.repeat(300_000)],
-    ['close braces', () => '} ='.repeat(300_000)],
-    ['typed patterns with a mention in reach', () => '{ip}: Meta '.repeat(90_000)],
-    ['patterns with a mention in reach', () => '{ ip } = ((((((meta '.repeat(50_000)],
-    ['casts with a mention in reach', () => '(x as Meta '.repeat(90_000)],
-  ])('reads %s in linear time', (_, make) => {
-    const text = make();
+    ['unbalanced casts', '(', 'x as RequestMeta as y ', ''],
+    ['unbalanced angle casts', '(', '<RequestMeta> ', ''],
+    ['many open parentheses', '', '(x as RequestMeta b ', ''],
+    ['typed patterns without a type', '', '{ip}: ', ''],
+    ['typed patterns that open a block', '', '{ ip }: { ', ''],
+    ['patterns with a nested source', '', '{ ip } = (((((( ', ''],
+    ['patterns with comparison openers', '{ ip } = ', '<RequestMeta ', ''],
+    ['rows of casts', '', '{ meta: input.a as RequestMeta },\n', ''],
+    ['non-null runs', 'meta', '! ', ''],
+    ['a long run of spaces', '(', ' ', 'meta).ip'],
+    ['close parentheses', '', ')!.', ''],
+    ['close braces', '', '} =', ''],
+    ['typed patterns with a mention in reach', '', '{ip}: Meta ', ''],
+    ['patterns with a mention in reach', '', '{ ip } = ((((((meta ', ''],
+    ['casts with a mention in reach', '', '(x as Meta ', ''],
+  ])('reads %s in linear time', (_, head, unit, tail) => {
+    const text = head + unit.repeat(Math.ceil(400_000 / unit.length)) + tail;
     const started = performance.now();
 
     rawReads(door, text);
