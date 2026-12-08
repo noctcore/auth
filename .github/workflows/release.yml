@@ -1,6 +1,6 @@
 name: release
 
-# Changesets two-phase release, in three jobs so that only publishing waits for an
+# Changesets two-phase release, in three jobs (and a smoke test after them) so that only publishing waits for an
 # approval:
 #
 #   plan     Decides the path from the tree (`scripts/release-plan.ts`): changesets
@@ -20,6 +20,10 @@ name: release
 #            required reviewer approves, then builds, tests, publishes and creates the
 #            GitHub release. A push with nothing to publish skips this job, so nobody
 #            is asked to approve a no-op.
+#
+#   kit-smoke  Runs after a successful publish, never before or inside it: copies every kit
+#            out of examples/, installs it from the npm registry and typechecks and tests
+#            it (see the job). Read-only token, no secrets, no OIDC, no environment.
 #
 # The `release` environment (required reviewer, deployment branches limited to main)
 # is repository configuration, set by the owner; see RELEASING.md.
@@ -184,3 +188,82 @@ jobs:
           GH_REPO: ${{ github.repository }}
           PUBLISHED_PACKAGES: ${{ steps.changesets.outputs.published-packages }}
           RELEASE_RECOVER: ${{ steps.changesets.outputs.published != 'true' }}
+
+  # Runs after a successful publish and changes nothing about it: no environment, no
+  # secrets, no id-token, a read-only token. It copies every kit out of the repository
+  # as a download of the folder would (`scripts/export-example.ts`, no flags, so each kit
+  # keeps its `^<version>` ranges), installs it from the npm registry with npm, then
+  # typechecks it and runs its unit tests, so a kit never points at a version that is not
+  # published or that does not work as published. It cannot unpublish: a red run is read
+  # in RELEASING.md.
+  kit-smoke:
+    name: kit smoke test (published versions)
+    needs: publish
+    if: needs.publish.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read # checkout
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The kits run on Node 22 (their engines floor is 22.12), as in examples.yml.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.2
+          no-cache: true # no bun binary cache is restored into a release job
+      # npm can take minutes to serve a version it has just accepted: ask for each exact
+      # version, 30 tries 20 seconds apart (10 minutes), and fail when one never shows.
+      - name: Wait for the registry to serve the published versions
+        run: |
+          bun -e "import { publishedPackages } from './scripts/package-tarballs.ts'; for (const { manifest } of publishedPackages()) console.log(manifest.name + '@' + manifest.version)" > "$RUNNER_TEMP/published.txt"
+          cat "$RUNNER_TEMP/published.txt"
+          while read -r spec; do
+            version="${spec##*@}"
+            for attempt in $(seq 1 30); do
+              if [ "$(npm view "$spec" version 2>/dev/null </dev/null)" = "$version" ]; then echo "$spec is on the registry"; continue 2; fi
+              echo "$spec is not on the registry yet (try $attempt of 30)"
+              sleep 20
+            done
+            echo "::error::$spec was not on the npm registry 10 minutes after the publish"
+            exit 1
+          done < "$RUNNER_TEMP/published.txt"
+      - name: Export every kit outside the workspace
+        run: |
+          for dir in examples/*/; do
+            kit="$(basename "$dir")"
+            bun scripts/export-example.ts "$kit" "$RUNNER_TEMP/kits/$kit"
+          done
+      - name: Install, typecheck and test every kit from the registry
+        run: |
+          # Every command ends in `|| return 1`: `set -e` does nothing inside an `if` condition.
+          check_kit() {
+            cd "$1" || return 1
+            # A second ask covers a registry edge that has not caught up with the first.
+            npm install --no-audit --no-fund || { sleep 30; npm install --no-audit --no-fund; } || return 1
+            # Every @noctcore package a kit installed must be the published version the tree names.
+            while read -r spec; do
+              name="${spec%@*}"
+              version="${spec##*@}"
+              [ ! -d "node_modules/$name" ] || [ "$(node -p "require('./node_modules/$name/package.json').version")" = "$version" ] || { echo "$name is not $version in this kit"; return 1; }
+            done < "$RUNNER_TEMP/published.txt"
+            npm run typecheck || return 1
+            npm test || return 1
+          }
+          failed=""
+          for dir in "$RUNNER_TEMP"/kits/*/; do
+            kit="$(basename "$dir")"
+            echo "::group::$kit"
+            if (check_kit "$dir"); then
+              echo "$kit: ok"
+            else
+              failed="$failed $kit"
+              echo "::error::kit $kit failed against the published packages"
+            fi
+            echo "::endgroup::"
+          done
+          if [ -n "$failed" ]; then echo "failed kits:$failed"; exit 1; fi
