@@ -220,8 +220,8 @@ npx degit noctcore/auth/examples/basic my-app   # or examples/nestjs, examples/n
 
 The kits on `main` follow `main`, so they can use a change that is not released yet. For a copy
 that matches a release, add its release tag:
-`npx degit noctcore/auth/examples/basic#v<version> my-app`. Tags from before the kits stood alone hold
-examples that only run inside the repository.
+`npx degit noctcore/auth/examples/basic#v<version> my-app`. A tag copy works from the first release
+after 0.15.0: 0.15.0 and earlier tags hold examples that only run inside the repository.
 
 ## Docs
 
