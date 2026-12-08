@@ -11,10 +11,13 @@
 ## Layout
 
 ```
-packages/auth          core: primitives, flows, plugin seams, /argon2 and /testing subpaths
-packages/auth-redis    SessionStore and CounterStore on ioredis
-packages/auth-prisma   UserStore and TokenStore on Prisma, SessionStore and CounterStore on PostgreSQL, plus prisma/auth.prisma
-packages/auth-drizzle  UserStore, TokenStore, SessionStore and CounterStore on Drizzle ORM (PostgreSQL), plus migrations/
+packages/auth          core: primitives, flows, plugin seams, and the /argon2, /testing, /two-factor,
+                       /membership, /invitations, /oauth, /api-keys and /device-code subpaths
+packages/auth-redis    SessionStore and CounterStore on ioredis, plus the two-factor, membership and invitations stores
+packages/auth-prisma   UserStore and TokenStore on Prisma, SessionStore and CounterStore on PostgreSQL, the two-factor,
+                       membership, invitations, API keys and provider account stores, plus prisma/auth.prisma
+packages/auth-drizzle  UserStore, TokenStore, SessionStore and CounterStore on Drizzle ORM (PostgreSQL), the provider
+                       account store, plus migrations/
 packages/auth-nestjs   the NestJS module: session guard, CSRF middleware, decorators
 packages/auth-trpc     tRPC context, guarded procedures, CSRF on mutations, error mapping, schemas
 packages/auth-nextjs   Next.js App Router: session helpers, guarded actions and routes, the proxy
