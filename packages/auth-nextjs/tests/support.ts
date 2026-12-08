@@ -5,6 +5,7 @@
 // request `next/headers` sees, from `next-request.ts`).
 import {
   createAuth,
+  type AuthConfig,
   type AuthUser,
   type IssuedSession,
   type SessionCookieConfig,
@@ -20,7 +21,10 @@ export const CSRF_SECRET = 'csrf-secret-that-is-at-least-32-bytes-long';
 export const AUTH_SECRET = 'auth-secret-that-is-at-least-32-bytes-long';
 export const META = { ip: '192.0.2.1', userAgent: 'test' };
 
-export function makeAuth(cookie: SessionCookieConfig = { secure: false }) {
+type Hooks = AuthConfig<AuthUser, Record<string, never>, []>['hooks'];
+
+/** `hooks` adds app hooks to the core (none by default). */
+export function makeAuth(cookie: SessionCookieConfig = { secure: false }, hooks?: Hooks) {
   const clock = manualClock();
   const stores = memoryStores(clock);
   const mailer = recordingMailer();
@@ -33,6 +37,7 @@ export function makeAuth(cookie: SessionCookieConfig = { secure: false }) {
     secret: AUTH_SECRET,
     urls: { resetPassword: (token) => `${ORIGIN}/reset#${token}` },
     mailer,
+    ...(hooks ? { hooks } : {}),
   });
 
   return { auth, clock, stores, mailer };
@@ -46,8 +51,9 @@ export const roles = new Map<string, readonly string[]>();
 export function setup(
   overrides: Partial<NextAuthOptions> = {},
   cookie: SessionCookieConfig = { secure: false },
+  hooks?: Hooks,
 ) {
-  const made = makeAuth(cookie);
+  const made = makeAuth(cookie, hooks);
 
   const next = createNextAuth({
     auth: made.auth,
