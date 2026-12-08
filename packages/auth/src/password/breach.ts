@@ -8,11 +8,16 @@
  * `unavailable` and the flow accepts the password, logs it and counts it. A
  * breach list being down must not stop anyone from registering.
  *
- * Each range answer is kept per prefix for `cache.ttlMs` (an hour by
- * default), so a busy sign-in path (`password.breachCheckAtLogin`) does not
- * call the API on every request. The cache is keyed on the five-character
- * prefix alone and holds only the listed suffixes: no user id, no password,
- * no verdict of any one account. An `unavailable` answer is never kept.
+ * A check called with `{ cached: true }` (only the core's check at login,
+ * which runs off the response path) reads and fills a cache of range
+ * answers per prefix, kept for `cache.ttlMs` (an hour by default), so a busy
+ * sign-in path does not call the API on every request. Every other check,
+ * the write path's included, asks the API and never touches the cache: a
+ * cached answer is faster, so on a response path its timing would tell that
+ * someone's password shared the prefix. The cache is keyed on the
+ * five-character prefix alone and holds only the listed suffixes: no user
+ * id, no password, no verdict of any one account. An `unavailable` answer is
+ * never kept, and a cached answer can be up to `cache.ttlMs` old.
  *
  * `check` returns the verdict with its cause (`BreachOutcome`), and the
  * optional `onResult` hook gets the same outcome for every call, so an
@@ -39,7 +44,19 @@ import { AuthConfigError } from '../shared/errors';
 
 export type BreachVerdict = 'clean' | 'breached' | 'unavailable';
 
-export type BreachChecker = (password: string) => Promise<BreachVerdict>;
+/** How a check is asked for. */
+export interface BreachCheckOptions {
+  /**
+   * Answer from, and fill, the checker's cache when it has one. Set only by
+   * the check at login, off the response path. Default false.
+   */
+  readonly cached?: boolean;
+}
+
+export type BreachChecker = (
+  password: string,
+  options?: BreachCheckOptions,
+) => Promise<BreachVerdict>;
 
 /**
  * A breach check's verdict with its cause. `unavailable` carries a `reason`
@@ -50,7 +67,7 @@ export type BreachOutcome = { readonly verdict: 'clean' | 'breached' } | Unavail
 
 export interface PwnedPasswordsChecker extends BreachChecker {
   /** Checks like the function itself, and says why when it cannot answer. */
-  check(password: string): Promise<BreachOutcome>;
+  check(password: string, options?: BreachCheckOptions): Promise<BreachOutcome>;
 }
 
 export interface PwnedPasswordsOptions {
@@ -70,8 +87,9 @@ export interface PwnedPasswordsOptions {
   /** Where a failing `onResult` is reported. Default silent. */
   readonly logger?: Logger;
   /**
-   * How long a range answer is kept, per prefix, and how many prefixes at
-   * most (the oldest goes first). Default `{ ttlMs: 3600000, maxEntries: 256 }`;
+   * The cache that checks with `{ cached: true }` (the check at login) read
+   * and fill: how long a range answer is kept, per prefix, and how many
+   * prefixes at most (the oldest goes first). Other checks never use it. Default `{ ttlMs: 3600000, maxEntries: 256 }`;
    * one entry holds a prefix's listed suffixes, about 32 KB. False keeps none.
    */
   readonly cache?: PwnedPasswordsCacheOptions | false;
@@ -93,6 +111,9 @@ interface CachedRange {
 }
 
 const RANGE_LINE = /^([0-9A-F]{35}):(\d+)$/u;
+
+/** The longest range body read as an answer: about 25 times a padded real one. */
+const MAX_RANGE_BODY_CHARS = 1_000_000;
 
 /** The options as `pwnedPasswords()` reads them, checked when it is called at startup. */
 function assertPwnedPasswordsOptions(options: PwnedPasswordsOptions): void {
@@ -203,8 +224,11 @@ export function pwnedPasswords(options?: PwnedPasswordsOptions | null): PwnedPas
       : new RangeCache(options.cache ?? {}, options.clock ?? systemClock);
 
   /** The prefix's listed suffixes, from the cache or the API; an outcome when the API cannot answer. */
-  async function range(prefix: string): Promise<string | UnavailableOutcome> {
-    const cached = cache?.get(prefix);
+  async function range(
+    prefix: string,
+    kept: RangeCache | null,
+  ): Promise<string | UnavailableOutcome> {
+    const cached = kept?.get(prefix);
 
     if (cached !== undefined) return cached;
 
@@ -220,6 +244,11 @@ export function pwnedPasswords(options?: PwnedPasswordsOptions | null): PwnedPas
         return { verdict: 'unavailable', reason: 'http-status', status: response.status };
 
       body = await response.text();
+
+      // A real answer is tens of KB; a huge body is not one, and the cache
+      // must not keep it.
+      if (body.length > MAX_RANGE_BODY_CHARS)
+        return { verdict: 'unavailable', reason: 'unparsable-body' };
     } catch (error) {
       return { verdict: 'unavailable', reason: failureReason(error) };
     }
@@ -228,30 +257,33 @@ export function pwnedPasswords(options?: PwnedPasswordsOptions | null): PwnedPas
 
     if (listed === null) return { verdict: 'unavailable', reason: 'unparsable-body' };
 
-    cache?.set(prefix, listed);
+    kept?.set(prefix, listed);
 
     return listed;
   }
 
-  async function lookup(password: string): Promise<BreachOutcome> {
+  async function lookup(password: string, useCache: boolean): Promise<BreachOutcome> {
     const digest = encodeHexUpperCase(sha1(new TextEncoder().encode(password)));
     const prefix = digest.slice(0, 5);
     const suffix = digest.slice(5);
-    const listed = await range(prefix);
+    const listed = await range(prefix, useCache ? cache : null);
 
     if (typeof listed !== 'string') return listed;
 
     return { verdict: listed.includes(suffix) ? 'breached' : 'clean' };
   }
 
-  async function check(password: string): Promise<BreachOutcome> {
+  async function check(password: string, opts?: BreachCheckOptions): Promise<BreachOutcome> {
     // Frozen, so a hook that writes to it cannot change what the caller reads.
-    const outcome = Object.freeze(await lookup(password));
+    const outcome = Object.freeze(await lookup(password, opts?.cached === true));
 
     reportOutcome(onResult, outcome, logger, 'pwned-passwords');
 
     return outcome;
   }
 
-  return Object.assign(async (password: string) => (await check(password)).verdict, { check });
+  return Object.assign(
+    async (password: string, opts?: BreachCheckOptions) => (await check(password, opts)).verdict,
+    { check },
+  );
 }

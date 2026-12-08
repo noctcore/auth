@@ -1,4 +1,4 @@
-// A195: tying an account to its password's hash prefix through what the breach check at login records.
+// A195: tying an account to its password's hash prefix through what the breach check at login records, or the range cache.
 //
 // The write-time check runs for a password no account holds yet, but at login
 // the check runs for a known user. The five-character SHA-1 prefix the range
@@ -6,13 +6,17 @@
 // audit row, a metric label, a mail, a hook argument or a counter key that
 // held the prefix next to the user id would hand anyone who reads it a big
 // head start on that account's password. A range cache keyed on the account
-// would do the same in memory.
+// would do the same in memory, and a cache read on a response path (a
+// sign-up, a password change) would answer faster for a candidate sharing a
+// signed-in account's prefix, without touching that account's lockout.
 //
 // Stopped by: password/breach.ts (the outcome holds only the verdict and its
-//   cause, A088; the range cache is keyed on the prefix alone and holds no
-//   user id), core/auth-core.ts (the login check's log line, audit row and
-//   `auth_login_breach_check` metric carry the user id or the verdict, never
-//   the prefix, and the metric never the user id),
+//   cause, A088; the range cache is keyed on the prefix alone, holds no user
+//   id, and only a check that asks for it reads or fills it),
+//   core/auth-core.ts (only the login check, off the response path, asks for
+//   the cache; its log line, audit row and `auth_login_breach_check` metric
+//   carry the user id or the verdict, never the prefix, and the metric never
+//   the user id),
 //   flows/breach-at-login.ts (the row, the hooks and the mail carry the user
 //   id, address and request only), throttle/counter-keys.ts (the mail's
 //   marker is a SHA-256 of the user id and the stored hash, nothing of the
@@ -127,7 +131,7 @@ describe('A195: the breach hash prefix beside a user id', () => {
     ]);
   });
 
-  it('keys the range cache on the prefix alone: two accounts with one password make one request', async () => {
+  it('keys the range cache on the prefix alone: two accounts logging in with one password make one request, and a write never reads it', async () => {
     const fetch = vi.fn(async () => new Response(''));
 
     const env = setup({
@@ -138,14 +142,22 @@ describe('A195: the breach hash prefix beside a user id', () => {
       },
     });
 
-    for (const email of [EMAIL, 'bob@example.com']) {
+    for (const email of [EMAIL, 'bob@example.com'])
       await env.auth.register({ email, password: PASSWORD, meta: meta() });
+
+    // Each sign-up asks the API: the write path never uses the cache.
+    expect(fetch).toHaveBeenCalledTimes(2);
+
+    for (const email of [EMAIL, 'bob@example.com']) {
       await env.auth.login({ email, password: PASSWORD, meta: meta() });
+      await env.auth.flush();
     }
 
-    await env.auth.flush();
+    // Two logins, one range request: the second account's check found the first's entry.
+    expect(fetch).toHaveBeenCalledTimes(3);
 
-    // Four checks (two sign-ups, two logins), one range request.
-    expect(fetch).toHaveBeenCalledTimes(1);
+    // A sign-up after them still asks: a write cannot learn the prefix was cached.
+    await env.auth.register({ email: 'cy@example.com', password: PASSWORD, meta: meta() });
+    expect(fetch).toHaveBeenCalledTimes(4);
   });
 });

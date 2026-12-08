@@ -3,7 +3,7 @@ import { encodeHexUpperCase } from '@oslojs/encoding';
 import { describe, expect, it, vi } from 'vitest';
 
 import { AuthConfigError } from '../../src';
-import { pwnedPasswords } from '../../src/password/breach';
+import { pwnedPasswords, type PwnedPasswordsOptions } from '../../src/password/breach';
 import { manualClock } from '../../src/testing';
 
 const digest = (password: string) => encodeHexUpperCase(sha1(new TextEncoder().encode(password)));
@@ -26,6 +26,15 @@ function distinctPrefixes(count: number): string[] {
   }
 
   return found;
+}
+
+/** A checker whose every check asks for the cache, as the check at login does. */
+function cachedChecker(options: PwnedPasswordsOptions) {
+  const checker = pwnedPasswords(options);
+
+  return Object.assign((password: string) => checker(password, { cached: true }), {
+    check: (password: string) => checker.check(password, { cached: true }),
+  });
 }
 
 /** Two passwords whose SHA-1 prefixes are the same. */
@@ -64,7 +73,7 @@ describe('pwnedPasswords range cache', () => {
   it('asks the API once per prefix within the hour, for every password sharing it', async () => {
     const clock = manualClock(0);
     const api = rangeApi(['password']);
-    const checker = pwnedPasswords({ fetch: api.fetch, clock });
+    const checker = cachedChecker({ fetch: api.fetch, clock });
 
     expect(await checker('password')).toBe('breached');
     expect(await checker('password')).toBe('breached');
@@ -76,7 +85,7 @@ describe('pwnedPasswords range cache', () => {
     const clock = manualClock(0);
     const [first, second] = samePrefix();
     const api = rangeApi([first]);
-    const checker = pwnedPasswords({ fetch: api.fetch, clock });
+    const checker = cachedChecker({ fetch: api.fetch, clock });
 
     expect(await checker(first)).toBe('breached');
     // Same prefix, a suffix the range does not list.
@@ -87,7 +96,7 @@ describe('pwnedPasswords range cache', () => {
   it('keeps an answer for one hour by default, then asks again', async () => {
     const clock = manualClock(0);
     const api = rangeApi();
-    const checker = pwnedPasswords({ fetch: api.fetch, clock });
+    const checker = cachedChecker({ fetch: api.fetch, clock });
 
     await checker('password');
     clock.advance(HOUR - 1);
@@ -107,7 +116,7 @@ describe('pwnedPasswords range cache', () => {
   it('takes its own lifetime', async () => {
     const clock = manualClock(0);
     const api = rangeApi();
-    const checker = pwnedPasswords({ fetch: api.fetch, clock, cache: { ttlMs: 10 } });
+    const checker = cachedChecker({ fetch: api.fetch, clock, cache: { ttlMs: 10 } });
 
     await checker('password');
     clock.advance(9);
@@ -123,7 +132,7 @@ describe('pwnedPasswords range cache', () => {
     const clock = manualClock(0);
     const passwords = distinctPrefixes(257);
     const api = rangeApi();
-    const checker = pwnedPasswords({ fetch: api.fetch, clock });
+    const checker = cachedChecker({ fetch: api.fetch, clock });
 
     for (const password of passwords.slice(0, 256)) await checker(password);
 
@@ -146,7 +155,7 @@ describe('pwnedPasswords range cache', () => {
     const [a = '', b = '', c = ''] = distinctPrefixes(3);
     const api = rangeApi();
 
-    const checker = pwnedPasswords({
+    const checker = cachedChecker({
       fetch: api.fetch,
       clock,
       cache: { maxEntries: 2, ttlMs: 10 },
@@ -181,7 +190,7 @@ describe('pwnedPasswords range cache', () => {
     ];
 
     const fetch = vi.fn(async () => answers.shift() ?? new Response(''));
-    const checker = pwnedPasswords({ fetch: fetch as unknown as typeof globalThis.fetch, clock });
+    const checker = cachedChecker({ fetch: fetch as unknown as typeof globalThis.fetch, clock });
 
     expect(await checker('password')).toBe('unavailable');
     expect(await checker('password')).toBe('unavailable');
@@ -190,9 +199,60 @@ describe('pwnedPasswords range cache', () => {
     expect(fetch).toHaveBeenCalledTimes(3);
   });
 
+  it('never reads or fills the cache for a check that does not ask for it, as at write time', async () => {
+    const clock = manualClock(0);
+    const api = rangeApi(['password']);
+    const checker = pwnedPasswords({ fetch: api.fetch, clock });
+
+    // Not filled by a plain check...
+    expect(await checker('password')).toBe('breached');
+    expect(await checker.check('password', { cached: true })).toEqual({ verdict: 'breached' });
+    expect(api.fetch).toHaveBeenCalledTimes(2);
+
+    // ...and not read by one, with the prefix cached.
+    expect(await checker('password')).toBe('breached');
+    expect(await checker.check('password')).toEqual({ verdict: 'breached' });
+    expect(await checker('password', { cached: false })).toBe('breached');
+    expect(api.fetch).toHaveBeenCalledTimes(5);
+
+    expect(await checker('password', { cached: true })).toBe('breached');
+    expect(api.fetch).toHaveBeenCalledTimes(5);
+  });
+
+  it('reads a body over a million characters as no answer, and keeps nothing', async () => {
+    const suffix = suffixOf('password');
+    const line = `${suffix}:3\r\n`;
+    const huge = line.repeat(Math.ceil(1_000_001 / line.length));
+    const fit = `${line.repeat(Math.floor(1_000_000 / line.length) - 1)}${'0'.repeat(35)}:0`;
+    const answers = [huge, fit];
+    const fetch = vi.fn(async () => new Response(answers.shift() ?? ''));
+    const checker = cachedChecker({ fetch });
+
+    expect(await checker.check('password')).toEqual({
+      verdict: 'unavailable',
+      reason: 'unparsable-body',
+    });
+
+    expect(await checker('password')).toBe('breached');
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('reads a body of exactly a million characters as an answer', async () => {
+    const pad = `${'0'.repeat(35)}:0\n`;
+    const head = `${suffixOf('password')}:3\n`;
+    const body = `${head}${pad.repeat(Math.floor((1_000_000 - head.length) / pad.length))}`;
+    const exact = body + ' '.repeat(1_000_000 - body.length);
+
+    expect(exact).toHaveLength(1_000_000);
+
+    expect(await pwnedPasswords({ fetch: async () => new Response(exact) })('password')).toBe(
+      'breached',
+    );
+  });
+
   it('asks every time with the cache off', async () => {
     const api = rangeApi();
-    const checker = pwnedPasswords({ fetch: api.fetch, cache: false });
+    const checker = cachedChecker({ fetch: api.fetch, cache: false });
 
     await checker('password');
     await checker('password');
@@ -202,7 +262,7 @@ describe('pwnedPasswords range cache', () => {
 
   it('caches with defaults when the option is null, on the system clock', async () => {
     const api = rangeApi();
-    const checker = pwnedPasswords({ fetch: api.fetch, cache: null as unknown as false });
+    const checker = cachedChecker({ fetch: api.fetch, cache: null as unknown as false });
 
     await checker('password');
     await checker('password');
@@ -215,7 +275,7 @@ describe('pwnedPasswords range cache', () => {
 
     try {
       const api = rangeApi();
-      const checker = pwnedPasswords({ fetch: api.fetch });
+      const checker = cachedChecker({ fetch: api.fetch });
 
       await checker('password');
       vi.setSystemTime(HOUR - 1);
@@ -243,7 +303,7 @@ describe('pwnedPasswords range cache', () => {
     const clock = manualClock(0);
     const [a = '', b = ''] = distinctPrefixes(2);
     const api = rangeApi();
-    const checker = pwnedPasswords({ fetch: api.fetch, clock, cache: { maxEntries: 2 } });
+    const checker = cachedChecker({ fetch: api.fetch, clock, cache: { maxEntries: 2 } });
 
     await checker(b);
     await Promise.all([checker(a), checker(a)]);
@@ -268,7 +328,7 @@ describe('pwnedPasswords range cache', () => {
     ['text after the count', (suffix: string) => `${suffix}:3Z`],
   ])('reads a line with %s as no answer, and keeps nothing', async (_name, line) => {
     const fetch = vi.fn(async () => new Response(line(suffixOf('password'))));
-    const checker = pwnedPasswords({ fetch });
+    const checker = cachedChecker({ fetch });
 
     expect(await checker.check('password')).toEqual({
       verdict: 'unavailable',
@@ -281,7 +341,7 @@ describe('pwnedPasswords range cache', () => {
 
   it('reports every check to onResult, cached or not', async () => {
     const onResult = vi.fn();
-    const checker = pwnedPasswords({ fetch: rangeApi(['password']).fetch, onResult });
+    const checker = cachedChecker({ fetch: rangeApi(['password']).fetch, onResult });
 
     await checker('password');
     await checker('password');
