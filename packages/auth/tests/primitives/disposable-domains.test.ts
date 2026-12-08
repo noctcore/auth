@@ -15,9 +15,12 @@ import {
 import { resolveEmailNormalizer, type EmailPolicy } from '../../src/shared/email';
 import { resolveEmailDomainPolicy } from '../../src/shared/email-domains';
 
+import { hasLocalFilesAndSockets } from '../runtimes/runtime';
+
+// The tests that read the source tree skip themselves on workerd, which has no
+// repository on disk; the list itself is checked on every runtime.
 const SRC = fileURLToPath(new URL('../../src/', import.meta.url));
 const LIST_FILE = join(SRC, 'disposable-domains', 'list.ts');
-const header = readFileSync(LIST_FILE, 'utf8').split('*/')[0] ?? '';
 
 function sourceFiles(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
@@ -28,19 +31,24 @@ function sourceFiles(dir: string): string[] {
 }
 
 describe('the disposable-domain list', () => {
-  it('states its source, commit, date, count and license, and they match the list', () => {
-    expect(header).toContain(`Source: ${disposableDomainsSource.url}`);
+  it.skipIf(!hasLocalFilesAndSockets)(
+    'states its source, commit, date, count and license, and they match the list',
+    () => {
+      const header = readFileSync(LIST_FILE, 'utf8').split('*/')[0] ?? '';
 
-    expect(header).toContain(
-      `Commit: ${disposableDomainsSource.commit} (${disposableDomainsSource.date})`,
-    );
+      expect(header).toContain(`Source: ${disposableDomainsSource.url}`);
 
-    expect(header).toContain(`Count: ${disposableDomains.length} domains`);
-    expect(header).toContain('License: CC0 1.0 Universal');
-    expect(disposableDomainsSource.license).toBe('CC0-1.0');
-    expect(disposableDomainsSource.commit).toMatch(/^[0-9a-f]{40}$/u);
-    expect(disposableDomains.length).toBeGreaterThan(1_000);
-  });
+      expect(header).toContain(
+        `Commit: ${disposableDomainsSource.commit} (${disposableDomainsSource.date})`,
+      );
+
+      expect(header).toContain(`Count: ${disposableDomains.length} domains`);
+      expect(header).toContain('License: CC0 1.0 Universal');
+      expect(disposableDomainsSource.license).toBe('CC0-1.0');
+      expect(disposableDomainsSource.commit).toMatch(/^[0-9a-f]{40}$/u);
+      expect(disposableDomains.length).toBeGreaterThan(1_000);
+    },
+  );
 
   it('is sorted lowercase host names with no duplicates', () => {
     expect([...disposableDomains].sort()).toEqual(disposableDomains);
@@ -84,16 +92,20 @@ describe('the disposable-domain list', () => {
     },
   );
 
-  it('is data only: no fetch, and nothing outside its folder imports it', () => {
-    const own = join(SRC, 'disposable-domains');
+  it.skipIf(!hasLocalFilesAndSockets)(
+    'is data only: no fetch, and nothing outside its folder imports it',
+    () => {
+      const own = join(SRC, 'disposable-domains');
 
-    for (const file of sourceFiles(own))
-      expect(readFileSync(file, 'utf8')).not.toMatch(/\bfetch\s*\(|from 'node:/u);
+      for (const file of sourceFiles(own))
+        expect(readFileSync(file, 'utf8')).not.toMatch(/\bfetch\s*\(|from 'node:/u);
 
-    const importers = sourceFiles(SRC).filter(
-      (file) => !file.startsWith(own) && /disposable-domains['/]/u.test(readFileSync(file, 'utf8')),
-    );
+      const importers = sourceFiles(SRC).filter(
+        (file) =>
+          !file.startsWith(own) && /disposable-domains['/]/u.test(readFileSync(file, 'utf8')),
+      );
 
-    expect(importers).toEqual([]);
-  });
+      expect(importers).toEqual([]);
+    },
+  );
 });
