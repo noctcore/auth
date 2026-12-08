@@ -1,0 +1,47 @@
+{
+  "name": "@noctcore/example-trpc-prisma",
+  "version": "0.0.0",
+  "private": true,
+  "description": "A tRPC server on the fetch adapter and a Vite browser client on @noctcore/auth-trpc, with every store on Postgres through Prisma, and its Playwright end-to-end suite.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "dev": "tsx --env-file-if-exists=.env src/server/main.ts --dev",
+    "build": "vite build",
+    "start": "tsx --env-file-if-exists=.env src/server/main.ts",
+    "cleanup": "tsx --env-file-if-exists=.env src/server/cleanup-job.ts",
+    "postinstall": "prisma generate",
+    "db:generate": "prisma generate",
+    "db:push": "prisma db push",
+    "typecheck": "prisma generate && tsc --noEmit",
+    "test": "vitest run",
+    "test:integration": "prisma generate && prisma db push && vitest run --config vitest.integration.config.ts && tsx e2e/install-browser.ts && vite build && playwright test",
+    "test:e2e": "vite build && playwright test"
+  },
+  "dependencies": {
+    "@noctcore/auth": "^0.15.1",
+    "@noctcore/auth-prisma": "^0.15.1",
+    "@noctcore/auth-trpc": "^0.15.1",
+    "@node-rs/argon2": "2.2.2",
+    "@prisma/adapter-pg": "7.10.1",
+    "@prisma/client": "7.10.1",
+    "@trpc/client": "11.35.1",
+    "@trpc/server": "11.35.1",
+    "pg": "8.23.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@fontsource-variable/manrope": "5.3.0",
+    "@fontsource/dm-mono": "5.3.0",
+    "@playwright/test": "1.65.2",
+    "@types/node": "22.20.7",
+    "@types/pg": "8.23.1",
+    "prisma": "7.10.1",
+    "tsx": "4.23.15",
+    "typescript": "5.9.3",
+    "vite": "8.3.8",
+    "vitest": "5.1.2"
+  }
+}

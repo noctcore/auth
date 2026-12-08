@@ -1,0 +1,19 @@
+# PostgreSQL for this app, on the port .env.example names. Every store of the
+# kit lives in it (no Redis). The port is offset from the default so a local
+# Postgres keeps running, and bound to 127.0.0.1 so nothing outside this
+# machine reaches it.
+#   docker compose up -d --wait
+#   docker compose down
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: auth
+      POSTGRES_PASSWORD: auth
+      POSTGRES_DB: auth
+    ports: ['127.0.0.1:5440:5432']
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U auth -d auth']
+      interval: 2s
+      timeout: 2s
+      retries: 20

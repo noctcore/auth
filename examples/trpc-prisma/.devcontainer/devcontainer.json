@@ -1,0 +1,10 @@
+{
+  // A cloud or local dev container: Node 22 next to this app's PostgreSQL
+  // (docker-compose.yml), reached by service name.
+  "name": "noctcore auth example (tRPC and Prisma)",
+  "dockerComposeFile": ["../docker-compose.yml", "compose.yml"],
+  "service": "app",
+  "workspaceFolder": "/workspace",
+  "postCreateCommand": "npm install && npm run db:push",
+  "forwardPorts": [3200]
+}

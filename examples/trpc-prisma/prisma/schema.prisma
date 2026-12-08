@@ -1,0 +1,114 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// Every table of this app, Postgres only: no Redis. The tables live in the
+// Postgres schema named by DATABASE_URL's `schema` parameter, `public` when
+// there is none (prisma.config.ts, src/server/db.ts). The session and counter
+// stores write their tables with raw SQL that names them unqualified, so the
+// app also puts that schema on the connection's search_path.
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  emailVerified Boolean   @default(false)
+  passwordHash  String?
+  deletedAt     DateTime?
+  createdAt     DateTime  @default(now())
+}
+
+// The models below are copied from @noctcore/auth-prisma/prisma/auth.prisma
+// (node_modules/@noctcore/auth-prisma/prisma/auth.prisma); keep them as they
+// are. Only the SHA-256 or HMAC of a token, code or session is stored.
+
+model AuthToken {
+  id        String   @id @default(cuid())
+  purpose   String
+  userId    String
+  hash      String
+  expiresAt DateTime
+  attempts  Int      @default(0)
+  data      Json     @default("{}")
+  createdAt DateTime @default(now())
+
+  @@unique([userId, purpose])
+  @@unique([purpose, hash])
+  @@index([expiresAt])
+}
+
+// The two-factor plugin (PrismaTwoFactorStore). The TOTP secret is the
+// ciphertext src/server/cipher.ts wrote, never the secret itself.
+
+model AuthTwoFactor {
+  userId    String   @id
+  secret    String
+  confirmed Boolean  @default(false)
+  lastStep  Int      @default(-1)
+  createdAt DateTime
+}
+
+model AuthRecoveryCodes {
+  userId  String @id
+  hashes  Json
+  version Int    @default(0)
+}
+
+model AuthTrustedDevice {
+  hash      String   @id
+  userId    String
+  epoch     Int
+  createdAt DateTime
+  expiresAt DateTime
+
+  @@index([userId, createdAt])
+  @@index([expiresAt])
+}
+
+model AuthStepUp {
+  sessionId String   @id
+  userId    String
+  expiresAt DateTime
+
+  @@index([expiresAt])
+}
+
+// Sessions and counters on Postgres (PrismaSessionStore, PrismaCounterStore).
+// No @@map or @map: the stores name these tables in raw SQL. Expired rows are
+// never read as live; the cleanup job (src/server/cleanup.ts) deletes them.
+
+model AuthSession {
+  id               String   @id
+  userId           String
+  epoch            Int
+  createdAt        Float
+  authenticatedAt  Float
+  lastActiveAt     Float
+  expiresAt        Float
+  idleTimeoutMs    Float
+  rememberMe       Boolean
+  persistentCookie Boolean
+  ip               String
+  userAgent        String
+  attributes       Json
+  validUntil       DateTime @db.Timestamptz(6)
+
+  @@index([userId, createdAt])
+  @@index([validUntil])
+}
+
+model AuthSessionEpoch {
+  userId String @id
+  epoch  Int    @default(0)
+}
+
+model AuthCounter {
+  key        String   @id
+  count      Int
+  validUntil DateTime @db.Timestamptz(6)
+
+  @@index([validUntil])
+}

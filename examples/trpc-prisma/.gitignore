@@ -1,0 +1,11 @@
+node_modules/
+# The Prisma client, generated on install (`npm run db:generate`).
+src/generated/
+.env
+*.tsbuildinfo
+coverage/
+# The built client (`npm run build`), Playwright output
+dist/
+test-results/
+playwright-report/
+.e2e/
