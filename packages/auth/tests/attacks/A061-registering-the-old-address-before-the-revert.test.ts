@@ -116,6 +116,7 @@ describe('A061: registering the old address so the revert has nowhere to go', ()
     );
 
     expect(answer).toEqual({ ok: true, value: { session: null } });
+
     expect(calls.slice(0, 4)).toEqual([
       'counters.increment',
       'counters.increment',
