@@ -11,7 +11,7 @@ import TrpcWiring from '../../../components/docs/diagrams/TrpcWiring.astro';
 import clientTs from '../../../../snippets/build/trpc/client.ts?raw';
 import fetchTs from '../../../../snippets/build/trpc/fetch.ts?raw';
 import pluginsTs from '../../../../snippets/build/trpc/plugins.ts?raw';
-import routerTestTs from '../../../../snippets/build/trpc/router.test.ts?raw';
+import routerTestTs from '../../../../../examples/trpc-prisma/tests/router.test.ts?raw';
 import routerTs from '../../../../snippets/build/trpc/router.ts?raw';
 import serverTs from '../../../../snippets/build/trpc/server.ts?raw';
 import wsTs from '../../../../snippets/build/trpc/ws.ts?raw';
@@ -26,7 +26,7 @@ import wsTs from '../../../../snippets/build/trpc/ws.ts?raw';
     `config.ts` are used as they are, and `@trpc/server` 11 with `zod` 4.
   </Fragment>
   <Fragment slot="check">
-    `router.test.ts` passes: every procedure has an access rule, no query carries a secret, and a
+    The router test passes: every procedure has an access rule, no query carries a secret, and a
     mutation without the CSRF token is refused with `403`.
   </Fragment>
 </GuideSummary>
@@ -264,14 +264,14 @@ The context class returns `authContext.node(opts)`, and the error formatter goes
 
 ## Check it works
 
-The test runs the same flows over in-memory stores, so it needs no Redis or Postgres. The site runs this file with `node --test`.
+The test runs the router over in-memory stores, so it needs no Redis or Postgres. This is the test of the [tRPC kit](https://github.com/noctcore/auth/tree/main/examples/trpc-prisma), whose router has every procedure of this guide and a browser client on top; `npm test` in the kit runs it with Vitest. Its `testApp()` builds the kit's `createAuth` over `memoryStores()` with `plainHasher()` and a recording mailer, and returns the fetch handler; the same two checks work on your router with any test runner.
 
 | Test                                                             | Passes when                                                                                                  |
 | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
 | every procedure has an access rule, and no query carries a secret | `assertProceduresGuarded` and `assertNoSecretQueries` find nothing in the router                             |
 | a mutation without the CSRF token is refused, and passes with it  | `register` answers `403` with the cookies alone, and `200` once the `csrf` cookie is echoed in `x-csrf-token` |
 
-<Code code={routerTestTs} lang="ts" title="src/router.test.ts" />
+<Code code={routerTestTs} lang="ts" title="examples/trpc-prisma/tests/router.test.ts" />
 
 - `assertProceduresGuarded(router)` fails on a procedure built on `t.procedure` with neither `publicProcedure` nor a session check, on one built on `publicProcedure` that also asks for a session, a role or a fresh proof (the two say opposite things), and on a query or subscription marked `writesCookies`, which the middleware would refuse on every call. It checks which markers a procedure carries, not their order: a `rateLimited` placed ahead of the session check passes it.
 - `assertNoSecretQueries(router)` fails on a query or subscription whose input has a key naming a secret (`password`, `pwd`, `token`, `code`, `secret`, `otp`, `hotp`, `pin`). It splits a key into words (camelCase, snake_case, kebab-case) in one linear pass, so `currentPassword` and `reset_token` match, and it matches plurals (`recoveryCodes`, `apiTokens`) and run-together lower-case names ending in a secret word (`resettoken`, `accesstokens`, `otpcode`, `verificationcode`, `pincode`, `newpin`, `2facode`). `credential`, `jwt`, `bearer` and `authorization` match as the last word only (`credentials`, `accessJwt`), so `credentialId`, `jwtIssuer` and `authorizationUrl` pass. Key pairs match written as two words or one: `apiKey`, `privateKey`, `accessKey`, `signingKey` and `encryptionKey`, while `publicKey` and a bare `key` pass. Names that only look like a secret word (`postcode`, `barcode`, `pinned`, `spinner`, `keyboard`) pass, and `sessionId`, `pass` and `signature` stay out on purpose: each is as often a plain identifier, a flag or a value meant for a URL. A postal `pincode` field is flagged like `pinCode` always was; allow its path once checked. It walks every part of a Zod 4 schema: object shapes and catch-alls, array elements, tuple items and rest, record, map and set keys and values (a record keyed by an enum or literal is checked by its values), unions, intersections, both sides of a pipe, and wrapped and lazy schemas. It fails closed on what it cannot read: `z.preprocess()` (its function sees the raw input before any schema), a validator that is not Zod 4, `z.unknown()` and `z.any()` (a loose object's catch-all among them), `z.custom()` and `z.instanceof()`, and any Zod type it does not know. It also fails on a lazy router. List a path in `allow` once you have checked it by hand. A record keyed by `z.string()` accepts any key name, which no static check can see.
