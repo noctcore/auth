@@ -23,9 +23,6 @@ on:
   schedule:
     - cron: '23 2 * * *'
   workflow_dispatch: {}
-  # TEMPORARY: proves one green run on the PR; removed before merge.
-  pull_request:
-    paths: ['.github/workflows/nightly-latest.yml']
 
 permissions:
   contents: read
