@@ -38,7 +38,7 @@ Sign-in through an identity provider is a plugin: `oauth` from `@noctcore/auth/o
 
 A device-code login is a plugin: `deviceCode` from `@noctcore/auth/device-code` lets a CLI sign in through the browser. The user types a code that is counted before it is compared, a signed-in user approves it, and the credential (a session, or an API key through the API keys plugin) is minted at the one poll that receives it, with its flows under `auth.deviceCode`.
 
-Flows return results instead of throwing HTTP errors, and your app keeps its own routes. The root README has a complete wiring example and the list of modules.
+Flows return results instead of throwing HTTP errors, and your app keeps its own routes. A response that sets a session or CSRF cookie, or answers for a session, must never be cached: `appendSetCookie` and `enforceNoStore(res)` keep a Node response `Cache-Control: private, no-store` over any cache header set later, and `markNoStore(headers)` does the same to a fetch `Headers`. The root README has a complete wiring example and the list of modules.
 
 - [Root README](https://github.com/noctcore/auth#readme)
 - [Docs](https://noctcore.github.io/auth/)
