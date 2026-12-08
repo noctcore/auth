@@ -56,7 +56,7 @@ a manual dispatch is only for re-running a release from `main`.
 
 ## The release approval
 
-`release.yml` has three jobs. `plan` (read only) picks the path. `version` (write token, no OIDC)
+`release.yml` has three jobs that matter for the approval (and a fourth after them, below). `plan` (read only) picks the path. `version` (write token, no OIDC)
 opens or updates the Version Packages PR whenever changesets are pending, with no approval, so a push
 to `main` never waits on anyone. `publish` is the only job with `id-token: write` and the only one in
 `environment: release`: it runs only when no changesets are pending and a public package's version is
@@ -65,6 +65,29 @@ stops until the environment's required reviewer approves the run in the Actions 
 repository admin bypasses the protection: the environment keeps admin bypass on). A push that has
 nothing to publish skips the job, so nobody is asked to approve a no-op. A manual dispatch (for a
 missing GitHub release, see above) asks for the approval as well.
+
+A fourth job, `kit-smoke`, runs after a `publish` that succeeded (it needs `publish`, so it never
+delays or changes it). It has a read-only token, no secrets, no `id-token` and no environment. It
+waits up to 10 minutes for npm to serve the exact version of every package, copies each kit under
+`examples/` out with `scripts/export-example.ts`, installs it from the registry with npm, checks that
+every `@noctcore/*` package it installed is the version just published, then runs `npm run typecheck`
+and `npm test` in it (the unit tests: the integration suites need services and run in `examples`
+on every push to `main`). A run of `release` can therefore end red after everything was published.
+
+When `kit-smoke` fails, nothing is rolled back (npm cannot unpublish a version people may have
+installed). Read the failing step in the run:
+
+- "was not on the npm registry 10 minutes after the publish": the publish run itself is the thing
+  to check (npm status, the `publish` job log). Once the versions show on npm, re-run only the
+  failed job from the Actions UI.
+- A kit failed to install, typecheck or test against the published packages: the kit, or the release,
+  is broken for a user who copies it. Reproduce it with `bun scripts/export-example.ts <kit> <dir>`
+  (outside the repository) and `npm install && npm run typecheck && npm test` in `<dir>`. Fix the
+  cause on `main` with a changeset (a fix to a package ships as the next patch version, which
+  `kit-smoke` then checks again; a fix to a kit alone ships with the next push to `main`, and the
+  tag copy of the kit stays as it was released), and say in the release notes if a released version
+  is the broken one.
+- A flaky install (a registry or network error): re-run the failed job.
 
 A `publish` run that is waiting for its approval holds the workflow's concurrency group, and the
 group never cancels a run in flight, so a push to `main` meanwhile queues behind it: the Version
