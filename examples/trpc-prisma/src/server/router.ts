@@ -369,6 +369,51 @@ export function createAppRouter(auth: AppAuth, settings: { emailVerification: 'c
 
         return session ? { recoveryCodes, ...ctx.auth.setSession(session) } : { recoveryCodes };
       }),
+
+    // Step-up: a second-factor code proved inside this session. Turning the
+    // factor off and new recovery codes need it on top of a fresh password,
+    // so a stolen password alone cannot remove the second factor.
+    twoFactorStepUp: protectedProcedure
+      .input(z.object({ method: z.enum(['totp', 'recovery-code']), code }))
+      .output(z.object({ expiresAt: z.number() }))
+      .mutation(async ({ ctx, input }) => {
+        const result = await auth.twoFactor.stepUp({
+          session: ctx.session,
+          proof: { kind: input.method, code: input.code },
+          meta: ctx.auth.meta,
+        });
+
+        if (!result.ok) throw toTRPCError(result);
+
+        return result.value;
+      }),
+
+    // Also cancels an enrollment that was never confirmed (that needs only the fresh password).
+    twoFactorDisable: protectedProcedure
+      .use(freshAuth())
+      .output(z.object({ disabled: z.boolean() }))
+      .mutation(async ({ ctx }) => {
+        const result = await auth.twoFactor.disable({ session: ctx.session, meta: ctx.auth.meta });
+
+        if (!result.ok) throw toTRPCError(result);
+
+        return result.value;
+      }),
+
+    // Replaces every recovery code; the old ones stop working.
+    twoFactorRecoveryCodes: protectedProcedure
+      .use(freshAuth())
+      .output(z.object({ recoveryCodes: z.array(z.string()) }))
+      .mutation(async ({ ctx }) => {
+        const result = await auth.twoFactor.regenerateRecoveryCodes({
+          session: ctx.session,
+          meta: ctx.auth.meta,
+        });
+
+        if (!result.ok) throw toTRPCError(result);
+
+        return result.value;
+      }),
   });
 }
 

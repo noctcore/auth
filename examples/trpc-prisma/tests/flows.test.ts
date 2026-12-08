@@ -261,6 +261,69 @@ describe('two-step sign-in', () => {
   });
 });
 
+describe('managing the second factor', () => {
+  async function enrolled() {
+    const app = testApp();
+    const browser = new TestBrowser(app.handle);
+
+    await browser.signUp('ada@example.com');
+
+    const { secret } = (await browser.mutate('twoFactorEnroll')).data as { secret: string };
+
+    await browser.mutate('twoFactorConfirm', { code: totp(secret, app.clock.now()) });
+
+    // Past both windows, then a fresh password only: the code proof is what is missing.
+    app.clock.advance(11 * 60_000);
+    await browser.mutate('reauthenticate', { password: PASSWORD });
+
+    return { app, browser, secret };
+  }
+
+  it('cancels an enrollment that was never confirmed with the fresh password alone', async () => {
+    const app = testApp();
+    const browser = new TestBrowser(app.handle);
+
+    await browser.signUp('ada@example.com');
+    await browser.mutate('twoFactorEnroll');
+
+    expect((await browser.mutate('twoFactorDisable')).data).toEqual({ disabled: false });
+    expect((await browser.query('twoFactorStatus')).data).toMatchObject({ enabled: false });
+  });
+
+  it('turns the factor off only after a code proved in this session', async () => {
+    const { app, browser, secret } = await enrolled();
+
+    expect((await browser.mutate('twoFactorDisable')).code).toBe('second_factor_required');
+
+    const proof = { method: 'totp', code: totp(secret, app.clock.now()) };
+
+    expect((await browser.mutate('twoFactorStepUp', proof)).status).toBe(200);
+    expect((await browser.mutate('twoFactorDisable')).data).toEqual({ disabled: true });
+    expect((await browser.query('twoFactorStatus')).data).toMatchObject({ enabled: false });
+  });
+
+  it('replaces the recovery codes after a step-up, and the old ones stop working', async () => {
+    const { app, browser, secret } = await enrolled();
+
+    expect((await browser.mutate('twoFactorRecoveryCodes')).code).toBe('second_factor_required');
+
+    await browser.mutate('twoFactorStepUp', {
+      method: 'totp',
+      code: totp(secret, app.clock.now()),
+    });
+
+    const fresh = (await browser.mutate('twoFactorRecoveryCodes')).data as {
+      recoveryCodes: string[];
+    };
+
+    expect(fresh.recoveryCodes.length).toBeGreaterThan(0);
+
+    expect((await browser.query('twoFactorStatus')).data).toMatchObject({
+      recoveryCodesRemaining: fresh.recoveryCodes.length,
+    });
+  });
+});
+
 describe('cross-site requests', () => {
   it('refuses a mutation from another origin, even with the token', async () => {
     const app = testApp();

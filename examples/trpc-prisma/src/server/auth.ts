@@ -93,6 +93,8 @@ export function buildAuth({ stores, config, mailer, hasher, clock }: BuildAuthOp
         // "Remember this device" needs a cookie of its own that the tRPC
         // adapter does not write; this kit asks for a code on every sign-in.
         trustedDevices: false,
+        // A code proved in the session counts as long as a password proof does.
+        stepUpWindow: config.freshAuthAge,
       }),
     ],
   });
