@@ -40,6 +40,8 @@ const BREACH = 'auth/src/password/breach.ts';
 const breachTimeout = num(BREACH, /options\.timeoutMs \?\? (\d+);/u);
 const breachUserAgent = read(BREACH, /options\.userAgent \?\? '([^']+)';/u);
 const breachBaseUrl = read(BREACH, /options\.baseUrl \?\? '([^']+)';/u);
+const breachCacheTtl = num(BREACH, /options\.ttlMs \?\? (\d+);/u);
+const breachCacheEntries = num(BREACH, /options\.maxEntries \?\? (\d+);/u);
 
 const SESSION = 'auth/src/session/session-manager.ts';
 const sessionDefault = (name: string) =>
@@ -217,6 +219,7 @@ const EXPECTED: Record<string, Record<string, string>> = {
     'password-policy-minlength': lit(minLength),
     'password-policy-maxlength': lit(maxLength),
     'password-breachcheck': 'none',
+    'password-breachcheckatlogin': lit(false),
   },
   pwnedPasswordsOptions: {
     'pwnedpasswords-timeoutms': lit(breachTimeout),
@@ -225,6 +228,10 @@ const EXPECTED: Record<string, Record<string, string>> = {
     'pwnedpasswords-baseurl': str(breachBaseUrl),
     'pwnedpasswords-onresult': 'none',
     'pwnedpasswords-logger': 'silent',
+    'pwnedpasswords-cache': 'on',
+    'pwnedpasswords-cache-ttlms': lit(breachCacheTtl),
+    'pwnedpasswords-cache-maxentries': lit(breachCacheEntries),
+    'pwnedpasswords-clock': 'the system clock',
   },
   session: {
     'session-absolutettl': str(absoluteTtl),

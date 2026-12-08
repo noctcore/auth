@@ -138,6 +138,8 @@ Source: `password/policy.ts`, `password/breach.ts`, `create-auth.ts`. Why these 
 
 **The breach check.** `false` or leaving it out runs no check. The check fails open: an outage accepts the password and is logged, counted and written to the audit trail as `password.breach_check_unavailable`. Only the first five hex characters of the password's SHA-1 leave the server.
 
+**The breach check at login.** `password.breachCheckAtLogin: true` runs the same checker again when a login proves the password correct (where the correct password is credited: before a second-factor challenge or the session; never for a wrong password, an unknown address, or an account the lockout or a hook refuses). It runs off the response path, so it never refuses or slows a sign-in, and under a full `background.maxPending` cap it is dropped and logged. A breached password writes `password.breached_at_login`, runs the `onBreachedPassword` hooks (`{ userId, email, meta }`, off the response path, errors logged) on every such login, and sends the owner a `password-breached` mail once a year at most per stored password hash. An outage writes `password.breach_check_unavailable` with the user id and `at: 'login'`, and counts `auth_login_breach_check`. Startup refuses it without `breachCheck`, and refuses a value that is not `true` or `false`. `pwnedPasswords()` keeps each range answer per hash prefix (`cache`), so frequent sign-ins do not ask the API each time. Why: [Passwords](/auth/learn/passwords/).
+
 ### `pwnedPasswords(options)`
 
 <ConfigTable rows={pwnedPasswordsOptions} prefix="pwnedpasswords" label="Option" />
