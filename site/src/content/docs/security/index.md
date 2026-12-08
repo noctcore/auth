@@ -44,10 +44,26 @@ The check is off until you pass `password.breachCheck: pwnedPasswords()` to `cre
 
 Argon2id with 19 MiB of memory, t=3, p=1: OWASP's memory floor with the auth guide's pass count. Parameters below OWASP's table are refused. Hashes are rehashed on login when parameters change. See [Passwords](/auth/learn/passwords/).
 
+## OAuth and OIDC sign-in
+
+The flow's state, PKCE verifier and nonce live in one `__Host-` cookie that is `HttpOnly` and `SameSite=Lax`, lasts 10 minutes and is used once; the code exchange uses PKCE with S256. A provider account is identified by the provider and its subject, never the address. A subject no account holds links to an existing account only when the provider vouches for the address with the boolean `true`, the account's own address is verified and the account has no second factor; otherwise the callback answers `oauth_link_required`. Linking from inside a session and unlinking both need fresh authentication, and `returnTo` is checked against an allowlist of app paths. See [Account linking](/auth/learn/account-linking/) and [OIDC and other providers](/auth/build/oidc/).
+
+## API keys
+
+A key is 256 random bits shown once and stored only as its SHA-256. Every key expires (365 days at most unless you opt out loudly), it is accepted only from the `Authorization` header and never from a query string, path or cookie, and it can never do more than its owner may do on that request. Creating one needs a fresh, factor-clear owner. See [API keys](/auth/learn/api-keys/).
+
+## Device-code login
+
+The user code is 9 characters from a 31-character alphabet, and every lookup, approval and denial is counted against per-user, per-address and site-wide caps before the code is compared. The CLI's device code is stored only as a hash bound to its client, the poll interval (5 seconds by default) is enforced by the server, and the session or API key is minted at the one poll that receives the approval, never at the approval itself. See [Device codes](/auth/learn/device-codes/).
+
+## Reset links and sign-out
+
+A reset link, code or ticket stores the address it was mailed to and is refused with `invalid_token` once the account names another one (audited as `address_changed`, or `address_missing` for a link issued before the binding). A sign-out whose session delete fails bumps the user's revocation epoch instead, so the token stops validating and the adapters still clear the cookies. See [Password reset](/auth/learn/password-reset/#a-reset-is-bound-to-the-address-it-was-mailed-to) and [Sessions and expiry](/auth/learn/sessions-and-expiry/#signing-out-fails-closed).
+
 ## Sessions and scope
 
 - The packages ship production session stores on Redis (`@noctcore/auth-redis`) and on PostgreSQL (`PrismaSessionStore` in `@noctcore/auth-prisma`, see [Running without Redis](/auth/build/without-redis/), and `DrizzleSessionStore` in `@noctcore/auth-drizzle`, see [Drizzle](/auth/build/drizzle/)). The in-memory store under `@noctcore/auth/testing` is for tests only.
-- There is no OAuth or OIDC sign-in yet ([#30](https://github.com/noctcore/auth/issues/30)).
+- Sign-in through an identity provider is an opt-in plugin (`@noctcore/auth/oauth`), and so are API keys and device-code login. Each is covered in its own section above, and none is on unless you pass it to `createAuth`.
 
 ## How to report
 
