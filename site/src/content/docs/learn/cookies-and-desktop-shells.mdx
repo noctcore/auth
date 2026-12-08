@@ -91,7 +91,7 @@ So both adapters return the token from a safe request:
 - **NestJS**: `SessionCookies.csrfToken(req, res)` in a `@Public()` GET route, such as `GET /csrf-token` answering `{ csrfToken }`.
 - **tRPC**: `ctx.auth.csrfToken()` in a public query, sent with GET through `httpLink` or `httpBatchLink`.
 
-Either returns exactly the token the same response sets or keeps as the cookie, minting the pre-session and the cookie when missing, as any safe request does, and marks the response `Cache-Control: no-store`. The shell keeps the token in memory and echoes it in `x-csrf-token`:
+Either returns exactly the token the same response sets or keeps as the cookie, minting the pre-session and the cookie when missing, as any safe request does, and marks the response `Cache-Control: private, no-store`. The shell keeps the token in memory and echoes it in `x-csrf-token`:
 
 1. **At start**, before its first sign-in, it reads a token bound to its pre-session.
 2. **After a sign-in or any rotation**, it uses the token the flow returns (`SessionCookies.set`, `ctx.auth.setSession`), since the old one stops verifying when the new session cookie lands.
@@ -101,9 +101,9 @@ Reading the token from a response grants nothing a cross-site page could use. Th
 
 ### Keep the token out of every cache
 
-`no-store` only helps if nothing replaces it or answers before it is set. A cached token is still bound to its first caller, so the next caller cannot use it, but it has leaked all the same.
+`private, no-store` only helps if nothing replaces it or answers before it is set. A cached token is still bound to its first caller, so the next caller cannot use it, but it has leaked all the same. The adapters hold the header over your own cache headers wherever the framework lets them; [Caches in front of the app](/auth/learn/trust-proxy-and-client-ips/#caches-in-front-of-the-app) has the rule for every response that carries a session, and what the adapters cannot reach.
 
-- **tRPC**: tRPC applies your `responseMeta` after the procedures ran, and its headers replace or join the `no-store` the call set (a `Headers` object is appended on the fetch adapter). That is where tRPC's caching recipe puts `s-maxage` on public queries, which is just what the token query looks like, and a CDN or proxy may read its own header from there instead of `Cache-Control`. Wrap your function in `authResponseMeta`, or pass `authResponseMeta()` when you have none: on a response that handed out a token, on the Node and fetch adapters and batched queries included, it drops these headers yours returns, in either form and any case: `Cache-Control`, `Surrogate-Control`, `CDN-Cache-Control`, every `*-CDN-Cache-Control` (such as `Cloudflare-CDN-Cache-Control`), `X-Accel-Expires` and `Edge-Control`. A proxy-specific cache header outside this list is not touched; keep such rules off the token route. Pass it to every tRPC handler you create that serves the token query.
+- **tRPC**: tRPC applies your `responseMeta` after the procedures ran, and its headers replace or join the `private, no-store` the call set (a `Headers` object is appended on the fetch adapter). That is where tRPC's caching recipe puts `s-maxage` on public queries, which is just what the token query looks like, and a CDN or proxy may read its own header from there instead of `Cache-Control`. On the Node adapters the context sets the mark again as the headers go out, so it holds anyway; on the fetch adapter only `authResponseMeta` keeps it. Wrap your function in `authResponseMeta`, or pass `authResponseMeta()` when you have none: on a response that carries a session or a cookie (a handed-out token included), on the Node and fetch adapters and batched queries included, it drops these headers yours returns, in either form and any case: `Cache-Control`, `Surrogate-Control`, `CDN-Cache-Control`, every `*-CDN-Cache-Control` (such as `Cloudflare-CDN-Cache-Control`), `X-Accel-Expires`, `Edge-Control` and `Expires`. A proxy-specific cache header outside this list is not touched; keep such rules off the token route. Pass it to every tRPC handler you create that serves the token query.
 
   ```ts
   import { authResponseMeta } from '@noctcore/auth-trpc';
@@ -116,15 +116,15 @@ Reading the token from a response grants nothing a cross-site page could use. Th
   ```
 
 - **nestjs-trpc 2.14.0 and later**: `TRPCModule.forRoot({ trpc: { ... } })` passes the native adapter options, `responseMeta` included, on to tRPC, so wrap yours there: `trpc: { responseMeta: authResponseMeta(appResponseMeta) }`. Its `trpc.middleware` hook runs on the same requests and can set a cache header too: keep it from doing so on the token query.
-- **Earlier nestjs-trpc releases**: there is no `responseMeta`, so nothing inside tRPC can replace the `no-store`. Keep any Express or Fastify middleware of yours that sets a cache header off the tRPC base path, or serve the token from the Nest side instead, with `SessionCookies.csrfToken` in a `@Public()` GET route, which the bullet below covers.
+- **Earlier nestjs-trpc releases**: there is no `responseMeta`, so nothing inside tRPC can replace the `private, no-store`, and a cache header an Express middleware of yours sets on the response is ignored once the context marked it. Keep such middleware off the tRPC base path all the same, or serve the token from the Nest side instead, with `SessionCookies.csrfToken` in a `@Public()` GET route, which the bullet below covers.
 
-- **NestJS**: Nest's `CacheInterceptor` caches GET responses by URL inside the app, and on a hit the handler never runs, so `no-store` never reaches it: every caller gets the first caller's token. Keep the token route out of it (no `@CacheKey` or `@CacheTTL` on it, and skip it in `trackBy` when the interceptor is global through `APP_INTERCEPTOR`) and out of any other response cache, and any interceptor or middleware that sets `Cache-Control` after the handler, which would replace the `no-store`.
+- **NestJS**: Nest's `CacheInterceptor` caches GET responses by URL inside the app, and on a hit the handler never runs, so `private, no-store` never reaches it: every caller gets the first caller's token. Keep the token route out of it (no `@CacheKey` or `@CacheTTL` on it, and skip it in `trackBy` when the interceptor is global through `APP_INTERCEPTOR`) and out of any other response cache. An interceptor or middleware that sets `Cache-Control` after the handler no longer replaces the header: the module holds it until the headers go out.
 
 <Aside type="caution" title="Never cache the token route">
   Leave the token query or route out of every caching rule, and on tRPC do not wrap only some of
   your handlers in `authResponseMeta`. A cache rule set outside your app (a CDN or proxy
   configured to cache the path, or to ignore the response's cache headers) must skip the path too.
-  `authResponseMeta` drops these headers: `Cache-Control`, `Surrogate-Control`, `CDN-Cache-Control`, every `*-CDN-Cache-Control` (such as `Cloudflare-CDN-Cache-Control`), `X-Accel-Expires` and `Edge-Control`. A proxy-specific cache header outside this list is not touched; keep such rules off the token route.
+  `authResponseMeta` drops these headers: `Cache-Control`, `Surrogate-Control`, `CDN-Cache-Control`, every `*-CDN-Cache-Control` (such as `Cloudflare-CDN-Cache-Control`), `X-Accel-Expires`, `Edge-Control` and `Expires`. A proxy-specific cache header outside this list is not touched; keep such rules off the token route.
 </Aside>
 
 ### Limits for shells and other clients

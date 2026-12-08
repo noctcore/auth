@@ -492,7 +492,7 @@ For a client that cannot read the `csrf` cookie. The token is the one the adapte
 
 <ConfigTable rows={csrfHandout} prefix="csrf-handout" label="Call" third="What it does" />
 
-`authResponseMeta` drops `Cache-Control`, `Surrogate-Control`, `CDN-Cache-Control`, every `*-CDN-Cache-Control`, `X-Accel-Expires` and `Edge-Control` from the headers your `responseMeta` returns, only on a response that handed out a token; any other response gets your answer unchanged. Other proxy-specific cache headers are left alone, so keep such rules off the token route.
+`authResponseMeta` drops `Cache-Control`, `Surrogate-Control`, `CDN-Cache-Control`, every `*-CDN-Cache-Control`, `X-Accel-Expires`, `Edge-Control` and `Expires` from the headers your `responseMeta` returns, only on a response the context marked `private, no-store` (a session token on the request, a cookie written, a token handed out); any other response gets your answer unchanged. Other proxy-specific cache headers are left alone, so keep such rules off routes that carry a session. See [Caches in front of the app](/auth/learn/trust-proxy-and-client-ips/#caches-in-front-of-the-app).
 
 ### For adapter authors: the CSRF layer
 

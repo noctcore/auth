@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import {
   clientIp,
+  enforceNoStore,
   serializeCookie,
   toPublicError,
   verifyFetchSite,
@@ -97,9 +98,10 @@ function send(
   body: unknown,
   cookies: CookieSpec[] = [],
 ): void {
+  // About a session or setting a cookie: never kept by a shared cache.
+  enforceNoStore(res);
   res.writeHead(status, {
     'content-type': 'application/json',
-    'cache-control': 'no-store',
     ...(cookies.length > 0 ? { 'set-cookie': cookies.map(serializeCookie) } : {}),
   });
 

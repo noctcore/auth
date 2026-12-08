@@ -117,6 +117,7 @@ The server is six files. Install and the Prisma schema are the same as in Gettin
 
 - Serve over HTTPS and leave `session.cookie.secure` on (it is on whenever `NODE_ENV` is `production` here).
 - Set `TRUST_PROXY` to the number of proxies you actually run, or to their addresses.
+- Every answer goes through `send`, which calls `enforceNoStore(res)`: `Cache-Control: private, no-store`, whatever headers a caller passes. A cookie written with `appendSetCookie` gets the same; call `enforceNoStore(res)` in a handler of your own that answers for a session. Set up your CDN as [Caches in front of the app](/auth/learn/trust-proxy-and-client-ips/#caches-in-front-of-the-app) says.
 - Point the mailer at a queue.
 - Add an `audit` sink if you need a record of sign-ins and refusals.
 - Delete expired tokens now and then (`expiresAt` is indexed): `prisma.authToken.deleteMany({ where: { expiresAt: { lt: new Date() } } })`.

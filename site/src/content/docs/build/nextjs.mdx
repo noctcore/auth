@@ -145,7 +145,7 @@ bun add @noctcore/auth-nextjs @noctcore/auth next react
 
    - **Unsafe methods** (anything but `GET`, `HEAD` and `OPTIONS`) pass the CSRF check first, with the token from the `x-csrf-token` header (`csrfHeaderName`); the page echoes it from the readable CSRF cookie. A refusal is a `403` with one fixed body.
    - **Safe methods** hand out the pre-session and CSRF cookies a page needs for unsafe ones, as the proxy does.
-   - **Never cached.** Every response the wrapper returns, the handler's included, is `Cache-Control: private, no-store`, over a handler's own value. A response that may be cached belongs in a route that is not wrapped.
+   - **Never cached.** Every response the wrapper returns, the handler's included, is `Cache-Control: private, no-store`, over a handler's own value, and the cache headers a CDN reads first (`CDN-Cache-Control`, `Surrogate-Control` and the like) are dropped. A response that may be cached belongs in a route that is not wrapped.
 
 </Steps>
 
@@ -268,7 +268,7 @@ The peer range is `next` `>=16.4.5 <17` and `react` `>=19.0.0 <20`. The floor is
 
 - **Never inside `'use cache'`.** Never put `getSession`, or anything that reads it, inside `'use cache'`: Next.js refuses `cookies()` there, and a cached result would be shared between users.
 - **Every read is per request.** `getSession`, `requireSession`, `requireRole` and `csrfToken` await `connection()`, so a page that calls one renders per request and is never prerendered.
-- **Routes are never kept.** Every wrapped Route Handler response is `Cache-Control: private, no-store`, and so is a proxy response that hands out cookies, so a shared cache never gives one visitor another's answer, pre-session or token.
+- **Routes are never kept.** Every wrapped Route Handler response is `Cache-Control: private, no-store`, and so is a proxy response that hands out cookies and its redirect, so a shared cache never gives one visitor another's answer, pre-session or token. A `Cache-Control` your own proxy code sets on the response afterwards, a header rule in `next.config.js` and a CDN rule are outside the adapter: see [Caches in front of the app](/auth/learn/trust-proxy-and-client-ips/#caches-in-front-of-the-app).
 
 ## Testing your own actions
 

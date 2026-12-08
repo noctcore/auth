@@ -1,6 +1,6 @@
 ---
 title: Trust proxy and client IPs
-description: Counting proxy hops from the right or trusting proxies by address, an edge header such as cf-connecting-ip, what X-Forwarded-For spoofing does to rate limits, and how to find your own hop count.
+description: Counting proxy hops from the right or trusting proxies by address, an edge header such as cf-connecting-ip, what X-Forwarded-For spoofing does to rate limits, how to find your own hop count, and keeping session responses out of the caches in front of the app.
 ---
 
 import { Aside, Code } from '@astrojs/starlight/components';
@@ -125,6 +125,26 @@ Count the proxies between the internet and the app that append to `X-Forwarded-F
 
 A proxy that replaces the header instead of appending to it, or one that adds nothing, changes the count, which is why the check matters more than the count of boxes. Run it again after any change to your hosting.
 
+## Caches in front of the app
+
+A CDN or a shared proxy that keeps a response serves it to the next visitor who asks for the same URL. For a response that sets a session, pre-session or CSRF cookie, or one answered for a signed-in user, that hands the next visitor the first one's data and, through its `Set-Cookie`, their session. Cookies are usually not part of a cache key, so `Vary: Cookie` is no defense either.
+
+**The rule:** every response that carries a `Set-Cookie` from the library, or that read a session, is `Cache-Control: private, no-store` (`NO_STORE` from `@noctcore/auth`), and the library's header wins over the app's. A `Cache-Control` your route, middleware or interceptor sets on such a response (`public, max-age=600`, say) is replaced, and the headers a CDN or proxy reads before `Cache-Control` are dropped: `Surrogate-Control`, `CDN-Cache-Control` and every `*-CDN-Cache-Control`, `X-Accel-Expires`, `Edge-Control` and `Expires` (`isCacheHeader`). A response with no session and no cookie keeps whatever rule you give it.
+
+What each adapter enforces, and where it stops:
+
+- **A Node server of your own.** `appendSetCookie` marks every response it writes a cookie to, and `enforceNoStore(res)` marks one you answered for a session (call it once you validated the request's token). The mark holds until the headers go out: from then on the response's `setHeader` and `appendHeader` ignore cache headers, and `writeHead` drops the ones handed to it and sets the mark again.
+- **NestJS.** Every cookie the module writes, the CSRF token route, and every request that carries a session token, read by the CSRF middleware or the guard (an exempt path included), get the Node mark. It holds over `@Header()`, an interceptor or an Express middleware that sets `Cache-Control`, and over Fastify's `reply.header`, which Fastify writes through the raw response's `writeHead`. Nest's own `CacheInterceptor` is another matter: it answers a hit inside the app without running the handler, so keep routes that read a session out of it.
+- **tRPC.** A session token on the request, any cookie written and `ctx.auth.csrfToken()` mark the response. On the Node adapters (standalone, Express, nestjs-trpc) the Node mark holds even over a `responseMeta` you did not wrap. The fetch adapter builds its `Response` from the headers as they are, so there only `authResponseMeta(responseMeta)` keeps the mark: wrap your `responseMeta` in every handler you create, or pass `authResponseMeta()` when you have none.
+- **Next.js.** Every response a wrapped Route Handler returns, refusals included, and the proxy's handout and redirect go through `markNoStore` as they leave the adapter. Pages and Server Actions are cached by Next.js's own rules: a page that reads the session through the adapter renders per request, and Next.js marks it uncacheable. Code that runs after the adapter is yours: a `Cache-Control` your own proxy sets on the response the presence proxy returned, or a header rule in `next.config.js` or your host's settings, is not taken back.
+
+No adapter reaches past its own process. Configure what sits in front of it so that it does not undo the mark:
+
+- **Respect the origin's cache headers** on every path that can carry a session. No rule that caches everything or forces an edge TTL there, and no proxy setting that ignores the origin's headers (nginx `proxy_ignore_headers Cache-Control Set-Cookie`, for one).
+- **Never strip `Set-Cookie` or `Cache-Control`** from a response to make it cacheable.
+- **Bypass the cache for requests that carry the session cookie** (`__Host-session` by default, or the name you configured), as a second line behind the headers.
+- **Check it:** sign in, request a page through the CDN from two browsers, and confirm the response carries `Cache-Control: private, no-store` and the CDN reports a miss or a bypass, not a hit.
+
 ## In code
 
 The IP a plain Node server hands the flows. The adapters do the same for you; the [NestJS guide](/auth/build/nestjs/#the-trust-proxy-rule) has the `TRUST_PROXY` setup.
@@ -151,6 +171,10 @@ The guide has no page on proxies or `X-Forwarded-For`.
 | [A082](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A082-posing-as-a-trusted-proxy.test.ts) | Posing as a trusted proxy | `http/ip.ts`, `http/ip-ranges.ts` |
 | [A105](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A105-a-forwarded-entry-that-is-not-one-address.test.ts) | A forwarded entry with a port, or that is not an address | `http/ip.ts` |
 | [A179](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A179-rotating-addresses-inside-one-ipv6-network.test.ts) | Rotating addresses inside one IPv6 network, or respelling one address, for a fresh per-IP budget | `throttle/ip-key.ts`, `throttle/throttle.ts` |
+| [A700](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A700-a-session-response-kept-by-a-shared-cache.test.ts) | A session response kept by a shared cache, on a plain Node server | `http/no-store.ts`, `http/csrf-adapter.ts` |
+| [A701](https://github.com/noctcore/auth/blob/main/packages/auth-nextjs/tests/attacks/A701-a-session-response-kept-by-a-cdn-through-nextjs.test.ts) | A session response kept by a CDN, through Next.js | `auth-nextjs/route.ts`, `auth-nextjs/proxy.ts` |
+| [A702](https://github.com/noctcore/auth/blob/main/packages/auth-nestjs/tests/attacks/A702-a-session-response-kept-by-a-cdn-through-nest.test.ts) | A session response kept by a CDN, through NestJS | `auth-nestjs/request.ts`, `auth-nestjs/session.guard.ts`, `auth-nestjs/csrf-check.ts` |
+| [A703](https://github.com/noctcore/auth/blob/main/packages/auth-trpc/tests/attacks/A703-a-session-response-kept-by-a-cdn-through-trpc.test.ts) | A session response kept by a CDN, through tRPC | `auth-trpc/context.ts`, `auth-trpc/response-meta.ts` |
 
 </div>
 
