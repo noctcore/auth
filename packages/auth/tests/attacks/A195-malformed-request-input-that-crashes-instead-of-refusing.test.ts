@@ -75,10 +75,14 @@ const FIXED = [
   'éÿ\u0080',
   '€\u{1F600}',
   '\r\n',
-  'a'.repeat(MEGABYTE),
-  '%41'.repeat(MEGABYTE / 3),
-  '%'.repeat(MEGABYTE),
 ] as const;
+
+/**
+ * Header-sized values: a megabyte of one letter, of percent escapes and of
+ * bare percent signs. Each goes through every function once, outside the
+ * random runs, as hashing a megabyte hundreds of times would make the test slow.
+ */
+const MEGABYTE_VALUES = ['a'.repeat(MEGABYTE), '%41'.repeat(MEGABYTE / 3), '%'.repeat(MEGABYTE)];
 
 const nasty = fc.oneof(
   fc.constantFrom(...FIXED),
@@ -106,118 +110,150 @@ const nasty = fc.oneof(
 /** The same header sent twice, as Node's `headersDistinct` and a record with two spellings hand it over. */
 const twice = fc.tuple(nasty, nasty);
 
+type Body = (value: string, pair: readonly [string, string]) => unknown;
+
+/** Runs `body` over the generated values, then once over each megabyte value (as the value and as the first header). */
+async function sweep(body: Body): Promise<void> {
+  await fc.assert(
+    fc.asyncProperty(nasty, twice, async (value, pair) => {
+      await body(value, pair);
+    }),
+    runs(),
+  );
+
+  for (const big of MEGABYTE_VALUES) await body(big, [big, '%']);
+}
+
 /** A distinct client address for each run, so no per-address door fills up and hides the parser. */
 let next = 0;
+
 function freshMeta(userAgent: string, origin: string): RequestMeta {
   next++;
 
   return { ip: `10.${(next >> 16) & 255}.${(next >> 8) & 255}.${next & 255}`, userAgent, origin };
 }
 
-/** A typed refusal: an `AuthResult` failure with a string code and reason. */
+/**
+ * A public error code, and an internal reason (a door's name after a colon
+ * for a rate limit): fixed words, no input copied in.
+ */
+const CODE = /^[a-z_]{1,64}$/u;
+const REASON = /^[a-z0-9_]{1,64}(?::[a-z0-9-]{1,64})?$/u;
+
+/** Whether `value` is a string `pattern` matches. */
+const shaped = (value: unknown, pattern: RegExp) =>
+  typeof value === 'string' && pattern.test(value);
+
+/** A typed refusal: an `AuthResult` failure with a code and a reason of the shapes above. */
 function refused(result: unknown): void {
-  expect(result).toMatchObject({ ok: false });
-  expect(typeof (result as { code: unknown }).code).toBe('string');
-  expect(typeof (result as { reason: unknown }).reason).toBe('string');
+  const { ok, code, reason } = result as Record<string, unknown>;
+
+  expect([ok, shaped(code, CODE), shaped(reason, REASON)]).toEqual([false, true, true]);
 }
 
 /** A device poll refusal: an RFC 8628 error code and an internal reason. */
 function pollRefused(result: unknown): void {
-  expect(result).toMatchObject({ ok: false });
-  expect(['authorization_pending', 'slow_down', 'access_denied', 'expired_token']).toContain(
-    (result as { error: unknown }).error,
-  );
-  expect(typeof (result as { reason: unknown }).reason).toBe('string');
+  const { ok, error, reason } = result as Record<string, unknown>;
+
+  expect(ok).toBe(false);
+  expect(['authorization_pending', 'slow_down', 'access_denied', 'expired_token']).toContain(error);
+  expect(shaped(reason, REASON)).toBe(true);
 }
 
 const HOPS = ['10.0.0.0/8'];
 const SECRET = new Uint8Array(32).fill(7);
+
 const csrf = resolveCsrfSettings(
   { secrets: ['x'.repeat(32)], allowedOrigins: ['https://app.example'] },
   true,
 );
 
-describe('A195: malformed request input refuses, it does not crash', () => {
-  it('the primitives that read a header or a cookie answer a refusal value', () => {
-    fc.assert(
-      fc.property(nasty, twice, (value, [a, b]) => {
-        const header = `__Host-session=${value}; ${value}=${value}; __Host-csrf=${a}; __Host-presession=${b}`;
-        const cookies = parseCookieHeader(header);
+// Under coverage the megabyte values hash slowly (a second or two a test);
+// without it the whole file runs in about a second.
+describe('A195: malformed request input refuses, it does not crash', { timeout: 30_000 }, () => {
+  it('the primitives that read a header or a cookie answer a refusal value', async () => {
+    await sweep(async (value, [a, b]) => {
+      const header = `__Host-session=${value}; ${value}=${value}; __Host-csrf=${a}; __Host-presession=${b}`;
+      const cookies = parseCookieHeader(header);
 
-        for (const read of cookies.values()) expect(typeof read).toBe('string');
+      const csrfCookies = readCsrfCookies(csrf, header);
 
-        const csrfCookies = readCsrfCookies(csrf, header);
+      expect(csrfCookies.token).toBe(cookies.get('__Host-csrf'));
 
-        expect(csrfCookies.preSession).toBeNull();
+      expect(csrfCookies.preSession).toBeNull();
 
-        const request = { origin: value, secFetchSite: a };
+      const request = { origin: value, secFetchSite: a };
 
-        expect(
-          verifyRequestOrigin({
-            method: 'POST',
-            origin: value,
-            allowedOrigins: csrf.allowedOrigins,
-          }),
-        ).toBe(false);
-        expect(verifyFetchSite({ method: value, secFetchSite: a, origin: b })).toBe(
-          isSafeMethod(value),
-        );
-        expect(isSafeMethod(value)).toBe(
-          /^(?:get|head|options)$/iu.test(value) && /^[A-Za-z]+$/u.test(value),
-        );
-        expect(csrfOriginAllowed(csrf, request)).toBe(false);
-        expect(
-          csrfRequestAllowed(csrf, {
-            ...request,
-            session: null,
-            cookies: csrfCookies,
-            headerToken: a,
-          }),
-        ).toBe(false);
-        expect(
-          verifyCsrfToken({ cookieToken: a, headerToken: a, binding: value, secrets: [SECRET] }),
-        ).toBe(false);
+      expect(
+        verifyRequestOrigin({
+          method: 'POST',
+          origin: value,
+          allowedOrigins: csrf.allowedOrigins,
+        }),
+      ).toBe(false);
 
-        const handout = handOutCsrfToken(
-          { secure: true, csrf },
-          { session: null, cookies: csrfCookies, sameSite: 'lax' },
-        );
+      expect(verifyFetchSite({ method: value, secFetchSite: a, origin: b })).toBe(
+        isSafeMethod(value),
+      );
 
-        expect(handout.token).toMatch(/^[0-9a-f]{32}\.[0-9a-f]{64}$/u);
+      expect(isSafeMethod(value)).toBe(
+        /^(?:get|head|options)$/iu.test(value) && /^[A-Za-z]+$/u.test(value),
+      );
 
-        expect(
-          verifyDeviceToken(SECRET, value, { userId: 'u', epoch: 0, now: 0, maxAgeMs: 1 }),
-        ).toBeNull();
-        expect(isTokenShape(value)).toBe(false);
-        expect(normalizeEmail(value)).toBeNull();
-      }),
-      runs(),
-    );
+      expect(csrfOriginAllowed(csrf, request)).toBe(false);
+
+      expect(
+        csrfRequestAllowed(csrf, {
+          ...request,
+          session: null,
+          cookies: csrfCookies,
+          headerToken: a,
+        }),
+      ).toBe(false);
+
+      expect(
+        verifyCsrfToken({ cookieToken: a, headerToken: a, binding: value, secrets: [SECRET] }),
+      ).toBe(false);
+
+      const handout = handOutCsrfToken(
+        { secure: true, csrf },
+        { session: null, cookies: csrfCookies, sameSite: 'lax' },
+      );
+
+      expect(handout.token).toMatch(/^[0-9a-f]{32}\.[0-9a-f]{64}$/u);
+
+      expect(
+        verifyDeviceToken(SECRET, value, { userId: 'u', epoch: 0, now: 0, maxAgeMs: 1 }),
+      ).toBeNull();
+
+      expect(isTokenShape(value)).toBe(false);
+      expect(normalizeEmail(value)).toBeNull();
+    });
   });
 
-  it('the address readers never return text that is not an address', () => {
-    fc.assert(
-      fc.property(nasty, twice, (value, pair) => {
-        expect(canonicalIp(value)).toBeUndefined();
-        expect(isTrustedAddress(value, HOPS)).toBe(false);
-        expect(rateLimitIpKey(value)).toMatch(/^\?[0-9a-f]{64}$/u);
-        expect(typeof maskIp(value)).toBe('string');
+  it('the address readers never return text that is not an address', async () => {
+    await sweep(async (value, pair) => {
+      expect(canonicalIp(value)).toBeUndefined();
+      expect(isTrustedAddress(value, HOPS)).toBe(false);
+      expect(rateLimitIpKey(value)).toMatch(/^\?[0-9a-f]{64}$/u);
 
-        for (const forwardedFor of [value, pair]) {
-          for (const trustedHops of [HOPS, 1, 3] as const) {
-            const ip = clientIp({
-              remoteAddress: '10.0.0.1',
-              forwardedFor,
-              trustedHops,
-              trustedHeader: forwardedFor,
-            });
+      expect(maskIp(value)).toEqual(
+        value.includes(':') ? expect.stringMatching(/::$/u) : 'unknown',
+      );
 
-            expect(ip).toBe('10.0.0.1');
-          }
+      for (const forwardedFor of [value, pair]) {
+        for (const trustedHops of [HOPS, 1, 3] as const) {
+          const ip = clientIp({
+            remoteAddress: '10.0.0.1',
+            forwardedFor,
+            trustedHops,
+            trustedHeader: forwardedFor,
+          });
+
+          expect(ip).toBe('10.0.0.1');
         }
-      }),
-      runs(),
-    );
+      }
+    });
   });
 
   describe('the core flows', () => {
@@ -229,49 +265,50 @@ describe('A195: malformed request input refuses, it does not crash', () => {
     });
 
     it('answer a typed refusal for every malformed token, code, address and header', async () => {
-      await fc.assert(
-        fc.asyncProperty(nasty, twice, async (value, [a, b]) => {
-          const meta = freshMeta(a, b);
-          const header = `${t.auth.cookieName}=${value}; ${t.auth.deviceCookieName}=${value}`;
-          const read = t.auth.readSessionToken(header);
-          const device = t.auth.readDeviceToken(header);
+      await sweep(async (value, [a, b]) => {
+        const meta = freshMeta(a, b);
+        const header = `${t.auth.cookieName}=${value}; ${t.auth.deviceCookieName}=${value}`;
+        const read = t.auth.readSessionToken(header);
+        const device = t.auth.readDeviceToken(header);
 
-          expect([null, 'string']).toContain(read === null ? null : typeof read);
-          expect([null, 'string']).toContain(device === null ? null : typeof device);
+        expect(read).toBe(parseCookieHeader(header).get(t.auth.cookieName) ?? null);
+        expect(device).toBe(parseCookieHeader(header).get(t.auth.deviceCookieName) ?? null);
 
-          refused(await t.auth.validateRequest({ token: value, meta }));
-          refused(await t.auth.validateRequest({ token: read, meta }));
-          refused(
-            await t.auth.login({
-              email: value,
-              password: value,
-              deviceToken: device,
-              captchaToken: value,
-              meta,
-            }),
-          );
-          refused(await t.auth.register({ email: value, password: value, meta }));
-          refused(await t.auth.verifyPasswordResetCode({ email: value, code: value, meta }));
-          refused(await t.auth.inspectPasswordReset({ token: value, meta }));
-          refused(
-            await t.auth.resetPassword({
-              token: value,
-              password: value,
-              secondFactor: value,
-              meta,
-            }),
-          );
-          refused(await t.auth.verifyEmailLink({ token: value, session: null, meta }));
-          refused(await t.auth.confirmEmailChangeLink({ token: value, session: null, meta }));
-          refused(await t.auth.revertEmailChange({ token: value, meta }));
+        refused(await t.auth.validateRequest({ token: value, meta }));
+        refused(await t.auth.validateRequest({ token: read, meta }));
 
-          refused(await t.auth.requestPasswordReset({ email: value, captchaToken: value, meta }));
-          expect(t.auth.normalizeEmail(value)).toBeNull();
-          expect(await t.auth.isAddressHeld(value)).toBe(false);
-          expect((await t.auth.logout({ token: value, meta })).cookie.value).toBe('');
-        }),
-        runs(),
-      );
+        refused(
+          await t.auth.login({
+            email: value,
+            password: value,
+            deviceToken: device,
+            captchaToken: value,
+            meta,
+          }),
+        );
+
+        refused(await t.auth.register({ email: value, password: value, meta }));
+        refused(await t.auth.verifyPasswordResetCode({ email: value, code: value, meta }));
+        refused(await t.auth.inspectPasswordReset({ token: value, meta }));
+
+        refused(
+          await t.auth.resetPassword({
+            token: value,
+            password: value,
+            secondFactor: value,
+            meta,
+          }),
+        );
+
+        refused(await t.auth.verifyEmailLink({ token: value, session: null, meta }));
+        refused(await t.auth.confirmEmailChangeLink({ token: value, session: null, meta }));
+        refused(await t.auth.revertEmailChange({ token: value, meta }));
+
+        refused(await t.auth.requestPasswordReset({ email: value, captchaToken: value, meta }));
+        expect(t.auth.normalizeEmail(value)).toBeNull();
+        expect(await t.auth.isAddressHeld(value)).toBe(false);
+        expect((await t.auth.logout({ token: value, meta })).cookie.value).toBe('');
+      });
 
       // The session the fuzzing ran beside is still live: nothing it sent ended it.
       expect(await t.sessionOf(token)).not.toBeNull();
@@ -283,30 +320,28 @@ describe('A195: malformed request input refuses, it does not crash', () => {
     const owner = await app.user();
     const key = await app.key(owner);
 
-    await fc.assert(
-      fc.asyncProperty(nasty, twice, async (value, [a, b]) => {
-        const meta = freshMeta(a, b);
-        const headerSets = [
-          { authorization: `Bearer ${value}` },
-          { authorization: value },
-          { authorization: [`Bearer ${a}`, `Bearer ${b}`] },
-          { authorization: [`Bearer ${key.token}`, `Bearer ${a}`] },
-          { Authorization: `Bearer ${key.token}`, authorization: `Bearer ${a}` },
-          { authorization: `Bearer ${a}`, cookie: value },
-          { get: (name: string) => (name === 'authorization' ? `Bearer ${value}` : value) },
-        ];
+    await sweep(async (value, [a, b]) => {
+      const meta = freshMeta(a, b);
 
-        for (const headers of headerSets) refused(await app.auth.apiKeys.verify({ headers, meta }));
+      const headerSets = [
+        { authorization: `Bearer ${value}` },
+        { authorization: value },
+        { authorization: [`Bearer ${a}`, `Bearer ${b}`] },
+        { authorization: [`Bearer ${key.token}`, `Bearer ${a}`] },
+        { Authorization: `Bearer ${key.token}`, authorization: `Bearer ${a}` },
+        { authorization: `Bearer ${a}`, cookie: value },
+        { get: (name: string) => (name === 'authorization' ? `Bearer ${value}` : value) },
+      ];
 
-        for (const url of [`/api?${value}`, `/${value}`, value])
-          refused(
-            await app.auth.apiKeys.verify({ headers: { authorization: `Bearer ${a}` }, url, meta }),
-          );
+      for (const headers of headerSets) refused(await app.auth.apiKeys.verify({ headers, meta }));
 
-        refused(await app.auth.apiKeys.createFromGrant({ grant: value, meta }));
-      }),
-      runs(),
-    );
+      for (const url of [`/api?${value}`, `/${value}`, value])
+        refused(
+          await app.auth.apiKeys.verify({ headers: { authorization: `Bearer ${a}` }, url, meta }),
+        );
+
+      refused(await app.auth.apiKeys.createFromGrant({ grant: value, meta }));
+    });
 
     // The real key still works: every malformed request above was refused on its own.
     expect(await app.verify(key.token)).toMatchObject({ ok: true });
@@ -315,98 +350,119 @@ describe('A195: malformed request input refuses, it does not crash', () => {
   it('OAuth: a malformed or repeated query parameter or state cookie is refused', async () => {
     const app = await oauthApp();
 
-    await fc.assert(
-      fc.asyncProperty(nasty, twice, async (value, [a, b]) => {
-        const meta = freshMeta(a, b);
-        const started = await app.start();
-        const cookie = app.cookieHeader(started);
-        const repeated = new URLSearchParams();
+    await sweep(async (value, [a, b]) => {
+      const meta = freshMeta(a, b);
+      const started = await app.start();
+      const cookie = app.cookieHeader(started);
+      const repeated = new URLSearchParams();
 
-        repeated.append('state', started.state);
-        repeated.append('state', a);
-        repeated.append('code', b);
+      repeated.append('state', started.state);
+      repeated.append('state', a);
+      repeated.append('code', b);
 
-        const queries = [
-          new URLSearchParams({ state: value, code: value }),
-          new URLSearchParams({ state: started.state, code: value, iss: value }),
-          new URLSearchParams({ state: started.state, error: value }),
-          repeated,
-          { state: [started.state, a], code: [b] },
-          { state: value, code: value },
-        ];
+      const queries = [
+        new URLSearchParams({ state: value, code: value }),
+        new URLSearchParams({ state: started.state, code: value, iss: value }),
+        new URLSearchParams({ state: started.state, error: value }),
+        repeated,
+        { state: [started.state, a], code: [b] },
+        { state: value, code: value },
+      ];
 
-        for (const params of queries) {
-          refused(
-            await app.auth.oauth.callback({ provider: 'acme', params, cookieHeader: cookie, meta }),
-          );
-          refused(
-            await app.auth.oauth.callback({
-              provider: value,
-              params,
-              cookieHeader: `__Host-oauth-state=${value}`,
-              meta,
-            }),
-          );
-        }
+      for (const params of queries) {
+        refused(
+          await app.auth.oauth.callback({ provider: 'acme', params, cookieHeader: cookie, meta }),
+        );
 
-        refused(await app.auth.oauth.authorize({ provider: value, returnTo: a, meta }));
+        refused(
+          await app.auth.oauth.callback({
+            provider: value,
+            params,
+            cookieHeader: `__Host-oauth-state=${value}`,
+            meta,
+          }),
+        );
+      }
 
-        const fallback = await app.auth.oauth.authorize({
-          provider: 'acme',
-          returnTo: value,
-          meta,
-        });
+      refused(await app.auth.oauth.authorize({ provider: value, returnTo: a, meta }));
 
-        if (!fallback.ok) throw new Error(fallback.reason);
-      }),
-      runs(),
-    );
+      const fallback = await app.auth.oauth.authorize({
+        provider: 'acme',
+        returnTo: value,
+        meta,
+      });
+
+      if (!fallback.ok) throw new Error(fallback.reason);
+    });
   });
 
   it('device codes, invitations and second-factor challenges refuse a malformed code or token', async () => {
-    const devices = deviceApp();
+    // Room for every run in the approval windows: a limited answer skips the code.
+    const devices = deviceApp({ plugin: { approvalsPerUser: { limit: 10_000, window: '15m' } } });
     const invites = invitationApp();
     const factors = twoFactorApp();
     const approver = await devices.user();
 
-    await fc.assert(
-      fc.asyncProperty(nasty, twice, async (value, [a, b]) => {
-        const meta = freshMeta(a, b);
+    await sweep(async (value, [a, b]) => {
+      const meta = freshMeta(a, b);
 
-        pollRefused(
-          await devices.auth.deviceCode.poll({ clientId: CLIENT, deviceCode: value, meta }),
-        );
-        pollRefused(await devices.auth.deviceCode.poll({ clientId: value, deviceCode: a, meta }));
-        refused(
-          await devices.auth.deviceCode.lookup({
-            session: approver.session,
-            userCode: value,
-            meta,
-          }),
-        );
-        refused(
-          await devices.auth.deviceCode.approve({
-            session: approver.session,
-            userCode: value,
-            startedOnMyDevice: true,
-            meta,
-          }),
-        );
-        refused(
-          await devices.auth.deviceCode.deny({ session: approver.session, userCode: value, meta }),
-        );
-        refused(await devices.auth.deviceCode.start({ clientId: value, deviceName: b, meta }));
-        refused(await invites.auth.invitations.accept({ session: null, token: value, meta }));
-        refused(await invites.auth.invitations.register({ token: value, password: a, meta }));
+      pollRefused(
+        await devices.auth.deviceCode.poll({ clientId: CLIENT, deviceCode: value, meta }),
+      );
 
-        for (const proof of [
-          { kind: 'totp', code: value },
-          { kind: 'recovery-code', code: value },
-          { kind: 'trusted-device', token: value },
-        ] as const)
-          refused(await factors.auth.twoFactor.verifyChallenge({ challenge: value, proof, meta }));
-      }),
-      runs(),
-    );
+      pollRefused(await devices.auth.deviceCode.poll({ clientId: value, deviceCode: a, meta }));
+
+      refused(
+        await devices.auth.deviceCode.lookup({
+          session: approver.session,
+          userCode: value,
+          meta,
+        }),
+      );
+
+      refused(
+        await devices.auth.deviceCode.approve({
+          session: approver.session,
+          userCode: value,
+          startedOnMyDevice: true,
+          meta,
+        }),
+      );
+
+      refused(
+        await devices.auth.deviceCode.deny({ session: approver.session, userCode: value, meta }),
+      );
+
+      refused(await devices.auth.deviceCode.start({ clientId: value, deviceName: b, meta }));
+      refused(await invites.auth.invitations.accept({ session: null, token: value, meta }));
+      refused(await invites.auth.invitations.register({ token: value, password: a, meta }));
+
+      for (const proof of [
+        { kind: 'totp', code: value },
+        { kind: 'trusted-device', token: value },
+      ] as const)
+        refused(await factors.auth.twoFactor.verifyChallenge({ challenge: value, proof, meta }));
+    });
+
+    // A live challenge from the same client, one account per value (a wrong
+    // code counts against the account), so the malformed code itself is what
+    // is refused.
+    for (const [i, value] of [...FIXED, ...MEGABYTE_VALUES].entries()) {
+      const email = `factor${i}@example.com`;
+
+      factors.clock.advance(61_000);
+      await factors.enrolled(email);
+
+      const meta = freshMeta('vitest', 'https://app.example');
+      const live = await factors.challenged(email, { ip: meta.ip });
+
+      for (const proof of [
+        { kind: 'recovery-code', code: value },
+        { kind: 'totp', code: value },
+      ] as const)
+        refused(
+          await factors.auth.twoFactor.verifyChallenge({ challenge: live.challenge, proof, meta }),
+        );
+    }
   });
 });
