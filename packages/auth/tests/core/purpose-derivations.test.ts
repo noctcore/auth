@@ -7,9 +7,16 @@
 // all. A change here is a breaking change, never a test update.
 import { describe, expect, it } from 'vitest';
 
-import { createAuth } from '../../src';
+import { createAuth, type AuthUser } from '../../src';
 import type { AuthCore } from '../../src/core/auth-core';
 import { deriveKey, deriveKeys } from '../../src/crypto/keys';
+import {
+  apiKeyGrantPurpose,
+  KEYED_HASH_PURPOSE,
+  ROOT_KEY_PURPOSE,
+  SEALED_PURPOSE,
+  TOKEN_PURPOSE,
+} from '../../src/crypto/purposes';
 import { createDeviceToken } from '../../src/throttle/device-token';
 import { OneTimeTokens } from '../../src/tokens/one-time-tokens';
 import { manualClock, memoryStores, plainHasher, recordingMailer } from '../../src/testing';
@@ -78,9 +85,9 @@ describe('what the server secret derives', () => {
         'f8219ce1bf0ef2289d5aa78aec42c511b17e9105eec27ffca99c6ec1dd5ac460',
     );
 
-    expect((app().context as unknown as AuthCore).verifyDevice('user-1', 0, token)).toBe(
-      '07070707070707070707070707070707',
-    );
+    expect(
+      (app().context as unknown as AuthCore<AuthUser, never>).verifyDevice('user-1', 0, token),
+    ).toBe('07070707070707070707070707070707');
   });
 
   it('keeps a stored code HMAC unchanged', async () => {
@@ -92,5 +99,49 @@ describe('what the server secret derives', () => {
 
     expect(code).toBe('901063');
     expect(row?.hash).toBe('f6b657723de99730fa397d8d385c4df4880b581de838ed154da4e0037b68b30a');
+  });
+});
+
+describe('the purpose registry', () => {
+  it('names every purpose by the value deployed apps hold rows and keys under', () => {
+    expect(TOKEN_PURPOSE).toEqual({
+      emailVerification: 'email-verification',
+      passwordReset: 'password-reset',
+      passwordResetTicket: 'password-reset-ticket',
+      emailChange: 'email-change',
+      emailRevert: 'email-revert',
+      emailReserved: 'email-reserved',
+      emailRevertLockout: 'email-revert-lockout',
+      emailRevertRetry: 'email-revert-retry',
+      emailChangeBlock: 'email-change-block',
+      twoFactorChallenge: 'two-factor-challenge',
+      oauthState: 'oauth-state',
+      apiKeyGrant: 'api-key-grant',
+      deviceCode: 'device-code',
+      deviceUserCode: 'device-user-code',
+      deviceDecision: 'device-decision',
+    });
+
+    expect(apiKeyGrantPurpose('0123456789abcdef01234567')).toBe(
+      'api-key-grant:0123456789abcdef01234567',
+    );
+
+    expect(KEYED_HASH_PURPOSE).toEqual({
+      oauthAccount: 'oauth-account',
+      deviceUserCode: 'device-user-code',
+      twoFactorRecoveryCode: 'two-factor-recovery-code',
+      twoFactorStanding: 'two-factor-standing',
+      invitationLegacyToken: 'invitation',
+      invitationAddress: 'invitation-address',
+    });
+
+    expect(ROOT_KEY_PURPOSE).toEqual({
+      codes: 'codes',
+      device: 'device',
+      plugins: 'plugins',
+      sessionHandles: 'session-handles',
+    });
+
+    expect(SEALED_PURPOSE).toEqual({ oauthToken: 'oauth-token' });
   });
 });

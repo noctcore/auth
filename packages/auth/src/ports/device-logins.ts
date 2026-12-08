@@ -25,12 +25,13 @@
  * against a token store, under concurrency. The device-code plugin
  * (`plugins/device-code`) is the only caller.
  */
+import { TOKEN_PURPOSE } from '../crypto/purposes';
 import type { Clock } from './clock';
 import type { StoredToken, TokenStore } from './stores';
 
-export const DEVICE_PURPOSE = 'device-code';
-export const USER_CODE_ROW_PURPOSE = 'device-user-code';
-export const DECISION_PURPOSE = 'device-decision';
+export const DEVICE_PURPOSE = TOKEN_PURPOSE.deviceCode;
+export const USER_CODE_ROW_PURPOSE = TOKEN_PURPOSE.deviceUserCode;
+export const DECISION_PURPOSE = TOKEN_PURPOSE.deviceDecision;
 
 /** What a login asked for, as shown on the approval screen and checked at the poll. */
 export interface PendingLogin {

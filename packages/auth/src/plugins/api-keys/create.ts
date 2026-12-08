@@ -44,6 +44,7 @@ import {
   type Runtime,
 } from './runtime';
 import { firstRefusal } from '../../core/hooks';
+import { apiKeyGrantPurpose } from '../../crypto/purposes';
 import type { StoredApiKey } from '../../ports/api-keys';
 import type { AuthUser, StoredSession } from '../../ports/stores';
 import { describeError } from '../../shared/describe-error';
@@ -54,9 +55,6 @@ import type { RequestMeta } from '../../shared/meta';
 
 /** The action name the `beforeSensitiveAction` hooks and the audit rows see. */
 export const CREATE_ACTION = 'api_key_create';
-
-/** The one-time token purpose of a creation grant; the key id it pins follows the colon. */
-const GRANT_PURPOSE = 'api-key-grant';
 
 /** A grant: the key id it pins, a dot, the one-time token. */
 const GRANT = /^([0-9a-f]{24})\.([0-9a-f]{64})$/u;
@@ -150,7 +148,7 @@ export async function authorizeCreation<A>(
   if (!prepared.ok) return prepared;
 
   const plan = prepared.value;
-  const purpose = `${GRANT_PURPOSE}:${plan.id}`;
+  const purpose = apiKeyGrantPurpose(plan.id);
 
   const data = {
     name: plan.name,
@@ -195,7 +193,7 @@ export async function authorizeCreation<A>(
  * lost its decision.
  */
 export async function voidGrant(r: Runtime, keyId: string, tokenHash: string): Promise<void> {
-  await r.core.tokens.voidLinkByHash(`${GRANT_PURPOSE}:${keyId}`, tokenHash);
+  await r.core.tokens.voidLinkByHash(apiKeyGrantPurpose(keyId), tokenHash);
 }
 
 /**
@@ -216,7 +214,7 @@ export async function createFromGrant(
 
   const [, id = '', token = ''] = parsed;
 
-  const redeemed = await r.core.tokens.redeemLink(`${GRANT_PURPOSE}:${id}`, token);
+  const redeemed = await r.core.tokens.redeemLink(apiKeyGrantPurpose(id), token);
 
   if (redeemed.status !== 'valid')
     return refused(

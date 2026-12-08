@@ -16,6 +16,7 @@
  *
  * Guide: Learn, "Second factors".
  */
+import { KEYED_HASH_PURPOSE } from '../../crypto/purposes';
 import { randomBytes, type RandomSource } from '../../crypto/random';
 import { AuthConfigError } from '../../shared/errors';
 
@@ -24,7 +25,7 @@ const RECOVERY_CODE_LENGTH = 10;
 const ALPHABET = '0123456789abcdefghjkmnpqrstvwxyz';
 
 /** The keyedHash purpose: a recovery code HMAC can never double as another plugin's. */
-export const RECOVERY_CODE_PURPOSE = 'two-factor-recovery-code';
+export const RECOVERY_CODE_PURPOSE = KEYED_HASH_PURPOSE.twoFactorRecoveryCode;
 
 const NOT_ALPHANUMERIC = /[^0-9A-Za-z]/u;
 const SHAPE = /^[0-9a-hjkmnp-tv-z]{10}$/u;
