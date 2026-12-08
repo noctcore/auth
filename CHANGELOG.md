@@ -7,6 +7,38 @@ Every `@noctcore/auth*` package shares one version, so one section covers all of
 > [!WARNING]
 > Early 0.x releases are not meant for production apps yet. The API may have breaking changes before 1.0.
 
+## 0.14.0 (2026-12-08)
+
+### Behaviour changes and actions needed
+
+- `@noctcore/auth`, `@noctcore/auth-trpc`: Per-IP rate limits now count one canonical address, and group IPv6 by a /64 (`throttle.ipv6Prefix`), so respelling an address or rotating inside one network no longer gives a fresh budget. ([#389](https://github.com/noctcore/auth/pull/389), [docs](https://noctcore.github.io/auth/reference/configuration/#per-ip-keys))
+
+  **Behaviour change:** per-IP counter keys change spelling, so every per-IP counter (the door limits keyed by IP, the lockout's `perAccountIp`, the plugins' per-IP windows and the tRPC adapter's `rateLimited` for an anonymous caller) starts from zero once on upgrade. Account locks, the permanent tier and every per-account, per-user and per-address counter are keyed as before and carry over unchanged. IPv6 callers inside one /64 now share one per-IP budget, the lockout's `perAccountIp` included: a correct password from one address in a /64 clears that budget for every address in it, so another caller in the same /64 guessing at that account gets its `perAccountIp` slots back; the account-wide `perAccount` budget still bounds that guessing.
+
+  <details><summary>Details</summary>
+
+  Every per-IP key used the client address exactly as written: `::1` and `0:0:0:0:0:0:0:1`, `::ffff:203.0.113.9` and `203.0.113.9`, and every address of one IPv6 /64 (the usual allocation of one home line or server) each got a budget of their own, which opened the doors limited only per IP (register, the reset request, the OAuth callback and the API key window). Password and code guessing stayed bounded by the per-account budgets.
+
+  Keys now use the canonical form: IPv4 in dotted decimal, an IPv4-mapped address as the IPv4 address, any other IPv6 address in RFC 5952 form with its zone id dropped and cut to its first `throttle.ipv6Prefix` bits (64 by default, a whole number from 32 to 128, checked at startup). Text that is not an address is keyed on its hash, apart from every address. Audit rows, session records, the session list and `maskIp` keep the full address. `rateLimitIpKey` and `canonicalIp` are exported for an app's own per-IP limits, and `auth.context.throttle.ipKey` applies the configured prefix.
+
+  </details>
+
+### Fixes
+
+- `@noctcore/auth`, `@noctcore/auth-drizzle`, `@noctcore/auth-nestjs`, `@noctcore/auth-nextjs`, `@noctcore/auth-prisma`, `@noctcore/auth-redis`, `@noctcore/auth-trpc`: The package READMEs now describe the OAuth and OIDC, API keys and device-code plugins, every shipped store and the public error codes of the OAuth plugin. ([#346](https://github.com/noctcore/auth/pull/346))
+
+- `@noctcore/auth-redis`: The auth-redis README now names Drizzle as a shipped store for OAuth provider accounts. ([#351](https://github.com/noctcore/auth/pull/351))
+
+### Docs
+
+- The core's suites now run in CI on Bun, Deno and Cloudflare workerd, with a new runtime support page. ([#393](https://github.com/noctcore/auth/pull/393), [docs](https://noctcore.github.io/auth/start/runtime-support/))
+
+  <details><summary>Details</summary>
+
+  No code changed. On Cloudflare Workers the OAuth plugin needs the `fetch_redirect_error` compatibility flag, because its HTTP client sends `redirect: 'error'`; the page says how to set it.
+
+  </details>
+
 ## 0.13.0 (2026-12-07)
 
 ### Behaviour changes and actions needed
