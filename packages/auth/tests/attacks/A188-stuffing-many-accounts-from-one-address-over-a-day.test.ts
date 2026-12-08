@@ -1,4 +1,4 @@
-// A184: stuffing credentials into many accounts from one client address over a day.
+// A188: stuffing credentials into many accounts from one client address over a day.
 //
 // Every budget of the login lockout is per account (`perAccountIp`,
 // `perAccount`), and the login door counts per IP per minute (10 a minute,
@@ -64,7 +64,7 @@ async function stuff(env: Env, count: number, ipAt: (i: number) => string) {
   return reasons;
 }
 
-describe('A184: stuffing many accounts from one address over a day', () => {
+describe('A188: stuffing many accounts from one address over a day', () => {
   it('refuses 500 accounts from one IPv4 address once the budget is spent, by default, and only that address', async () => {
     const env = setup();
     const reasons = await stuff(env, 500, () => '203.0.113.9');
