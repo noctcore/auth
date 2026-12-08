@@ -14,9 +14,11 @@
 //   overrun it; spent, it refuses before the account budgets, after the same
 //   reads and verify, with the wrong password's answer), throttle/door-rules.ts
 //   (the door's mode and `perAddress` limits), core/auth-core.ts (one audit
-//   row per window; log mode refuses nothing; a refund lands only in the
-//   window that counted the hit, and a refund the store refuses is logged,
-//   never thrown at a correct password),
+//   row per window, and a marker the store refuses never blocks a request;
+//   log mode refuses nothing; a refund that reads a later window hands
+//   nothing back, though one caught as its window ends can hand back one
+//   slot of the new budget; a refund the store refuses is logged, never
+//   thrown at a correct password),
 //   throttle/ip-key.ts (keyed on the canonical address, an IPv6 address on its
 //   /64). Fails closed like every door: a counter store that cannot answer
 //   refuses the sign-in.
@@ -331,6 +333,51 @@ describe('A184: stuffing many accounts from one address over a day', () => {
     const window = await env.stores.counters.get('rl:login-daily:203.0.113.9');
 
     expect(window?.count).toBe(1);
+  });
+
+  it('answers every request when the store refuses the notice marker: log mode passes, enforce still refuses', async () => {
+    const errors: [string, Record<string, unknown> | undefined][] = [];
+
+    const logger = {
+      warn: () => undefined,
+      error: (message: string, context?: Record<string, unknown>) =>
+        void errors.push([message, context]),
+    };
+
+    const refuseMarker = (env: Env) => {
+      const increment = env.stores.counters.increment.bind(env.stores.counters);
+
+      vi.spyOn(env.stores.counters, 'increment').mockImplementation((key, windowMs) =>
+        key.startsWith('rln:')
+          ? Promise.reject(new Error('counter store down'))
+          : increment(key, windowMs),
+      );
+    };
+
+    const logged = setup({
+      logger,
+      throttle: { doors: { 'login-daily': { limit: 3, window: '24h', mode: 'log' } } },
+    });
+
+    refuseMarker(logged);
+    expect(await stuff(logged, 4, () => '203.0.113.9')).toEqual(Array(4).fill('unknown_user'));
+    expect(logged.audit.types().filter((t) => t === 'rate_limit.logged')).toHaveLength(1);
+
+    const enforced = setup({
+      logger,
+      throttle: { doors: { 'login-daily': { limit: 3, window: '24h' } } },
+    });
+
+    refuseMarker(enforced);
+    expect((await stuff(enforced, 4, () => '203.0.113.9')).at(-1)).toBe('ip_daily_budget');
+    expect(enforced.audit.types().filter((t) => t === 'rate_limit.exceeded')).toHaveLength(1);
+
+    expect(errors).toEqual(
+      Array(2).fill([
+        'Rate limit notice marker failed; the row is written anyway',
+        { door: 'login-daily', error: 'counter store down' },
+      ]),
+    );
   });
 
   it('fails closed when the counter store cannot count the budget', async () => {

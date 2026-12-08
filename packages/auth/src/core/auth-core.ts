@@ -264,9 +264,11 @@ export class AuthCore<U extends AuthUser, A> implements PluginContext<U, A> {
    * One hit on a door's window, as `rateLimit`, with a `refund` that hands
    * the hit back: for a door that counts only failures, which takes the hit
    * before the check (so a parallel burst cannot overrun the limit) and
-   * refunds it when the check passes. The refund lands only in the window
-   * that counted the hit, and never throws: a store that cannot take it
-   * back leaves the hit counted (it only over-counts) and is logged.
+   * refunds it when the check passes. A refund that reads a later window
+   * hands nothing back, but one caught as the counted window ends (and
+   * another request opens the next) can hand back one slot of the new
+   * budget. It never throws: a store that cannot take it back leaves the hit
+   * counted (it only over-counts) and is logged.
    */
   async reserveRateLimit(
     door: Door,
@@ -295,7 +297,9 @@ export class AuthCore<U extends AuthUser, A> implements PluginContext<U, A> {
    * The answer to a hit: none while the window has room or the door only
    * logs, a `rate_limited` failure otherwise. A full window writes one audit
    * row (`rate_limit.logged` in log mode, else `rate_limit.exceeded`) per
-   * window, even when a refund lets the count cross the limit again.
+   * window, even when a refund lets the count cross the limit again. A
+   * marker the store cannot write is logged and the row written anyway: it
+   * never blocks a request in log mode, and an enforced door still refuses.
    */
   private async refusal(
     door: Door,
@@ -306,7 +310,7 @@ export class AuthCore<U extends AuthUser, A> implements PluginContext<U, A> {
   ): Promise<AuthFailure | null> {
     if (hit.allowed) return null;
 
-    if (hit.firstRefusal && (await this.throttle.noticeOnce(scope, hit.resetAt))) {
+    if (hit.firstRefusal && (await this.firstNotice(door, scope, hit.resetAt))) {
       const type = mode === 'log' ? 'rate_limit.logged' : 'rate_limit.exceeded';
 
       await this.emit({ type, reason: door }, meta);
@@ -319,6 +323,20 @@ export class AuthCore<U extends AuthUser, A> implements PluginContext<U, A> {
     return fail('rate_limited', `rate_limited:${door}`, {
       retryAfterSeconds: hit.retryAfterSeconds,
     });
+  }
+
+  /** Whether this crossing writes the window's row: true too when the marker cannot be written. */
+  private async firstNotice(door: Door, scope: string, resetAt: number): Promise<boolean> {
+    try {
+      return await this.throttle.noticeOnce(scope, resetAt);
+    } catch (error) {
+      this.logger.error('Rate limit notice marker failed; the row is written anyway', {
+        door,
+        error: describeError(error),
+      });
+
+      return true;
+    }
   }
 
   async checkCaptcha(
