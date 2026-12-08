@@ -19,6 +19,12 @@ export type AuthErrorCode =
   | 'invalid_email'
   /** The `ascii` email policy: the address has a non-ASCII character. */
   | 'email_not_ascii'
+  /**
+   * `email.domainPolicy` does not let the address's domain in. Decided from
+   * the domain alone, before any account, invitation or hold is read, so it is
+   * the same answer whether or not the address has an account.
+   */
+  | 'email_domain_not_allowed'
   /** Shorter than the policy's minimum. */
   | 'weak_password'
   | 'password_too_long'

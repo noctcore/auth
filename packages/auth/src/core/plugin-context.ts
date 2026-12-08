@@ -157,6 +157,19 @@ export interface PluginContext<U extends AuthUser, A> {
    */
   parseEmail(input: unknown): AuthResult<NormalizedEmail>;
   /**
+   * Whether `email.domainPolicy` lets this address's domain in. Ask it at
+   * every door that introduces an address to an account (a new account, a
+   * new address on one), before anything is looked up by the address, and
+   * refuse with `email_domain_not_allowed`.
+   */
+  admitsDomain(email: NormalizedEmail): boolean;
+  /**
+   * `parseEmail`, then `admitsDomain`: the one check for an address that
+   * arrives at a door introducing it. A denied domain is refused with
+   * `email_domain_not_allowed` (reason `email_domain_denied`).
+   */
+  parseNewEmail(input: unknown): AuthResult<NormalizedEmail>;
+  /**
    * `users.findCredentialByEmail`, but a row whose stored `email` is not
    * exactly `email` counts as not found. A store whose lookup goes through a
    * case- or accent-insensitive collation would otherwise hand one account to

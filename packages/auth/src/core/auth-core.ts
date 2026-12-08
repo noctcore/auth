@@ -158,6 +158,18 @@ export class AuthCore<U extends AuthUser, A> implements PluginContext<U, A> {
     return verdict.ok ? ok(verdict.email) : fail(verdict.reason, verdict.reason);
   }
 
+  admitsDomain(email: NormalizedEmail): boolean {
+    return this.#deps.domains(email);
+  }
+
+  parseNewEmail(input: unknown): AuthResult<NormalizedEmail> {
+    const parsed = this.parseEmail(input);
+
+    if (!parsed.ok || this.admitsDomain(parsed.value)) return parsed;
+
+    return fail('email_domain_not_allowed', 'email_domain_denied');
+  }
+
   isAddressHeld(email: NormalizedEmail): Promise<boolean> {
     return this.#deps.addressHeld(email);
   }

@@ -59,7 +59,8 @@ export async function createInvitation<A>(
   input: CreateInvitationInput<A>,
 ): Promise<AuthResult<CreatedInvitation>> {
   const { session, scope, meta } = input;
-  const parsed = r.core.parseEmail(input.email);
+  // The domain policy too, the same decision `accept` and `register` make again.
+  const parsed = r.core.parseNewEmail(input.email);
 
   if (!parsed.ok) return refused(r, parsed.code, parsed.reason, session.userId, meta);
 

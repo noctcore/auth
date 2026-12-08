@@ -19,6 +19,7 @@ import type { AuthUser, CounterStore, SessionStore, TokenStore, UserStore } from
 import type { SessionOptions } from '../session/session-types';
 import type { Duration } from '../shared/duration';
 import type { EmailNormalizer, EmailPolicy } from '../shared/email';
+import type { EmailDomainPolicy } from '../shared/email-domains';
 import type { DoorRule, LockoutOptions } from '../throttle/rules';
 
 /** Doors with their own rate limit. Keyed by client IP unless noted. */
@@ -183,6 +184,18 @@ export interface AuthConfig<U extends AuthUser, A, P extends readonly AuthPlugin
      * normalised under the old policy no longer match.
      */
     readonly normalize?: EmailPolicy | EmailNormalizer;
+    /**
+     * Which domains may bring an address in, decided on the normalised domain
+     * at every door that introduces one: sign-up, an email change request,
+     * creating and accepting an invitation, and an account created by an
+     * OAuth sign-in. `{ allow?, deny? }` lists (`example.com` is that domain
+     * only, `*.example.com` its subdomains; `deny` wins), or a function of
+     * the domain answering `'allow'` or `'deny'`. A refused address is
+     * answered `email_domain_not_allowed` before anything is looked up.
+     * Default: every domain. The disposable-domain list ships separately in
+     * `@noctcore/auth/disposable-domains`.
+     */
+    readonly domainPolicy?: EmailDomainPolicy;
   };
   readonly registration?: {
     /**

@@ -17,6 +17,10 @@
  *   through `issueSession` with `via: 'invitation'`, where the hooks
  *   (two-factor included) decide as for any other session.
  *
+ * Both ask `email.domainPolicy` about the invited address again, before the
+ * account or the address is looked up (the rule can change after `create`):
+ * a denied domain answers `email_domain_not_allowed` and spends nothing.
+ *
  * Both spend the invitation with the store's atomic `consume`, so two clicks
  * or two browsers cannot both accept, and both check the inviter again first
  * (unless `recheckInviter` is off).
@@ -78,6 +82,16 @@ export async function acceptInvitation<A>(
 
   const invitation = found.value;
 
+  // Before the account is read: the answer is the same whoever holds the address.
+  if (deniedDomain(r, invitation))
+    return refused(
+      r,
+      'email_domain_not_allowed',
+      'email_domain_denied',
+      session?.userId ?? null,
+      meta,
+    );
+
   const account = session
     ? await r.core.users.findById(session.userId)
     : await holderOf(r, invitation);
@@ -124,6 +138,10 @@ export async function registerByInvitation<A>(
   const email = r.core.normalizeEmail(invitation.email);
 
   if (!email) return refused(r, 'invalid_token', 'invitation_email_invalid', null, meta);
+
+  // The policy may have changed since `create`. Before the hash and the lookups, as at sign-up.
+  if (!r.core.admitsDomain(email))
+    return refused(r, 'email_domain_not_allowed', 'email_domain_denied', null, meta);
 
   // Before the lookup, so a taken address and a free one both pay for the hash.
   const hashed = await r.core.hashNewPassword(input.password, meta);
@@ -174,6 +192,17 @@ export async function registerByInvitation<A>(
   const issued = await r.core.issueSession(user, { via: 'invitation', meta });
 
   return issued.ok ? ok({ invitation: view(spent.value), session: issued.value }) : issued;
+}
+
+/**
+ * Whether `email.domainPolicy` now refuses the invited address: it may have
+ * changed since `create` checked it. An address the normaliser refuses is
+ * left to the address check that follows (`email_mismatch`).
+ */
+function deniedDomain(r: Runtime, invitation: StoredInvitation): boolean {
+  const email = r.core.normalizeEmail(invitation.email);
+
+  return email !== null && !r.core.admitsDomain(email);
 }
 
 /** The frozen view of a user for the hooks and `onAccept`; a refusal is logged. */

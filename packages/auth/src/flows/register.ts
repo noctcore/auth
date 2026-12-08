@@ -75,7 +75,9 @@ export async function register<U extends AuthUser, A>(
 
   if (limited) return limited;
 
-  const parsed = core.parseEmail(input.email);
+  // The domain policy too, before any lookup: a denied domain answers the
+  // same whether or not the address has an account.
+  const parsed = core.parseNewEmail(input.email);
 
   if (!parsed.ok) return refused(core, parsed, meta);
 

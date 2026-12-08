@@ -259,6 +259,7 @@ export default {
     'src/http/ip.ts',
     'src/http/no-store.ts',
     'src/shared/ip-canonical.ts',
+    'src/shared/email-domains.ts',
     'src/flows/email-change.ts',
     'src/core/background.ts',
   ],
