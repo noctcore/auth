@@ -66,6 +66,9 @@ Click a key for its link. Paths are relative to `packages/auth/src/` unless they
     <li><a href="#adapter-options">Adapter options</a></li>
     <li><a href="#plugin-options">Plugin options</a></li>
     <li><a href="#startup-checks">Startup checks</a></li>
+    <li><a href="#the-full-shape">The full shape</a></li>
+    <li><a href="#oauth-plugin-options">OAuth plugin options</a></li>
+    <li><a href="#options-set-in-the-guides">Options set in the guides</a></li>
     <li><a href="#store-and-hasher-options">Stores and hasher</a></li>
   </ul>
 </nav>
@@ -576,6 +579,18 @@ Every group written out with its default, around the four required keys and the 
 <ConfigTable rows={oidcOptions} prefix="oidc" label="Option" />
 
 At startup the plugin refuses a missing `store`, an `autoLink` that is not `true` or `false`, a `returnTo` path that is not app-relative, an `http.timeout` that is not above zero or is longer than a minute, a `tokens.cipher` that is not a `SecretCipher`, no providers, and two providers with one id; `oidc()` refuses an issuer that is not an https URL, a `redirectUri` that is not https (plain http only on a loopback host), a missing `clientId`, `scopes` without `openid`, an algorithm it does not know, and a `cacheTtl` longer than a day.
+
+## Options set in the guides
+
+These option sets have no table here. The guide next to each one is the source, and its code is compiled with the site.
+
+| You call | Where its options are explained |
+| --- | --- |
+| `createNextAuth(options)` | [Next.js, Options](/auth/build/nextjs/#options) and [Guard options and refusal codes](/auth/build/nextjs/#guard-options-and-refusal-codes) |
+| `twoFactor(options)` | [Two-factor, Wiring the plugin](/auth/build/two-factor/#wiring-the-plugin) |
+| `membership(options)` | [Membership, Wiring the plugin](/auth/build/membership/#wiring-the-plugin) |
+| `invitations(options)` | [Invitations, Wiring the plugin](/auth/build/invitations/#wiring-the-plugin) |
+| `new DrizzleUserStore(options)` and `drizzleStores(options)` | [Drizzle, Set it up](/auth/build/drizzle/#set-it-up) and [Your user table](/auth/build/drizzle/#your-user-table) |
 
 ## Store and hasher options
 
