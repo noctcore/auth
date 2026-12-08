@@ -57,6 +57,11 @@ export type AuthEventType =
   /** An admin cleared the account's lock (`auth.lockout.clear`). */
   | 'account.lock_cleared'
   | 'rate_limit.exceeded'
+  /**
+   * A door in log mode (`throttle.doors`, `mode: 'log'`) would have refused:
+   * nothing was refused. One row per window; `reason` is the door.
+   */
+  | 'rate_limit.logged'
   /** The two-factor plugin's events. */
   | 'two_factor.enrollment_started'
   | 'two_factor.enabled'

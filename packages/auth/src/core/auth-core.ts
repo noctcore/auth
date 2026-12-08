@@ -2,7 +2,7 @@
  * The shared steps every flow runs through. See plugin-context.ts for what
  * each one promises.
  */
-import { DEFAULT_DOOR_LIMITS, type Door } from './config';
+import type { Door } from './config';
 import type { CoreDependencies } from './dependencies';
 import {
   firstRefusal,
@@ -257,15 +257,34 @@ export class AuthCore<U extends AuthUser, A> implements PluginContext<U, A> {
     key: string,
     meta: RequestMeta | undefined,
   ): Promise<AuthFailure | null> {
-    const rule = this.#deps.doors[door] ?? DEFAULT_DOOR_LIMITS[door];
+    const rule = this.#deps.doors.for(door, key);
     const hit = await this.throttle.hit(`${door}:${key}`, rule);
 
     if (hit.allowed) return null;
+
+    // A door in log mode lets the request through: one row per window says
+    // it would have refused, so the limit can be measured before it bites.
+    if (rule.mode === 'log') {
+      if (hit.firstRefusal) await this.emit({ type: 'rate_limit.logged', reason: door }, meta);
+
+      return null;
+    }
+
     if (hit.firstRefusal) await this.emit({ type: 'rate_limit.exceeded', reason: door }, meta);
 
     return fail('rate_limited', `rate_limited:${door}`, {
       retryAfterSeconds: hit.retryAfterSeconds,
     });
+  }
+
+  /**
+   * Hands back the hit a `rateLimit` call counted on `door` for `key`, for a
+   * door that counts only failures: the hit is taken before the check (so a
+   * parallel burst cannot overrun the limit) and refunded when the check
+   * passes. Never takes the window below zero; a lapsed window stays lapsed.
+   */
+  async refundRateLimit(door: Door, key: string): Promise<void> {
+    await this.throttle.refund(`${door}:${key}`);
   }
 
   async checkCaptcha(

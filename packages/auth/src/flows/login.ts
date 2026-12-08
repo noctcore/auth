@@ -69,7 +69,8 @@ export async function login<U extends AuthUser, A>(
     return captcha;
   }
 
-  const limited = await core.rateLimit('login', core.throttle.ipKey(meta.ip), meta);
+  const ipKey = core.throttle.ipKey(meta.ip);
+  const limited = await core.rateLimit('login', ipKey, meta);
 
   if (limited) return limited;
 
@@ -90,8 +91,23 @@ export async function login<U extends AuthUser, A>(
   const epoch = await core.sessions.readEpoch(found?.id ?? NO_SUCH_USER_ID);
   const credential = await core.users.findCredentialById(found?.id ?? NO_SUCH_USER_ID);
   const deviceId = core.verifyDevice(credential?.id ?? NO_SUCH_USER_ID, epoch, input.deviceToken);
-  const gate = await core.throttle.gateLogin(account, meta.ip, deviceId, credential?.id);
+  // The client IP's failure budget across every account (`login-daily`): a
+  // slot is reserved here and handed back only by a correct password. Spent,
+  // it refuses before the account's own budgets, so a caller past it cannot
+  // lock anyone out, and answers like a wrong password after the same verify.
+  const daily = await core.rateLimit('login-daily', ipKey, meta);
+
+  const gate = daily
+    ? null
+    : await core.throttle.gateLogin(account, meta.ip, deviceId, credential?.id);
+
   const verified = await core.verifyPassword(credential?.passwordHash, input.password);
+
+  if (!gate) {
+    await emitFailure(core, credential, 'ip_daily_budget', meta);
+
+    return fail('invalid_credentials', 'ip_daily_budget');
+  }
 
   if (!gate.allowed) {
     notifyLock(core, credential, gate.newLock, meta);
@@ -148,6 +164,7 @@ export async function login<U extends AuthUser, A>(
   // password does, or the lockout's next answer would tell the two apart.
   const credit = async (): Promise<void> => {
     await core.throttle.loginSucceeded(account, meta.ip, gate.viaDevice ? deviceId : null);
+    await core.refundRateLimit('login-daily', ipKey);
 
     if (credential.passwordHash && core.hasher.needsRehash(credential.passwordHash))
       await rehash(core, credential.id, credential.passwordHash, input.password, meta);

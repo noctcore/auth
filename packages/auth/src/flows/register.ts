@@ -66,7 +66,12 @@ export async function register<U extends AuthUser, A>(
 
   if (captcha) return refused(core, captcha, meta);
 
-  const limited = await core.rateLimit('register', core.throttle.ipKey(meta.ip), meta);
+  const ipKey = core.throttle.ipKey(meta.ip);
+
+  const limited =
+    (await core.rateLimit('register', ipKey, meta)) ??
+    // The client IP's sign-ups over a long window, every attempt counted.
+    (await core.rateLimit('register-daily', ipKey, meta));
 
   if (limited) return limited;
 

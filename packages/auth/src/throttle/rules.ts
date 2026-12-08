@@ -8,6 +8,31 @@ export interface RateLimitRule {
   readonly window: Duration;
 }
 
+/**
+ * What a door does once its window is full: `'enforce'` refuses the request,
+ * `'log'` lets it through and writes one `rate_limit.logged` audit row (and
+ * its `auth_event` metric) per window instead, so a limit can be measured
+ * before it refuses anyone.
+ */
+export type DoorMode = 'enforce' | 'log';
+
+/** A door's rate limit (`throttle.doors`). */
+export interface DoorRule extends RateLimitRule {
+  /**
+   * `'enforce'` or `'log'`. Left out, the door's default mode: `'log'` for
+   * `login-daily` and `register-daily`, `'enforce'` for every other door.
+   */
+  readonly mode?: DoorMode;
+  /**
+   * Only on `login-daily` and `register-daily`: a limit of their own for
+   * named client addresses, such as a shared office behind one address,
+   * `{ '203.0.113.9': 1000 }`. Each key is an IP address, counted as its
+   * per-IP key, so an IPv6 entry covers its whole network (a /64 by
+   * default). Every other caller keeps `limit`.
+   */
+  readonly perAddress?: Readonly<Record<string, number>>;
+}
+
 export interface LockoutOptions {
   /** Attempts per (account, IP) per window. Default 5 per 15 min. */
   readonly perAccountIp?: RateLimitRule;
