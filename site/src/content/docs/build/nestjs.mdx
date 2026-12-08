@@ -16,7 +16,11 @@ import mailModuleTs from '../../../../snippets/build/nestjs/mail.module.ts?raw';
 
 `@noctcore/auth-nestjs` wires the core into a Nest app with the parts that are easy to get wrong done by default: every route needs a session unless it says otherwise, CSRF is checked before any guard, and the client IP behind a proxy cannot be left to chance. The core stays the same: the flows return `AuthResult` values and never throw HTTP errors, and the module only decides who gets through.
 
-This guide builds on [A Node server with Redis and Prisma](/auth/build/node-server/): `auth.ts` and `config.ts` there are used as they are. The OAuth, API key and device-code controllers further down use the `auth.ts` of their own guides ([Generic OIDC](/auth/build/oidc/), [API keys](/auth/build/api-keys/), [Device-code login](/auth/build/device-code/)) in its place. A full app with its tests is in `examples/nestjs` in the repository.
+This guide builds on [A Node server with Redis and Prisma](/auth/build/node-server/): `auth.ts` and `config.ts` there are used as they are. The OAuth, API key and device-code controllers further down use the `auth.ts` of their own guides ([Generic OIDC](/auth/build/oidc/), [API keys](/auth/build/api-keys/), [Device-code login](/auth/build/device-code/)) in its place. A full app with its tests is in [`examples/nestjs`](https://github.com/noctcore/auth/tree/main/examples/nestjs), a kit you can copy out and run on its own (its README has the steps):
+
+```sh
+npx degit noctcore/auth/examples/nestjs my-app
+```
 
 ```sh
 bun add @noctcore/auth-nestjs @noctcore/auth @nestjs/common @nestjs/core @nestjs/platform-express
@@ -141,7 +145,7 @@ The `main.ts` in [CSRF before the body parsers](#csrf-before-the-body-parsers) c
 
 <Code code={appTestTs} lang="ts" title="test/app.test.ts" />
 
-Boot the whole `AppModule` in a test. A provider Nest cannot resolve fails there, in CI, instead of on the first deploy. `describeRoutes(app)` lists every controller route with the rule the guard will apply (public or not, its roles, fresh auth), so the test can pin the list of open routes: opening a new one shows up in the diff as a change to that list. `examples/nestjs` walks the unsafe routes too, after a page visit for the CSRF token, and runs the same app end to end on Redis and PostgreSQL.
+Boot the whole `AppModule` in a test. A provider Nest cannot resolve fails there, in CI, instead of on the first deploy. `describeRoutes(app)` lists every controller route with the rule the guard will apply (public or not, its roles, fresh auth), so the test can pin the list of open routes: opening a new one shows up in the diff as a change to that list. [`examples/nestjs`](https://github.com/noctcore/auth/tree/main/examples/nestjs) walks the unsafe routes too, after a page visit for the CSRF token, and runs the same app end to end on Redis and PostgreSQL.
 
 ## Before going live
 

@@ -146,7 +146,7 @@ The CLI starts a login, shows `verification_uri` and `user_code`, and polls at t
 - **Keep the interval.** Wait the seconds the start answer gave, and add what each `slow_down` says. A client that ignores it loses the login.
 - **Stop on anything else.** `authorization_pending` and `slow_down` mean keep polling; any other error means stop and tell the user.
 
-The example app has the same CLI with its waiting and fetching injectable, `examples/basic/src/device-cli.ts`, and a test that drives it against the example's routes.
+The example app has the same CLI with its waiting and fetching injectable, [`examples/basic/src/device-cli.ts`](https://github.com/noctcore/auth/blob/main/examples/basic/src/device-cli.ts), and a test that drives it against the example's routes.
 
 ## What revocation ends
 
@@ -182,7 +182,7 @@ The refusal reasons are `unknown_client`, `invalid_device_name`, `invalid_scopes
 
 ## Check it works
 
-The plugin's own tests run in `packages/auth` (`tests/device-code/device-code.test.ts` and the attack tests `A165` to `A176`). The example app signs a scripted CLI in end to end against Postgres and Redis: set `DATABASE_URL` and `REDIS_URL` and run `bun run test:integration` in `examples/basic`.
+The plugin's own tests run in `packages/auth` (`tests/device-code/device-code.test.ts` and the attack tests `A165` to `A176`). The example app signs a scripted CLI in end to end against Postgres and Redis: set `DATABASE_URL` and `REDIS_URL` and run `npm run test:integration` in a copy of [`examples/basic`](https://github.com/noctcore/auth/tree/main/examples/basic) (`npx degit noctcore/auth/examples/basic my-app`).
 
 | Test | Passes when |
 | --- | --- |

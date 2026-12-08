@@ -66,7 +66,7 @@ The cost is load, not safety: counters are the hottest write the library makes, 
 
 ## Benchmark note
 
-A note, not a promise: one run of `bun run bench:stores` (in `examples/basic`) on a laptop, Bun, PostgreSQL 17 and Redis 7.4 in local Docker containers, 5000 operations per case, median of three rounds. Session validate is the core's `validate` without a touch (a session read and an epoch read); counter increment spreads hits over 100 keys. Numbers on your hardware and network will differ; run the script against your own setup.
+A note, not a promise: one run of `npm run bench:stores` (in [`examples/basic`](https://github.com/noctcore/auth/tree/main/examples/basic)) on a laptop, Bun, PostgreSQL 17 and Redis 7.4 in local Docker containers, 5000 operations per case, median of three rounds. Session validate is the core's `validate` without a touch (a session read and an epoch read); counter increment spreads hits over 100 keys. Numbers on your hardware and network will differ; run the script against your own setup.
 
 With 8 requests in flight:
 

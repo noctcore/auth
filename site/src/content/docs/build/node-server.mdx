@@ -25,11 +25,15 @@ import serverTs from '../../../../snippets/build/node-server/server.ts?raw';
   </Fragment>
   <Fragment slot="check">
     A write without the CSRF header is refused with `403` and the same write with it is accepted;
-    `examples/basic` runs the whole flow in an end-to-end test.
+    [`examples/basic`](https://github.com/noctcore/auth/tree/main/examples/basic) runs the whole flow in an end-to-end test.
   </Fragment>
 </GuideSummary>
 
-[Getting started](/auth/start/getting-started/) ends with a server that signs people in. This guide adds what it left out: configuration read and checked at startup, the client IP behind a proxy, the CSRF token layer, email verification, password reset and a session-aware route. The same pieces, with an end-to-end test, are in `examples/basic` in the repository.
+[Getting started](/auth/start/getting-started/) ends with a server that signs people in. This guide adds what it left out: configuration read and checked at startup, the client IP behind a proxy, the CSRF token layer, email verification, password reset and a session-aware route. The same pieces, with an end-to-end test, are in [`examples/basic`](https://github.com/noctcore/auth/tree/main/examples/basic), a kit you can copy out and run on its own (its README has the steps):
+
+```sh
+npx degit noctcore/auth/examples/basic my-app
+```
 
 The server is six files. Install and the Prisma schema are the same as in Getting started.
 
@@ -108,7 +112,7 @@ The server is six files. Install and the Prisma schema are the same as in Gettin
    - **Answers that reveal nothing.** Register and the reset request answer `202` whatever the address. The reset request does no per-account work on the response path: the lookup and the mail run in a job, detached in-process here, on your queue once you set `passwordReset.enqueue`.
    - **The reset link** points at `/reset-password#<token>`. The fragment never reaches a server log or a `Referer`; the page reads it and posts it with the new password. A completed reset revokes every session and lifts a lockout.
    - **Verification can rotate the session**, because verifying an address signs out the account's other sessions; when it does, the response carries the new session cookie and a new CSRF token.
-   - **A devices page** lists `auth.sessions.list(session)` and signs one out with `auth.sessions.revoke({ session, handle, meta })`. Each entry carries a public `handle`, never the session's store key; see [Session handles](/auth/learn/sessions-and-expiry/#session-handles). `examples/basic` has both routes.
+   - **A devices page** lists `auth.sessions.list(session)` and signs one out with `auth.sessions.revoke({ session, handle, meta })`. Each entry carries a public `handle`, never the session's store key; see [Session handles](/auth/learn/sessions-and-expiry/#session-handles). [`examples/basic`](https://github.com/noctcore/auth/tree/main/examples/basic) has both routes.
    - **Sign-in sets the device cookie** (`__Host-device`) beside the session. It matters only while the account is locked, where it lets the owner's correct password through; see [Brute force and lockout](/auth/learn/brute-force-and-lockout/).
 
 </Steps>
@@ -148,4 +152,4 @@ curl -si -b jar -X POST http://localhost:3000/api/register \
 | a `[mail]` line on the server's output | the mailer you passed to `buildAuth` is called: a verification mail, or an account-exists mail for a taken address |
 | `GET /api/me` answers `401` with `session_expired` | a request without a session cookie gets no user           |
 
-For the whole flow, run the end-to-end test of `examples/basic` against your Postgres and Redis: `DATABASE_URL=... REDIS_URL=... bun run test:integration` in that folder. It registers, signs in, verifies the address, reads the account and signs out; answers a wrong password and an unknown address with the same body; refuses cross-site and token-less writes, and a CSRF token minted for another session; binds signed-out tokens to the pre-session id; and checks the trusted-device cookie on sign-in.
+For the whole flow, run the end-to-end test of [`examples/basic`](https://github.com/noctcore/auth/tree/main/examples/basic) against your Postgres and Redis: `DATABASE_URL=... REDIS_URL=... npm run test:integration` in a copy of the kit (`docker compose up -d --wait` there starts both on the ports it defaults to). It registers, signs in, verifies the address, reads the account and signs out; answers a wrong password and an unknown address with the same body; refuses cross-site and token-less writes, and a CSRF token minted for another session; binds signed-out tokens to the pre-session id; and checks the trusted-device cookie on sign-in.

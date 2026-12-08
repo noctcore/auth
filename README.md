@@ -211,6 +211,13 @@ boots the whole app and pins the routes open without a session.
 [`examples/nextjs`](examples/nextjs) is a Next.js 16 App Router app on `@noctcore/auth-nextjs`
 (Server Actions, a Route Handler and the presence-only proxy) with a Playwright suite.
 
+Each example is a kit you can copy out and run on its own, with its own `.env.example`,
+`docker-compose.yml` and dev container; its README has the steps:
+
+```sh
+npx degit noctcore/auth/examples/basic my-app   # or examples/nestjs, examples/nextjs
+```
+
 ## Docs
 
 The docs site, with a Learn guide that explains every defense in plain terms, lives at
