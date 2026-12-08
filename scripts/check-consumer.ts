@@ -11,7 +11,10 @@
  *    `skipLibCheck: false`, so a declaration file that does not compile, or that
  *    resolves to the wrong format, fails here and not in a consumer's editor.
  *    Under `node16` and `nodenext` the entry points are imported from both an ES
- *    module file (`.mts`) and a CommonJS file (`.cts`). Errors inside third
+ *    module file (`.mts`) and a CommonJS file (`.cts`); `node16` imports from the
+ *    `.cts` file only the entries that have a `require` condition, `nodenext`
+ *    imports all of them, so the CommonJS-requires-ES-module path of an ES module
+ *    only package is type checked too. Errors inside third
  *    party declaration files are not ours: they are listed as a count and do not
  *    fail the check.
  * 2. Edge bundle. Every entry point is bundled for a worker or browser target
@@ -73,11 +76,16 @@ const KNOWN_ERRORS = JSON.parse(
 const NATIVE_MODULES = ['@node-rs/argon2'];
 const BUILTINS = new Set(builtinModules);
 
-/** Resolution modes under test. `cjs` is whether a `.cts` file can import. */
+/**
+ * Resolution modes under test. `cjs` is which entry points a `.cts` file
+ * imports: `requirable` (those with a `require` condition), `all` (also the ES
+ * module only ones, which `nodenext` lets CommonJS require since TypeScript
+ * 5.8, while `node16` reports TS1479), or `none` (no `.cts` file).
+ */
 const MODES = [
-  { name: 'node16', module: 'node16', moduleResolution: 'node16', cjs: true },
-  { name: 'nodenext', module: 'nodenext', moduleResolution: 'nodenext', cjs: true },
-  { name: 'bundler', module: 'esnext', moduleResolution: 'bundler', cjs: false },
+  { name: 'node16', module: 'node16', moduleResolution: 'node16', cjs: 'requirable' },
+  { name: 'nodenext', module: 'nodenext', moduleResolution: 'nodenext', cjs: 'all' },
+  { name: 'bundler', module: 'esnext', moduleResolution: 'bundler', cjs: 'none' },
 ] as const;
 
 const published = publishedPackages();
@@ -131,6 +139,35 @@ function fixtureDependencies(): Record<string, string> {
   }
 
   return Object.fromEntries([...names].sort().map((name) => [name, lockedVersion(lock, name)]));
+}
+
+/**
+ * Requires every ES module only entry point (no `require` condition) from a
+ * CommonJS script under the running Node, which must be able to require an ES
+ * module (22.12 and later, the repo's floor). The type check proves the
+ * declarations; this proves the package really loads that way, so a top-level
+ * await or an unsupported syntax in the build fails here.
+ */
+function requireEsmOnlyEntries(fixture: string, esmOnly: readonly string[]): void {
+  for (const spec of esmOnly) {
+    const result = spawnSync(
+      // The running process is bun; the claim is about Node, so spawn node itself.
+      'node',
+      [
+        '-e',
+        `const m = require(${JSON.stringify(spec)}); if (Object.keys(m).length === 0) process.exit(3); console.log(process.version);`,
+      ],
+      { cwd: fixture, encoding: 'utf8' },
+    );
+
+    if (result.status === 0) {
+      console.log(`require ${spec}: loads from CommonJS on node ${result.stdout.trim()}`);
+    } else {
+      problems.push(
+        `require('${spec}') from CommonJS failed (node exit ${result.status}): ${`${result.stdout}${result.stderr}`.trim()}`,
+      );
+    }
+  }
 }
 
 function importLines(specifiers: readonly string[], style: 'esm' | 'cjs'): string {
@@ -285,7 +322,10 @@ function typecheck(fixture: string, mode: (typeof MODES)[number]): void {
           skipLibCheck: false,
           noEmit: true,
         },
-        include: mode.cjs ? ['src/consumer.mts', 'src/consumer.cts'] : ['src/consumer.mts'],
+        include:
+          mode.cjs === 'none'
+            ? ['src/consumer.mts']
+            : ['src/consumer.mts', `src/consumer.${mode.cjs}.cts`],
       },
       null,
       2,
@@ -499,15 +539,26 @@ try {
 
   const specifiers = installedManifests.flatMap(entrySpecifiers);
 
-  // An ES module only package (no `require` condition) has no `.cts` import to check.
+  // node16 cannot require an ES module only entry (no `require` condition, TS1479), so its
+  // `.cts` file imports the requirable ones; nodenext imports every entry, which type checks
+  // the CommonJS-requires-ESM path of an ES module only package.
   const requirable = installedManifests.flatMap(requirableSpecifiers);
 
   writeFileSync(join(fixture, 'src', 'consumer.mts'), importLines(specifiers, 'esm'));
-  writeFileSync(join(fixture, 'src', 'consumer.cts'), importLines(requirable, 'cjs'));
+  writeFileSync(join(fixture, 'src', 'consumer.requirable.cts'), importLines(requirable, 'cjs'));
+  writeFileSync(join(fixture, 'src', 'consumer.all.cts'), importLines(specifiers, 'cjs'));
 
   console.log(`\n=== type check of ${specifiers.length} entry point(s), skipLibCheck false`);
 
   for (const mode of MODES) typecheck(fixture, mode);
+
+  console.log('\n=== CommonJS require of the ES module only entry points');
+
+  const esmOnly = specifiers.filter((spec) => !requirable.includes(spec));
+
+  if (esmOnly.length === 0) console.log('no ES module only entry point to require');
+
+  requireEsmOnlyEntries(fixture, esmOnly);
 
   console.log(`\n=== edge bundle of ${specifiers.length} entry point(s)`);
   await checkEdge(fixture, specifiers);
