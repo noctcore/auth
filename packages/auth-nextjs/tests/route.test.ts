@@ -698,7 +698,9 @@ describe('route() with an API key', () => {
   it('reads apiKey and its scope from own properties: a polluted prototype turns no route into a key route', async () => {
     const { next, keyFor } = keySetup();
     const { token } = await keyFor();
+
     const pollute = (name: string, value: unknown) => Reflect.set(Object.prototype, name, value);
+
     const clean = () =>
       ['apiKey', 'scope', 'csrf', 'role'].forEach((n) =>
         Reflect.deleteProperty(Object.prototype, n),
