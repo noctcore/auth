@@ -258,6 +258,32 @@ describe('readmeProblems, links and placement', () => {
   });
 });
 
+describe('readmeProblems, names and every section', () => {
+  test('without stackVersions a removed or invented package is still reported', () => {
+    const rows = stackTable(manifest).split('\n');
+    const removed = rows.filter((row) => !row.startsWith('| pg ')).join('\n');
+    const invented = `${stackTable(manifest)}\n| left-pad | 9.9.9 |`;
+
+    const gone = problems(readme({ stack: removed }), { stackVersions: false }).join('\n');
+    const extra = problems(readme({ stack: invented }), { stackVersions: false }).join('\n');
+
+    expect(gone).toContain('missing: pg');
+    expect(extra).toContain('not in package.json: left-pad');
+  });
+
+  test('a broken site link is reported in any section', () => {
+    const text = readme().replace(
+      'Replace the routes.',
+      `See [this](${SITE}/learn/csrf/#no-such-anchor) and [that](${SITE}/learn/gone/).`,
+    );
+
+    const found = problems(text).join('\n');
+
+    expect(found).toContain('#no-such-anchor names no heading');
+    expect(found).toContain('learn/gone/ is not a page of the site');
+  });
+});
+
 describe('syncReadme', () => {
   test('regenerates the stack table and the header line, and is a fixed point', () => {
     const stale = readme({ stack: 'old', header: headerLine('0.0.1') });
