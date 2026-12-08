@@ -5,7 +5,7 @@
   "description": "A Next.js App Router app on @noctcore/auth-nextjs with Prisma and Redis, and its Playwright end-to-end suite.",
   "type": "module",
   "engines": {
-    "node": ">=22.9"
+    "node": ">=22.12"
   },
   "scripts": {
     "dev": "next dev --port 3100",

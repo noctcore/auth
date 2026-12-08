@@ -5,7 +5,7 @@
   "description": "A node:http app on @noctcore/auth with Prisma and Redis, and its end-to-end test.",
   "type": "module",
   "engines": {
-    "node": ">=22.9"
+    "node": ">=22.12"
   },
   "scripts": {
     "start": "tsx --env-file-if-exists=.env src/main.ts",
