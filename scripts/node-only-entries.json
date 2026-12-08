@@ -1,0 +1,6 @@
+{
+  "@noctcore/auth/argon2": "The native Argon2 hasher: it imports @node-rs/argon2, a native module, so it needs a runtime that loads native addons (Node, Bun). A runtime without native addons supplies its own PasswordHasher.",
+  "@noctcore/auth/testing": "Test helpers for your own suite: it imports node:assert/strict, and it is never shipped to an edge or browser bundle.",
+  "@noctcore/auth-drizzle": "The PostgreSQL store takes a Node driver (pg or postgres) and its tables import node:crypto for a default id.",
+  "@noctcore/auth-redis": "The Redis store takes an ioredis client, which speaks TCP and needs Node or Bun, and it imports node:crypto to hash an invitation token."
+}
