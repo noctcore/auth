@@ -1,15 +1,28 @@
 # Example: NestJS with Prisma and Redis
 
-The same JSON API as `examples/basic`, on NestJS with `@noctcore/auth-nestjs`: register, sign in, read the account, list sessions, re-authenticate, change the password behind a fresh proof, an admin route, sign out. Every route needs a session unless it says `@Public()`.
+The same JSON API as [the node:http example](https://github.com/noctcore/auth/tree/main/examples/basic), on NestJS with `@noctcore/auth-nestjs`: register, sign in, read the account, list sessions, re-authenticate, change the password behind a fresh proof, an admin route, sign out. Every route needs a session unless it says `@Public()`.
+
+## Run it
+
+Copy the kit out of the repository and run it on its own (Node 22.9 or later, and Docker for the services):
 
 ```sh
-bun run services:up                      # Redis and PostgreSQL from docker-compose.yml (repo root)
-cd examples/nestjs
-bun run generate && bunx prisma db push  # creates the tables in the "example_nestjs" schema
-AUTH_SECRET=$(openssl rand -hex 32) CSRF_SECRET=$(openssl rand -hex 32) bun start
+npx degit noctcore/auth/examples/nestjs my-app
+cd my-app
+cp .env.example .env          # then set AUTH_SECRET and CSRF_SECRET: openssl rand -hex 32
+docker compose up -d --wait   # Redis and PostgreSQL from docker-compose.yml
+npm install                   # also generates the Prisma client
+npm run db:push               # creates the tables in the public schema
+npm start                     # http://localhost:3000
 ```
+
+Bun works the same way (`bun install`, `bun run db:push`, `bun run start`). The `.devcontainer` folder opens the kit in a dev container with the services next to it.
 
 Mail is printed to stdout. `TRUST_PROXY` is the number of reverse proxies in front of the app; with `NODE_ENV=production` the app refuses to start without it.
 
-- `bun run test` is the compile test: it boots the whole `AppModule` (no services needed), pins the list of routes open without a session, and calls every other route to check it answers 401.
-- `bun run test:integration` runs the app end to end against the same services: sign-in, rotation, a role granted and taken away in the database, a password change behind a fresh proof.
+- `npm test` is the compile test: it boots the whole `AppModule` (no services needed), pins the list of routes open without a session, and calls every other route to check it answers 401.
+- `npm run test:integration` runs the app end to end against the services in `DATABASE_URL` and `REDIS_URL`: sign-in, rotation, a role granted and taken away in the database, a password change behind a fresh proof.
+
+## Inside the noctcore/auth repository
+
+`bun run services:up` at the root starts the services. The examples share one database with the adapters' tests, so run this example's scripts through `bun scripts/run-example.ts nestjs <script>` from the root (for example `bun scripts/run-example.ts nestjs test:integration`), which gives it a Postgres schema of its own.

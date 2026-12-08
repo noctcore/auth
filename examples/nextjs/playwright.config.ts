@@ -1,9 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfig, devices } from '@playwright/test';
 import { APP_ORIGIN, FOREIGN_ORIGIN, OUTBOX } from './e2e/settings';
+
+// Settings in .env (see .env.example) apply; the shell's environment wins.
+if (existsSync('.env')) process.loadEnvFile('.env');
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 
@@ -38,7 +41,9 @@ export default defineConfig({
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
   webServer: [
     {
-      command: 'bun run build && bun run start',
+      // The package scripts put node_modules/.bin on PATH, so this runs the
+      // same under npm, Bun and pnpm.
+      command: 'next build && next start --port 3100',
       cwd: here,
       url: `${APP_ORIGIN}/login`,
       env: appEnv,
@@ -48,7 +53,7 @@ export default defineConfig({
     },
     {
       // Another origin (same site: localhost on another port) whose page posts to the app.
-      command: 'bun e2e/foreign-server.ts',
+      command: 'tsx e2e/foreign-server.ts',
       cwd: here,
       url: `${FOREIGN_ORIGIN}/health`,
       env: { FOREIGN_ORIGIN, APP_ORIGIN },

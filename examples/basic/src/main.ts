@@ -1,4 +1,5 @@
-// Runs the example against docker-compose.yml's Redis and PostgreSQL.
+// Runs the example against docker-compose.yml's Redis and PostgreSQL (or the
+// DATABASE_URL and REDIS_URL in the environment or .env).
 // Mail goes to stdout: this is a demo, not a mail setup.
 import { Redis } from 'ioredis';
 import { createApp } from './app';

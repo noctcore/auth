@@ -4,21 +4,26 @@
   "private": true,
   "description": "A Next.js App Router app on @noctcore/auth-nextjs with Prisma and Redis, and its Playwright end-to-end suite.",
   "type": "module",
+  "engines": {
+    "node": ">=22.9"
+  },
   "scripts": {
     "dev": "next dev --port 3100",
     "build": "next build",
     "start": "next start --port 3100",
-    "generate": "prisma generate",
+    "postinstall": "prisma generate",
+    "db:generate": "prisma generate",
+    "db:push": "prisma db push",
     "typecheck": "prisma generate && next typegen && tsc --noEmit",
     "test": "vitest run",
-    "test:integration": "prisma generate && prisma db push && bun e2e/install-browser.ts && playwright test",
+    "test:integration": "prisma generate && prisma db push && tsx e2e/install-browser.ts && playwright test",
     "test:e2e": "playwright test"
   },
   "dependencies": {
-    "@noctcore/auth": "workspace:*",
-    "@noctcore/auth-nextjs": "workspace:*",
-    "@noctcore/auth-prisma": "workspace:*",
-    "@noctcore/auth-redis": "workspace:*",
+    "@noctcore/auth": "^0.14.0",
+    "@noctcore/auth-nextjs": "^0.14.0",
+    "@noctcore/auth-prisma": "^0.14.0",
+    "@noctcore/auth-redis": "^0.14.0",
     "@node-rs/argon2": "2.2.2",
     "@prisma/adapter-pg": "7.10.1",
     "@prisma/client": "7.10.1",
@@ -35,6 +40,7 @@
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "prisma": "7.10.1",
+    "tsx": "4.23.15",
     "typescript": "5.9.3",
     "vitest": "5.1.2"
   }

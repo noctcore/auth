@@ -1,0 +1,5 @@
+# Left out of `git archive`, and so of the GitHub source tarball that
+# `npx degit noctcore/auth/examples/<name>` downloads: files inside a copyable
+# example that only work inside this repository. scripts/export-example.ts
+# leaves them out the same way.
+examples/basic/tests/timing.ts export-ignore
