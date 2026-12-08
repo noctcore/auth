@@ -11,18 +11,39 @@
 //   `deriveKeys` (called by name, as a method, or by a string key), or the
 //   list passed to `revokeAll`;
 // - one given to a variable whose name ends in `purpose` or `purposes` in any
-//   case (`const STATE_PURPOSE = 'oauth-state'`, `const purpose = 'x'`), or to
-//   a property or field named like a constant (`GRANT_PURPOSE`);
+//   case (`const STATE_PURPOSE = 'oauth-state'`, `const purpose = 'x'`), to
+//   a property or field named like a constant (`GRANT_PURPOSE`), as the
+//   default of a parameter or of a destructured binding named like that
+//   (`function f(purpose = 'x')`, `const { purpose = 'x' } = o`), or by a
+//   later assignment (`purpose = 'x'`, `purpose ??= 'x'`,
+//   `o.GRANT_PURPOSE = 'x'`);
 // - one given as the `purpose` of an object passed to a call that seals or
-//   opens a ciphertext (`seal`, `sealToken`, `encrypt`, `decrypt`).
+//   opens a ciphertext (`seal`, `sealToken`, `encrypt`, `decrypt`), whether
+//   the object is written in the call, spread into it, or built before it in
+//   a variable of the same file (`const o = { purpose: 'x' }; seal(o)`, also
+//   `o.purpose = 'x'`).
 // "Can reach" walks both branches of a conditional, the operands of `??`,
-// `||`, `&&` and `+`, parentheses and type assertions, and the elements and
-// values of array and object literals (a purpose list or map). A stored row's
+// `||`, `&&` and `+`, parentheses and type assertions, the elements and
+// values of array and object literals (a purpose list or map), the value a
+// getter of such a map returns, and the string wrappers `String('x')`,
+// `new String('x')`, ``String.raw`x` ``, `'x'.toString()` (also `trim`,
+// `toLowerCase` and the like) and `['a', 'b'].join(':')`. A stored row's
 // `purpose:` field elsewhere is data, not a declaration.
 //
 // The registry itself is the one file allowed all of these. It reads syntax,
-// not types: a literal laundered through an unrelated variable
-// (`const LINK = 'x'; redeemLink(LINK, t)`) is not seen.
+// not types, and these stay out of reach on purpose:
+// - a literal laundered through an unrelated variable
+//   (`const LINK = 'x'; redeemLink(LINK, t)`), a copy of an options object
+//   (`const b = o; seal(b)`), or an options object from another file or built
+//   by `Object.assign`: there is no data flow, only names within one file;
+// - a literal passed through any other function (`f('x')`, `Object.freeze`):
+//   whether `f` returns its input is a question about types;
+// - a method or arrow function in a purpose map (`{ get: () => 'x' }`): it is
+//   not a purpose until it is called, and the call is the laundering above;
+// - a lowercase `purpose` property assigned or declared outside a seal call
+//   (`row.purpose = 'x'`, a class field `purpose`): that is a stored row's
+//   data, which the guard has to keep allowing;
+// - a computed key in a seal options object (`{ ['purpose']: 'x' }`).
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import ts from 'typescript';
@@ -115,9 +136,97 @@ function literalsIn(node: ts.Expression | undefined): ts.Expression[] {
     );
 
   if (ts.isObjectLiteralExpression(node))
-    return node.properties.flatMap((property) =>
-      ts.isPropertyAssignment(property) ? literalsIn(property.initializer) : [],
-    );
+    return node.properties.flatMap((property) => {
+      if (ts.isPropertyAssignment(property)) return literalsIn(property.initializer);
+      if (ts.isGetAccessor(property)) return returned(property.body).flatMap(literalsIn);
+
+      return [];
+    });
+
+  return wrapped(node);
+}
+
+/** The string wrappers: calls whose result is the string they are given. */
+const STRING_WRAPPERS = new Set(['String']);
+
+/** String and array methods whose result is built from the literal they are called on. */
+const STRING_METHODS = new Set([
+  'toString',
+  'valueOf',
+  'trim',
+  'trimStart',
+  'trimEnd',
+  'toLowerCase',
+  'toUpperCase',
+  'toLocaleLowerCase',
+  'toLocaleUpperCase',
+  'normalize',
+  'concat',
+  'slice',
+  'substring',
+  'padStart',
+  'padEnd',
+  'repeat',
+  'replace',
+  'replaceAll',
+  'join',
+]);
+
+/** The expression without parentheses, assertions and `!`. */
+function unwrap(node: ts.Expression): ts.Expression {
+  return ts.isParenthesizedExpression(node) ||
+    ts.isAsExpression(node) ||
+    ts.isSatisfiesExpression(node) ||
+    ts.isNonNullExpression(node) ||
+    ts.isTypeAssertionExpression(node)
+    ? unwrap(node.expression)
+    : node;
+}
+
+/** The expressions a function body returns, not those of the functions nested in it. */
+function returned(body: ts.Node | undefined): ts.Expression[] {
+  if (body === undefined) return [];
+  if (ts.isReturnStatement(body)) return body.expression === undefined ? [] : [body.expression];
+
+  const found: ts.Expression[] = [];
+
+  ts.forEachChild(body, (child) => {
+    if (!ts.isFunctionLike(child)) found.push(...returned(child));
+  });
+
+  return found;
+}
+
+/** The literals a string wrapper carries: `String('x')`, `'x'.trim()`, ``String.raw`x` ``, `['a'].join(':')`. */
+function wrapped(node: ts.Expression): ts.Expression[] {
+  if (ts.isTaggedTemplateExpression(node)) {
+    const { tag } = node;
+
+    return ts.isPropertyAccessExpression(tag) &&
+      ts.isIdentifier(tag.expression) &&
+      tag.expression.text === 'String' &&
+      tag.name.text === 'raw'
+      ? [node.template]
+      : [];
+  }
+
+  if (!ts.isCallExpression(node) && !ts.isNewExpression(node)) return [];
+
+  const args = [...(node.arguments ?? [])];
+
+  if (ts.isIdentifier(node.expression) && STRING_WRAPPERS.has(node.expression.text))
+    return args.flatMap((argument) => literalsIn(argument));
+
+  if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+    const { name, expression } = node.expression;
+
+    if (!STRING_METHODS.has(name.text)) return [];
+
+    return [
+      ...literalsIn(expression),
+      ...(name.text === 'concat' ? args.flatMap((argument) => literalsIn(argument)) : []),
+    ];
+  }
 
   return [];
 }
@@ -153,10 +262,94 @@ function declaredName(node: ts.Node): string | null {
 /** A call that seals or opens a ciphertext: a `purpose` it is given names a sealed purpose. */
 const SEALING = /seal|crypt/iu;
 
+/** The assignment operators that give a name a new value. */
+const ASSIGNMENT = new Set([
+  ts.SyntaxKind.EqualsToken,
+  ts.SyntaxKind.QuestionQuestionEqualsToken,
+  ts.SyntaxKind.BarBarEqualsToken,
+  ts.SyntaxKind.AmpersandAmpersandEqualsToken,
+  ts.SyntaxKind.PlusEqualsToken,
+]);
+
+interface Target {
+  readonly name: string;
+  /** Whether it is a member (`a.x`, `a['x']`) and not a plain variable. */
+  readonly member: boolean;
+  /** The variable a member is read from, when it is a plain one. */
+  readonly owner?: string | undefined;
+}
+
+/** The name an assignment target ends in: `x`, `a.x`, `a['x']`. */
+function targetOf(target: ts.Expression): Target | null {
+  const node = unwrap(target);
+
+  if (ts.isIdentifier(node)) return { name: node.text, member: false };
+
+  if (!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return null;
+
+  const from = unwrap(node.expression);
+  const owner = ts.isIdentifier(from) ? from.text : undefined;
+
+  if (ts.isPropertyAccessExpression(node)) return { name: node.name.text, member: true, owner };
+
+  const key = node.argumentExpression;
+
+  return ts.isStringLiteral(key) || ts.isNoSubstitutionTemplateLiteral(key)
+    ? { name: key.text, member: true, owner }
+    : null;
+}
+
 /** Every purpose literal outside the registry in `code`, as `line: text`. */
-function purposeLiterals(code: string, file = 'file.ts'): string[] {
+export function purposeLiterals(code: string, file = 'file.ts'): string[] {
   const source = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true);
   const found = new Map<number, string>();
+
+  // The options objects of this file by variable name: built by a declaration,
+  // or given a `purpose` by a later assignment (`o.purpose = 'x'`).
+  const objects = new Map<string, ts.ObjectLiteralExpression[]>();
+  const assigned = new Map<string, ts.Expression[]>();
+
+  const collect = (node: ts.Node): void => {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
+      const value = unwrap(node.initializer);
+
+      if (ts.isObjectLiteralExpression(value))
+        objects.set(node.name.text, [...(objects.get(node.name.text) ?? []), value]);
+    }
+
+    if (ts.isBinaryExpression(node) && ASSIGNMENT.has(node.operatorToken.kind)) {
+      const target = targetOf(node.left);
+
+      if (target?.member && target.name === 'purpose' && target.owner !== undefined)
+        assigned.set(target.owner, [...(assigned.get(target.owner) ?? []), node.right]);
+    }
+
+    ts.forEachChild(node, collect);
+  };
+
+  collect(source);
+
+  /** The literals that can be the `purpose` of an options object given to a seal call. */
+  const optionsPurposes = (argument: ts.Expression, seen = new Set<string>()): ts.Expression[] => {
+    const node = unwrap(argument);
+
+    if (ts.isObjectLiteralExpression(node))
+      return node.properties.flatMap((property) => {
+        if (ts.isPropertyAssignment(property) && propertyName(property.name) === 'purpose')
+          return literalsIn(property.initializer);
+
+        return ts.isSpreadAssignment(property) ? optionsPurposes(property.expression, seen) : [];
+      });
+
+    if (!ts.isIdentifier(node) || seen.has(node.text)) return [];
+
+    seen.add(node.text);
+
+    return [
+      ...(objects.get(node.text) ?? []).flatMap((object) => optionsPurposes(object, seen)),
+      ...(assigned.get(node.text) ?? []).flatMap((value) => literalsIn(value)),
+    ];
+  };
 
   const report = (nodes: readonly ts.Node[]) => {
     for (const node of nodes) {
@@ -176,14 +369,7 @@ function purposeLiterals(code: string, file = 'file.ts'): string[] {
       if (name === PURPOSE_LIST) report(literalsIn(node.arguments[1]));
 
       if (name !== null && SEALING.test(name)) {
-        for (const argument of node.arguments) {
-          if (!ts.isObjectLiteralExpression(argument)) continue;
-
-          for (const property of argument.properties) {
-            if (ts.isPropertyAssignment(property) && propertyName(property.name) === 'purpose')
-              report(literalsIn(property.initializer));
-          }
-        }
+        for (const argument of node.arguments) report(optionsPurposes(argument));
       }
     }
 
@@ -192,6 +378,33 @@ function purposeLiterals(code: string, file = 'file.ts'): string[] {
 
     if (name !== null && named.test(name))
       report(literalsIn((node as ts.VariableDeclaration | ts.PropertyAssignment).initializer));
+
+    // A default of a parameter or of a destructured binding named like a purpose.
+    if (ts.isParameter(node) || ts.isBindingElement(node)) {
+      const names = [
+        node.name,
+        ...(ts.isBindingElement(node) && node.propertyName ? [node.propertyName] : []),
+      ];
+
+      if (
+        names.some(
+          (id) => (ts.isIdentifier(id) || ts.isStringLiteral(id)) && NAMED_VARIABLE.test(id.text),
+        )
+      )
+        report(literalsIn(node.initializer));
+    }
+
+    // A destructuring assignment default: `({ purpose = 'x' } = o)`.
+    if (ts.isShorthandPropertyAssignment(node) && NAMED_VARIABLE.test(node.name.text))
+      report(literalsIn(node.objectAssignmentInitializer));
+
+    // A later assignment: `purpose = 'x'`, `o.GRANT_PURPOSE = 'x'`.
+    if (ts.isBinaryExpression(node) && ASSIGNMENT.has(node.operatorToken.kind)) {
+      const target = targetOf(node.left);
+
+      if (target !== null && (target.member ? NAMED_CONSTANT : NAMED_VARIABLE).test(target.name))
+        report(literalsIn(node.right));
+    }
 
     ts.forEachChild(node, visit);
   };
@@ -234,6 +447,54 @@ describe('the purpose literal guard', () => {
       'the laundered variable this guard does not see',
       "const LINK = 'x'; tokens.redeemLink(LINK, t);",
     ],
+    ['a default from the registry', 'function f(purpose = TOKEN_PURPOSE.oauthState) {}'],
+    [
+      'a destructuring default from the registry',
+      'const { purpose = SEALED_PURPOSE.x } = options;',
+    ],
+    ['a default of an unrelated name', "function f(label = 'x', { mode = 'strict' } = {}) {}"],
+    ['a later assignment from the registry', 'purpose = TOKEN_PURPOSE.oauthState;'],
+    ['a later assignment to an unrelated name', "let label; label = 'x'; mode ??= 'y';"],
+    ['a row field assigned later', "row.purpose = 'conformance'; row['purpose'] = 'x';"],
+    [
+      'an options object with a registry purpose',
+      'const o = { purpose: SEALED_PURPOSE.x }; seal(o);',
+    ],
+    [
+      'a purpose assigned from the registry',
+      'const o = {}; o.purpose = SEALED_PURPOSE.x; seal(o);',
+    ],
+    [
+      'an options object that is never sealed',
+      "const o = { purpose: 'conformance' }; store.put(o);",
+    ],
+    ['an options object passed to an unrelated call', "const o = { purpose: 'x' }; log(o);"],
+    ['an options object of another name', "const o = { purpose: 'x' }; seal(p);"],
+    [
+      'a copied options object (a documented limit)',
+      "const o = { purpose: 'x' }; const b = o; seal(b);",
+    ],
+    [
+      'a function that returns its input (a documented limit)',
+      "tokens.redeemLink(identity('x'), t);",
+    ],
+    ['a frozen literal (a documented limit)', "tokens.redeemLink(Object.freeze('x'), t);"],
+    ['an arrow in a purpose map (a documented limit)', "const PURPOSE = { reset: () => 'x' };"],
+    [
+      'a method in a purpose map (a documented limit)',
+      "const PURPOSE = { reset() { return 'x'; } };",
+    ],
+    ['a computed purpose key (a documented limit)', "seal({ ['purpose']: 'x' });"],
+    ['a wrapper of something else', 'tokens.redeemLink(String(PURPOSE.a), t);'],
+    ['a method on something else', 'tokens.redeemLink(PURPOSE.a.toString(), t);'],
+    [
+      'a getter that returns the registry',
+      'const PURPOSE = { get reset() { return TOKEN_PURPOSE.a; } };',
+    ],
+    [
+      'a getter whose nested function returns a literal',
+      "const PURPOSE = { get reset() { return () => 'x'; } };",
+    ],
   ])('allows %s', (_, code) => {
     expect(purposeLiterals(code)).toEqual([]);
   });
@@ -262,6 +523,65 @@ describe('the purpose literal guard', () => {
     ['a revoke list behind a conditional', "tokens.revokeAll(id, flag ? ['email-change'] : []);"],
     ['a seal call', "seal({ purpose: 'new-sealed', token });"],
     ['an encrypt context', "cipher.encrypt(bytes, { ...binding, purpose: 'oauth-token' });"],
+    ['a default parameter', "function f(purpose = 'x') { return g(purpose); }"],
+    [
+      'a default parameter in any case',
+      "const f = (STATE_PURPOSE = 'oauth-state') => STATE_PURPOSE;",
+    ],
+    ['a default of a template', 'function f(purpose = `grant:${id}`) {}'],
+    ['a default behind a fallback', "function f(purpose = given ?? 'x') {}"],
+    ['a constructor parameter default', "class A { constructor(private purpose = 'x') {} }"],
+    ['a destructuring default', "const { purpose = 'x' } = options;"],
+    ['a destructuring default with a rename', "const { purpose: kind = 'x' } = options;"],
+    ['a destructuring default behind a rename', "const { kind: purpose = 'x' } = options;"],
+    ['a destructuring default in a parameter', "function f({ purpose = 'x' }: Options) {}"],
+    ['a nested destructuring default', "const { binding: { purpose = 'x' } } = options;"],
+    ['an array destructuring default', "const [purpose = 'x'] = list;"],
+    ['a destructuring assignment default', "({ purpose = 'x' } = options);"],
+    ['a later assignment', "let purpose; purpose = 'x';"],
+    ['a later assignment in any case', "STATE_PURPOSE = 'oauth-state';"],
+    ['a fallback assignment', "purpose ??= 'x';"],
+    ['an or assignment', "purpose ||= 'x';"],
+    ['an appending assignment', "purpose += 'x';"],
+    ['a later assignment behind a conditional', "purpose = flag ? 'a' : OTHER;"],
+    ['a property assignment of a constant name', "registry.GRANT_PURPOSE = 'api-key-grant';"],
+    ['a bracket assignment of a constant name', "registry['GRANT_PURPOSE'] = 'api-key-grant';"],
+    ['an options object built before a seal call', "const o = { purpose: 'x', token }; seal(o);"],
+    [
+      'an options object built before an encrypt call',
+      "const o = { purpose: 'x' }; cipher.encrypt(b, o);",
+    ],
+    ['an options object behind as const', "const o = { purpose: 'x' } as const; seal(o);"],
+    ['an options object of a method call', "const o = { purpose: 'x' }; vault.sealToken(o);"],
+    [
+      'an options object spread into a seal call',
+      "const o = { purpose: 'x' }; seal({ ...o, token });",
+    ],
+    ['an options object spread twice', "const a = { purpose: 'x' }; const b = { ...a }; seal(b);"],
+    [
+      'an options object built after the call in source order',
+      "function f() { seal(o); } const o = { purpose: 'x' };",
+    ],
+    ['a purpose assigned to an options object', "const o = {}; o.purpose = 'x'; seal(o);"],
+    [
+      'a bracket purpose assigned to an options object',
+      "const o = {}; o['purpose'] = 'x'; decrypt(o);",
+    ],
+    ['a wrapper call', "tokens.redeemLink(String('x'), t);"],
+    ['a wrapper call with a template', 'tokens.redeemLink(String(`grant:${id}`), t);'],
+    ['a constructed wrapper', "tokens.redeemLink(new String('x'), t);"],
+    ['a raw template', 'tokens.redeemLink(String.raw`x`, t);'],
+    ['a method on a literal', "tokens.redeemLink('x'.toString(), t);"],
+    ['a trimmed literal', "core.keyedHash('x'.trim().toLowerCase(), subject);"],
+    ['a concatenation call on a literal', "tokens.redeemLink('grant:'.concat(id), t);"],
+    ['a concatenation call with a literal argument', "tokens.redeemLink(prefix.concat('x'), t);"],
+    ['a joined literal list', "tokens.redeemLink(['a', id].join(':'), t);"],
+    ['a wrapper in a purpose constant', "const STATE_PURPOSE = String('oauth-state');"],
+    ['a wrapper in an assignment', "purpose = String('x');"],
+    ['a wrapper in a default', "function f(purpose = String('x')) {}"],
+    ['a wrapper in a seal options object', "seal({ purpose: String('x') });"],
+    ['a wrapper in a revoke list', "tokens.revokeAll(id, [String('email-change')]);"],
+    ['a conditional inside a wrapper', "tokens.redeemLink(String(flag ? 'a' : B), t);"],
   ])('refuses %s', (_, code) => {
     expect(purposeLiterals(code)).toHaveLength(1);
   });
@@ -275,6 +595,22 @@ describe('the purpose literal guard', () => {
     ['a purpose list', "const RESET_PURPOSES = ['password-reset', PURPOSE.x, 'ticket'];", 2],
     ['a spread in a purpose list', "const PURPOSES = [...OTHER, 'extra'];", 1],
     ['a nested purpose map', "const PURPOSE = { links: { reset: 'password-reset' } };", 1],
+    [
+      'a getter in a purpose map',
+      "const PURPOSE = { get reset() { return 'password-reset'; } };",
+      1,
+    ],
+    [
+      'a getter with branches',
+      "const PURPOSE = { get reset() { if (flag) return 'a'; return 'b'; } };",
+      2,
+    ],
+    ['a getter behind a wrapper', "const PURPOSE = { get reset() { return String('a'); } };", 1],
+    ['a getter next to a plain entry', "const PURPOSE = { x: 'x', get y() { return 'y'; } };", 2],
+    ['a getter in a nested purpose map', "const PURPOSE = { a: { get b() { return 'b'; } } };", 1],
+    ['a getter in a seal options object', "seal({ purpose: { get p() { return 'x'; } } });", 1],
+    ['a getter in a default', "function f(purpose = { get p() { return 'x'; } }) {}", 1],
+    ['a getter in an assignment', "purpose = { get p() { return 'x'; } };", 1],
   ])('refuses every literal in %s', (_, code, count) => {
     expect(purposeLiterals(code)).toHaveLength(count);
   });
