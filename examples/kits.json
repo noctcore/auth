@@ -20,6 +20,13 @@
       "adapter": "@noctcore/auth-nextjs",
       "stores": ["@noctcore/auth-prisma", "@noctcore/auth-redis"],
       "docsPage": "build/nextjs"
+    },
+    {
+      "name": "tRPC",
+      "directory": "trpc-prisma",
+      "adapter": "@noctcore/auth-trpc",
+      "stores": ["@noctcore/auth-prisma"],
+      "docsPage": "build/trpc"
     }
   ]
 }
