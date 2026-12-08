@@ -36,6 +36,12 @@
  *   batch claims the slot and a second is refused before it runs. As a
  *   backstop, a second `setSession`, `signOut` or `clearSession` in one
  *   request throws before writing.
+ * - A response that carries a session or a cookie (a session token on the
+ *   request, any cookie written, a CSRF token handed out) is marked
+ *   `Cache-Control: private, no-store`. On the Node adapters the mark holds
+ *   until the headers go out, over the app's `responseMeta` and anything
+ *   else that sets `Cache-Control` (the core's `enforceNoStore`); on the
+ *   fetch adapter `authResponseMeta` keeps it (`response-meta.ts`).
  *
  * A failure to resolve (a store down) answers `internal`, logging only the
  * error's name: a store error can carry the session key.
@@ -82,9 +88,9 @@ import {
   requestMeta,
   type CookieWriter,
   type FetchContextInput,
-  type HeaderWriter,
   type HttpRequest,
   type NodeContextInput,
+  type NoStoreWriter,
   type WsContextInput,
 } from './request';
 import { refuseUpgrade } from './websocket';
@@ -114,14 +120,16 @@ export interface AuthState<U extends AuthUser = AuthUser, A = unknown> {
    * that cannot read the `csrf` cookie: return it from a public query. It is
    * exactly the token this response sets or keeps as the cookie, minted with
    * the pre-session when missing, as on any query sent with GET. The
-   * response is marked `Cache-Control: no-store`, but tRPC lets the headers
-   * of your `responseMeta` replace or join that one: wrap it in
+   * response is marked `Cache-Control: private, no-store`. On the Node
+   * adapters the mark holds over the headers of your `responseMeta`; on the
+   * fetch adapter tRPC lets them replace or join it: wrap it in
    * `authResponseMeta` (or pass `authResponseMeta()` when you have none),
-   * which drops these headers yours returns: `Cache-Control`,
-   * `Surrogate-Control`, `CDN-Cache-Control`, every `*-CDN-Cache-Control`,
-   * `X-Accel-Expires` and `Edge-Control`. A proxy-specific cache header
-   * outside this list is not touched; keep such rules off the token route,
-   * and keep the query out of any caching rule. On nestjs-trpc 2.14.0 and
+   * which drops the cache headers yours returns (the core's
+   * `isCacheHeader`: `Cache-Control`, `Surrogate-Control`,
+   * `CDN-Cache-Control`, every `*-CDN-Cache-Control`, `X-Accel-Expires`,
+   * `Edge-Control` and `Expires`). A proxy-specific cache header outside
+   * this list is not touched; keep such rules off the token route, and keep
+   * the query out of any caching rule. On nestjs-trpc 2.14.0 and
    * later, pass it as `trpc: { responseMeta: authResponseMeta(yours) }`;
    * before 2.14.0 there is no `responseMeta`, so keep cache-setting
    * middleware off the base path or serve the token from Nest with
@@ -191,11 +199,13 @@ export interface Internals {
    */
   readonly slot: { claimed: boolean };
   /**
-   * Set when a procedure of the request returned `ctx.auth.csrfToken()`, so
-   * `authResponseMeta` keeps the app's `responseMeta` from replacing the
-   * `Cache-Control: no-store` the call set.
+   * Set when the response carries a session or a cookie: the request had a
+   * session token, the adapter wrote a cookie, or a procedure returned
+   * `ctx.auth.csrfToken()`. The response is then marked `Cache-Control:
+   * private, no-store`, and `authResponseMeta` keeps the app's
+   * `responseMeta` from replacing it.
    */
-  readonly tokenHandedOut: { value: boolean };
+  readonly noStore: { value: boolean };
   /** When the context validated the session, on the core's clock. */
   readonly validatedAt: number;
   /**
@@ -380,13 +390,29 @@ function touches(options: ResolvedOptions, request: HttpRequest): boolean {
 async function resolveState(
   options: ResolvedOptions,
   request: HttpRequest,
-  write: CookieWriter,
-  setHeader: HeaderWriter,
+  writeCookie: CookieWriter,
+  markNoStore: NoStoreWriter,
 ): Promise<AuthState> {
   const { auth, csrf } = options;
   const meta = requestMeta(request, options);
   const cookieHeader = request.header('cookie');
   const token = auth.readSessionToken(cookieHeader);
+
+  // A response that carries a session or a cookie is never kept by a shared cache.
+  const noStore = { value: false };
+
+  const keepPrivate = (): void => {
+    noStore.value = true;
+    markNoStore();
+  };
+
+  const write: CookieWriter = (spec) => {
+    writeCookie(spec);
+    keepPrivate();
+  };
+
+  // Answered for the session the request carries, whatever the core says of it.
+  if (token !== null) keepPrivate();
 
   // Read before the store is, so the session is known live as of this moment.
   const validatedAt = auth.context.clock.now();
@@ -440,8 +466,6 @@ async function resolveState(
     handed = handout.token;
   }
 
-  const tokenHandedOut = { value: false };
-
   const csrfToken = (): { csrfToken: string } => {
     if (handed === undefined || streamed || request.subscription) {
       throw new AuthConfigError(
@@ -451,8 +475,7 @@ async function resolveState(
       );
     }
 
-    setHeader('cache-control', 'no-store');
-    tokenHandedOut.value = true;
+    keepPrivate();
 
     return { csrfToken: handed };
   };
@@ -546,7 +569,7 @@ async function resolveState(
     streamed,
     writers,
     slot: { claimed: false },
-    tokenHandedOut,
+    noStore,
     validatedAt,
     revalidate,
     socket: false,
@@ -607,7 +630,7 @@ function socketState(options: ResolvedOptions, request: HttpRequest): AuthState 
     streamed: false,
     writers: socketWriters,
     slot: { claimed: false },
-    tokenHandedOut: { value: false },
+    noStore: { value: false },
     validatedAt: auth.context.clock.now(),
     revalidate: () => validate(false),
     socket: true,
@@ -698,10 +721,10 @@ export function createAuthContext<U extends AuthUser, A = unknown>(
   const create = async (pair: {
     request: HttpRequest;
     write: CookieWriter;
-    setHeader: HeaderWriter;
+    noStore: NoStoreWriter;
   }): Promise<{ auth: AuthState<U, A> }> => {
     try {
-      const state = await resolveState(resolved, pair.request, pair.write, pair.setHeader);
+      const state = await resolveState(resolved, pair.request, pair.write, pair.noStore);
 
       return { auth: state as AuthState<U, A> };
     } catch (error) {

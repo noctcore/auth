@@ -19,6 +19,8 @@ import type { IncomingHttpHeaders } from 'node:http';
 import {
   appendSetCookie,
   clientIp,
+  enforceNoStore,
+  NO_STORE,
   serializeCookie,
   type CookieSpec,
   type RequestMeta,
@@ -54,8 +56,13 @@ export interface RequestCalls {
   readonly type?: string | undefined;
 }
 
-/** Sets one response header (`Cache-Control`), replacing any value it had. */
-export type HeaderWriter = (name: string, value: string) => void;
+/**
+ * Marks the response `Cache-Control: private, no-store`. On a Node response
+ * the mark holds until the headers go out (the core's `enforceNoStore`); on
+ * the fetch adapter's `Headers` it is set once, and `authResponseMeta` keeps
+ * the app's `responseMeta` from replacing it.
+ */
+export type NoStoreWriter = () => void;
 
 /** The fetch adapter's context options, as far as the adapter reads them. */
 export interface FetchContextInput {
@@ -88,7 +95,7 @@ export interface NodeContextInput {
 export function fromFetch(
   input: FetchContextInput,
   remoteAddress: string | undefined,
-): { request: HttpRequest; write: CookieWriter; setHeader: HeaderWriter } {
+): { request: HttpRequest; write: CookieWriter; noStore: NoStoreWriter } {
   const header = (name: string): string | undefined => input.req.headers.get(name) ?? undefined;
 
   return {
@@ -101,11 +108,11 @@ export function fromFetch(
       subscription: input.info?.type === 'subscription',
     },
     write: (spec) => input.resHeaders.append('set-cookie', serializeCookie(spec)),
-    setHeader: (name, value) => {
+    noStore: () => {
       const { resHeaders } = input;
 
-      if (resHeaders.set) resHeaders.set(name, value);
-      else resHeaders.append(name, value);
+      if (resHeaders.set) resHeaders.set('cache-control', NO_STORE);
+      else resHeaders.append('cache-control', NO_STORE);
     },
   };
 }
@@ -129,15 +136,16 @@ function nodeRequest(req: NodeContextInput['req'], info: RequestCalls | undefine
 export function fromNode(input: NodeContextInput): {
   request: HttpRequest;
   write: CookieWriter;
-  setHeader: HeaderWriter;
+  noStore: NoStoreWriter;
 } {
   const { res } = input;
 
   return {
     request: nodeRequest(input.req, input.info),
-    // Adds a header, keeping the cookies already set on the response.
+    // Adds a header, keeping the cookies already set on the response, and
+    // keeps the response private, no-store until its headers go out.
     write: (spec) => appendSetCookie(res, spec),
-    setHeader: (name, value) => res.setHeader(name, value),
+    noStore: () => enforceNoStore(res),
   };
 }
 

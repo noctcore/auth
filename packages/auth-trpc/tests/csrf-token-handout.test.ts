@@ -87,7 +87,7 @@ describe.each(['fetch', 'node'] as const)('ctx.auth.csrfToken on the %s adapter'
     // No cookie yet: the response mints the pre-session and the cookie.
     const first = await browser.client.csrfToken.query();
 
-    expect(browser.lastHeaders.get('cache-control')).toBe('no-store');
+    expect(browser.lastHeaders.get('cache-control')).toBe('private, no-store');
     expect(setValue(browser, 'presession')).toBeDefined();
     expect(first.csrfToken).toBe(setValue(browser, 'csrf'));
 
@@ -111,6 +111,8 @@ describe.each(['fetch', 'node'] as const)('ctx.auth.csrfToken on the %s adapter'
     env = await boot({ transport });
     const browser = new Browser(env);
 
+    // The first visit is handed its cookies, so it is private: the next one is not.
+    await browser.client.health.query();
     await browser.client.health.query();
     expect(browser.lastHeaders.get('cache-control')).toBeNull();
 
@@ -128,7 +130,8 @@ describe.each(['fetch', 'node'] as const)('ctx.auth.csrfToken on the %s adapter'
 });
 
 // An app's own `responseMeta` runs after the procedures and its headers
-// replace or join the `no-store` the call set; `authResponseMeta` keeps it.
+// replace or join the `private, no-store` the context set; `authResponseMeta`
+// keeps it (and on the Node adapters the core's `enforceNoStore` does too).
 const CACHED = 'public, s-maxage=60';
 
 const appMeta: Record<'headers' | 'object', () => ResponseMeta> = {
@@ -149,11 +152,13 @@ describe.each(['fetch', 'node'] as const)('authResponseMeta on the %s adapter', 
       env = await boot({ transport, responseMeta: authResponseMeta(appMeta[form]) });
       const browser = new Browser(env);
 
+      // The first visit is handed its cookies, so it is private: the next one is not.
+      await browser.client.health.query();
       await browser.client.health.query();
       expect(browser.lastHeaders.get('cache-control')).toBe(CACHED);
 
       await browser.client.csrfToken.query();
-      expect(browser.lastHeaders.get('cache-control')).toBe('no-store');
+      expect(browser.lastHeaders.get('cache-control')).toBe('private, no-store');
       expect(browser.lastHeaders.get('x-app')).toBe('kept');
 
       // Batched with a cached query, the whole response is kept out of caches.
@@ -162,7 +167,7 @@ describe.each(['fetch', 'node'] as const)('authResponseMeta on the %s adapter', 
       batch.cookies.set('csrf', browser.csrf);
       batch.cookies.set('presession', browser.cookies.get('presession') ?? '');
       await Promise.all([batch.client.health.query(), batch.client.csrfToken.query()]);
-      expect(batch.lastHeaders.get('cache-control')).toBe('no-store');
+      expect(batch.lastHeaders.get('cache-control')).toBe('private, no-store');
     },
   );
 
@@ -189,12 +194,14 @@ describe.each(['fetch', 'node'] as const)('authResponseMeta on the %s adapter', 
     env = await boot({ transport, responseMeta: authResponseMeta(meta) });
     const browser = new Browser(env);
 
+    // The first visit is handed its cookies, so it is private: the next one is not.
+    await browser.client.health.query();
     await browser.client.health.query();
     expect(browser.lastHeaders.get(name)).toBe(rule);
 
     await browser.client.csrfToken.query();
     expect(browser.lastHeaders.get(name)).toBeNull();
-    expect(browser.lastHeaders.get('cache-control')).toBe('no-store');
+    expect(browser.lastHeaders.get('cache-control')).toBe('private, no-store');
   });
 
   it('drops an array-valued object header from the token response', async () => {
@@ -205,6 +212,8 @@ describe.each(['fetch', 'node'] as const)('authResponseMeta on the %s adapter', 
     env = await boot({ transport, responseMeta: authResponseMeta(meta) });
     const browser = new Browser(env);
 
+    // The first visit is handed its cookies, so it is private: the next one is not.
+    await browser.client.health.query();
     await browser.client.health.query();
     expect(browser.lastHeaders.get('surrogate-control')).toBe('max-age=60, content="ESI/1.0"');
 
@@ -217,10 +226,12 @@ describe.each(['fetch', 'node'] as const)('authResponseMeta on the %s adapter', 
     env = await boot({ transport, responseMeta: authResponseMeta() });
     const browser = new Browser(env);
 
+    // The first visit is handed its cookies, so it is private: the next one is not.
+    await browser.client.health.query();
     await browser.client.health.query();
     expect(browser.lastHeaders.get('cache-control')).toBeNull();
     await browser.client.csrfToken.query();
-    expect(browser.lastHeaders.get('cache-control')).toBe('no-store');
+    expect(browser.lastHeaders.get('cache-control')).toBe('private, no-store');
   });
 });
 
@@ -242,7 +253,9 @@ describe('ctx.auth.csrfToken outside a plain query', () => {
     });
 
     expect(() => ctx.auth.csrfToken()).toThrow(AuthConfigError);
-    expect(resHeaders.get('cache-control')).toBeNull();
+    // Private for the pre-session cookies this first visit was handed, not for a token.
+    expect(resHeaders.get('cache-control')).toBe('private, no-store');
+    expect(resHeaders.getSetCookie()).toHaveLength(2);
   });
 
   it('sets no-store once on a Headers object, and appends on a writer with no set', async () => {
@@ -250,7 +263,7 @@ describe('ctx.auth.csrfToken outside a plain query', () => {
     const ctx = await context().fetch({ req: new Request(ORIGIN), resHeaders: real });
 
     ctx.auth.csrfToken();
-    expect(real.get('cache-control')).toBe('no-store');
+    expect(real.get('cache-control')).toBe('private, no-store');
 
     const appended: [string, string][] = [];
 
@@ -260,7 +273,7 @@ describe('ctx.auth.csrfToken outside a plain query', () => {
     });
 
     bare.auth.csrfToken();
-    expect(appended).toContainEqual(['cache-control', 'no-store']);
+    expect(appended).toContainEqual(['cache-control', 'private, no-store']);
   });
 
   it('leaves the app meta alone when the context is not the auth context', () => {

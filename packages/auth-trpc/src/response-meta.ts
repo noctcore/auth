@@ -1,57 +1,40 @@
 /**
  * Keeps the cache headers of the app's `responseMeta` off a response that
- * handed out a CSRF token.
+ * carries a session or a cookie.
  *
- * `ctx.auth.csrfToken()` marks its response `Cache-Control: no-store`, but
- * tRPC applies the app's `responseMeta` after the procedures ran and lets its
- * headers replace or join that one (the Node adapters write them with
- * `setHeader`, the fetch adapter sets a plain-object header and appends a
- * `Headers` one). A CDN or proxy may also read its own header instead of
- * `Cache-Control`. An app that caches its
- * public queries there (tRPC's `s-maxage` recipe) would then let a shared
- * cache hand one caller's token to the next. The token is bound to its own
- * session or pre-session, so the next caller cannot use it, but it has
- * leaked all the same.
+ * The context marks such a response `Cache-Control: private, no-store`: the
+ * request had a session token, the adapter wrote a cookie (a session, a
+ * pre-session id, a CSRF token), or a procedure returned
+ * `ctx.auth.csrfToken()`. tRPC applies the app's `responseMeta` after the
+ * procedures ran and lets its headers replace or join that one. On the Node
+ * adapters the mark is set again as the headers go out (the core's
+ * `enforceNoStore`), so it holds anyway; the fetch adapter builds its
+ * `Response` from the headers as they are, so there only this wrapper keeps
+ * it. A CDN or proxy may also read its own header instead of
+ * `Cache-Control`. An app that caches its public queries there (tRPC's
+ * `s-maxage` recipe) would then let a shared cache hand one caller's answer,
+ * session cookie or CSRF token to the next.
  *
- * `authResponseMeta(responseMeta)` wraps the app's function: on a response
- * that handed out a token it drops these headers the app returned, in either
- * form and any case: `Cache-Control`, `Surrogate-Control`,
- * `CDN-Cache-Control` and every `*-CDN-Cache-Control`, `X-Accel-Expires`
- * and `Edge-Control`. The `no-store` the call set stays. A proxy-specific
- * cache header outside this list is not touched; keep such rules off the
- * token route. Any other response gets the app's answer unchanged.
+ * `authResponseMeta(responseMeta)` wraps the app's function: on such a
+ * response it drops the cache headers the app returned, in either form and
+ * any case (the core's `isCacheHeader`: `Cache-Control`,
+ * `Surrogate-Control`, `CDN-Cache-Control` and every `*-CDN-Cache-Control`,
+ * `X-Accel-Expires`, `Edge-Control` and `Expires`). The library's
+ * `private, no-store` stays: it wins over the app's header. A proxy-specific
+ * cache header outside this list is not touched; keep such rules off routes
+ * that carry a session. Any other response gets the app's answer unchanged.
  */
+import { isCacheHeader } from '@noctcore/auth';
 import type { ResponseMeta } from '@trpc/server/http';
 import { internalsOf } from './context';
 
 type MetaHeaders = NonNullable<ResponseMeta['headers']>;
 
-/**
- * The cache headers `authResponseMeta` drops: `Cache-Control`,
- * `Surrogate-Control`, `CDN-Cache-Control` (RFC 9213), `X-Accel-Expires`
- * (nginx `proxy_cache`, which reads it before `Cache-Control`) and
- * `Edge-Control` (Akamai). The vendor forms ending in `-CDN-Cache-Control`
- * (such as `Cloudflare-CDN-Cache-Control`) go too.
- */
-const CACHE_HEADERS = new Set([
-  'cache-control',
-  'surrogate-control',
-  'cdn-cache-control',
-  'x-accel-expires',
-  'edge-control',
-]);
-
-function isCacheHeader(name: string): boolean {
-  const lower = name.toLowerCase();
-
-  return CACHE_HEADERS.has(lower) || lower.endsWith('-cdn-cache-control');
-}
-
-/** True when a procedure of this request returned `ctx.auth.csrfToken()`. */
-function handedOut(ctx: unknown): boolean {
+/** True when the context marked this request's response `private, no-store`. */
+function markedNoStore(ctx: unknown): boolean {
   const auth = (ctx as { auth?: unknown } | null | undefined)?.auth;
 
-  return internalsOf(auth)?.tokenHandedOut.value === true;
+  return internalsOf(auth)?.noStore.value === true;
 }
 
 /** The headers without any cache header (`isCacheHeader`), in the form they came in. */
@@ -75,11 +58,15 @@ function withoutCacheHeaders(headers: MetaHeaders): MetaHeaders {
 
 /**
  * The `responseMeta` to pass to tRPC's handler: yours (or none). On every
- * response that handed out a CSRF token it drops these headers yours
- * returns: `Cache-Control`, `Surrogate-Control`, `CDN-Cache-Control` and
- * every `*-CDN-Cache-Control`, `X-Accel-Expires` and `Edge-Control`, so the
- * call's `Cache-Control: no-store` stays. A proxy-specific cache header
- * outside this list is not touched; keep such rules off the token route.
+ * response that carries a session or a cookie (a session token on the
+ * request, a cookie written, a CSRF token handed out) it drops the cache
+ * headers yours returns (`Cache-Control`, `Surrogate-Control`,
+ * `CDN-Cache-Control` and every `*-CDN-Cache-Control`, `X-Accel-Expires`,
+ * `Edge-Control` and `Expires`), so the context's `Cache-Control: private,
+ * no-store` stays. Needed on the fetch adapter, where nothing else keeps it;
+ * harmless on the Node adapters, which keep it anyway. A proxy-specific
+ * cache header outside this list is not touched; keep such rules off routes
+ * that carry a session.
  *
  * ```ts
  * createHTTPHandler({ router, createContext, responseMeta: authResponseMeta(myResponseMeta) });
@@ -92,7 +79,7 @@ export function authResponseMeta<
   return (opts) => {
     const meta = responseMeta?.(opts) ?? ({} as TMeta);
 
-    if (!handedOut(opts.ctx) || meta.headers === undefined) return meta;
+    if (!markedNoStore(opts.ctx) || meta.headers === undefined) return meta;
 
     return { ...meta, headers: withoutCacheHeaders(meta.headers) };
   };
