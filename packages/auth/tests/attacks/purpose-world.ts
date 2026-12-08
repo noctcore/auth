@@ -299,12 +299,14 @@ export const DOORS = {
     knock: (w, value) =>
       w.codeApp.resetPassword({ token: value, password: NEW_PASSWORD, meta: freshMeta() }),
   },
-  // The code and recovery doors check the shape before any HMAC: a value that
-  // is not 6 to 9 digits, or not 10 recovery code symbols, is refused there, so
-  // no other credential here reaches their comparison whoever knocks (most
-  // knockers also hold no live code or factor). A181 covers what the shape
-  // check cannot: a well-shaped code or recovery code HMAC made under another
-  // key, inside a rotation window too.
+  // The code and recovery doors check the shape before any purpose-bound HMAC:
+  // a value that is not 6 to 9 digits, or not 10 recovery code symbols, is
+  // refused there, so no other credential here reaches their comparison whoever
+  // knocks (most knockers also hold no live code or factor). One lookup is not
+  // behind that check: with `importedRecoveryCodes` on, `proofs.ts` also looks
+  // the raw input up as an imported recovery code hash, which does not depend
+  // on any purpose. A181 covers what the shape check cannot: a well-shaped code
+  // or recovery code HMAC made under another key, inside a rotation window too.
   resetCode: {
     name: 'the reset code (verifyPasswordResetCode)',
     knock: (w, value, who) =>
