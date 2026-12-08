@@ -21,6 +21,9 @@ on:
       - 'changelog/**'
       - 'RELEASING.md'
       - 'scripts/release-*'
+      - 'package.json'
+      - 'bun.lock'
+      - 'packages/*/package.json'
       - '.github/workflows/release.yml'
       - '.github/workflows/release-check.yml'
 
