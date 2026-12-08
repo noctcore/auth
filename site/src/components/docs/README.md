@@ -200,7 +200,8 @@ order, and how do I know it works".
    the server the guide builds) and a two-column table `| You observe | It shows |` or
    `| Test | Passes when |`, one row per outcome. Put the table before a long test sample, so the
    outcomes are read before the code; after a short `sh` session, the table follows it. Source it from tests that exist: the snippet's own
-   test (`trpc/router.test.ts`) or the example app's (`examples/basic/tests/e2e.int.test.ts`). Name
+   test (`adapter/sqlite-counter-store.test.ts`) or an example app's (`examples/basic/tests/e2e.int.test.ts`,
+   `examples/trpc-prisma/tests/router.test.ts`). Name
    the command and the services it needs.
 
 ### Steps
