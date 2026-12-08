@@ -83,7 +83,6 @@ export function markNoStore(headers: Headers): void {
  */
 export interface NoStoreTarget {
   setHeader(name: string, value: string | string[]): unknown;
-  appendHeader?(name: string, value: string | string[]): unknown;
   getHeaderNames?(): string[];
   removeHeader?(name: string): unknown;
   writeHead?(statusCode: number, ...rest: unknown[]): unknown;
@@ -122,9 +121,10 @@ function withoutCacheHeaders(argument: unknown): unknown {
 /**
  * Marks a Node response `Cache-Control: private, no-store` and keeps it
  * marked until its headers go out. From the first call on, the response's
- * `setHeader` and `appendHeader` ignore every cache header
- * (`isCacheHeader`), whoever sets it, and `writeHead` drops the cache
- * headers handed to it and sets the mark again. Call it before the
+ * `setHeader` ignores every cache header (`isCacheHeader`), whoever sets it
+ * (Node's `appendHeader` and `setHeaders` go through it for a header not
+ * yet set, and none is), and `writeHead` drops the cache headers handed to
+ * it and sets the mark again, so a removed mark comes back. Call it before the
  * headers are sent; calling it again on the same response only sets the
  * mark again.
  */
@@ -135,7 +135,6 @@ export function enforceNoStore(res: NoStoreTarget): void {
 
   // Bound to the response: Node, Express and Fastify call them on it.
   const setHeader = res.setHeader.bind(res);
-  const appendHeader = res.appendHeader?.bind(res);
   const writeHead = res.writeHead?.bind(res);
 
   const mark = (): void => {
@@ -151,10 +150,6 @@ export function enforceNoStore(res: NoStoreTarget): void {
 
   // Each returns the response, as Node's do, so chained calls keep working.
   res.setHeader = (name, value) => (isCacheHeader(name) ? res : setHeader(name, value));
-
-  if (appendHeader) {
-    res.appendHeader = (name, value) => (isCacheHeader(name) ? res : appendHeader(name, value));
-  }
 
   if (!writeHead) return;
 

@@ -29,7 +29,7 @@ import type { AddressInfo } from 'node:net';
 import { describe, expect, it } from 'vitest';
 
 import { appendSetCookie } from '../../src/http/csrf-adapter';
-import { enforceNoStore, markNoStore, NO_STORE } from '../../src/http/no-store';
+import { enforceNoStore, markNoStore, NO_STORE, type NoStoreTarget } from '../../src/http/no-store';
 import { hasLocalFilesAndSockets } from '../runtimes/runtime';
 
 const PUBLIC = 'public, max-age=600';
@@ -185,12 +185,17 @@ describe('A700: a session response kept by a shared cache, on a plain Node serve
     ]);
 
     res.writeHead(200, ['Surrogate-Control', 'max-age=600', 'x-c', '3']);
+    // A flat list whose value is a list is still a flat list.
+    res.writeHead(200, ['set-cookie', ['a=1', 'b=2'], 'Expires', 'never']);
+    res.writeHead(200, 'OK', null);
     res.writeHead(204);
 
     expect(res.written).toEqual([
       [200, { 'x-a': '1' }],
       [200, 'OK', [['x-b', '2']]],
       [200, ['x-c', '3']],
+      [200, ['set-cookie', ['a=1', 'b=2']]],
+      [200, 'OK', null],
       [204],
     ]);
 
@@ -214,12 +219,53 @@ describe('A700: a session response kept by a shared cache, on a plain Node serve
     expect(res.written).toEqual([[200, {}]]);
   });
 
-  it('sets the mark once on a response with no writeHead, and none of the optional methods', () => {
-    const set = new Map<string, unknown>();
+  it('drops the cache headers set before the mark, and sets a removed mark again as the headers go out', () => {
+    const res = fakeResponse();
 
-    enforceNoStore({ setHeader: (name, value) => set.set(name, value) });
+    res.setHeader('Surrogate-Control', 'max-age=600');
+    res.setHeader('cache-control', PUBLIC);
+    appendSetCookie(res, session);
+
+    expect([...res.set.keys()].sort()).toEqual(['cache-control', 'set-cookie']);
+    expect(res.set.get('cache-control')).toBe(NO_STORE);
+
+    // The app takes the mark off; the flush puts it back.
+    res.removeHeader('cache-control');
+    res.writeHead(200);
+
+    expect(res.set.get('cache-control')).toBe(NO_STORE);
+  });
+
+  it('sets the mark on a response with no writeHead, and none of the optional methods', () => {
+    const set = new Map<string, unknown>();
+    const target: NoStoreTarget = { setHeader: (name, value) => set.set(name, value) };
+
+    enforceNoStore(target);
+    target.setHeader('cache-control', PUBLIC);
 
     expect(set.get('cache-control')).toBe(NO_STORE);
+    expect(target.writeHead).toBeUndefined();
+  });
+
+  it('removes nothing from a response that can list or remove headers but not both', () => {
+    const listed = new Map<string, string | string[]>([['cdn-cache-control', PUBLIC]]);
+
+    enforceNoStore({
+      setHeader: (name, value) => listed.set(name, value),
+      getHeaderNames: () => [...listed.keys()],
+    });
+
+    const removable = new Map<string, string | string[]>([['cdn-cache-control', PUBLIC]]);
+
+    enforceNoStore({
+      setHeader: (name, value) => removable.set(name, value),
+      removeHeader: (name) => removable.delete(name),
+    });
+
+    for (const set of [listed, removable]) {
+      expect(set.get('cdn-cache-control')).toBe(PUBLIC);
+      expect(set.get('cache-control')).toBe(NO_STORE);
+    }
   });
 
   it('marks a fetch Headers over the cache headers the handler set', () => {
