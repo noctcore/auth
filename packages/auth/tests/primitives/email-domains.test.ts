@@ -83,6 +83,7 @@ describe('a wildcard entry', () => {
   it('never matches the domain itself or a name that only ends in the same letters', () => {
     expect(admits('a@example.com')).toBe(true);
     expect(admits('a@evilexample.com')).toBe(true);
+    expect(admits('a@xexample.com')).toBe(true);
     expect(admits('a@mail.evilexample.com')).toBe(true);
     expect(admits('a@example.com.evil.net')).toBe(true);
   });

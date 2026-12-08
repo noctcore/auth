@@ -5,7 +5,7 @@
 // audit rows, `auth.admitsEmail`, and the startup refusals.
 import { describe, expect, it, vi } from 'vitest';
 
-import { AuthConfigError, type EmailDomainPolicy, type Logger } from '../../src';
+import { AuthConfigError, sha256Hex, type EmailDomainPolicy, type Logger } from '../../src';
 import { invitationApp } from '../invitations/setup';
 import { oauthApp } from '../oauth/setup';
 import { meta, NEW_PASSWORD, PASSWORD, settled, setup } from './setup';
@@ -206,6 +206,33 @@ describe('invitations', () => {
     expect(
       await t.auth.invitations.register({ token, password: NEW_PASSWORD, meta: meta() }),
     ).toMatchObject({ ok: true });
+  });
+});
+
+describe('an invitation stored with an address the normaliser refuses', () => {
+  it('is left to the address checks, under rule lists too', async () => {
+    const t = invitationApp({}, { email: { domainPolicy: { deny: ['mailinator.com'] } } });
+    const inviter = await t.user({ canInvite: true });
+    const invitee = await t.user({ email: 'bob@example.com' });
+    const corrupt = 'c'.repeat(64);
+
+    await t.store.create(
+      {
+        id: 'corrupt',
+        hash: sha256Hex(corrupt),
+        scope: 'org_1',
+        email: 'not an address',
+        inviterId: inviter.userId,
+        payload: {},
+        createdAt: t.clock.now(),
+        expiresAt: t.clock.now() + 86_400_000,
+      },
+      t.clock.now(),
+    );
+
+    expect(
+      await t.auth.invitations.accept({ session: invitee.session, token: corrupt, meta: meta() }),
+    ).toMatchObject({ code: 'forbidden', reason: 'email_mismatch' });
   });
 });
 
