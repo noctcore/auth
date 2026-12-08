@@ -68,7 +68,7 @@ Five flows, in two groups. The CLI's two have no session; the browser's three ne
 | `{ deviceCode, userCode, verificationUri, expiresIn, interval }` | The login is open. `userCode` is `XXX-XXX-XXX`, `expiresIn` and `interval` are in seconds. Send them in RFC 8628's names (`device_code`, `user_code`, `verification_uri`, `expires_in`, `interval`) with `Cache-Control: no-store`. |
 | `forbidden` (`unknown_client`) | The client id is not in `clients`. Checked after `startsPerIp` is counted, so junk client ids are throttled like real ones. |
 | `rate_limited` | `startsPerIp` is spent for this address. |
-| `forbidden` (`invalid_device_name`) | The name is missing, over 64 characters, or holds a control character. |
+| `forbidden` (`invalid_device_name`) | The name is missing, over 64 characters, or holds a control character or a lone surrogate. |
 | `forbidden` (`invalid_scopes`, `unknown_scope`) | The scopes are not a list of strings, or one is not on the plugin's list. |
 
 ### Lookup
