@@ -56,6 +56,8 @@ The model to copy, read from the package itself:
 
 <Code code={authPrisma} lang="prisma" title="node_modules/@noctcore/auth-prisma/prisma/auth.prisma" />
 
+That path is stable: a later release changes the file in place. To upgrade, copy the models you use again from the new version, replacing the old copies, and run `prisma migrate dev`. With Drizzle, apply the new files in `node_modules/@noctcore/auth-drizzle/migrations/` (see [Drizzle](/auth/build/drizzle/)). The starter kits under `examples/` follow the same step, and a test in the repository fails when a kit's copy differs from the shipped file.
+
 And a minimal user model beside it:
 
 ```prisma title="prisma/schema.prisma"
