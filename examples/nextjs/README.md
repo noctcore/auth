@@ -26,6 +26,10 @@ Bun works the same way (`bun install`, `bun run db:push`, `bun run dev`). The `.
 - `npm run test:integration` creates the tables, downloads Chromium for Playwright, builds the app with `next build` and runs the Playwright suite against `next start`: the flows above (`e2e/flows.spec.ts`) and the adapter's attacks A123 to A126 in a real browser (`e2e/attacks.spec.ts`), with a second origin on port 3101 for the cross-origin Server Action. It uses the services in `DATABASE_URL` and `REDIS_URL`, or the ports `docker compose` publishes when they are unset.
 - `npm run test:e2e` runs the suite again once the tables and Chromium are there.
 
+## Updating the schema
+
+The `AuthToken` model in `prisma/schema.prisma` is a copy of the one in `node_modules/@noctcore/auth-prisma/prisma/auth.prisma` (a stable path the package keeps). After you upgrade `@noctcore/auth-prisma`, copy the models you use again, replacing the old ones, and run `prisma migrate dev`. Models of your own stay as they are. In the repository, `scripts/kit-schemas.test.ts` fails when a kit's copy differs from the shipped one.
+
 ## Inside the noctcore/auth repository
 
 `bun run services:up` at the root starts the services. The examples share one database with the adapters' tests, so run this example's scripts through `bun scripts/run-example.ts nextjs <script>` from the root (for example `bun scripts/run-example.ts nextjs test:integration`), which gives it a Postgres schema of its own.

@@ -25,6 +25,10 @@ Mail is printed to stdout. `TRUST_PROXY` is the number of reverse proxies in fro
 - `npm test` is the compile test: it boots the whole `AppModule` (no services needed), pins the list of routes open without a session, and calls every other route to check it answers 401.
 - `npm run test:integration` runs the app end to end against the services in `DATABASE_URL` and `REDIS_URL`: sign-in, rotation, a role granted and taken away in the database, a password change behind a fresh proof.
 
+## Updating the schema
+
+The `AuthToken` model in `prisma/schema.prisma` is a copy of the one in `node_modules/@noctcore/auth-prisma/prisma/auth.prisma` (a stable path the package keeps). After you upgrade `@noctcore/auth-prisma`, copy the models you use again, replacing the old ones, and run `prisma migrate dev`. Models of your own stay as they are. In the repository, `scripts/kit-schemas.test.ts` fails when a kit's copy differs from the shipped one.
+
 ## Inside the noctcore/auth repository
 
 `bun run services:up` at the root starts the services. The examples share one database with the adapters' tests, so run this example's scripts through `bun scripts/run-example.ts nestjs <script>` from the root (for example `bun scripts/run-example.ts nestjs test:integration`), which gives it a Postgres schema of its own.

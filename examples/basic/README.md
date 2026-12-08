@@ -32,6 +32,10 @@ CSRF: every unsafe request (except the two device-code CLI routes, which read no
 
 A CLI signs in through the browser with a device code (`@noctcore/auth/device-code`) and receives an API key (`@noctcore/auth/api-keys`): `APP_URL=http://localhost:3000 npm run device-cli` starts a login and prints the code; sign in, send `POST /api/device/approve` with `{ user_code, started_on_my_device: true }`, and the CLI's next poll gets the key, which `GET /api/keys/whoami` accepts as `Authorization: Bearer <key>`. The two CLI routes (`/api/device/code`, `/api/device/token`) read no cookie and skip the CSRF check; the approval routes keep it. `tests/device-code.int.test.ts` runs the scripted CLI against the app.
 
+## Updating the schema
+
+The `Auth*` models in `prisma/schema.prisma` are copies of `node_modules/@noctcore/auth-prisma/prisma/auth.prisma` (a stable path the package keeps). After you upgrade `@noctcore/auth-prisma`, copy the models you use again, replacing the old ones, and run `prisma migrate dev`. Models of your own stay as they are. In the repository, `scripts/kit-schemas.test.ts` fails when a kit's copy differs from the shipped one.
+
 ## Inside the noctcore/auth repository
 
 `bun run services:up` at the root starts the services. The examples share one database with the adapters' tests, so run this example's scripts through `bun scripts/run-example.ts basic <script>` from the root (for example `bun scripts/run-example.ts basic test:integration`), which gives it a Postgres schema of its own.
