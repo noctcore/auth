@@ -3,6 +3,9 @@
 // Action wrapped by `action()` (the POST rows, with the token in the form
 // field instead of the header). auth-nestjs and auth-trpc run the same rows,
 // so the adapters cannot give different answers for the same cookies.
+//
+// The last block runs every row through an API key route instead: whatever
+// the cookies, origin and token say, it answers on the key alone.
 import { isSafeMethod } from '@noctcore/auth';
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -17,7 +20,7 @@ import {
 } from '../../auth/tests/adapters/csrf-cases';
 import { createNextAuth } from '../src';
 import { onRequest, written } from './next-request';
-import { makeAuth } from './support';
+import { keySetup, makeAuth } from './support';
 
 const { auth } = makeAuth();
 
@@ -90,4 +93,48 @@ describe('the CSRF table, through action()', () => {
     expect(names(written())).toEqual([]);
     expect(outcome(request, { allowed: result === 'ran' })).toEqual(expectedOutcome(row));
   });
+});
+
+describe('the CSRF table, through an API key route', () => {
+  const keyed = keySetup();
+  let paritySession: ParitySession;
+  let token: string;
+
+  beforeAll(async () => {
+    const made = await keyed.keyFor('parity-key@example.com');
+
+    token = made.token;
+
+    paritySession = {
+      id: made.issued.session.id,
+      cookie: `${keyed.auth.cookieName}=${made.issued.token}`,
+    };
+  });
+
+  it.each(casesFor('nextjs').map((row) => [row.name, row] as const))(
+    '%s: refused without the key and served with it, setting no cookie',
+    async (_name, row) => {
+      const request = buildRequest(row, paritySession);
+
+      const route = createNextAuth({
+        auth: keyed.auth,
+        trustedHops: 0,
+        csrf: PARITY_CONFIGS[request.config],
+      }).route(() => new Response('ran'), { apiKey: { scope: 'repo:read' } });
+
+      const send = (headers: Record<string, string>) =>
+        route(new Request('http://app.test/api', { method: request.method, headers }), undefined);
+
+      const refused = await send(request.headers);
+
+      expect(refused.status).toBe(401);
+      expect(await refused.json()).toEqual({ error: { code: 'invalid_token' } });
+      expect(refused.headers.getSetCookie()).toEqual([]);
+
+      const served = await send({ ...request.headers, authorization: `Bearer ${token}` });
+
+      expect(served.status).toBe(200);
+      expect(served.headers.getSetCookie()).toEqual([]);
+    },
+  );
 });

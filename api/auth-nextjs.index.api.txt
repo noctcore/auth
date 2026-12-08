@@ -21,7 +21,13 @@ NO_STORE
 createNextAuth
 
 ## declarations
-createNextAuth [function]: <U extends AuthUser = AuthUser, A = unknown>(input: NextAuthOptions<U, A>) => { getSession(): Promise<SignedIn<U, A> | null>; requireSession: (checks?: GuardOptions) => Promise<GuardResult<SignedIn<U, A>>>; requireRole(role: string | readonly string[], checks?: Omit<GuardOptions, "role">): Promise<GuardResult<SignedIn<U, A>>>; csrfToken(): Promise<string | null>; csrfFieldName: string; csrfHeaderName: string; action: <Args extends readonly unknown[], R, const O extends EntryOptions | undefined = undefined>(body: (context: EntryContext<U, SessionMode<O>, A>, ...args: Args) => R | Promise<R>, entry?: O | undefined) => (...args: Args) => Promise<Refusal | R>; route: <C, const O extends EntryOptions | undefined = undefined>(handler: (request: Request, context: EntryContext<U, SessionMode<O>, A>, segment: C) => Response | Promise<Response>, entry?: O | undefined) => (request: Request, segment: C) => Promise<Response>; presenceProxy: (config: PresenceProxyOptions) => PresenceProxy; }
+ApiKeyContext [interface]<U extends AuthUser = AuthUser>
+    readonly apiKey: VerifiedApiKey & { readonly user: U; }
+    readonly meta: RequestMeta
+ApiKeyRefusalCode [type] = 'invalid_token' | 'forbidden' | 'rate_limited' | 'internal'
+ApiKeyRouteOptions [interface]
+    readonly apiKey: { /** * The scope every request must hold, checked with the plugin's * `requireScope` (the key's scopes and `permits` for the owner now). * Required: a key route without a scope would serve every valid key. */ readonly scope: string; }
+createNextAuth [function]: <U extends AuthUser = AuthUser, A = unknown>(input: NextAuthOptions<U, A>) => { getSession(): Promise<SignedIn<U, A> | null>; requireSession: (checks?: GuardOptions) => Promise<GuardResult<SignedIn<U, A>>>; requireRole(role: string | readonly string[], checks?: Omit<GuardOptions, "role">): Promise<GuardResult<SignedIn<U, A>>>; csrfToken(): Promise<string | null>; csrfFieldName: string; csrfHeaderName: string; action: <Args extends readonly unknown[], R, const O extends EntryOptions | undefined = undefined>(body: (context: EntryContext<U, SessionMode<O>, A>, ...args: Args) => R | Promise<R>, entry?: O | undefined) => (...args: Args) => Promise<Refusal | R>; route: { <C>(handler: (request: Request, context: ApiKeyContext<U>, segment: C) => Response | Promise<Response>, entry: ApiKeyRouteOptions): (request: Request, segment: C) => Promise<Response>; <C, const O extends EntryOptions | undefined = undefined>(handler: (request: Request, context: EntryContext<U, SessionMode<O>, A>, segment: C) => Response | Promise<Response>, entry?: O | undefined): (request: Request, segment: C) => Promise<Response>; }; presenceProxy: (config: PresenceProxyOptions) => PresenceProxy; }
 CsrfMode [type] = 'token' | 'origin'
 EntryContext [interface]<U extends AuthUser, S extends 'required' | 'optional', A = unknown>
     readonly meta: RequestMeta
@@ -31,6 +37,7 @@ EntryContext [interface]<U extends AuthUser, S extends 'required' | 'optional', 
     readonly signedIn: S extends 'optional' ? SignedIn<U, A> | null : SignedIn<U, A>
 EntryOptions [interface]
     readonly allowEnrollment?: boolean
+    readonly apiKey?: undefined
     readonly csrf?: CsrfMode
     readonly freshAuth?: true | Duration
     readonly role?: string | readonly string[]
@@ -41,11 +48,15 @@ GuardOptions [interface]
     readonly role?: string | readonly string[]
 GuardResult [type]<T> = { readonly ok: true; readonly value: T; } | Refusal
 MAX_TRUSTED_HOPS [const]: 16
+NextApiKeyFlows [interface]
+    requireScope(verified: VerifiedApiKey, scope: string, meta?: RequestMeta): Promise<AuthResult<void>>
+    verify(input: VerifyApiKeyInput): Promise<AuthResult<VerifiedApiKey>>
 NextAuth [type]<U extends AuthUser = AuthUser, A = unknown> = ReturnType<typeof createNextAuth<U, A>>
 NextAuthCore [interface]<U extends AuthUser = AuthUser, A = unknown>
     logout(input: { token: string | null | undefined; meta: RequestMeta; }): Promise<{ cookie: CookieSpec; }>
     readDeviceToken(cookieHeader: string | null | undefined): string | null
     readSessionToken(cookieHeader: string | null | undefined): string | null
+    readonly apiKeys?: NextApiKeyFlows
     readonly context: { readonly users: { findById(id: string): Promise<U | null>; }; readonly clock: Clock; readonly logger: { error(message: string, context?: Record<string, unknown>): void; }; /** * The session cookie config. The CSRF, pre-session and blank session * cookies take their `SameSite` from it, per request `Origin`, exactly as * the session cookie does. Missing (a hand-made stand-in): `Lax`. */ readonly cookie?: SessionCookieConfig; }
     readonly cookieName: string
     requireFreshAuth(session: StoredSession<A>): AuthResult<void>

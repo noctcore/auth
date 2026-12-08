@@ -15,6 +15,10 @@
  *   a `signOut` that failed after clearing the cookies (the handler's own
  *   other errors pass through).
  *
+ * - With `apiKey: { scope }` instead, none of the above: no CSRF check, no
+ *   session cookie read, no cookie set, and the key from the `Authorization`
+ *   header checked by the API keys plugin (`api-key.ts`), on every method.
+ *
  * Every response the wrapper returns, the handler's included, is marked
  * `Cache-Control: private, no-store` (the core's `markNoStore`), so an
  * authenticated answer is never kept by a shared cache and handed to another
@@ -40,6 +44,13 @@ import {
   type EntryOptions,
   type SessionMode,
 } from './action';
+import {
+  assertApiKeyEntry,
+  checkApiKey,
+  isApiKeyEntry,
+  type ApiKeyContext,
+  type ApiKeyRouteOptions,
+} from './api-key';
 import { handOut } from './csrf';
 import type { ResolvedOptions } from './options';
 import { fromRequest } from './scope';
@@ -72,53 +83,94 @@ function refusal(code: RefusalCode): Response {
   return Response.json({ error: { code } }, { status: STATUS[code] });
 }
 
+type Handler<Ctx, C> = (request: Request, context: Ctx, segment: C) => Response | Promise<Response>;
+
+type Wrapped<C> = (request: Request, segment: C) => Promise<Response>;
+
 export function createRoute<U extends AuthUser, A>(options: ResolvedOptions) {
-  return function route<C, const O extends EntryOptions | undefined = undefined>(
-    handler: (
-      request: Request,
-      context: EntryContext<U, SessionMode<O>, A>,
-      segment: C,
-    ) => Response | Promise<Response>,
+  /** A route that takes an API key from the `Authorization` header and no session (`api-key.ts`). */
+  function route<C>(handler: Handler<ApiKeyContext<U>, C>, entry: ApiKeyRouteOptions): Wrapped<C>;
+  /** A route under the CSRF check and the session guard. */
+  function route<C, const O extends EntryOptions | undefined = undefined>(
+    handler: Handler<EntryContext<U, SessionMode<O>, A>, C>,
     entry?: O,
-  ): (request: Request, segment: C) => Promise<Response> {
-    const checks: EntryOptions = entry ?? {};
+  ): Wrapped<C>;
 
-    assertEntryOptions(checks, options);
+  function route<C>(
+    handler: Handler<never, C>,
+    entry?: EntryOptions | ApiKeyRouteOptions,
+  ): Wrapped<C> {
+    const checks = entry ?? {};
 
-    return async (request, segment) => {
-      const scope = fromRequest(request);
-      const safe = isSafeMethod(request.method);
-      const token = scope.header(options.csrf.headerName);
-      const checked = await checkEntry<U, A>(scope, options, checks, token, safe);
+    return isApiKeyEntry(checks)
+      ? apiKeyRoute(options, checks, handler as Handler<ApiKeyContext<U>, C>)
+      : sessionRoute<U, A, C>(
+          options,
+          checks,
+          handler as Handler<EntryContext<U, 'optional', A>, C>,
+        );
+  }
 
-      clearRefusedCookie(scope, options, checked.state);
+  return route;
+}
 
-      if (!checked.ok) return finish(refusal(checked.refusal.code), scope.written);
+function apiKeyRoute<U extends AuthUser, C>(
+  options: ResolvedOptions,
+  entry: ApiKeyRouteOptions,
+  handler: Handler<ApiKeyContext<U>, C>,
+): Wrapped<C> {
+  assertApiKeyEntry(entry, options);
 
-      if (safe) {
-        // A session cookie cleared above no longer binds: hand out as signed out.
-        const handout = handOut(scope, options, checked.state.clearCookie ? null : undefined);
+  return async (request, segment) => {
+    const checked = await checkApiKey<U>(request, options, entry);
 
-        for (const cookie of handout.cookies) scope.setCookie(cookie);
-      }
+    if (!checked.ok) return finish(checked.response, []);
 
-      const context = entryContext(scope, options, checked.state, checked.signedIn) as EntryContext<
-        U,
-        SessionMode<O>,
-        A
-      >;
+    // No cookie is read or set on this route, so none is appended.
+    return finish(await handler(request, checked.context, segment), []);
+  };
+}
 
-      let response: Response;
+function sessionRoute<U extends AuthUser, A, C>(
+  options: ResolvedOptions,
+  checks: EntryOptions,
+  handler: Handler<EntryContext<U, 'optional', A>, C>,
+): Wrapped<C> {
+  assertEntryOptions(checks, options);
 
-      try {
-        response = await handler(request, context, segment);
-      } catch (error) {
-        if (!answersFailedSignOut(options, checked.state, error)) throw error;
+  return async (request, segment) => {
+    const scope = fromRequest(request);
+    const safe = isSafeMethod(request.method);
+    const token = scope.header(options.csrf.headerName);
+    const checked = await checkEntry<U, A>(scope, options, checks, token, safe);
 
-        response = refusal('internal');
-      }
+    clearRefusedCookie(scope, options, checked.state);
 
-      return finish(response, scope.written);
-    };
+    if (!checked.ok) return finish(refusal(checked.refusal.code), scope.written);
+
+    if (safe) {
+      // A session cookie cleared above no longer binds: hand out as signed out.
+      const handout = handOut(scope, options, checked.state.clearCookie ? null : undefined);
+
+      for (const cookie of handout.cookies) scope.setCookie(cookie);
+    }
+
+    const context = entryContext(scope, options, checked.state, checked.signedIn) as EntryContext<
+      U,
+      'optional',
+      A
+    >;
+
+    let response: Response;
+
+    try {
+      response = await handler(request, context, segment);
+    } catch (error) {
+      if (!answersFailedSignOut(options, checked.state, error)) throw error;
+
+      response = refusal('internal');
+    }
+
+    return finish(response, scope.written);
   };
 }
