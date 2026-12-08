@@ -43,7 +43,7 @@ milestone come release candidates during a soak, then 1.0.0.
    Edit a changeset on `main` if the wording is wrong, and the PR updates itself.
 4. **Merging the Version Packages PR publishes, after an approval.** With no changesets pending and a
    version that npm does not have, the `publish` job starts and waits for the `release`
-   environment's required reviewer (see "The release approval"). Once approved it builds
+   environment's required reviewer, or a repository admin's bypass (see "The release approval"). Once approved it builds
    and tests, then runs `bun run release` (`changeset publish`). Each package that has a new
    version goes to npm with provenance, and the workflow pushes a `@noctcore/<name>@<version>` tag
    for it. Then it creates one GitHub release, tagged `v<version>`, for all the packages, with the
@@ -61,7 +61,8 @@ opens or updates the Version Packages PR whenever changesets are pending, with n
 to `main` never waits on anyone. `publish` is the only job with `id-token: write` and the only one in
 `environment: release`: it runs only when no changesets are pending and a public package's version is
 not on npm (the push that merged the Version Packages PR), or on a manual dispatch from `main`, and it
-stops until the environment's required reviewer approves the run in the Actions UI. A push that has
+stops until the environment's required reviewer approves the run in the Actions UI (or a
+repository admin bypasses the protection: the environment keeps admin bypass on). A push that has
 nothing to publish skips the job, so nobody is asked to approve a no-op. A manual dispatch (for a
 missing GitHub release, see above) asks for the approval as well.
 
@@ -80,7 +81,9 @@ binding (see Owner-only steps) on every package.
 
 The pull request check `release check` (`.github/workflows/release-check.yml`) runs
 `bun run check:changesets`, `bun scripts/release-plan.ts` and `bun run release:dry-run` when a PR
-touches `.changeset/`, `changelog/`, this file, `scripts/release-*` or the release workflows.
+touches `.changeset/`, `changelog/`, this file, `scripts/release-*`, the root `package.json`,
+`bun.lock`, any `packages/*/package.json` or the release workflows (`release.yml` and
+`release-check.yml`).
 
 npm makes a trusted publish visible a few minutes after the job ends (0.14.0 took up to four
 minutes), so the plan job also counts a version as published when its release tag
@@ -137,9 +140,10 @@ the seven packages, the pre-1.0 warning). The command's guide is on the
   the workflow file name, not the branch or the environment, so anyone who can push a branch could
   push a `release.yml` that drops `environment:` and the `main` guard and publish from it. With the
   environment bound, npm accepts only tokens GitHub issued to a job running in `release`, and that
-  environment only admits `main` and its reviewer. A trusted publisher that names no environment
-  has to be replaced, not added to: list the existing one, revoke it, create the bound one (npm
-  the `npm trust` command comes with npm 12 and is not in npm 10, so run it as `npx npm@12 trust ...`
+  environment admits only `main`, and only after its reviewer approves or a repository admin
+  bypasses the approval. A trusted publisher that names no environment
+  has to be replaced, not added to: list the existing one, revoke it, create the bound one (the
+  `npm trust` command comes with npm 12 and is not in npm 10, so run it as `npx npm@12 trust ...`
   if `npm` is older; the flags below are the ones `npx npm@12 trust github --help` lists; run it
   logged in to npm with 2FA):
 
