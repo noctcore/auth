@@ -114,7 +114,8 @@ export async function requestEmailChange<U extends AuthUser, A>(
 
   if (locked) return changeFailed(core, session.userId, locked, meta);
 
-  const parsed = core.parseEmail(input.newEmail);
+  // The domain policy too, before the address is looked up (see register.ts).
+  const parsed = core.parseNewEmail(input.newEmail);
 
   if (!parsed.ok) return changeFailed(core, session.userId, parsed, meta);
 

@@ -20,6 +20,7 @@ import type { AuthUser, UserStore } from '../ports/stores';
 import type { SessionManager } from '../session/session-manager';
 import type { AttributeSchema } from '../session/session-types';
 import type { NormalizedEmail, ResolvedEmailNormalizer } from '../shared/email';
+import type { ResolvedEmailDomainPolicy } from '../shared/email-domains';
 import type { RequestMeta } from '../shared/meta';
 import type { DoorRules } from '../throttle/door-rules';
 import type { NewLock } from '../throttle/rules';
@@ -45,6 +46,8 @@ export interface CoreDependencies<U extends AuthUser, A> {
   readonly attributeSchema: AttributeSchema<A> | undefined;
   /** The normaliser resolved from `email.normalize`: every address goes through it. */
   readonly emails: ResolvedEmailNormalizer;
+  /** The policy resolved from `email.domainPolicy`: whether a normalised address's domain may come in. */
+  readonly domains: ResolvedEmailDomainPolicy;
   /**
    * Keys for trusted-device tokens, derived from the server secret and from
    * each previous secret of a rotation: current first, the only one that signs.

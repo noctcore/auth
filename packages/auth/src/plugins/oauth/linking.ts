@@ -547,6 +547,11 @@ export async function loginWithIdentity<A>(
     return signIn(r, user, { ...input, created: false, admitted: admitted.value });
   }
 
+  // A new account introduces the address: `email.domainPolicy` decides, as
+  // at sign-up. An account that already holds it (above) is not a new address.
+  if (!core.admitsDomain(email))
+    return refused(r, 'email_domain_not_allowed', 'email_domain_denied', meta);
+
   if (await core.isAddressHeld(email))
     return refused(r, 'oauth_link_required', 'address_held', meta, undefined, 'oauth.link_refused');
 

@@ -12,3 +12,12 @@ export function describeError(error: unknown): string {
     return 'unprintable error';
   }
 }
+
+/**
+ * The class name of a caught error, for log fields where even the message is
+ * too much (it could quote an address): `TypeError`, or the `typeof` of a
+ * thrown value that is not an Error.
+ */
+export function errorClassName(error: unknown): string {
+  return error instanceof Error ? error.constructor.name : typeof error;
+}

@@ -1,0 +1,245 @@
+/**
+ * Which domains may bring an address in. One decision, made once and the same
+ * at every door that introduces an address to an account: sign-up, an email
+ * change request, creating an invitation, accepting one (into an account or by
+ * signing up) and a first sign-in through an OAuth provider. Signing in, a
+ * password reset and everything else an existing address does are not doors:
+ * an account whose domain is denied later keeps working.
+ *
+ * The decision reads the domain of the address AFTER the configured
+ * `email.normalize` policy, so `Example.COM`, `example.com` and (under the
+ * `unicode` policy) a Unicode spelling and its punycode are one domain. The
+ * rule entries go through the same normaliser at startup, so an entry is
+ * matched in the spelling addresses are stored in.
+ *
+ * Rule syntax (`allow` and `deny` entries):
+ *
+ * - `example.com` matches that domain only, never a subdomain.
+ * - `*.example.com` matches every subdomain of `example.com`, at any depth
+ *   (`mail.example.com`, `a.b.example.com`), never `example.com` itself:
+ *   list both to cover both. `*.` is the only wildcard, and only in front.
+ *
+ * Matching is by whole labels: `evilexample.com` is not a subdomain of
+ * `example.com`, and `example.com.evil.net` is not `example.com`.
+ *
+ * Guide: Build, "Email domains".
+ */
+import type { EmailVerdict, NormalizedEmail, ResolvedEmailNormalizer } from './email';
+import { errorClassName } from './describe-error';
+import { AuthConfigError } from './errors';
+import { decodePunycode } from './punycode';
+
+/** What a domain policy function answers for a domain. */
+export type EmailDomainDecision = 'allow' | 'deny';
+
+/**
+ * Decides a domain yourself. Gets the normalised domain (lowercase, in the
+ * spelling `email.normalize` stores) and must answer `'allow'` or `'deny'`
+ * synchronously. A throw or any other answer (a Promise included) denies the
+ * address and is logged with a fixed message, never the domain.
+ */
+export type EmailDomainDecider = (domain: string) => EmailDomainDecision;
+
+/**
+ * Lists of domain rules (see the rule syntax above). With `allow`, only a
+ * domain that matches it gets in; `deny` wins over `allow`.
+ */
+export interface EmailDomainRules {
+  readonly allow?: readonly string[];
+  readonly deny?: readonly string[];
+}
+
+/** `email.domainPolicy`: rule lists, or a function that decides. */
+export type EmailDomainPolicy = EmailDomainRules | EmailDomainDecider;
+
+/** The policy `createAuth` resolved: true when the address's domain may come in. */
+export type ResolvedEmailDomainPolicy = (email: NormalizedEmail) => boolean;
+
+/** Hears about a policy function that throws or answers something else. */
+export type EmailDomainPolicyErrorHandler = (
+  message: string,
+  details?: { readonly errorName: string },
+) => void;
+
+const WILDCARD = '*.';
+// The mailbox every host must have (RFC 5321), so a normaliser that checks
+// the local part has no reason to refuse the probe address.
+const PROBE_LOCAL = 'postmaster';
+// The label put in front of a wildcard entry, so `*.com` is probed as a host
+// name (`a.com`) rather than a bare top-level domain no policy accepts.
+const PROBE_LABEL = 'a.';
+const KEYS: ReadonlySet<string> = new Set(['allow', 'deny']);
+// What the URL parser reads as more than a host, or strips without a word.
+const NOT_HOST = /[\p{Cc}\p{White_Space}/\\?#:@%[\]]/u;
+
+/**
+ * The domain of a normalised address, without trailing dots. Every built-in
+ * policy refuses a trailing dot already; a custom normaliser could keep one,
+ * and `example.com.` names the same host as `example.com`.
+ */
+function domainOf(email: string): string {
+  return email.slice(email.lastIndexOf('@') + 1).replace(/\.+$/u, '');
+}
+
+/** Exact domains, and the parents whose every subdomain matches. */
+interface RuleSet {
+  readonly exact: ReadonlySet<string>;
+  readonly below: ReadonlySet<string>;
+}
+
+function matches(rules: RuleSet, domain: string): boolean {
+  if (rules.exact.has(domain)) return true;
+
+  // Every parent, whole labels only: `a.b.example.com` checks `b.example.com`,
+  // `example.com` and `com`.
+  for (let dot = domain.indexOf('.'); dot !== -1; dot = domain.indexOf('.', dot + 1))
+    if (rules.below.has(domain.slice(dot + 1))) return true;
+
+  return false;
+}
+
+/**
+ * The ASCII (punycode) form of a host name. A name the URL parser would read
+ * as more than a host (credentials, a port, a path, whitespace it strips) is
+ * returned as it is, for the normaliser to judge: `a@example.com` or
+ * `exa\tmple.com` must not become `example.com` here.
+ */
+function asciiForm(name: string): string {
+  if (NOT_HOST.test(name)) return name;
+
+  try {
+    return new URL(`http://${name}/`).hostname;
+  } catch {
+    return name;
+  }
+}
+
+/** Every `xn--` label decoded to its Unicode form (a label that does not decode is kept). */
+function unicodeForm(name: string): string {
+  return name
+    .split('.')
+    .map((label) =>
+      label.toLowerCase().startsWith('xn--') ? (decodePunycode(label.slice(4)) ?? label) : label,
+    )
+    .join('.');
+}
+
+/**
+ * The domain an entry names, as the normaliser spells it. The entry is tried
+ * as typed, then in its punycode form, then in its Unicode form, so a rule
+ * written either way matches the one form the policy stores (punycode under
+ * `standard` and `ascii`, Unicode under `unicode`).
+ */
+function resolveEntry(
+  emails: ResolvedEmailNormalizer,
+  key: string,
+  entry: unknown,
+): { readonly below: boolean; readonly domain: string } {
+  if (typeof entry !== 'string')
+    throw new AuthConfigError(`email.domainPolicy.${key} must list domains as strings`);
+
+  const below = entry.startsWith(WILDCARD);
+  const name = below ? entry.slice(WILDCARD.length) : entry;
+
+  for (const spelling of [name, asciiForm(name), unicodeForm(name)]) {
+    const verdict: EmailVerdict = emails(`${PROBE_LOCAL}@${below ? PROBE_LABEL : ''}${spelling}`);
+
+    if (!verdict.ok) continue;
+
+    const domain = domainOf(verdict.email);
+
+    if (!below) return { below, domain };
+    if (domain.startsWith(PROBE_LABEL)) return { below, domain: domain.slice(PROBE_LABEL.length) };
+  }
+
+  throw new AuthConfigError(
+    `email.domainPolicy.${key} has an entry that is not a domain email.normalize accepts: ${JSON.stringify(entry)} (write a host name such as example.com, or *.example.com for its subdomains)`,
+  );
+}
+
+function ruleSet(emails: ResolvedEmailNormalizer, key: string, entries: unknown): RuleSet {
+  if (!Array.isArray(entries))
+    throw new AuthConfigError(`email.domainPolicy.${key} must be an array of domains`);
+
+  const exact = new Set<string>();
+  const below = new Set<string>();
+
+  for (const entry of entries as readonly unknown[]) {
+    const rule = resolveEntry(emails, key, entry);
+
+    (rule.below ? below : exact).add(rule.domain);
+  }
+
+  return { exact, below };
+}
+
+function deciderPolicy(
+  decide: EmailDomainDecider,
+  onError: EmailDomainPolicyErrorHandler,
+): ResolvedEmailDomainPolicy {
+  return (email) => {
+    try {
+      const decision: unknown = decide(domainOf(email));
+
+      if (decision === 'allow') return true;
+
+      if (decision !== 'deny')
+        onError("email.domainPolicy returned neither 'allow' nor 'deny'; refusing the address");
+
+      return false;
+    } catch (error) {
+      onError('email.domainPolicy threw; refusing the address', {
+        errorName: errorClassName(error),
+      });
+
+      return false;
+    }
+  };
+}
+
+const allowEvery: ResolvedEmailDomainPolicy = () => true;
+
+/**
+ * Resolves `email.domainPolicy` against the resolved normaliser. Throws
+ * `AuthConfigError` for a value that is neither rule lists nor a function, an
+ * unknown key, an empty `allow` (it would refuse every address: leave it out
+ * to allow every domain), and an entry the normaliser does not accept as a
+ * domain in any spelling. `onError` hears about a function that throws or
+ * answers something else: a fixed message and at most the error's class name.
+ */
+export function resolveEmailDomainPolicy(
+  option: EmailDomainPolicy | undefined,
+  emails: ResolvedEmailNormalizer,
+  onError: EmailDomainPolicyErrorHandler,
+): ResolvedEmailDomainPolicy {
+  if (option === undefined) return allowEvery;
+
+  if (typeof option === 'function') return deciderPolicy(option, onError);
+
+  if (typeof option !== 'object' || option === null || Array.isArray(option))
+    throw new AuthConfigError(
+      'email.domainPolicy must be { allow?, deny? } lists of domains or a function',
+    );
+
+  for (const key of Object.keys(option))
+    if (!KEYS.has(key))
+      throw new AuthConfigError(
+        `email.domainPolicy has an unknown key ${JSON.stringify(key)}: use allow or deny`,
+      );
+
+  if (Array.isArray(option.allow) && option.allow.length === 0)
+    throw new AuthConfigError(
+      'email.domainPolicy.allow is empty, which refuses every address: leave it out to allow every domain',
+    );
+
+  const allow = option.allow === undefined ? null : ruleSet(emails, 'allow', option.allow);
+  const deny = option.deny === undefined ? null : ruleSet(emails, 'deny', option.deny);
+
+  return (email) => {
+    const domain = domainOf(email);
+
+    if (deny && matches(deny, domain)) return false;
+
+    return allow ? matches(allow, domain) : true;
+  };
+}

@@ -6,6 +6,7 @@
  * comparison, every stored address and every counter key derived from an
  * address goes through it.
  */
+import { errorClassName } from './describe-error';
 import { AuthConfigError } from './errors';
 import { decodePunycode } from './punycode';
 
@@ -500,10 +501,6 @@ export type EmailNormalizerErrorHandler = (
   details?: { readonly errorName: string },
 ) => void;
 
-function errorName(error: unknown): string {
-  return error instanceof Error ? error.constructor.name : typeof error;
-}
-
 function customPolicy(
   normalize: EmailNormalizer,
   onError: EmailNormalizerErrorHandler,
@@ -532,7 +529,7 @@ function customPolicy(
 
       return accepted(value);
     } catch (error) {
-      onError('email.normalize threw; refusing the address', { errorName: errorName(error) });
+      onError('email.normalize threw; refusing the address', { errorName: errorClassName(error) });
 
       return INVALID;
     }

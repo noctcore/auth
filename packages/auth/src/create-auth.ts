@@ -60,6 +60,7 @@ import type { AuthUser, SessionStore, StoredSession } from './ports/stores';
 import { SessionManager } from './session/session-manager';
 import { assertBoolean, assertString } from './shared/config-checks';
 import { resolveEmailNormalizer } from './shared/email';
+import { resolveEmailDomainPolicy } from './shared/email-domains';
 import { AuthConfigError } from './shared/errors';
 import type { RequestMeta } from './shared/meta';
 import { DEVICE_CLOCK_SKEW_MS } from './shared/clock-skew';
@@ -207,6 +208,11 @@ export function createAuth<
     logger.error(message, details ?? {}),
   );
 
+  // After the normaliser: the rule entries are spelled the way it stores domains.
+  const domains = resolveEmailDomainPolicy(config.email?.domainPolicy, emails, (message, details) =>
+    logger.error(message, details ?? {}),
+  );
+
   // A key left out, undefined or null keeps its default instead of overwriting it.
   const policy = { ...DEFAULT_PASSWORD_POLICY, ...definedKeys(config.password.policy) };
 
@@ -288,6 +294,7 @@ export function createAuth<
     cookie,
     attributeSchema: config.session?.attributes,
     emails,
+    domains,
     deviceKeys,
     handleKeys,
     pluginKeys,
@@ -400,6 +407,13 @@ export function createAuth<
      * or looks up an address, so it matches what the flows store.
      */
     normalizeEmail: (email: unknown) => core.normalizeEmail(email),
+    /**
+     * Whether an address may be introduced: the `email.normalize` policy
+     * accepts it and `email.domainPolicy` lets its domain in. Ask it on every
+     * path of your app that creates a user or gives one an address (admin
+     * create, imports, your own SSO), as the flows do.
+     */
+    admitsEmail: (email: unknown) => core.parseNewEmail(email).ok,
     /**
      * Ends the lockout left by a revert that could not restore the address,
      * and voids the owner's revert link and the hold on the old address with

@@ -27,6 +27,12 @@ export {
   type EmailPolicy,
   type NormalizedEmail,
 } from './shared/email';
+export type {
+  EmailDomainDecider,
+  EmailDomainDecision,
+  EmailDomainPolicy,
+  EmailDomainRules,
+} from './shared/email-domains';
 export {
   AuthConfigError,
   fail,

@@ -1,0 +1,346 @@
+// The domain policy behind `email.domainPolicy`: the rule syntax (exact
+// domains, `*.` for subdomains), matching by whole labels on the normalised
+// domain, entries resolved through the same normaliser in either IDN
+// spelling, the startup refusals, and a policy function that fails closed.
+import { describe, expect, it, vi } from 'vitest';
+
+import {
+  resolveEmailDomainPolicy,
+  type EmailDomainPolicy,
+  type EmailDomainPolicyErrorHandler,
+} from '../../src/shared/email-domains';
+import {
+  resolveEmailNormalizer,
+  type EmailNormalizer,
+  type EmailPolicy,
+} from '../../src/shared/email';
+import { AuthConfigError } from '../../src/shared/errors';
+
+const quiet = () => undefined;
+
+function policy(
+  option: EmailDomainPolicy | undefined,
+  normalize: EmailPolicy | EmailNormalizer = 'standard',
+  onError: EmailDomainPolicyErrorHandler = quiet,
+) {
+  const emails = resolveEmailNormalizer(normalize, quiet);
+  const decide = resolveEmailDomainPolicy(option, emails, onError);
+
+  /** Whether the address (normalised first, as the flows do) may come in. */
+  return (address: string): boolean => {
+    const verdict = emails(address);
+
+    if (!verdict.ok) throw new Error(`the test address ${address} is not valid`);
+
+    return decide(verdict.email);
+  };
+}
+
+const BUCHER_UNICODE = 'bücher.de';
+const BUCHER_ASCII = 'xn--bcher-kva.de';
+
+describe('no policy', () => {
+  it('lets every domain in', () => {
+    const admits = policy(undefined);
+
+    expect(admits('a@example.com')).toBe(true);
+    expect(admits('a@mailinator.com')).toBe(true);
+  });
+});
+
+describe('an exact entry', () => {
+  const admits = policy({ deny: ['example.com'] });
+
+  it('matches that domain in any case or surrounding whitespace', () => {
+    expect(admits('a@example.com')).toBe(false);
+    expect(admits('A@EXAMPLE.COM')).toBe(false);
+    expect(admits('  a@Example.Com ')).toBe(false);
+  });
+
+  it('never matches a subdomain, a longer name or the domain as a prefix', () => {
+    expect(admits('a@mail.example.com')).toBe(true);
+    expect(admits('a@evilexample.com')).toBe(true);
+    expect(admits('a@example.com.evil.net')).toBe(true);
+    expect(admits('a@example.co')).toBe(true);
+  });
+
+  it('is resolved through the normaliser, so its own case does not matter', () => {
+    const upper = policy({ deny: ['EXAMPLE.Com'] });
+
+    expect(upper('a@example.com')).toBe(false);
+  });
+});
+
+describe('a wildcard entry', () => {
+  const admits = policy({ deny: ['*.example.com'] });
+
+  it('matches every subdomain at any depth', () => {
+    expect(admits('a@mail.example.com')).toBe(false);
+    expect(admits('a@a.b.c.example.com')).toBe(false);
+    expect(admits('a@evil.com.example.com')).toBe(false);
+  });
+
+  it('never matches the domain itself or a name that only ends in the same letters', () => {
+    expect(admits('a@example.com')).toBe(true);
+    expect(admits('a@evilexample.com')).toBe(true);
+    expect(admits('a@mail.evilexample.com')).toBe(true);
+    expect(admits('a@example.com.evil.net')).toBe(true);
+  });
+
+  it('can name a whole top-level domain', () => {
+    const tld = policy({ deny: ['*.test'] });
+
+    expect(tld('a@example.test')).toBe(false);
+    expect(tld('a@a.b.test')).toBe(false);
+    expect(tld('a@example.com')).toBe(true);
+  });
+
+  it('covers the domain too only when it is listed as well', () => {
+    const both = policy({ deny: ['example.com', '*.example.com'] });
+
+    expect(both('a@example.com')).toBe(false);
+    expect(both('a@mail.example.com')).toBe(false);
+    expect(both('a@example.org')).toBe(true);
+  });
+});
+
+describe('allow and deny together', () => {
+  it('with allow, only a matching domain gets in', () => {
+    const admits = policy({ allow: ['acme.com', '*.acme.com'] });
+
+    expect(admits('a@acme.com')).toBe(true);
+    expect(admits('a@eu.acme.com')).toBe(true);
+    expect(admits('a@acme.co')).toBe(false);
+    expect(admits('a@notacme.com')).toBe(false);
+    expect(admits('a@acme.com.evil.net')).toBe(false);
+  });
+
+  it('deny wins over allow', () => {
+    const admits = policy({ allow: ['*.acme.com'], deny: ['contractors.acme.com'] });
+
+    expect(admits('a@eu.acme.com')).toBe(true);
+    expect(admits('a@contractors.acme.com')).toBe(false);
+  });
+
+  it('an empty deny list denies nothing', () => {
+    expect(policy({ deny: [] })('a@example.com')).toBe(true);
+  });
+});
+
+describe('internationalised domains', () => {
+  it('under standard, an entry in Unicode matches the punycode addresses are stored in', () => {
+    const admits = policy({ deny: [BUCHER_UNICODE, `*.${BUCHER_UNICODE}`] });
+
+    expect(admits(`a@${BUCHER_ASCII}`)).toBe(false);
+    expect(admits(`a@mail.${BUCHER_ASCII}`)).toBe(false);
+    expect(admits('a@bucher.de')).toBe(true);
+  });
+
+  it('under standard, a punycode entry matches as written', () => {
+    expect(policy({ deny: [BUCHER_ASCII] })(`a@${BUCHER_ASCII.toUpperCase()}`)).toBe(false);
+  });
+
+  it('under unicode, a punycode entry matches the Unicode form addresses are stored in', () => {
+    const admits = policy({ deny: [BUCHER_ASCII, `*.${BUCHER_ASCII}`] }, 'unicode');
+
+    expect(admits(`a@${BUCHER_UNICODE}`)).toBe(false);
+    expect(admits('a@BÜCHER.DE')).toBe(false);
+    expect(admits('a@bücher.de')).toBe(false);
+    expect(admits(`a@mail.${BUCHER_UNICODE}`)).toBe(false);
+    expect(admits('a@bucher.de')).toBe(true);
+  });
+
+  it('under unicode, an upper-case punycode entry and a Unicode entry match too', () => {
+    expect(policy({ deny: ['XN--BCHER-KVA.DE'] }, 'unicode')(`a@${BUCHER_UNICODE}`)).toBe(false);
+    expect(policy({ deny: ['BÜCHER.DE'] }, 'unicode')(`a@${BUCHER_UNICODE}`)).toBe(false);
+  });
+
+  it('refuses an entry whose punycode does not decode, under unicode', () => {
+    expect(() => policy({ deny: ['xn--zzzzzzzzzzzzzz.de'] }, 'unicode')).toThrow(AuthConfigError);
+  });
+});
+
+describe('a custom normaliser', () => {
+  // Folds one provider's alias domain onto its main one and keeps a trailing dot.
+  const folding: EmailNormalizer = (email) => {
+    const value = email.trim().toLowerCase();
+
+    if (!/^[a-z0-9.+-]+@[a-z0-9.-]+$/u.test(value)) return null;
+
+    return value.replace(/@googlemail\.com(\.?)$/u, '@gmail.com$1');
+  };
+
+  it('matches the domain it produces, so an alias domain is the main one', () => {
+    const admits = policy({ deny: ['gmail.com'] }, folding);
+
+    expect(admits('a@googlemail.com')).toBe(false);
+    expect(admits('a@gmail.com')).toBe(false);
+  });
+
+  it('matches a domain the normaliser keeps a trailing dot on as the same host', () => {
+    expect(policy({ deny: ['gmail.com'] }, folding)('a@gmail.com.')).toBe(false);
+    expect(policy({ deny: ['gmail.com.'] }, folding)('a@gmail.com')).toBe(false);
+    expect(policy({ deny: ['*.example.com'] }, folding)('a@mail.example.com..')).toBe(false);
+  });
+
+  it('refuses a wildcard entry the normaliser rewrites out of its subdomain', () => {
+    const flattening: EmailNormalizer = (email) =>
+      /^[a-z0-9]+@[a-z0-9.]+$/u.test(email) ? email.replace(/@a\./u, '@') : null;
+
+    expect(() => policy({ deny: ['*.example.com'] }, flattening)).toThrow(
+      /email\.domainPolicy\.deny has an entry/u,
+    );
+  });
+});
+
+describe('startup refusals', () => {
+  it.each([
+    ['a string', 'example.com'],
+    ['an array', ['example.com']],
+    ['null', null],
+    ['a number', 1],
+  ])('refuses %s as the policy', (_, option) => {
+    expect(() => policy(option as never)).toThrow(
+      'email.domainPolicy must be { allow?, deny? } lists of domains or a function',
+    );
+  });
+
+  it('refuses an unknown key, so a typo cannot leave a list unapplied', () => {
+    expect(() => policy({ block: ['example.com'] } as never)).toThrow(
+      'email.domainPolicy has an unknown key "block": use allow or deny',
+    );
+  });
+
+  it('refuses an empty allow list, which would refuse every address', () => {
+    expect(() => policy({ allow: [] })).toThrow(
+      'email.domainPolicy.allow is empty, which refuses every address: leave it out to allow every domain',
+    );
+  });
+
+  it('refuses a list that is not an array', () => {
+    expect(() => policy({ deny: 'example.com' } as never)).toThrow(
+      'email.domainPolicy.deny must be an array of domains',
+    );
+
+    expect(() => policy({ allow: 'example.com' } as never)).toThrow(
+      'email.domainPolicy.allow must be an array of domains',
+    );
+  });
+
+  it('refuses an entry that is not a string', () => {
+    expect(() => policy({ allow: [42] } as never)).toThrow(
+      'email.domainPolicy.allow must list domains as strings',
+    );
+  });
+
+  it.each([
+    'localhost',
+    '*',
+    '*.',
+    'exa mple.com',
+    'example..com',
+    '*.*.example.com',
+    'ex*ample.com',
+    'a@example.com',
+    'bücher.de@example.com',
+    'bücher.de/path',
+    'bücher.de:8080',
+    'büch\ter.de',
+    'exa\tmple.com',
+    '127.0.0.1',
+    '',
+  ])('refuses %j, which is not a domain the normaliser accepts', (entry) => {
+    expect(() => policy({ deny: [entry] })).toThrow(
+      `email.domainPolicy.deny has an entry that is not a domain email.normalize accepts: ${JSON.stringify(entry)} (write a host name such as example.com, or *.example.com for its subdomains)`,
+    );
+  });
+});
+
+describe('a policy function', () => {
+  it('gets the normalised domain and decides', () => {
+    const decide = vi.fn((domain: string) => (domain === 'blocked.com' ? 'deny' : 'allow'));
+    const admits = policy(decide);
+
+    expect(admits('A@Blocked.COM')).toBe(false);
+    expect(admits('a@example.com')).toBe(true);
+    expect(decide.mock.calls).toEqual([['blocked.com'], ['example.com']]);
+  });
+
+  it('gets the domain without a trailing dot a custom normaliser kept', () => {
+    const decide = vi.fn(() => 'allow' as const);
+    const keepDot: EmailNormalizer = (email) => (/^[a-z]+@[a-z.]+$/u.test(email) ? email : null);
+
+    policy(decide, keepDot)('a@example.com.');
+
+    expect(decide).toHaveBeenCalledWith('example.com');
+  });
+
+  it('denies, and logs a fixed message, for any answer but allow or deny', () => {
+    const onError = vi.fn();
+
+    for (const answer of ['ALLOW', true, undefined, Promise.resolve('allow')]) {
+      expect(policy(() => answer as never, 'standard', onError)('a@example.com')).toBe(false);
+    }
+
+    expect(onError).toHaveBeenCalledTimes(4);
+
+    expect(onError).toHaveBeenLastCalledWith(
+      "email.domainPolicy returned neither 'allow' nor 'deny'; refusing the address",
+    );
+  });
+
+  it('denies a plain deny without logging', () => {
+    const onError = vi.fn();
+
+    expect(policy(() => 'deny', 'standard', onError)('a@example.com')).toBe(false);
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('denies when it throws, and logs only the error class, never the domain or the message', () => {
+    const onError = vi.fn();
+
+    const admits = policy(
+      () => {
+        throw new RangeError('secret.example.com is down');
+      },
+      'standard',
+      onError,
+    );
+
+    expect(admits('a@secret.example.com')).toBe(false);
+
+    expect(onError).toHaveBeenCalledWith('email.domainPolicy threw; refusing the address', {
+      errorName: 'RangeError',
+    });
+
+    expect(JSON.stringify(onError.mock.calls)).not.toContain('secret');
+  });
+
+  it('names a thrown value that is not an Error by its type', () => {
+    const onError = vi.fn();
+
+    policy(
+      () => {
+        // eslint-disable-next-line @typescript-eslint/only-throw-error -- the case under test
+        throw 'down';
+      },
+      'standard',
+      onError,
+    )('a@example.com');
+
+    expect(onError).toHaveBeenCalledWith('email.domainPolicy threw; refusing the address', {
+      errorName: 'string',
+    });
+  });
+});
+
+describe('a large list', () => {
+  it('loads and decides every entry', () => {
+    const deny = Array.from({ length: 20_000 }, (_, i) => `d${i}.example`);
+    const admits = policy({ deny });
+
+    expect(admits('a@d0.example')).toBe(false);
+    expect(admits('a@d19999.example')).toBe(false);
+    expect(admits('a@d20000.example')).toBe(true);
+  });
+});
