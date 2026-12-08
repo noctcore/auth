@@ -1,11 +1,12 @@
+import { existsSync } from 'node:fs';
 import { defineConfig } from 'prisma/config';
 
-// The CLI reads the schema from the URL; the app passes it to the adapter (src/lib/db.ts).
-const url = new URL(process.env['DATABASE_URL'] ?? 'postgresql://auth:auth@localhost:5440/auth');
+// Settings in .env (see .env.example) apply; the shell's environment wins.
+if (existsSync('.env')) process.loadEnvFile('.env');
 
-url.searchParams.set('schema', 'example_nextjs');
-
+// The CLI reads the Postgres schema from the URL's `schema` parameter (none
+// means `public`); the app reads the same parameter (src/lib/db.ts).
 export default defineConfig({
   schema: 'prisma/schema.prisma',
-  datasource: { url: url.toString() },
+  datasource: { url: process.env['DATABASE_URL'] ?? 'postgresql://auth:auth@localhost:5440/auth' },
 });
