@@ -3,7 +3,7 @@
  * start, show the code, poll at the interval the server sets, and keep the
  * API key it hands back. The end-to-end test drives `deviceLogin` itself.
  *
- *   APP_URL=http://localhost:3000 bun src/device-cli.ts
+ *   APP_URL=http://localhost:3000 npm run device-cli
  *
  * The device code is the CLI's secret: it is never printed, logged or sent
  * anywhere but the token route. The user code is what the user types on the
