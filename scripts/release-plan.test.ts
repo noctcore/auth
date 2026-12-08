@@ -1,0 +1,93 @@
+import { describe, expect, test } from 'bun:test';
+
+import { isPublished, parseTags, releaseTags, type Manifest, type Runner } from './release-plan.js';
+
+const manifest: Manifest = { name: '@noctcore/auth-nestjs', version: '0.14.0' };
+const notFound = { status: 1, stdout: '', stderr: 'npm error code E404' };
+
+function runner(result: { status: number | null; stdout: string; stderr: string }): Runner {
+  return () => result;
+}
+
+const quiet = (): void => {};
+
+describe('release plan', () => {
+  test('npm showing the version counts as published without asking git', () => {
+    const run = runner({ status: 0, stdout: '0.14.0\n', stderr: '' });
+
+    expect(
+      isPublished(manifest, run, () => {
+        throw new Error('git must not be asked');
+      }),
+    ).toBe(true);
+  });
+
+  test('exit 0 with other output is an error, not a publish', () => {
+    const run = runner({ status: 0, stdout: '0.13.0\n', stderr: '' });
+
+    expect(() => isPublished(manifest, run, () => new Set())).toThrow('returned');
+  });
+
+  test('E404 with the per-package tag counts as published and prints a note', () => {
+    const lines: string[] = [];
+    const tags = new Set(['@noctcore/auth-nestjs@0.14.0']);
+
+    expect(
+      isPublished(
+        manifest,
+        runner(notFound),
+        () => tags,
+        (line) => lines.push(line),
+      ),
+    ).toBe(true);
+
+    expect(lines[0]).toContain('tag @noctcore/auth-nestjs@0.14.0 exists');
+  });
+
+  test('E404 with the combined v tag counts as published', () => {
+    expect(isPublished(manifest, runner(notFound), () => new Set(['v0.14.0']), quiet)).toBe(true);
+  });
+
+  test('E404 with no tag for this version is unpublished', () => {
+    const tags = new Set(['@noctcore/auth-nestjs@0.13.0', 'v0.13.0']);
+
+    expect(isPublished(manifest, runner(notFound), () => tags, quiet)).toBe(false);
+  });
+
+  test('other npm failures fail the run', () => {
+    const run = runner({ status: 1, stdout: '', stderr: 'npm error code ENOTFOUND' });
+
+    expect(() => isPublished(manifest, run, () => new Set())).toThrow('npm view failed');
+  });
+
+  test('a hostile name or version never reaches a command', () => {
+    const run: Runner = () => {
+      throw new Error('no command may run');
+    };
+
+    const none = (): Set<string> => new Set();
+
+    expect(() => isPublished({ name: '@a/b; rm -rf', version: '1.0.0' }, run, none)).toThrow(
+      'unexpected package name',
+    );
+
+    expect(() => isPublished({ name: '@a/b', version: '1.0.0 && x' }, run, none)).toThrow(
+      'unexpected package name',
+    );
+  });
+
+  test('parseTags reads ls-remote output and folds peeled lines', () => {
+    const output = [
+      'abc\trefs/tags/v0.14.0',
+      'def\trefs/tags/@noctcore/auth@0.14.0',
+      'def\trefs/tags/@noctcore/auth@0.14.0^{}',
+      'ghi\trefs/heads/main',
+    ].join('\n');
+
+    expect([...parseTags(output)].sort()).toEqual(['@noctcore/auth@0.14.0', 'v0.14.0']);
+  });
+
+  test('release tags are the shapes the workflow pushes', () => {
+    expect(releaseTags(manifest)).toEqual(['@noctcore/auth-nestjs@0.14.0', 'v0.14.0']);
+  });
+});
