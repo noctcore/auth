@@ -38,6 +38,7 @@ import {
   copyFileSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
@@ -46,7 +47,7 @@ import {
 } from 'node:fs';
 import { builtinModules } from 'node:module';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { build, type Plugin } from 'esbuild';
@@ -167,8 +168,51 @@ function installFixture(fixture: string, tarballs: ReadonlyMap<string, string>):
  * Checks that every package that depends on `@noctcore/auth` resolves it to the
  * copy installed from the packed tarball (the fixture's top-level one), not to a
  * nested or registry copy: Node resolution from each package's real directory.
+ * It first proves that each top-level installed package holds the files of its
+ * packed tarball (unpacked beside the fixture), so the top-level copy that the
+ * resolution is compared with is itself the tarball and not a registry copy.
  */
-function checkAuthResolution(fixture: string): void {
+function checkAuthResolution(
+  fixture: string,
+  tarballs: ReadonlyMap<string, string>,
+  unpackDir: string,
+): void {
+  const before = problems.length;
+
+  for (const [name, tarball] of tarballs) {
+    const target = join(unpackDir, name.replace(/\W/gu, '_'));
+
+    mkdirSync(target, { recursive: true });
+
+    const unpacked = spawnSync('tar', ['-xzf', tarball, '-C', target], { encoding: 'utf8' });
+
+    if (unpacked.status !== 0) {
+      problems.push(
+        `could not unpack ${tarball} to compare it with the install: ${unpacked.stderr}`,
+      );
+
+      continue;
+    }
+
+    const root = join(target, 'package');
+    const installed = join(fixture, 'node_modules', name);
+
+    const differing = readdirSync(root, { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile())
+      .map((entry) => relative(root, join(entry.parentPath, entry.name)))
+      .filter((file) => {
+        const copy = join(installed, file);
+
+        return !existsSync(copy) || !readFileSync(copy).equals(readFileSync(join(root, file)));
+      });
+
+    if (differing.length > 0) {
+      problems.push(
+        `${name} in the fixture differs from its packed tarball (${differing.slice(0, 3).join(', ')}): it was not installed from the tarball`,
+      );
+    }
+  }
+
   const top = join(fixture, 'node_modules', '@noctcore', 'auth', 'package.json');
 
   if (!existsSync(top)) {
@@ -202,7 +246,10 @@ function checkAuthResolution(fixture: string): void {
     }
   }
 
-  console.log('@noctcore/auth resolves to the packed tarball for every adapter');
+  if (problems.length === before)
+    console.log(
+      'installs match the packed tarballs; @noctcore/auth resolves to its tarball copy for every adapter',
+    );
 }
 
 /** Runs tsc for one mode and returns the errors that are in our files. */
@@ -425,7 +472,7 @@ try {
     );
   }
 
-  checkAuthResolution(fixture);
+  checkAuthResolution(fixture, tarballs, join(scratch, 'unpacked'));
 
   // Read the entry points from what was installed, not from the source tree.
   const specifiers = published.flatMap(({ manifest }) => {
