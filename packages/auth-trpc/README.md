@@ -37,4 +37,4 @@ Needs `@trpc/server` 11.22.1 or later (within 11) and `zod` 4.3 or later (within
 
 The guide, with the context on each adapter, sign-in and rotation, and the checks to run in a test: [Use with tRPC](https://noctcore.github.io/auth/build/trpc/).
 
-There is no tRPC example app: the guide's code is compiled with the docs site ([`site/snippets/build/trpc`](https://github.com/noctcore/auth/tree/main/site/snippets/build/trpc)), and the wiring of the flows and sessions behind a router is shown in the example apps [`examples/basic`](https://github.com/noctcore/auth/tree/main/examples/basic) and [`examples/nestjs`](https://github.com/noctcore/auth/tree/main/examples/nestjs).
+There is no tRPC example app: the guide's code is compiled with the docs site ([`site/snippets/build/trpc`](https://github.com/noctcore/auth/tree/main/site/snippets/build/trpc)), and the wiring of the flows and sessions behind a router is shown in the example apps [`examples/basic`](https://github.com/noctcore/auth/tree/main/examples/basic) and [`examples/nestjs-drizzle`](https://github.com/noctcore/auth/tree/main/examples/nestjs-drizzle).

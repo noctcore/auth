@@ -111,4 +111,4 @@ In a folder with drizzle-kit's `meta/_journal.json`, the command checks exactly 
 
 Guide: [Drizzle stores](https://noctcore.github.io/auth/build/drizzle/).
 
-Example app: [`examples/basic`](https://github.com/noctcore/auth/tree/main/examples/basic).
+Example app: [`examples/nestjs-drizzle`](https://github.com/noctcore/auth/tree/main/examples/nestjs-drizzle), NestJS on these stores and PostgreSQL only.

@@ -58,7 +58,7 @@ bun run services:up && bun run test:integration
 The examples share that database with the adapters' tests, so the root scripts run them through
 `scripts/run-example.ts`, which gives each its own Postgres schema (the `schema` parameter of
 `DATABASE_URL`); a copied example uses the default `public` schema. Run an example's own script
-the same way, e.g. `bun scripts/run-example.ts nestjs test:integration`, not from its folder.
+the same way, e.g. `bun scripts/run-example.ts nestjs-drizzle test:integration`, not from its folder.
 
 - `bun run format` rewrites every file with Prettier; `format:check` only reports.
 - `bun run lint` uses type information, so run it after `bun run build` (the adapters read the
