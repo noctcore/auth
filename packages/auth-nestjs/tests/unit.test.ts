@@ -483,7 +483,10 @@ function contextFor(
     getType: () => type,
     getHandler: () => Target.prototype.handle,
     getClass: () => Target,
-    switchToHttp: () => ({ getRequest: () => request, getResponse: () => ({}) }),
+    switchToHttp: () => ({
+      getRequest: () => request,
+      getResponse: () => ({ setHeader: () => undefined }),
+    }),
   } as unknown as ExecutionContext;
 }
 

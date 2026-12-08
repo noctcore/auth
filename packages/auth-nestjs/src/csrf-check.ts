@@ -44,6 +44,7 @@
  */
 import {
   csrfRequestAllowed,
+  enforceNoStore,
   handOutCsrfToken,
   isSafeMethod,
   readCsrfCookies,
@@ -57,6 +58,7 @@ import {
   handCsrfToken,
   header,
   markCsrfPassed,
+  noStoreForSession,
   pathOf,
   rawRequest,
   rawResponse,
@@ -72,7 +74,7 @@ const INTERNAL = JSON.stringify({ error: { code: 'internal' } });
 function send(res: RawResponse, status: number, body: string): void {
   res.statusCode = status;
   res.setHeader('content-type', 'application/json; charset=utf-8');
-  res.setHeader('cache-control', 'no-store');
+  enforceNoStore(res);
   res.end(body);
 }
 
@@ -129,6 +131,8 @@ async function check(
   const cookies = readCsrfCookies(csrf, header(req, 'cookie'));
   // Every cookie set here travels with the session cookie, so takes its SameSite.
   const sameSite = sameSiteFor(req, options);
+
+  noStoreForSession(res, state);
 
   // A token the core refused for good is cleared, so the browser stops
   // sending it. One another request may still be adopting is kept.

@@ -323,7 +323,7 @@ describe('csrfGate with a method override behind it', () => {
       expect(answer.status).toBe(403);
       expect(answer.body).toEqual({ error: { code: 'forbidden' } });
       expect(answer.setCookies).toEqual([]);
-      expect(answer.headers['cache-control']).toBe('no-store');
+      expect(answer.headers['cache-control']).toBe('private, no-store');
     });
 
     it('still refuses the gate-failing POST before the rewrite', async () => {

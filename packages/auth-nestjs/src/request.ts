@@ -21,6 +21,7 @@ import {
   appendSetCookie,
   clearsSessionCookie,
   clientIp,
+  enforceNoStore,
   isSafeMethod,
   resolveSameSite,
   type AuthUser,
@@ -222,8 +223,23 @@ export function principalOf(req: RawRequest): Principal | undefined {
   return principals.get(req);
 }
 
-/** Adds a `Set-Cookie` header, keeping the ones already set on the response. */
+/**
+ * Adds a `Set-Cookie` header, keeping the ones already set on the response,
+ * and keeps the response `Cache-Control: private, no-store` (the core's
+ * `appendSetCookie` and `enforceNoStore`).
+ */
 export const appendCookie: (res: RawResponse, spec: CookieSpec) => void = appendSetCookie;
+
+/**
+ * Keeps a response answered for a session out of shared caches: when the
+ * request carried a session token (validated or refused), the response is
+ * `Cache-Control: private, no-store` until its headers go out, over any
+ * `Cache-Control` a handler, an interceptor or a middleware of the app sets
+ * later (the core's `enforceNoStore`).
+ */
+export function noStoreForSession(res: RawResponse, state: SessionState): void {
+  if (state.token !== null) enforceNoStore(res);
+}
 
 /**
  * The session cookie's `SameSite` for this request's `Origin`, for every
