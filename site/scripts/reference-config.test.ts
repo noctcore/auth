@@ -251,7 +251,7 @@ const EXPECTED: Record<string, Record<string, string>> = {
     'session-cookie-secure': lit(cookieSecure),
     'session-cookie-samesite': str(cookieSameSite),
   },
-  email: { 'email-normalize': str(defaultPolicy) },
+  email: { 'email-normalize': str(defaultPolicy), 'email-domainpolicy': 'none' },
   registration: {
     'registration-revealexisting': lit(setting('revealExisting \\?\\? (\\w+)')),
     'registration-autologin': lit(setting('autoLogin \\?\\? (\\w+)')),

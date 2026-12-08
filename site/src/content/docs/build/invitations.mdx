@@ -56,11 +56,11 @@ The mail is the `invitation` event: `to`, `scope`, `inviterId`, `url` and `expir
 
 | Flow | Answers | Refusals |
 | --- | --- | --- |
-| `create({ session, scope, email, payload?, meta })` | `{ invitation }`, or `{ invitation: null }` when one is already pending | `invalid_email` (or `email_not_ascii` under the `ascii` email policy), `forbidden`, `rate_limited` |
+| `create({ session, scope, email, payload?, meta })` | `{ invitation }`, or `{ invitation: null }` when one is already pending | `invalid_email` (or `email_not_ascii` under the `ascii` email policy), `email_domain_not_allowed` (see [Email domains](/auth/build/email-domains/)), `forbidden`, `rate_limited` |
 | `list({ session, scope, meta })` | the scope's live invitations | `forbidden` |
 | `revoke({ session, scope, id, meta })` | | `forbidden` (also for an unknown id) |
-| `accept({ session, token, meta })` | the invitation | `invalid_token`, `forbidden`, `rate_limited`. `session` may be `null` only with `acceptWithoutSession` on; otherwise `forbidden` |
-| `register({ token, password, meta })` | `{ invitation, session }` | `invalid_token`, `email_in_use`, the password policy's codes, `rate_limited`, and any refusal of the session (for example `second_factor_required`) |
+| `accept({ session, token, meta })` | the invitation | `invalid_token`, `email_domain_not_allowed` (the domain was denied after the invitation was sent; not spent), `forbidden`, `rate_limited`. `session` may be `null` only with `acceptWithoutSession` on; otherwise `forbidden` |
+| `register({ token, password, meta })` | `{ invitation, session }` | `invalid_token`, `email_domain_not_allowed` (not spent), `email_in_use`, the password policy's codes, `rate_limited`, and any refusal of the session (for example `second_factor_required`) |
 
 The page at your `url` reads the token from the fragment. A signed-in visitor posts it to your accept route; a signed-out one chooses between signing in (then accept) and creating an account (register), or, with `acceptWithoutSession` on, accepts straight away. `register` checks the password against the policy before it looks up the address, marks the new address verified (the token proved the mailbox; if your user store refuses the mark, through the Prisma store's `writeWhere` say, or throws at it, the account goes on unverified and every hook sees `emailVerified: false`; a throw is logged as `Marking an invited address verified failed`), runs your `afterRegister` hooks, then `onAccept`, then issues the session. If the session is refused, the account and the membership already exist: the user signs in normally.
 

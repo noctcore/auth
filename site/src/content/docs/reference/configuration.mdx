@@ -217,6 +217,8 @@ Source: `shared/email.ts`. Why the default: [Email and requests](/auth/learn/des
 
 The policy applies everywhere: every flow and plugin, and `auth.normalizeEmail`.
 
+**`domainPolicy`** reads the domain the normalisation policy produced, and its entries go through that policy when `createAuth` starts, so write them in either IDN spelling. It is asked only where an address is introduced, never at sign-in or reset, and its refusal, `email_domain_not_allowed`, comes before any lookup by the address. `createAuth` refuses an unknown key, an empty `allow` and an entry that is not a domain. The rules, the doors and the shipped disposable-domain list (`@noctcore/auth/disposable-domains`) are in [Email domains](/auth/build/email-domains/).
+
 ### The built-in policies
 
 | Policy | What it does |

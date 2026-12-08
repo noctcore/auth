@@ -1,0 +1,61 @@
+---
+title: Email domains
+description: Denying throwaway mail services, allowing only your company's domains, or deciding per domain yourself, with one rule applied at every door that brings an address in.
+---
+
+import { Aside, Code } from '@astrojs/starlight/components';
+import policyTs from '../../../../snippets/build/email-domains/policy.ts?raw';
+
+`email.domainPolicy` decides which domains may bring an address in. The library applies the one decision at every door that introduces an address to an account, so a rule written once cannot be walked around through a door you forgot.
+
+## The doors
+
+| Door | When it asks |
+| --- | --- |
+| `register` | Right after the address is normalised, before the password is hashed or the address looked up. |
+| `requestEmailChange` | For the new address, before it is looked up. |
+| `invitations.create` | Before the inviter is read. |
+| `invitations.accept` | Again, before the account is read: the rule may have changed since the invitation was sent. A refused invitation is not spent. |
+| `invitations.register` | Again, before the password is hashed. Not spent either. |
+| OAuth sign-in | Only when it would create a new account. An existing account, signed in or linked by its address, is not a new address. |
+
+Signing in, password reset and everything else an existing address does are not doors: an account whose domain you deny later keeps working. Paths your own app owns (an admin "create user", imports, your own SSO) must ask `auth.admitsEmail(email)`, which answers true only when the `email.normalize` policy accepts the address and the domain policy lets it in.
+
+## The rules
+
+<Code code={policyTs} lang="ts" title="src/email-domains.ts" />
+
+| Entry | Matches |
+| --- | --- |
+| `example.com` | That domain only, never a subdomain. |
+| `*.example.com` | Every subdomain of `example.com` at any depth (`mail.example.com`, `a.b.example.com`), never `example.com` itself. List both to cover both. |
+
+- **`deny` wins over `allow`.** With `allow`, only a matching domain gets in.
+- **Matching is by whole labels**: `evilexample.com` is not under `*.example.com`, and `example.com.evil.net` is not `example.com`. A name such as `evil.com.example.com` is a real subdomain of `example.com`: whoever runs `example.com` decides what lives under it.
+- **Matching reads the normalised domain.** Case does not matter, and the entries go through the same `email.normalize` policy when `createAuth` starts, so an entry written in Unicode or in punycode matches the one form your policy stores (punycode under `'standard'` and `'ascii'`, Unicode under `'unicode'`). A custom normaliser that folds one domain onto another (an alias domain onto the provider's main one) is matched on what it produces.
+- **A function** gets the normalised domain and answers `'allow'` or `'deny'`, synchronously. A throw, a Promise or any other answer denies the address and logs a fixed message with the error's class name only.
+
+**`createAuth` refuses**, with an `AuthConfigError`: anything but `{ allow?, deny? }` lists or a function, an unknown key (a typo such as `block` would otherwise leave a list unapplied), an empty `allow` (it would refuse every address; leave it out instead), and an entry the normaliser does not accept as a domain in any spelling (`localhost`, `*`, `exa mple.com`, an address, an IP address).
+
+## The answer
+
+A refused address is answered `email_domain_not_allowed` (reason `email_domain_denied` in the audit row) at every door, an OAuth sign-in included. Show "this address cannot be used here, use another one".
+
+<Aside title="Not an account oracle">
+  The decision reads the domain alone and comes before anything is looked up by the address, so
+  a denied address with an account and one without get the same answer after the same store
+  calls, and sign-up hashes no password for either, as for an invalid address. The code does tell
+  anyone which domains you deny, by design: see [Enumeration](/auth/learn/enumeration/#a-denied-email-domain).
+</Aside>
+
+## The disposable-domain list
+
+`@noctcore/auth/disposable-domains` ships a list of throwaway mail domains as its own entry point, so an app that does not import it carries none of it, and nothing is fetched at runtime.
+
+- `disposableDomainRules`: each domain and its `*.` rule, ready for `deny`. Use this one: the source lists registrable domains and means them to cover their subdomains.
+- `disposableDomains`: the domains as the source lists them.
+- `disposableDomainsSource`: where the list comes from, the commit read, its date and the license.
+
+The list is the [disposable-email-domains](https://github.com/disposable-email-domains/disposable-email-domains) project's blocklist, dedicated to the public domain under CC0 1.0. It changes only with a release of this package. It is always behind: new throwaway domains appear every day, and no list names a provider's custom domains, so it raises the cost of throwaway sign-ups without stopping them. Add your own entries next to it.
+
+It adds about 160 KB to each of the ESM and CommonJS builds of that entry (about 63 KB gzipped). Loading it into a policy resolves every entry once, when `createAuth` starts: tens of milliseconds, more under the `'unicode'` policy.
