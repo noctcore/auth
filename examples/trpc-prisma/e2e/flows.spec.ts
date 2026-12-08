@@ -116,6 +116,9 @@ test.describe('flows', () => {
       .getByRole('button', { name: 'Sign out' })
       .click();
 
+    // Wait for the sign-out to land: navigating at once could abort it, and
+    // the still signed-in page would leave /sign-in for the account.
+    await expect(page.getByRole('heading', { level: 1, name: 'Sign in' })).toBeVisible();
     await signIn(page, email, { origin: CODE_ORIGIN, password: newPassword });
   });
 
