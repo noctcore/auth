@@ -41,6 +41,7 @@
 import {
   AuthConfigError,
   fail,
+  rateLimitIpKey,
   toMilliseconds,
   type AuthUser,
   type Duration,
@@ -552,7 +553,11 @@ function callerOf(
 ): string {
   const userId = keyBy === 'user' ? state.session?.userId : undefined;
 
-  if (!userId) return internals.options.auth.context.throttle.ipKey(state.meta.ip);
+  if (!userId) {
+    const { throttle } = internals.options.auth.context;
+
+    return throttle.ipKey ? throttle.ipKey(state.meta.ip) : rateLimitIpKey(state.meta.ip);
+  }
 
   return `user:${internals.options.auth.context.keyedHash(USER_KEY_PURPOSE, userId)}`;
 }
