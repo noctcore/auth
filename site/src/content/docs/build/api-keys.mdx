@@ -69,6 +69,7 @@ One `apiKeys` plugin per `createAuth`: a second instance is refused at startup.
 | `requireScope(key, scope, meta?)` | | `invalid_token` (the key expired since `verify`), `forbidden` (the key lacks the scope, `permits` says no for the owner now, or the object did not come from `verify`) |
 | `revokeAllForUser({ userId, meta? })` | `{ revoked }` | none: your admin or support tool, after your own checks |
 | `revokeLeaked({ token, meta? })` | `{ revoked }` | none: your scanner alert endpoint ([Secret scanners](#secret-scanners)) |
+| `allowedScopes` | a read-only list of the `scopes` the plugin was given, a property and not a call | none |
 
 `headers` takes a Fetch `Headers` or, on Node, `req.headersDistinct`: `req.headers` keeps only the first of two `Authorization` headers, so the refusal of a doubled header cannot work from it. Pass `url`, the full request URL with its path and query string, or a key sent in the URL cannot be caught. A missing `Authorization` header answers `invalid_token` (`api_key_missing`) before any window is read or counted, even for an address whose window is full.
 
