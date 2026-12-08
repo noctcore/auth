@@ -1,4 +1,4 @@
-// A197: slipping an address at a denied email domain past a door, or learning accounts from the refusal.
+// A199: slipping an address at a denied email domain past a door, or learning accounts from the refusal.
 //
 // The app denies a domain (a throwaway mail service, a domain after an
 // incident) or allows only its own. An attacker tries to bring an address at
@@ -54,7 +54,7 @@ function countingHashes() {
   return { hasher, counted };
 }
 
-describe('A197: slipping a denied email domain past a door', () => {
+describe('A199: slipping a denied email domain past a door', () => {
   describe('every door that introduces an address refuses it', () => {
     const policy = { deny: ['mailinator.com', '*.mailinator.com'] };
 
