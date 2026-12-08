@@ -16,12 +16,20 @@
  *   other errors pass through).
  *
  * Every response the wrapper returns, the handler's included, is marked
- * `Cache-Control: private, no-store`, so an authenticated answer is never
- * kept by a shared cache and handed to another user. A handler that sets its
- * own `Cache-Control` is overridden: a response that may be cached belongs in
- * a route that is not wrapped.
+ * `Cache-Control: private, no-store` (the core's `markNoStore`), so an
+ * authenticated answer is never kept by a shared cache and handed to another
+ * user. The library's header wins: a `Cache-Control` the handler set is
+ * replaced, and the cache headers a CDN reads before it (`CDN-Cache-Control`,
+ * `Surrogate-Control` and the others `isCacheHeader` names) are dropped. A
+ * response that may be cached belongs in a route that is not wrapped.
  */
-import { isSafeMethod, serializeCookie, type AuthUser, type CookieSpec } from '@noctcore/auth';
+import {
+  isSafeMethod,
+  markNoStore,
+  serializeCookie,
+  type AuthUser,
+  type CookieSpec,
+} from '@noctcore/auth';
 import {
   answersFailedSignOut,
   assertEntryOptions,
@@ -34,7 +42,7 @@ import {
 } from './action';
 import { handOut } from './csrf';
 import type { ResolvedOptions } from './options';
-import { fromRequest, NO_STORE } from './scope';
+import { fromRequest } from './scope';
 import type { RefusalCode } from './state';
 
 const STATUS: Record<RefusalCode, number> = {
@@ -45,11 +53,11 @@ const STATUS: Record<RefusalCode, number> = {
   internal: 500,
 };
 
-/** The handler's response (or the refusal) with the cookies set and caching turned off. */
+/** The handler's response (or the refusal) with the cookies set and caching turned off, over the handler's own cache headers. */
 function finish(response: Response, cookies: readonly CookieSpec[]): Response {
   const headers = new Headers(response.headers);
 
-  headers.set('cache-control', NO_STORE);
+  markNoStore(headers);
 
   for (const cookie of cookies) headers.append('set-cookie', serializeCookie(cookie));
 

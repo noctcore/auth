@@ -16,10 +16,18 @@
  * Next.js itself as the first when no proxy is configured.
  */
 import { headers as nextHeaders, cookies as nextCookies } from 'next/headers';
-import { clientIp, type CookieSpec, type RequestMeta } from '@noctcore/auth';
+import {
+  clientIp,
+  NO_STORE as CORE_NO_STORE,
+  type CookieSpec,
+  type RequestMeta,
+} from '@noctcore/auth';
 
-/** The `Cache-Control` of every response the adapter answers or hands cookies out on: never kept by a shared cache. */
-export const NO_STORE = 'private, no-store';
+/**
+ * The `Cache-Control` of every response the adapter answers or hands cookies
+ * out on, never kept by a shared cache: the core's `NO_STORE`.
+ */
+export const NO_STORE = CORE_NO_STORE;
 
 /** What the adapter reads from a request. */
 export interface RequestView {
