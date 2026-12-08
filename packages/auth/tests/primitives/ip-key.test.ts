@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import { sha256Hex } from '../../src/crypto/hash';
+import { canonicalIp, sameIp } from '../../src/shared/ip-canonical';
 import {
-  canonicalIp,
   DEFAULT_IPV6_PREFIX,
   MAX_IPV6_PREFIX,
   MIN_IPV6_PREFIX,
@@ -59,6 +59,23 @@ describe('canonicalIp', () => {
   it('refuses a value that is not a string without throwing', () => {
     expect(canonicalIp(undefined as never)).toBeUndefined();
     expect(canonicalIp(42 as never)).toBeUndefined();
+  });
+});
+
+describe('sameIp', () => {
+  it('matches every spelling of one address, and nothing else', () => {
+    expect(sameIp('203.0.113.9', '::ffff:203.0.113.9')).toBe(true);
+    expect(sameIp('::1', '0:0:0:0:0:0:0:1')).toBe(true);
+    expect(sameIp('2001:DB8::A', '2001:db8::a%eth0')).toBe(true);
+    expect(sameIp('2001:db8::a', '2001:db8::b')).toBe(false);
+    expect(sameIp('203.0.113.9', '203.0.113.10')).toBe(false);
+  });
+
+  it('matches text that is not an address only to the same text', () => {
+    expect(sameIp('unknown', 'unknown')).toBe(true);
+    expect(sameIp('unknown', 'Unknown')).toBe(false);
+    expect(sameIp('unknown', '203.0.113.9')).toBe(false);
+    expect(sameIp('203.0.113.9', 'unknown')).toBe(false);
   });
 });
 

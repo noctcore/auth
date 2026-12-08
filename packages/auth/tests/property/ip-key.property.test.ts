@@ -5,8 +5,9 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 
-import { canonicalIp, rateLimitIpKey } from '../../src/throttle/ip-key';
 import { parseIp } from '../../src/shared/ip-address';
+import { canonicalIp } from '../../src/shared/ip-canonical';
+import { rateLimitIpKey } from '../../src/throttle/ip-key';
 import { runs } from './runs';
 
 /** An IPv6 address whose first 12 bytes are not the IPv4-mapped prefix. */
