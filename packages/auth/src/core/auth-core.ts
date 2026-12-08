@@ -24,6 +24,7 @@ import {
   type CookieSpec,
   type SessionCookieConfig,
 } from '../http/cookie';
+import type { BreachVerdict } from '../password/breach';
 import type { PasswordHasher } from '../password/hasher';
 import { checkPasswordPolicy, normalizePassword, type PasswordPolicy } from '../password/policy';
 import { verifyPasswordHash } from '../password/verify';
@@ -392,24 +393,73 @@ export class AuthCore<U extends AuthUser, A> implements PluginContext<U, A> {
 
     const normalized = normalizePassword(password);
 
-    if (this.#deps.breachCheck) {
-      const breach = await this.#deps.breachCheck(normalized);
+    const breach = await this.#breachVerdict(normalized, meta);
 
-      this.metrics.count('auth_breach_check', { verdict: breach });
-
-      if (breach === 'breached') return fail('breached_password', 'password_breached');
-
-      if (breach === 'unavailable') {
-        this.logger.warn('Breached-password check unavailable; accepting the password unchecked');
-
-        await this.emit(
-          { type: 'password.breach_check_unavailable', data: { accepted: true } },
-          meta,
-        );
-      }
-    }
+    if (breach === 'breached') return fail('breached_password', 'password_breached');
 
     return ok(normalized);
+  }
+
+  /** Whether a correct password at login is checked against the breach list (`password.breachCheckAtLogin`). */
+  get breachCheckAtLogin(): boolean {
+    return this.#deps.breachCheckAtLogin;
+  }
+
+  /**
+   * The breach check of a password that just proved correct at login, for
+   * work off the response path: counted under `auth_login_breach_check`, and
+   * an `unavailable` answer logged and audited with the user id (the sign-in
+   * already went ahead). The caller checks `breachCheckAtLogin` first.
+   * Undefined with no checker. Nothing it writes holds the password, its
+   * hash or its hash prefix.
+   */
+  async breachVerdictAtLogin(
+    password: string,
+    userId: string,
+    meta: RequestMeta,
+  ): Promise<BreachVerdict | undefined> {
+    return this.#breachVerdict(normalizePassword(password), meta, { userId });
+  }
+
+  /**
+   * The configured breach check, counted, and failing open: an `unavailable`
+   * answer is logged and audited as `password.breach_check_unavailable`.
+   * `login` names the account a login check runs for. Undefined with no check
+   * configured.
+   */
+  async #breachVerdict(
+    normalized: string,
+    meta: RequestMeta | undefined,
+    login?: { readonly userId: string },
+  ): Promise<BreachVerdict | undefined> {
+    const check = this.#deps.breachCheck;
+
+    if (!check) return undefined;
+
+    const verdict = await check(normalized);
+
+    this.metrics.count(login ? 'auth_login_breach_check' : 'auth_breach_check', { verdict });
+
+    if (verdict !== 'unavailable') return verdict;
+
+    if (login) {
+      this.logger.warn('Breached-password check unavailable at login; the sign-in went ahead', {
+        userId: login.userId,
+      });
+    } else {
+      this.logger.warn('Breached-password check unavailable; accepting the password unchecked');
+    }
+
+    const type = 'password.breach_check_unavailable';
+
+    await this.emit(
+      login
+        ? { type, userId: login.userId, data: { accepted: true, at: 'login' } }
+        : { type, data: { accepted: true } },
+      meta,
+    );
+
+    return verdict;
   }
 
   /** Hashes a password `checkNewPassword` accepted (and normalized). */

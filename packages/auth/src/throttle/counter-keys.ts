@@ -50,6 +50,13 @@ export const counterKeys = {
    * store never holds a user id.
    */
   recoveryCodeRotation: (userId: string) => `rot:${sha256Hex(`rotation:${userId}`)}`,
+  /**
+   * Present once the owner was mailed that this stored password hash is on
+   * the breach list. Hashed, so the counter store holds neither the user id
+   * nor the password hash, and never anything of the breach lookup.
+   */
+  breachNotice: (userId: string, passwordHash: string | null) =>
+    `bpn:${sha256Hex(`breach-notice:${userId}:${passwordHash}`)}`,
   /** The scope of a second factor's lock, tier and attempts: never an account's own keys. */
   factor: (account: string) => `2fa:${account}`,
 } as const;

@@ -309,6 +309,19 @@ export interface AuthHooks<U extends AuthUser, A> {
     meta: RequestMeta;
   }) => MaybePromise<void>;
   /**
+   * A correct password at login is on the breach list
+   * (`password.breachCheckAtLogin`). The sign-in is not refused: make the user
+   * choose a new password here (flag the account so your app sends them to the
+   * password change page). Runs off the response path, for every such login
+   * (the `password-breached` mail goes once); errors are logged, never thrown
+   * into the flow. `meta` is the login's request.
+   */
+  onBreachedPassword: (context: {
+    userId: string;
+    email: string;
+    meta: RequestMeta;
+  }) => MaybePromise<void>;
+  /**
    * The owner is taking the account back or locking it down: a password reset,
    * the revert of an email change, a password change or signing out
    * everywhere (`reason`). Remove here any way in that is neither the password
@@ -376,6 +389,7 @@ const HOOK_NAMES: readonly HookName[] = [
   'beforeSensitiveAction',
   'afterRegister',
   'onPermanentLock',
+  'onBreachedPassword',
   'secureAccount',
   'onSessionsRevoked',
 ];

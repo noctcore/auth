@@ -124,6 +124,15 @@ export interface AuthConfig<U extends AuthUser, A, P extends readonly AuthPlugin
     readonly policy?: Partial<PasswordPolicy>;
     /** `pwnedPasswords()` recommended. False disables the check. Fails open either way. */
     readonly breachCheck?: BreachChecker | false;
+    /**
+     * Also check the password at login, once it proved correct, off the
+     * response path: a `breached` verdict writes `password.breached_at_login`,
+     * runs the `onBreachedPassword` hooks and mails the owner
+     * (`password-breached`) once a year at most per stored password hash.
+     * The sign-in is never refused or slowed by it. Needs `breachCheck`.
+     * Default false.
+     */
+    readonly breachCheckAtLogin?: boolean;
   };
   readonly session?: SessionOptions<A> & {
     readonly cookie?: SessionCookieConfig;

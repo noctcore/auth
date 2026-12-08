@@ -34,6 +34,8 @@ export interface CoreDependencies<U extends AuthUser, A> {
   readonly hasher: PasswordHasher;
   readonly policy: PasswordPolicy;
   readonly breachCheck: BreachChecker | undefined;
+  /** Whether a correct password at login is checked too (only with `breachCheck`). */
+  readonly breachCheckAtLogin: boolean;
   readonly captcha: CaptchaVerifier | undefined;
   readonly mailer: Mailer;
   readonly audit: AuditSink | undefined;

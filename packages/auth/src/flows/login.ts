@@ -22,12 +22,16 @@
  *    once no hook refused the account: a refusal counts as a wrong password,
  *    so the lockout's next answer cannot tell the two apart;
  * 5. a locked account still pays for the password verify, and the lock notice
- *    (audit row and owner mail) runs off the response path.
+ *    (audit row and owner mail) runs off the response path;
+ * 6. the opt-in breach check at login (`password.breachCheckAtLogin`) starts
+ *    with the credit, so only a correct password no hook refused reaches it,
+ *    and runs off the response path: it never refuses or slows a sign-in.
  *
  * Every issued session carries a trusted-device cookie (`session.deviceCookie`),
  * minted in `issueSession`, so never before the last factor. Presenting it on a
  * later login lets a correct password through an account lock (see throttle/throttle.ts).
  */
+import { checkBreachAtLogin } from './breach-at-login';
 import { sendLockNotice } from './lock-notice';
 import { rehash } from './rehash';
 import { publicUser } from './settings';
@@ -169,6 +173,15 @@ export async function login<U extends AuthUser, A>(
 
     if (credential.passwordHash && core.hasher.needsRehash(credential.passwordHash))
       await rehash(core, credential.id, credential.passwordHash, input.password, meta);
+
+    // Off the response path, and only here: the password proved correct and
+    // no hook refused the account (flows/breach-at-login.ts).
+    checkBreachAtLogin(
+      core,
+      { id: credential.id, email: credential.email, passwordHash: credential.passwordHash },
+      input.password,
+      meta,
+    );
   };
 
   // With a challenge plugin, the hooks refuse before any challenge hook runs:
