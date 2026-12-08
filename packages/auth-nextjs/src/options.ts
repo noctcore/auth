@@ -18,6 +18,17 @@ import {
   type StoredSession,
   type ValidatedSession,
 } from '@noctcore/auth';
+import type { VerifiedApiKey, VerifyApiKeyInput } from '@noctcore/auth/api-keys';
+
+/** The API keys plugin's flows an API key route calls (`auth.apiKeys` when the plugin is installed). */
+export interface NextApiKeyFlows {
+  verify(input: VerifyApiKeyInput): Promise<AuthResult<VerifiedApiKey>>;
+  requireScope(
+    verified: VerifiedApiKey,
+    scope: string,
+    meta?: RequestMeta,
+  ): Promise<AuthResult<void>>;
+}
 
 /**
  * The part of a `createAuth` result the adapter uses. Any `createAuth(...)`
@@ -35,6 +46,13 @@ export interface NextAuthCore<U extends AuthUser = AuthUser, A = unknown> {
   logout(input: { token: string | null | undefined; meta: RequestMeta }): Promise<{
     cookie: CookieSpec;
   }>;
+  /**
+   * The API keys plugin's flows, there when `createAuth` installed
+   * `apiKeys(...)`. Only a route defined with the `apiKey` option calls
+   * them; such a route throws an `AuthConfigError` where it is defined when
+   * they are missing.
+   */
+  readonly apiKeys?: NextApiKeyFlows;
   readonly context: {
     readonly users: { findById(id: string): Promise<U | null> };
     readonly clock: Clock;

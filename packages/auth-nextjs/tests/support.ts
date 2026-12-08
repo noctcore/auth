@@ -10,7 +10,14 @@ import {
   type IssuedSession,
   type SessionCookieConfig,
 } from '@noctcore/auth';
-import { manualClock, memoryStores, plainHasher, recordingMailer } from '@noctcore/auth/testing';
+import { apiKeys } from '@noctcore/auth/api-keys';
+import {
+  manualClock,
+  MemoryApiKeyStore,
+  memoryStores,
+  plainHasher,
+  recordingMailer,
+} from '@noctcore/auth/testing';
 import { createNextAuth, type NextAuthOptions } from '../src';
 import { onRequest, written } from './next-request';
 
@@ -210,4 +217,73 @@ export class Browser {
     if (device !== undefined && device.value !== '' && device.attributes.maxAge !== 0)
       this.cookies.set(device.name, device.value);
   }
+}
+
+/** The scopes the API key plugin of `keySetup` allows, and what each role may hold. */
+export const KEY_SCOPES = ['repo:read', 'repo:write'] as const;
+
+/**
+ * The adapter over an auth with the API keys plugin (prefix `acme`). Every
+ * user may hold both scopes until a test narrows `keyRights`, which
+ * `permits` reads on every request.
+ */
+export function keySetup(overrides: Partial<NextAuthOptions> = {}) {
+  const clock = manualClock();
+  const stores = memoryStores(clock);
+  const keyRights = new Map<string, readonly string[]>();
+
+  const auth = createAuth({
+    stores,
+    clock,
+    password: { hasher: plainHasher(), breachCheck: false },
+    session: { cookie: { secure: false } },
+    secret: AUTH_SECRET,
+    urls: { resetPassword: (token) => `${ORIGIN}/reset#${token}` },
+    mailer: recordingMailer(),
+    plugins: [
+      apiKeys({
+        store: new MemoryApiKeyStore(),
+        prefix: 'acme',
+        scopes: KEY_SCOPES,
+        permits: ({ user, scope }) => (keyRights.get(user.id) ?? KEY_SCOPES).includes(scope),
+        isActive: 'no-disabled-accounts',
+      }),
+    ],
+  });
+
+  const next = createNextAuth({
+    auth,
+    trustedHops: 0,
+    csrf: { secrets: [CSRF_SECRET], allowedOrigins: [ORIGIN] },
+    ...overrides,
+  });
+
+  /** Signs `email` in and creates a key with `scopes`: the session and the whole key. */
+  async function keyFor(
+    email = EMAIL,
+    scopes: readonly string[] = ['repo:read'],
+    expiresIn: '1h' | '90d' = '90d',
+  ) {
+    await auth.register({ email, password: PASSWORD, meta: META });
+
+    const login = await auth.login({ email, password: PASSWORD, meta: META });
+
+    if (!login.ok || login.value.kind !== 'session') throw new Error('sign-in failed');
+
+    const issued = login.value.session;
+
+    const created = await auth.apiKeys.create({
+      session: issued.session,
+      name: 'cli',
+      scopes: [...scopes],
+      expiresIn,
+      meta: META,
+    });
+
+    if (!created.ok) throw new Error(`key creation failed: ${created.code}`);
+
+    return { issued, token: created.value.token, keyId: created.value.key.id };
+  }
+
+  return { auth, clock, stores, next, keyRights, keyFor };
 }

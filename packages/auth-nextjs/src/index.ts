@@ -10,9 +10,11 @@ import 'server-only';
 
 export { createNextAuth, type NextAuth } from './create';
 export type { EntryContext, EntryOptions, SessionMode } from './action';
+export type { ApiKeyContext, ApiKeyRefusalCode, ApiKeyRouteOptions } from './api-key';
 export type { CsrfMode } from './csrf';
 export {
   MAX_TRUSTED_HOPS,
+  type NextApiKeyFlows,
   type NextAuthCore,
   type NextAuthOptions,
   type NextCsrfOptions,

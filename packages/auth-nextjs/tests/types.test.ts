@@ -3,6 +3,7 @@
 // cast, typed attributes or not. Checked by `tsc` (the package typecheck);
 // the runtime part only proves the calls work end to end.
 import {
+  AuthConfigError,
   createAuth,
   type AuthUser,
   type IssuedSession,
@@ -11,9 +12,9 @@ import {
 import type { TrustedDevice } from '@noctcore/auth/two-factor';
 import { manualClock, memoryStores, plainHasher, recordingMailer } from '@noctcore/auth/testing';
 import { describe, expect, expectTypeOf, it } from 'vitest';
-import { createNextAuth, type SessionExtras, type SignedIn } from '../src';
+import { createNextAuth, type ApiKeyContext, type SessionExtras, type SignedIn } from '../src';
 import { onRequest } from './next-request';
-import { AUTH_SECRET, CSRF_SECRET, EMAIL, META, ORIGIN, PASSWORD } from './support';
+import { AUTH_SECRET, CSRF_SECRET, EMAIL, keySetup, META, ORIGIN, PASSWORD } from './support';
 
 interface Tenanted {
   readonly tenant: string;
@@ -132,5 +133,39 @@ describe('setSession extras types', () => {
     expectTypeOf<IssuedSession<unknown>>().not.toExtend<
       NonNullable<SessionExtras['trustedDevice']>
     >();
+  });
+});
+
+describe('API key route types', () => {
+  it('hands the body an API key context with no session, and refuses session options beside apiKey', () => {
+    const { next } = keySetup();
+
+    next.route(
+      (_request, ctx) => {
+        expectTypeOf(ctx).toEqualTypeOf<ApiKeyContext<AuthUser>>();
+        expectTypeOf(ctx).not.toHaveProperty('signedIn');
+        expectTypeOf(ctx).not.toHaveProperty('setSession');
+        expectTypeOf(ctx).not.toHaveProperty('readDeviceToken');
+
+        return new Response();
+      },
+      { apiKey: { scope: 'repo:read' } },
+    );
+
+    // Each is refused at compile time, and thrown where it is defined for code the compiler never saw.
+    const scoped = { scope: 'repo:read' };
+
+    const mixed = [
+      // @ts-expect-error a key route reads no session
+      () => next.route(() => new Response(), { apiKey: scoped, session: 'optional' }),
+      // @ts-expect-error a key route skips the CSRF check, so it takes no CSRF mode
+      () => next.route(() => new Response(), { apiKey: scoped, csrf: 'origin' }),
+      // @ts-expect-error the scope is required
+      () => next.route(() => new Response(), { apiKey: {} }),
+      // @ts-expect-error a Server Action takes no API key
+      () => next.action(async () => 'ran', { apiKey: scoped }),
+    ];
+
+    for (const define of mixed) expect(define).toThrow(AuthConfigError);
   });
 });

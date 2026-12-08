@@ -48,6 +48,12 @@ export interface EntryOptions extends GuardOptions {
    * checks the Origin allowlist and `Sec-Fetch-Site` only.
    */
   readonly csrf?: CsrfMode;
+  /**
+   * Never set here: `apiKey` makes a route an API key route
+   * (`ApiKeyRouteOptions`), which takes none of the options above. Declared
+   * so the compiler refuses the two mixed in one object.
+   */
+  readonly apiKey?: undefined;
 }
 
 /** What a guarded action or route body gets. */
@@ -152,12 +158,16 @@ export function entryContext(
 }
 
 /**
- * The guard options, plus one combination that would run the body for the
- * least privileged caller: an `optional` session lets an anonymous caller
+ * The guard options, `apiKey` on an action (a route-only option), plus one
+ * combination that would run the body for the least privileged caller: an `optional` session lets an anonymous caller
  * through, so a role or fresh-auth requirement on it would refuse only the
  * signed-in users. Thrown where the action or route is defined.
  */
 export function assertEntryOptions(entry: EntryOptions, options: ResolvedOptions): void {
+  // An action has no Authorization header to read a key from: only route() takes one.
+  if (entry.apiKey !== undefined)
+    throw new AuthConfigError('apiKey is a route() option: a Server Action cannot take an API key');
+
   assertGuardOptions(entry, options);
 
   if (entry.session === 'optional' && (entry.role !== undefined || entry.freshAuth !== undefined)) {
