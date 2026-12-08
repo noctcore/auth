@@ -150,7 +150,7 @@ export class SessionManager<A> {
       persistentCookie: input.persistentCookie,
       ip: input.meta.ip,
       // As sent, but storable: a NUL or a lone surrogate would make a database write throw.
-      userAgent: storableText(input.meta.userAgent ?? ''),
+      userAgent: storableText(typeof input.meta.userAgent === 'string' ? input.meta.userAgent : ''),
       attributes: input.attributes,
     };
 

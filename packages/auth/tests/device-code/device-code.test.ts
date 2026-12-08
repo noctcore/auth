@@ -266,6 +266,20 @@ describe('device code: start', () => {
 });
 
 describe('device code: lookup', () => {
+  it('keeps no user agent for one that is no string instead of throwing', async () => {
+    const t = deviceApp();
+    const owner = await t.user();
+    const { userCode } = await t.start({ meta: { ip: CLI_IP, userAgent: 42 as never } });
+
+    const view = await t.auth.deviceCode.lookup({
+      session: owner.session,
+      userCode,
+      meta: meta(BROWSER_IP),
+    });
+
+    expect(view).toMatchObject({ ok: true, value: { startedFrom: { userAgent: '' } } });
+  });
+
   it('shows the client, the device, the scopes and where the login started', async () => {
     const t = deviceApp();
     const owner = await t.user();

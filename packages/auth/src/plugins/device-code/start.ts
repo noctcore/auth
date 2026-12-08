@@ -108,7 +108,10 @@ export async function startDeviceLogin(
     ip: meta.ip,
     // Kept for the approval screen: a lone surrogate or a NUL (which the
     // token row's JSON data cannot hold) reads as U+FFFD.
-    userAgent: truncateText(storableText(meta.userAgent ?? ''), 256),
+    userAgent: truncateText(
+      storableText(typeof meta.userAgent === 'string' ? meta.userAgent : ''),
+      256,
+    ),
     location: await locate(r, meta.ip),
     createdAt: now,
     expiresAt: now + r.settings.ttlMs,
