@@ -135,7 +135,6 @@ merge until each one passes, and none is `continue-on-error`.
 | Unit, attack and property tests with coverage thresholds | `test`, `test · node 24`, `test · windows` | `bun run test` |
 | Attack suite index (files, rows and numbering agree) | `test`, `test · node 24`, `test · windows` | `bun run test` |
 | Conformance and end to end on Redis and Postgres | `integration · redis + postgres` | `bun run services:up && bun run test:integration` |
-| Each example installs, typechecks and passes its tests as a copy outside the repository, on the packed tarballs (only on PRs that touch a kit, a package or the export) | `examples-standalone`, `examples-standalone · macos`, `examples-standalone · windows` | `bun run build && bun scripts/export-example.ts --pack <tarballs>`, then `bun scripts/export-example.ts <name> <dir> --tarballs <tarballs>` and `npm install && npm run typecheck && npm test` in `<dir>` |
 | A changeset on every package change | `changeset status` | `bun run changeset` |
 | Release plan, release notes format and publish dry run (only on PRs that touch release files) | `release dry run and notes check` | `bun run release:dry-run` |
 | CodeQL (security-extended) | `codeql · javascript-typescript` | CI only |
@@ -159,6 +158,7 @@ failure shows as a failed run on `main` to fix, not as a blocked pull request.
 | Newest Next.js (latest and canary), NestJS, tRPC and Zod, Drizzle and Prisma against the adapters | `next@latest`, `next@canary`, `nestjs@latest`, `trpc and zod@latest`, `drizzle-orm@latest`, `prisma@latest` (`nightly latest`, every night) | install the framework at `latest` in the adapter's folder, then `bun run typecheck && bun run test` |
 | OpenSSF Scorecard, target 7.5 | `scorecard` (weekly and on every push to `main`) | the badge in the README |
 | `packages/auth` suites on Bun, Deno and Cloudflare workerd | `runtimes · bun`, `runtimes · deno`, `runtimes · workerd` (weekly with the newest Bun and Deno, and on a pull request that changes `packages/auth`; a path-filtered workflow cannot be a required check) | in `packages/auth`: `bun run test:runtimes:bun`, `test:runtimes:deno` (needs Deno 2.9 or newer), `test:runtimes:workerd` |
+| Each example installs, typechecks and passes its tests as a copy outside the repository: on the packed tarballs, and weekly with every dependency at its newest version | `examples-standalone`, `examples-standalone · macos`, `examples-standalone · windows` (weekly, on every push to `main`, and on a pull request that changes a kit, a package or the export; a path-filtered workflow cannot be a required check) | `bun run build && bun scripts/export-example.ts --pack <tarballs>`, then `bun scripts/export-example.ts <name> <dir> --tarballs <tarballs>` and `npm install && npm run typecheck && npm test` in `<dir>` |
 
 `bun run bench:timing` measures login, sign-up and reset timing on the wall clock. It is for
 reading, not a gate, and no job runs it. `bun run bench:timing:stores` measures sign-up on Postgres
