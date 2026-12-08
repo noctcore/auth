@@ -144,6 +144,7 @@ export default defineConfig({
       sidebar: [
         { label: 'Overview', link: '/' },
         { label: 'Getting started', link: '/start/getting-started/' },
+        { label: 'Pick your stack', link: '/start/choose-a-stack/' },
         {
           label: 'Learn',
           items: [

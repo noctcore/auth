@@ -8,7 +8,7 @@ import storeTs from '../../../../snippets/build/adapter/sqlite-counter-store.ts?
 import testTs from '../../../../snippets/build/adapter/sqlite-counter-store.test.ts?raw';
 import legacyTs from '../../../../snippets/build/adapter/legacy-sessions.ts?raw';
 
-The core never talks to a database. It is handed four stores, and any implementation that passes the conformance suite in `@noctcore/auth/testing` is a valid one. `@noctcore/auth-redis` and `@noctcore/auth-prisma` are adapters like any other: both run the same suite against a real Redis and PostgreSQL in CI.
+The core never talks to a database. It is handed four stores, and any implementation that passes the conformance suite in `@noctcore/auth/testing` is a valid one. `@noctcore/auth-redis`, `@noctcore/auth-prisma` and `@noctcore/auth-drizzle` are adapters like any other: each runs the same suites against a real Redis or PostgreSQL in CI. Which adapter ships which store is in [Pick your stack](/auth/start/choose-a-stack/).
 
 ## What each store must guarantee
 
@@ -45,6 +45,21 @@ The interfaces are in `packages/auth/src/ports/stores.ts`, with the guarantee ea
 - Every key has a TTL, always, so no counter outlives its window.
 - `decrement` lowers the count by one, never below 0, keeps the TTL and never creates a missing key.
 
+### The plugin store interfaces
+
+The plugins' stores are interfaces of their own, each in `packages/auth/src/ports/` with the guarantee of every method in its comment:
+
+| Plugin | Interface | File |
+| --- | --- | --- |
+| Two-factor | `TwoFactorStore` | `two-factor.ts` |
+| Membership | `MembershipStore` | `membership.ts` |
+| Invitations | `InvitationStore` | `invitations.ts` |
+| API keys | `ApiKeyStore` | `api-keys.ts` |
+| OAuth and OIDC | `ProviderAccountStore` | `provider-accounts.ts` |
+| Device-code login | the `TokenStore` above, with `incrementAttemptsByHash` | `stores.ts`, `device-logins.ts` |
+
+Which shipped package provides which one is in [Pick your stack](/auth/start/choose-a-stack/).
+
 ## A worked example
 
 A `CounterStore` on `node:sqlite`, for a single-process app. Each method is one SQL statement and SQLite runs one statement at a time, which is what makes the increment atomic. On a database shared by several processes the same logic needs a conditional upsert your database runs atomically, as the Redis store does with a script.
@@ -57,7 +72,7 @@ Each suite is a function that takes your store and returns a list of named cases
 
 <Code code={testTs} lang="ts" title="src/sqlite-counter-store.test.ts" />
 
-Under Vitest or Jest, pass the runner's own functions: `runConformance('my store', cases, { describe, it })`. That is how both shipped adapters do it, in `packages/auth-redis/tests/redis.int.test.ts` and `packages/auth-prisma/tests/prisma.int.test.ts`.
+Under Vitest or Jest, pass the runner's own functions: `runConformance('my store', cases, { describe, it })`. That is how the shipped adapters do it, in `packages/auth-redis/tests/redis.int.test.ts`, `packages/auth-prisma/tests/prisma.int.test.ts` and `packages/auth-drizzle/tests/conformance.int.test.ts`.
 
 | Suite | Options |
 | --- | --- |
@@ -65,6 +80,8 @@ Under Vitest or Jest, pass the runner's own functions: `runConformance('my store
 | `tokenStoreConformance(store)` | none |
 | `sessionStoreConformance(store, options)` | `secondary`: a second instance of your store on its own connection, so the touch-versus-delete race really crosses connections. `epochTtlMs(userId)`: the remaining TTL of a user's epoch, for stores that expire epochs; enables the check that the epoch outlives the longest session. `deleteReportsRemoved: false`: for a store whose `delete` cannot return the ids it removed; the three delete cases are listed as skipped. `advanceTime`, as below. |
 | `counterStoreConformance(store, context)` | `advanceTime`, as below. |
+| `twoFactorStoreConformance(store)` | none. For the two-factor plugin: a TOTP time step moves forward only once, enrollment confirms only the secret it was checked against, a recovery code is spent once under concurrency, and replacing the set voids every old code ([Two-factor](/auth/build/two-factor/#the-store-and-the-cipher)). |
+| `apiKeyStoreConformance(store)` | none. For the API keys plugin: `create` refuses a duplicate id, `revoke` deletes only the owner's key and answers whether it did, and `touchLastUsed` never recreates a revoked key ([API keys](/auth/build/api-keys/#the-store)). |
 | `membershipStoreConformance(store)` | none. For the membership plugin: a role change and a removal apply only to the role the caller decided on, and never leave a scope without an admin, checked with concurrent demotions and removals ([Membership guards](/auth/build/membership/#the-store)). |
 | `invitationStoreConformance(store)` | none. For the invitations plugin: `consume` gives an invitation to exactly one of many concurrent callers, and `create` keeps one live invitation per scope and address, also under concurrent creates ([Invitations](/auth/build/invitations/#the-store)). |
 | `providerAccountStoreConformance(store)` | none. For the OAuth plugin: `link` refuses a subject linked to anyone and a second account of one provider for one user, also under concurrent links, and `unlink` with `requireAnother` never leaves a user without an account, also under concurrent unlinks, and `unlinkAll` removes every account of one user and no other ([Generic OIDC](/auth/build/oidc/#the-store)). |

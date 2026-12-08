@@ -1,0 +1,64 @@
+---
+title: Pick your stack
+description: Which framework adapter, which stores and which plugin stores fit your app, and which store each plugin needs from each adapter package.
+---
+
+:::caution[Pre-1.0]
+The packages are on npm, but they are not ready for production yet, and the API may change until 1.0.
+:::
+
+`@noctcore/auth` never talks to a database. You choose three things: how the app is served, where the four core stores live, and which plugins you turn on, because each plugin needs a store of its own. This page maps the choices. [Getting started](/auth/start/getting-started/) then builds the smallest app on the most common pair, Prisma and Redis.
+
+## 1. How the app is served
+
+| Your app | Package | Guide |
+| --- | --- | --- |
+| Plain `node:http`, Express, Fastify or any handler you write | `@noctcore/auth` alone | [A Node server](/auth/build/node-server/) |
+| NestJS 11 or 12 on Express | `@noctcore/auth-nestjs` | [Use with NestJS](/auth/build/nestjs/) |
+| tRPC 11, plain or through nestjs-trpc | `@noctcore/auth-trpc` | [Use with tRPC](/auth/build/trpc/) |
+| Next.js App Router | `@noctcore/auth-nextjs` | [Use with Next.js](/auth/build/nextjs/) |
+
+An adapter holds no storage. It sits on top of the core and of whichever stores you pick next.
+
+## 2. Where the core stores live
+
+`createAuth` needs a user store, a token store, a session store and a counter store.
+
+| You run | Users and tokens | Sessions and counters | Guide |
+| --- | --- | --- | --- |
+| Prisma 7 and Redis | `@noctcore/auth-prisma` | `@noctcore/auth-redis` | [Getting started](/auth/start/getting-started/) |
+| Prisma 7 and PostgreSQL only | `@noctcore/auth-prisma` | `@noctcore/auth-prisma` (PostgreSQL) | [Running without Redis](/auth/build/without-redis/) |
+| Drizzle ORM and PostgreSQL | `@noctcore/auth-drizzle` | `@noctcore/auth-drizzle` (PostgreSQL), or `@noctcore/auth-redis` | [Drizzle stores](/auth/build/drizzle/) |
+| Another database or ORM | your own | your own, or Redis | [Writing a store adapter](/auth/build/store-adapter/) |
+
+The Redis package has no user or token store, so it is always paired with another package for those two.
+
+## 3. Which store each plugin needs
+
+Each plugin takes one extra store. Not every adapter ships every one, and a missing one is not a gap in the plugin: write your own store and run its conformance suite from `@noctcore/auth/testing`.
+
+| Store | Plugin | Redis | Prisma | Drizzle | Memory (tests) |
+| --- | --- | --- | --- | --- | --- |
+| User, Token | the core | no | yes | yes | yes |
+| Session, Counter | the core | yes | yes (PostgreSQL) | yes (PostgreSQL) | yes |
+| TwoFactor | [Two-factor](/auth/build/two-factor/) | yes | yes | no | yes |
+| Membership | [Membership guards](/auth/build/membership/) | yes | yes | no | yes |
+| Invitation | [Invitations](/auth/build/invitations/) | yes | yes | no | yes |
+| ApiKey | [API keys](/auth/build/api-keys/) | no | yes | no | yes |
+| ProviderAccount | [OAuth and OIDC](/auth/build/oidc/) | no | yes | yes | yes |
+| Device logins (on the token store) | [Device-code login](/auth/build/device-code/) | no | yes | yes | yes |
+
+The device-code plugin keeps its state in the same token store as the core, so any user and token store that passes `deviceCodeStoreConformance` works.
+
+What this means in practice:
+
+- **Drizzle with the two-factor, membership or invitations plugin:** take the Redis stores for those three, or write your own. The guides name the way out: [Drizzle stores](/auth/build/drizzle/#what-the-package-does-not-include).
+- **API keys:** Prisma is the only shipped store. On Drizzle or Redis, write an `ApiKeyStore` and pass `apiKeyStoreConformance`.
+- **Sign-in with Google, GitHub, Discord or any OIDC provider:** Prisma or Drizzle.
+- **Plugin stores on Redis:** Redis holds the data for its three plugin stores next to your sessions, so it must run with `maxmemory-policy noeviction` (see the [Redis package](https://github.com/noctcore/auth/tree/main/packages/auth-redis#run-redis-with-noeviction)).
+
+## Then
+
+- Build the app: [Getting started](/auth/start/getting-started/), then the guide for your framework.
+- Check what a store must guarantee before you write one: [Writing a store adapter](/auth/build/store-adapter/).
+- See every option and default: [Configuration](/auth/reference/configuration/).

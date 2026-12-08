@@ -28,6 +28,8 @@ import providersTs from '../../../../snippets/build/oidc/providers.ts?raw';
 | `scopes` | `['openid', 'email']` | Must include `openid`. Add `profile` if you want the name and picture claims in your own code; the plugin reads only `sub`, `email` and `email_verified`. |
 | `cacheTtl` | `'1h'` | How long Google's discovery document and key set are kept, at most a day. |
 
+The plugin's `store` option takes a provider account store: `PrismaProviderAccountStore` from `@noctcore/auth-prisma` or `DrizzleProviderAccountStore` from `@noctcore/auth-drizzle` ([the store](/auth/build/oidc/#the-store)).
+
 ## What Google vouches for
 
 - **The identity is the ID token's `sub`**, Google's stable id for the account, never the address. A changed address at Google signs in to the same account here.

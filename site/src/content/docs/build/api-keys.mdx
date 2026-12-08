@@ -26,7 +26,7 @@ It does not tie a key to an IP address or a device: check `meta.ip` after `verif
 
 ## The store
 
-The plugin needs an `ApiKeyStore`: `PrismaApiKeyStore` from `@noctcore/auth-prisma` (copy the `AuthApiKey` model from its `prisma/auth.prisma` and migrate; the constructor takes `prisma.authApiKey`). `MemoryApiKeyStore` from `@noctcore/auth/testing` is for tests. Expired rows stay until they are revoked; sweep them with a `deleteMany` on `expiresAt` if you would rather not make owners clean up.
+The plugin needs an `ApiKeyStore`: `PrismaApiKeyStore` from `@noctcore/auth-prisma` (copy the `AuthApiKey` model from its `prisma/auth.prisma` and migrate; the constructor takes `prisma.authApiKey`). It is the only API key store the packages ship: `@noctcore/auth-redis` and `@noctcore/auth-drizzle` have none, so on those write your own. `MemoryApiKeyStore` from `@noctcore/auth/testing` is for tests. Expired rows stay until they are revoked; sweep them with a `deleteMany` on `expiresAt` if you would rather not make owners clean up.
 
 Your own store must pass `apiKeyStoreConformance` (see [Writing a store adapter](/auth/build/store-adapter/)): `create` refuses a duplicate id, `revoke` deletes only the owner's key and answers whether it did, and `touchLastUsed` writes only an existing key whose last use is older than the threshold, so a write racing a revoke never recreates the key.
 

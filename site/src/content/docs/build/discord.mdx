@@ -26,6 +26,8 @@ import providersTs from '../../../../snippets/build/oidc/providers.ts?raw';
 | `redirectUri` | required | The registered redirect, exactly. |
 | `scopes` | `['identify', 'email']` | Must include `identify`, which `/users/@me` needs. Without `email` there is no address, so the account links and signs up only from inside a session. |
 
+The plugin's `store` option takes a provider account store: `PrismaProviderAccountStore` from `@noctcore/auth-prisma` or `DrizzleProviderAccountStore` from `@noctcore/auth-drizzle` ([the store](/auth/build/oidc/#the-store)).
+
 ## What Discord vouches for
 
 - **The identity is the user id** (a snowflake) from `GET /users/@me`. Never the username, which can change and be taken by someone else.
