@@ -26,14 +26,36 @@ export function counterStoreConformance(
       name: 'counts hits and never extends the window',
       async run() {
         const key = uniqueId('counter');
-        const first = await store.increment(key, 60_000);
+
+        const timed = async () => {
+          const started = performance.now();
+          const window = await store.increment(key, 60_000);
+
+          return { window, took: performance.now() - started };
+        };
+
+        const first = await timed();
 
         await wait(200);
-        const second = await store.increment(key, 60_000);
-        const third = await store.increment(key, 60_000);
+        const second = await timed();
+        const third = await timed();
 
-        assert.deepEqual([first.count, second.count, third.count], [1, 2, 3]);
-        assert.ok(Math.abs(third.resetAt - first.resetAt) < 150, 'the window end must not move');
+        assert.deepEqual([first.window.count, second.window.count, third.window.count], [1, 2, 3]);
+
+        // A store reports resetAt as its clock at the answer plus the time the
+        // backend says is left, so two answers for the same window differ only
+        // by how long each call took (the time between the backend computing
+        // the remainder and the answer being read), never by the wait above.
+        // The bound is the measured call time, so a slow runner cannot fail
+        // it, while a hit that extends the window moves the end by 60 000 ms.
+        // The 2 ms cover the whole-ms truncation of each answer.
+        const slack = Math.max(first.took, third.took) + 2;
+
+        assert.ok(
+          Math.abs(third.window.resetAt - first.window.resetAt) <= slack,
+          'the window end must not move',
+        );
+
         assert.equal((await store.get(key))?.count, 3);
       },
     },
