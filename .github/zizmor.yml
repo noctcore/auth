@@ -8,6 +8,6 @@ rules:
       # bump a digest written in a workflow, so a pinned digest would rot; the tags are
       # pinned to a major or minor line. Line scoped, so a new unpinned image shows up.
       # When ci.yml moves these lines, move the numbers with them.
-      - ci.yml:163
-      - ci.yml:202
-      - ci.yml:207
+      - ci.yml:200
+      - ci.yml:245
+      - ci.yml:250
