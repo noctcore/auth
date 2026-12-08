@@ -15,6 +15,9 @@
 //
 // Each run uses its own Redis prefix and address domain, and deletes what it
 // created when it ends.
+//
+// It imports the core's timing statistics from packages/, so it only runs in
+// this repository: .gitattributes leaves it out of a copied example.
 import { createAuth, type Door } from '@noctcore/auth';
 import { argon2id } from '@noctcore/auth/argon2';
 import { prismaStores } from '@noctcore/auth-prisma';

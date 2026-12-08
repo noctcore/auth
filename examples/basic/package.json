@@ -4,19 +4,24 @@
   "private": true,
   "description": "A node:http app on @noctcore/auth with Prisma and Redis, and its end-to-end test.",
   "type": "module",
+  "engines": {
+    "node": ">=22.9"
+  },
   "scripts": {
-    "start": "bun src/main.ts",
-    "generate": "prisma generate",
+    "start": "tsx --env-file-if-exists=.env src/main.ts",
+    "device-cli": "tsx --env-file-if-exists=.env src/device-cli.ts",
+    "postinstall": "prisma generate",
+    "db:generate": "prisma generate",
+    "db:push": "prisma db push",
     "typecheck": "prisma generate && tsc --noEmit",
     "test": "vitest run --passWithNoTests",
     "test:integration": "prisma generate && prisma db push && vitest run --config vitest.integration.config.ts",
-    "bench:timing": "prisma generate && prisma db push && bun tests/timing.ts",
-    "bench:stores": "prisma generate && prisma db push && bun tests/store-bench.ts"
+    "bench:stores": "prisma generate && prisma db push && tsx --env-file-if-exists=.env tests/store-bench.ts"
   },
   "dependencies": {
-    "@noctcore/auth": "workspace:*",
-    "@noctcore/auth-prisma": "workspace:*",
-    "@noctcore/auth-redis": "workspace:*",
+    "@noctcore/auth": "^0.14.0",
+    "@noctcore/auth-prisma": "^0.14.0",
+    "@noctcore/auth-redis": "^0.14.0",
     "@node-rs/argon2": "2.2.2",
     "@prisma/adapter-pg": "7.10.1",
     "@prisma/client": "7.10.1",
@@ -27,6 +32,7 @@
     "@types/node": "22.20.7",
     "@types/pg": "8.23.1",
     "prisma": "7.10.1",
+    "tsx": "4.23.15",
     "typescript": "5.9.3",
     "vitest": "5.1.2"
   }

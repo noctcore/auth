@@ -1,0 +1,13 @@
+# The dev container's own service, added to ../docker-compose.yml. Inside it
+# Postgres and Redis are reached by service name on their default ports.
+services:
+  app:
+    image: mcr.microsoft.com/devcontainers/javascript-node:22
+    command: sleep infinity
+    volumes: ['..:/workspace:cached']
+    environment:
+      DATABASE_URL: postgresql://auth:auth@postgres:5432/auth
+      REDIS_URL: redis://redis:6379
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }

@@ -1,9 +1,24 @@
+import { existsSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { NextConfig } from 'next';
 
-// The workspace packages live two folders up (bun links them from
-// packages/*), so Turbopack and the output tracing start at the repo root.
-const root = fileURLToPath(new URL('../../', import.meta.url));
+const LOCKFILES = ['package-lock.json', 'bun.lock', 'pnpm-lock.yaml', 'yarn.lock'];
+
+/**
+ * The project root Turbopack and the output tracing start at: the nearest
+ * folder, from this one up, with a lockfile. That is this folder for an app of
+ * its own, and the workspace root when the app is one package of a monorepo
+ * (its dependencies are then linked from folders above it).
+ */
+function projectRoot(from: string): string {
+  for (let dir = from; ; dir = dirname(dir)) {
+    if (LOCKFILES.some((file) => existsSync(join(dir, file)))) return dir;
+    if (dirname(dir) === dir) return from;
+  }
+}
+
+const root = projectRoot(fileURLToPath(new URL('.', import.meta.url)));
 
 // The end-to-end suite serves a page from a second origin and proves the
 // adapter refuses its Server Action posts even when Next.js's own
