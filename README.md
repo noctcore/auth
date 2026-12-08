@@ -206,8 +206,10 @@ const session = await auth.validateRequest({ token: auth.readSessionToken(req.he
 email verification, sessions, logout and CSRF protection, organisations with the membership guards,
 sign-in through an OpenID Connect provider and through Google, GitHub and Discord, API keys and a
 device-code CLI login, plus end-to-end tests against real Redis and PostgreSQL.
-[`examples/nestjs`](examples/nestjs) is the same core flows on NestJS, with a compile test that
-boots the whole app and pins the routes open without a session.
+[`examples/nestjs-drizzle`](examples/nestjs-drizzle) is a NestJS app on Drizzle and PostgreSQL
+only (no Redis), with email verification, password reset, GitHub sign-in and linking, a cleanup
+job, the migration check, and a compile test that boots the whole app and pins the routes open
+without a session.
 [`examples/nextjs`](examples/nextjs) is a Next.js 16 App Router app on `@noctcore/auth-nextjs`
 (Server Actions, a Route Handler and the presence-only proxy) with a Playwright suite.
 
@@ -215,7 +217,7 @@ Each example is a kit you can copy out and run on its own, with its own `.env.ex
 `docker-compose.yml` and dev container; its README has the steps:
 
 ```sh
-npx degit noctcore/auth/examples/basic my-app   # or examples/nestjs, examples/nextjs
+npx degit noctcore/auth/examples/basic my-app   # or examples/nestjs-drizzle, examples/nextjs
 ```
 
 The kits on `main` follow `main`, so they can use a change that is not released yet. For a copy
