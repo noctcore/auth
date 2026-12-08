@@ -1,0 +1,45 @@
+name: preview packages
+
+# Builds the seven packages and publishes an installable preview of each with
+# pkg.pr.new, so an unmerged change can be tried in another app (a starter kit,
+# an adapter author's project) without publishing to npm. The bot comments the
+# install commands on the pull request and updates that comment on each push.
+#
+# Same-repository pull requests only: a fork's code never builds here with the
+# tool's access, and a fork's token is read only anyway. Dependabot PRs are
+# skipped. The job holds a read token and no secret: pkg.pr.new identifies the run
+# through the pkg.pr.new GitHub App (installed on the repository by the owner),
+# not through a token of ours. The tool is pinned to an exact version below (a
+# Dependabot bump of this line is the way to move it).
+#
+# Every action is pinned to a full commit SHA with its version beside it.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions: {}
+
+# A newer push to the same pull request makes the older preview worthless.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  preview:
+    name: preview packages
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read # checkout; pkg.pr.new reads the run through its GitHub App and posts the comment itself
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.2
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+      - name: Publish the preview packages
+        run: bunx pkg-pr-new@0.0.95 publish --bun --packageManager=bun --compact --comment=update './packages/*'
