@@ -65,6 +65,19 @@ stops until the environment's required reviewer approves the run in the Actions 
 nothing to publish skips the job, so nobody is asked to approve a no-op. A manual dispatch (for a
 missing GitHub release, see above) asks for the approval as well.
 
+A `publish` run that is waiting for its approval holds the workflow's concurrency group, and the
+group never cancels a run in flight, so a push to `main` meanwhile queues behind it: the Version
+Packages PR is not updated until the waiting run is approved, rejected or cancelled. Approve or
+reject the prompt promptly; a rejected or cancelled run releases the group, and the next push
+re-plans.
+
+First gated publish checklist (the environment prompt cannot be exercised before a real publish, so
+this is the proof of the split): after merging the first Version Packages PR, check that (1) the
+`version` job did not run and `publish` is shown waiting on `release`, (2) the Version Packages PR
+was not blocked behind another approval before it, (3) after approving, the run publishes with
+provenance and creates the GitHub release, and (4) `npm trust list` shows the environment
+binding (see Owner-only steps) on every package.
+
 The pull request check `release check` (`.github/workflows/release-check.yml`) runs
 `bun run check:changesets`, `bun scripts/release-plan.ts` and `bun run release:dry-run` when a PR
 touches `.changeset/`, `changelog/`, this file, `scripts/release-*` or the release workflows.
@@ -107,12 +120,32 @@ the seven packages, the pre-1.0 warning). The command's guide is on the
 ## Owner-only steps
 
 - Merge the Version Packages PR, then approve the `publish` run waiting on the `release`
-  environment. Nothing else publishes.
+  environment.
 - One-time repository setting (an agent never changes it): the `release` environment with the owner
   as required reviewer and deployment branches limited to `main`. A job that names an environment
   that does not exist makes GitHub create it with no protection, so keep it in place.
-- Optional, only after the first gated publish has worked: bind each npm trusted publisher to the
-  environment name `release` (npm package settings, trusted publisher, "Environment name").
+- **Required, right after the PR that adds the environment merges and before the first publish
+  that uses it:** bind each npm trusted publisher to the environment `release`. Until it is done
+  the approval is not enforced against everyone: npm trusted publishing checks the repository and
+  the workflow file name, not the branch or the environment, so anyone who can push a branch could
+  push a `release.yml` that drops `environment:` and the `main` guard and publish from it. With the
+  environment bound, npm accepts only tokens GitHub issued to a job running in `release`, and that
+  environment only admits `main` and its reviewer. A trusted publisher that names no environment
+  has to be replaced, not added to: list the existing one, revoke it, create the bound one (npm
+  the `npm trust` command comes with npm 12 and is not in npm 10, so run it as `npx npm@12 trust ...`
+  if `npm` is older; the flags below are the ones `npx npm@12 trust github --help` lists; run it
+  logged in to npm with 2FA):
+
+  ```sh
+  for pkg in auth auth-redis auth-prisma auth-drizzle auth-nestjs auth-trpc auth-nextjs; do
+    npm trust list "@noctcore/$pkg"
+    # npm trust revoke "@noctcore/$pkg" --id=<id of the entry that has no environment>
+    npm trust github "@noctcore/$pkg" --file release.yml --repository noctcore/auth --environment release --allow-publish
+  done
+  ```
+
+  `npm trust list` shows each package's entries afterwards: every one must show repository
+  `noctcore/auth`, workflow `release.yml` and environment `release`.
 - Register a trusted publisher on npmjs.com for every new package name (repository
   `noctcore/auth`, workflow `release.yml`) before its first release. npm only allows this on a
   package that exists, so a new name is first created from the npm website or with a placeholder

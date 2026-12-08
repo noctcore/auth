@@ -116,6 +116,10 @@ merge until each one passes, and none is `continue-on-error`.
 | CodeQL (security-extended) | `codeql · javascript-typescript` | CI only |
 | Dependency review (high severity, licence allowlist) | `dependency review` | CI only |
 
+Code scanning fails a same-repository pull request only on alerts of high or error severity, so a
+low or pedantic `zizmor` finding may show only as an alert on the Security tab and an annotation
+while the `zizmor` check is green: read the alerts, not just the check.
+
 **Scheduled, not required to merge.** These run on a schedule, and each can also be started by hand. A
 failure shows as a failed run on `main` to fix, not as a blocked pull request.
 
