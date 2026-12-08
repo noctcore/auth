@@ -37,12 +37,22 @@ export const AUTH_ERROR_MESSAGES: Readonly<Record<AuthErrorCode, string>> = {
   last_sign_in_method: 'Keep at least one way to sign in before removing this one.',
 };
 
-/** Codes the adapter's error formatter uses for errors that are not auth refusals. */
+/**
+ * Codes `authErrorFormatter` sends for errors that are not auth refusals:
+ * `internal` (in `data.auth.code`, so a store error never shows its text),
+ * `invalid_input`, and the fixed messages that replace tRPC's own (which can
+ * quote the request). This client never sends a request that earns the last
+ * four, so they point at a stale page or a proxy in between.
+ */
 const OTHER_MESSAGES: Readonly<Record<string, string>> = {
   internal: 'Something went wrong on our side. Try again in a moment.',
   invalid_input: 'Check the highlighted fields.',
   bad_request: 'The request could not be read. Reload the page and try again.',
   payload_too_large: 'That is too much text for one request.',
+  parse_error: 'The request could not be read. Reload the page and try again.',
+  method_not_supported: 'This page sent a request the server does not take. Reload the page.',
+  unsupported_media_type: 'This page sent a request the server does not take. Reload the page.',
+  not_found: 'This page is out of date. Reload it and try again.',
 };
 
 const FALLBACK = 'Something went wrong. Try again in a moment.';
@@ -82,12 +92,11 @@ export function describeError(error: unknown): UserFacingError {
   if (data.auth !== null && data.auth !== undefined) {
     const { code, retryAfterSeconds } = data.auth;
 
-    return {
-      code,
-      message:
-        (isKnownCode(code) ? AUTH_ERROR_MESSAGES[code] : FALLBACK) + retryHint(retryAfterSeconds),
-      fields: [],
-    };
+    const sentence = isKnownCode(code)
+      ? AUTH_ERROR_MESSAGES[code]
+      : (OTHER_MESSAGES[code] ?? FALLBACK);
+
+    return { code, message: sentence + retryHint(retryAfterSeconds), fields: [] };
   }
 
   if (data.input !== null && data.input !== undefined) {
