@@ -8,11 +8,16 @@
 // address on purpose (a record shown to people, the captcha check) or hand
 // it to the throttle, which keys it itself. It catches `meta.ip`, `meta?.ip`,
 // `meta!.ip`, `meta['ip']` and `meta["ip"]` behind any receiver
-// (`input.meta.ip`), and `ip` destructured from a meta object
-// (`const { ip } = meta`), from a `meta` key of any destructuring pattern
+// (`input.meta.ip`), also parenthesised or doubly non-null (`(meta).ip`,
+// `(meta)!.ip`, `meta!!.ip`) or read through a cast (`(<RequestMeta>x).ip`,
+// `(x as RequestMeta).ip`), and `ip` destructured from a meta object
+// (`const { ip } = meta`, also `(meta)`, `meta!!` or a cast of any value to
+// `RequestMeta`), from a `meta` key of any destructuring pattern
 // (`{ meta: { ip }, body } = input`, with a default, as a function or callback
-// parameter, typed or not), or from a parameter typed `RequestMeta` (also as
-// `Readonly<RequestMeta>`, `Pick<RequestMeta, 'ip'>` and the like).
+// parameter, typed or not), or from a parameter whose type mentions
+// `RequestMeta`: qualified (`Types.RequestMeta`), in a generic
+// (`Readonly<Types.RequestMeta>`, `Pick<RequestMeta, 'ip'>`) or composed
+// (`Record<string, string> & RequestMeta`).
 // `rateLimitIpKey(...)`, which ignores the app's `throttle.ipv6Prefix`, is
 // allowed only as the auth-trpc stand-in fallback; in the core a call to it
 // outside the throttle fails. It reads text, not types: the IP read through
@@ -56,6 +61,15 @@ const KEPT: readonly (readonly [string, RegExp])[] = [
 /** `meta.ip`, `meta?.ip`, `meta!.ip`, `meta['ip']`, `meta?.["ip"]`, behind any receiver. */
 const MEMBER = /\bmeta\s*!?\s*(?:\?\.|\.)\s*ip\b|\bmeta\s*!?\s*(?:\?\.)?\s*\[\s*(['"`])ip\1\s*\]/gu;
 
+/** The same read with the `meta` parenthesised, doubly non-null, or cast to `RequestMeta`. */
+const MEMBER_WRAPPED = [
+  // `(meta).ip`, `(input.meta)!.ip`, `(meta)!!['ip']`, `meta!!.ip`
+  /(?:(?<![\w$)\]]\s*)|(?<=\b(?:return|await|typeof|void|yield|case|in|of|throw|delete)\s*))\(\s*[\w$.?!]*\bmeta\s*(?:!\s*)*\)\s*(?:!\s*)*(?:\?\.\s*ip\b|\.\s*ip\b|(?:\?\.)?\s*\[\s*(['"`])ip\1\s*\])/gu,
+  /\bmeta\s*!\s*!\s*(?:!\s*)*(?:\?\.\s*ip\b|\.\s*ip\b|(?:\?\.)?\s*\[\s*(['"`])ip\1\s*\])/gu,
+  // `(<RequestMeta>x).ip`, `(<Readonly<Types.RequestMeta>>x)!.ip`, `(x as RequestMeta).ip`
+  /(?:(?<![\w$)\]]\s*)|(?<=\b(?:return|await|typeof|void|yield|case|in|of|throw|delete)\s*))\(\s*(?:<[^;()]*?\bRequestMeta\b[^;()]*?>[^;()]*|[^;()]*\bas\s+[^;()]*\bRequestMeta\b[^;()]*)\)\s*(?:!\s*)*(?:\?\.\s*ip\b|\.\s*ip\b|(?:\?\.)?\s*\[\s*(['"`])ip\1\s*\])/gu,
+];
+
 /**
  * `ip` destructured from a meta object, or from a parameter typed
  * `RequestMeta` (alone or inside a generic such as `Readonly<RequestMeta>`).
@@ -64,6 +78,10 @@ const MEMBER = /\bmeta\s*!?\s*(?:\?\.|\.)\s*ip\b|\bmeta\s*!?\s*(?:\?\.)?\s*\[\s*
 const DESTRUCTURED = [
   /\{[^{}]*\bip\b[^{}]*\}\s*=\s*[\w.?!]*\bmeta\b/gu,
   /\{[^{}]*\bip\b[^{}]*\}\s*:\s*(?:[A-Za-z]+<\s*)*RequestMeta\b/gu,
+  // The source parenthesised or doubly non-null: `= (meta)`, `= meta!!`.
+  /\{[^{}]*\bip\b[^{}]*\}\s*=\s*\(+\s*[\w.?!]*\bmeta\b/gu,
+  // The source cast to `RequestMeta`: `= <RequestMeta>x`, `= (x as Types.RequestMeta)`.
+  /\{[^{}]*\bip\b[^{}]*\}\s*=\s*\(*\s*(?:<[^;()]*?\bRequestMeta\b[^;()]*?>|[\w$.?!]+\s+as\s+[^;()]*\bRequestMeta\b)/gu,
   // A `meta` key of a pattern that ends in `= value` or a type annotation. The
   // bracket scanner (`nestedMetaReads`) goes further; this regex stays as the
   // floor it can never fall below.
@@ -394,6 +412,38 @@ function nestedMetaReads(code: string, raw: string): number[] {
   return offsets;
 }
 
+/** A destructuring pattern that reads `ip`, up to the `:` that starts its type annotation. */
+const TYPED_PATTERN = /\{[^{}]*\bip\b[^{}]*\}\s*:/gu;
+
+/** The type annotation starting at `from`: up to the `,`, `)`, `=`, `;` or closer that ends it. */
+function typeText(code: string, from: number): string {
+  let depth = 0;
+
+  for (let i = from; i < code.length; i += 1) {
+    const char = code.charAt(i);
+    const next = code.charAt(i + 1);
+
+    if (char === '=' && next === '>') i += 1;
+    else if ('<([{'.includes(char)) depth += 1;
+    else if ('>)]}'.includes(char)) {
+      depth -= 1;
+
+      if (depth < 0) return code.slice(from, i);
+    } else if (depth === 0 && (char === ',' || char === ';' || char === '=')) {
+      return code.slice(from, i);
+    }
+  }
+
+  return code.slice(from);
+}
+
+/** The offsets of `ip` destructured from a parameter whose type mentions `RequestMeta`, however it is qualified or composed. */
+function typedReads(code: string): number[] {
+  return [...code.matchAll(TYPED_PATTERN)]
+    .filter((match) => /\bRequestMeta\b/u.test(typeText(code, match.index + match[0].length)))
+    .map((match) => match.index);
+}
+
 /** Blanks every read passed straight to a key function, so it is not counted as a raw read. */
 function withoutKeyed(text: string, file: string): string {
   const keyers = file === FALLBACK ? '(?:ipKey|rateLimitIpKey)' : 'ipKey';
@@ -448,9 +498,12 @@ export function rawReads(file: string, source: string): Read[] {
   const offsets = readings(source).flatMap((code) => {
     const unkeyed = withoutKeyed(code, file);
 
-    return [MEMBER, ...DESTRUCTURED].flatMap((pattern) =>
-      [...unkeyed.matchAll(pattern)].map((match) => match.index),
-    );
+    return [
+      ...[MEMBER, ...MEMBER_WRAPPED, ...DESTRUCTURED].flatMap((pattern) =>
+        [...unkeyed.matchAll(pattern)].map((match) => match.index),
+      ),
+      ...typedReads(unkeyed),
+    ];
   });
 
   const lexed = withoutComments(source);
@@ -567,6 +620,69 @@ describe('the per-IP key guard', () => {
     ['a read after a quote in a comment', "// don't\nconst { ip } = meta;"],
     ['a destructured parameter', 'function key({ meta: { ip } }: Input) {}'],
     ['a parameter typed RequestMeta', 'function key({ ip }: RequestMeta) {}'],
+    ['a returned parenthesised receiver', 'return (meta).ip;'],
+    ['an awaited parenthesised cast', 'await (x as RequestMeta).ip;'],
+    ['a parenthesised receiver', "await core.rateLimit('d', (meta).ip, meta);"],
+    [
+      'a parenthesised receiver behind a receiver',
+      "await core.rateLimit('d', (input.meta).ip, meta);",
+    ],
+    ['a parenthesised non-null receiver', "await core.rateLimit('d', (meta)!.ip, meta);"],
+    ['a parenthesised optional receiver', "await core.rateLimit('d', (meta)?.ip, meta);"],
+    ['a parenthesised bracket read', "await core.rateLimit('d', (meta)['ip'], meta);"],
+    ['a doubled non-null read', "await core.rateLimit('d', meta!!.ip, meta);"],
+    ['a doubled non-null bracket read', "await core.rateLimit('d', meta!!['ip'], meta);"],
+    ['a tripled non-null read', "await core.rateLimit('d', ctx.meta!!!.ip, meta);"],
+    [
+      'a read through an angle-bracket cast',
+      "await core.rateLimit('d', (<RequestMeta>x).ip, meta);",
+    ],
+    [
+      'a read through a qualified cast',
+      "await core.rateLimit('d', (<Types.RequestMeta>x)!.ip, meta);",
+    ],
+    [
+      'a read through a composed cast',
+      "await core.rateLimit('d', (<Readonly<Types.RequestMeta>>x).ip, meta);",
+    ],
+    ['a read through an as cast', "await core.rateLimit('d', (x as RequestMeta).ip, meta);"],
+    [
+      'a read through a qualified as cast',
+      "await core.rateLimit('d', (x as Types.RequestMeta)?.ip, meta);",
+    ],
+    ['a destructure of a parenthesised meta', 'const { ip } = (meta);'],
+    ['a destructure of a doubled non-null meta', 'const { ip } = input.meta!!;'],
+    ['a destructure of an angle-bracket cast', 'const { ip } = <RequestMeta>meta;'],
+    ['a destructure of a composed angle-bracket cast', 'const { ip } = <Readonly<RequestMeta>>x;'],
+    ['a destructure of an as cast', 'const { ip } = x as RequestMeta;'],
+    ['a destructure of a parenthesised as cast', 'const { ip } = (x as Types.RequestMeta);'],
+    ['a parameter typed Types.RequestMeta', 'function key({ ip }: Types.RequestMeta) {}'],
+    [
+      'a parameter typed Readonly<Types.RequestMeta>',
+      'function key({ ip }: Readonly<Types.RequestMeta>) {}',
+    ],
+    [
+      'a parameter typed with an intersection after',
+      'function key({ ip }: Record<string, string> & RequestMeta) {}',
+    ],
+    [
+      'a parameter typed with an intersection before',
+      'function key({ ip }: RequestMeta & { id: string }) {}',
+    ],
+    ['a parameter typed with a union', 'function key({ ip }: RequestMeta | undefined) {}'],
+    [
+      'a parameter typed deeply qualified',
+      'function key({ ip }: Readonly<A.B.RequestMeta>, b: number) {}',
+    ],
+    [
+      'a typed parameter with a default',
+      'function key({ ip }: Partial<Types.RequestMeta> = {}) {}',
+    ],
+    ['a typed variable destructure', 'const { ip }: Types.RequestMeta = source;'],
+    [
+      'an arrow parameter typed through a composed type',
+      'const key = ({ ip }: Omit<Types.RequestMeta, "x"> & Extra) => ip;',
+    ],
     ['rateLimitIpKey in the core', "await core.rateLimit('d', rateLimitIpKey(meta.ip), meta);"],
   ])('catches %s', (_, source) => {
     expect(caught(source)).toBe(1);
@@ -666,6 +782,16 @@ describe('the per-IP key guard', () => {
     expect(caught(source)).toBeGreaterThan(0);
   });
 
+  // The wrapped shapes behind the lexer's blind spots: the plain-regex reading finds them too.
+  it.each([
+    "if (ok) /`/.test(s);\nawait core.rateLimit('d', (meta)!.ip, meta);",
+    "const n = i++ / 2 + '/'; const t = '/*';\nawait core.rateLimit('d', meta!!.ip, meta);",
+    "const t = '/*';\nfunction key({ ip }: Readonly<Types.RequestMeta>) {}",
+    "const t = '/*';\nconst { ip } = <RequestMeta>meta;",
+  ])('catches the wrapped read in %j', (source) => {
+    expect(caught(source)).toBeGreaterThan(0);
+  });
+
   it.each([
     ['the throttle key', "await core.rateLimit('d', core.throttle.ipKey(meta.ip), meta);"],
     ['the key behind a receiver', "limit(r, 'd', r.core.throttle.ipKey(input.meta.ip), meta);"],
@@ -680,6 +806,23 @@ describe('the per-IP key guard', () => {
     ['a type literal', 'function key(input: { meta: { ip: string } }) {}'],
     ['a decorated call argument', 'handle(@Req() other({ meta: { ip: address } }));'],
     ['a division', 'const half = total / 2; flow({ meta: { ip: address } }, a / b);'],
+    ['a call that takes meta', 'const parsed = parse(meta).ip;'],
+    ['a call that takes a typed cast', 'const parsed = parse(x as RequestMeta).ip;'],
+    ['a parenthesised other member', 'const a = (meta).userAgent;'],
+    ['a parenthesised other receiver', 'const a = (login).ip;'],
+    ['a doubled non-null other member', 'const a = meta!!.userAgent;'],
+    ['a cast to another type', 'const a = (<Other>x).ip;'],
+    ['an as cast to another type', 'const a = (x as Other).ip;'],
+    ['a parameter typed through another type', 'function key({ ip }: Types.Login) {}'],
+    [
+      'a typed parameter followed by a meta parameter',
+      'function key({ ip }: Login, meta: RequestMeta) {}',
+    ],
+    [
+      'a generic that does not hold RequestMeta',
+      'function key({ ip }: Readonly<Types.Login>, b: number) {}',
+    ],
+    ['a destructure of a cast to another type', 'const { ip } = <Login>x;'],
     ['a braces string before a literal', "const t = '{'; flow({ meta: { ip: address } });"],
   ])('leaves %s alone', (_, source) => {
     expect(caught(source)).toBe(0);
