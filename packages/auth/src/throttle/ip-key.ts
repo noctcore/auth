@@ -55,20 +55,17 @@ function formatV6(bytes: readonly number[]): string {
     groups.push((((bytes[i] as number) << 8) | (bytes[i + 1] as number)).toString(16));
   }
 
-  let start = -1;
+  let start = 0;
   let length = 0;
+  let run = 0;
 
-  for (let i = 0; i < 8; i++) {
-    let end = i;
+  for (const [i, group] of groups.entries()) {
+    run = group === '0' ? run + 1 : 0;
 
-    while (end < 8 && groups[end] === '0') end++;
-
-    if (end - i > length) {
-      start = i;
-      length = end - i;
+    if (run > length) {
+      length = run;
+      start = i - run + 1;
     }
-
-    i = end;
   }
 
   if (length < 2) return groups.join(':');
