@@ -7,10 +7,12 @@
  * an account whose domain is denied later keeps working.
  *
  * The decision reads the domain of the address AFTER the configured
- * `email.normalize` policy, so `Example.COM`, `example.com` and (under the
- * `unicode` policy) a Unicode spelling and its punycode are one domain. The
- * rule entries go through the same normaliser at startup, so an entry is
- * matched in the spelling addresses are stored in.
+ * `email.normalize` policy, then compares it in one canonical spelling
+ * (lowercase ASCII, punycode for a Unicode label; `canonicalDomain`), so
+ * `Example.COM` and `example.com`, and a Unicode spelling and its punycode,
+ * are one domain even under a custom normaliser that keeps case or accepts
+ * both IDN forms. The rule entries go through the same normaliser at startup,
+ * then the same canonical spelling.
  *
  * Rule syntax (`allow` and `deny` entries):
  *
@@ -33,9 +35,11 @@ import { decodePunycode } from './punycode';
 export type EmailDomainDecision = 'allow' | 'deny';
 
 /**
- * Decides a domain yourself. Gets the normalised domain (lowercase, in the
- * spelling `email.normalize` stores) and must answer `'allow'` or `'deny'`
- * synchronously. A throw or any other answer (a Promise included) denies the
+ * Decides a domain yourself. Gets the domain of the normalised address in one
+ * canonical spelling, whatever `email.normalize` kept: lowercase, without
+ * trailing dots, and in its ASCII (punycode) form, so a Unicode domain arrives
+ * as `xn--bcher-kva.de`, never `bücher.de` (decode it yourself if you
+ * need the Unicode form). It must answer `'allow'` or `'deny'` synchronously. A throw or any other answer (a Promise included) denies the
  * address and is logged with a fixed message, never the domain.
  */
 export type EmailDomainDecider = (domain: string) => EmailDomainDecision;
@@ -79,6 +83,20 @@ const NOT_HOST = /[\p{Cc}\p{White_Space}/\\?#:@%[\]]/u;
  */
 function domainOf(email: string): string {
   return email.slice(email.lastIndexOf('@') + 1).replace(/\.+$/u, '');
+}
+
+/**
+ * The one spelling a domain is compared and decided in, whatever the
+ * normaliser kept: A to Z lowercased, then the URL parser's ASCII (punycode)
+ * form, which also folds Unicode case and maps a Unicode label to its `xn--`
+ * label. A custom `email.normalize` may keep a domain's case or accept both
+ * IDN spellings; both sides (rule entries and addresses) go through this, so
+ * `EVIL.com`, `evil.com`, `BÜCHER.de`, `bücher.de` and
+ * `xn--bcher-kva.de` each match one rule. A name the URL parser refuses is
+ * compared lowercased as it is.
+ */
+function canonicalDomain(domain: string): string {
+  return asciiForm(domain.replace(/[A-Z]/gu, (c) => c.toLowerCase()));
 }
 
 /** Exact domains, and the parents whose every subdomain matches. */
@@ -167,7 +185,7 @@ function ruleSet(emails: ResolvedEmailNormalizer, key: string, entries: unknown)
   for (const entry of entries as readonly unknown[]) {
     const rule = resolveEntry(emails, key, entry);
 
-    (rule.below ? below : exact).add(rule.domain);
+    (rule.below ? below : exact).add(canonicalDomain(rule.domain));
   }
 
   return { exact, below };
@@ -179,7 +197,7 @@ function deciderPolicy(
 ): ResolvedEmailDomainPolicy {
   return (email) => {
     try {
-      const decision: unknown = decide(domainOf(email));
+      const decision: unknown = decide(canonicalDomain(domainOf(email)));
 
       if (decision === 'allow') return true;
 
@@ -236,7 +254,7 @@ export function resolveEmailDomainPolicy(
   const deny = option.deny === undefined ? null : ruleSet(emails, 'deny', option.deny);
 
   return (email) => {
-    const domain = domainOf(email);
+    const domain = canonicalDomain(domainOf(email));
 
     if (deny && matches(deny, domain)) return false;
 
