@@ -1398,6 +1398,15 @@ describe('invitations text a database cannot hold', () => {
     expect(
       await t.auth.invitations.revoke({
         session: inviter.session,
+        scope: 'org\u0000',
+        id: 'id',
+        meta: meta(),
+      }),
+    ).toEqual({ ok: false, code: 'forbidden', reason: 'invalid_scope' });
+
+    expect(
+      await t.auth.invitations.revoke({
+        session: inviter.session,
         scope: SCOPE,
         id: 'id\u0000',
         meta: meta(),
