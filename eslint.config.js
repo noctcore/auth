@@ -323,6 +323,16 @@ export default tseslint.config(
     },
   },
   {
+    // The helpers those suites share: the browser-ish client fetches the app
+    // it started on a local port (its base URL is a field), and the test clock
+    // and the unique test addresses read Date.now() on purpose.
+    files: ['examples/basic/tests/support.ts'],
+    rules: {
+      'noctcore-security/no-user-controlled-fetch-url': 'off',
+      'noctcore-code-quality/no-bare-date-now': 'off',
+    },
+  },
+  {
     ...architecture.configs.recommended,
     files: ['packages/auth/src/**/*.ts'],
     rules: {

@@ -122,3 +122,56 @@ model AuthProviderAccountOwner {
   userId  String @id
   version Int    @default(0)
 }
+
+// Copied from @noctcore/auth-prisma/prisma/auth.prisma: the two-factor plugin's tables.
+model AuthTwoFactor {
+  userId    String   @id
+  secret    String
+  confirmed Boolean  @default(false)
+  // The last accepted TOTP time step; -1 before any.
+  lastStep  Int      @default(-1)
+  createdAt DateTime
+}
+
+model AuthRecoveryCodes {
+  userId  String @id
+  // The HMACs of the unused codes, a JSON array of strings.
+  hashes  Json
+  // Bumped on every write: a code is spent by an update guarded on it.
+  version Int    @default(0)
+}
+
+model AuthTrustedDevice {
+  hash      String   @id
+  userId    String
+  epoch     Int
+  createdAt DateTime
+  expiresAt DateTime
+
+  @@index([userId, createdAt])
+  @@index([expiresAt])
+}
+
+model AuthStepUp {
+  sessionId String   @id
+  userId    String
+  expiresAt DateTime
+
+  @@index([expiresAt])
+}
+
+// Copied from @noctcore/auth-prisma/prisma/auth.prisma: the invitations plugin's table.
+model AuthInvitation {
+  id        String   @id
+  hash      String   @unique
+  scope     String
+  email     String
+  inviterId String
+  payload   Json
+  createdAt DateTime
+  expiresAt DateTime
+
+  @@unique([scope, email])
+  @@index([inviterId])
+  @@index([expiresAt])
+}

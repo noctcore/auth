@@ -4,3 +4,5 @@ src/generated/
 .env
 *.tsbuildinfo
 coverage/
+# Screenshots and traces of the browser test.
+test-results/

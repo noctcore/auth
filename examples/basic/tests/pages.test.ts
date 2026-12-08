@@ -1,0 +1,88 @@
+import { runInNewContext, Script } from 'node:vm';
+import { describe, expect, it } from 'vitest';
+import { renderPage, sameOriginPath, type PageSpec } from '../src/pages';
+
+const spec: PageSpec = {
+  title: 'Title <b>&"',
+  intro: 'Intro',
+  fields: [
+    { name: 'password', label: 'New "password"', type: 'password', autocomplete: 'new-password' },
+  ],
+  actions: [{ label: 'Go', endpoint: '/api/x', fields: ['password'] }],
+  done: 'Done </script><script>alert(1)</script>',
+  redirectTo: '/settings',
+};
+
+describe('the link page', () => {
+  const html = renderPage(spec, 'abc123');
+
+  it('escapes every server string and cannot be closed early by the spec', () => {
+    expect(html).toContain('<title>Title &#60;b&#62;&#38;&#34;</title>');
+    expect(html).not.toContain('</script><script>alert(1)');
+    expect(html).toContain('\\u003c/script>');
+  });
+
+  it('has an inline script that compiles, carrying the nonce the policy allows', () => {
+    const match = /<script nonce="abc123">([\s\S]*?)<\/script>/u.exec(html);
+
+    expect(match?.[1]).toBeDefined();
+    expect(() => new Script(match?.[1] ?? '')).not.toThrow();
+  });
+
+  it('spends nothing on load: the only request it makes before a click is the CSRF token', () => {
+    const script = /<script nonce="abc123">([\s\S]*?)<\/script>/u.exec(html)?.[1] ?? '';
+    const fetches = script.match(/fetch\(/gu) ?? [];
+
+    // One for the token at load, one inside the button's click handler.
+    expect(fetches).toHaveLength(2);
+    expect(script.indexOf("addEventListener('click'")).toBeLessThan(script.lastIndexOf('fetch('));
+  });
+});
+
+const ORIGIN = 'http://app.test';
+
+const REJECTED = [
+  '/\t/evil.com',
+  '/\n/evil.com',
+  '/\r/evil.com',
+  '//evil.com',
+  '/\\evil.com',
+  '/\\/evil.com',
+  'https://evil.com',
+  'evil.com',
+  '',
+];
+
+const ACCEPTED: [string, string][] = [
+  ['/settings', '/settings'],
+  ['/app/?tab=2#x', '/app/?tab=2#x'],
+];
+
+describe('the return path', () => {
+  it('is kept on the server only when it is a path on this origin', () => {
+    for (const value of REJECTED)
+      expect(sameOriginPath(value, ORIGIN), JSON.stringify(value)).toBeNull();
+
+    for (const [value, kept] of ACCEPTED) expect(sameOriginPath(value, ORIGIN)).toBe(kept);
+
+    expect(sameOriginPath(null, ORIGIN)).toBeNull();
+  });
+
+  it('is checked again by the page before it navigates', () => {
+    const script = /<script nonce="n">([\s\S]*?)<\/script>/u.exec(renderPage(spec, 'n'))?.[1] ?? '';
+    const target = /const target = \(\) => \{[\s\S]*?\n {2}\};/u.exec(script)?.[0] ?? '';
+
+    expect(target).not.toBe('');
+
+    const run = (redirectTo: string) =>
+      runInNewContext(`${target}; target()`, {
+        spec: { redirectTo },
+        location: { origin: ORIGIN },
+        URL,
+      }) as string | null;
+
+    for (const value of REJECTED) expect(run(value), JSON.stringify(value)).toBeNull();
+
+    for (const [value, kept] of ACCEPTED) expect(run(value)).toBe(kept);
+  });
+});
