@@ -15,7 +15,8 @@
 // no identity may come from: the session cookie reader given each value under
 // every other cookie name, and the API key check given each value in every
 // header but `Authorization`. Each credential then passes its own doors, so
-// the refusals are about the kind, not a broken mint.
+// the refusals are about the kind, not a broken mint, and after every wrong
+// door has seen it, still in the same app: no wrong door spent or broke it.
 //
 // The rows are tied to the registry: every token, keyed-hash and root key
 // purpose names the credential that carries it, or why none does, so a new
@@ -27,16 +28,14 @@
 //   plugins/api-keys/verify.ts (a key only from `Authorization`), http/cookie.ts
 //   (the session only from its own cookie name).
 // Learn: Entropy and tokens (/auth/learn/entropy-and-tokens/); core attacks A040, A151, A173, A176
-import { decodeBase32IgnorePadding } from '@oslojs/encoding';
 import { describe, expect, it } from 'vitest';
 
 import { KEYED_HASH_PURPOSE, ROOT_KEY_PURPOSE, TOKEN_PURPOSE } from '../../src/crypto/purposes';
-import { timeStep, totpCode } from '../../src/plugins/two-factor/totp';
 import {
   DOORS,
-  freshMeta,
   knockEverywhere,
   mintCredentials,
+  ownDoor,
   passes,
   purposeWorld,
   type CredentialName,
@@ -121,27 +120,36 @@ describe('A182: a credential presented at a door made for another kind of creden
     expect(knocks.length).toBeGreaterThan(300);
   });
 
+  it('leaves every credential working at its own doors after all the wrong ones', async () => {
+    const w = await purposeWorld();
+    const { credentials, totpSecret } = await knockEverywhere(w);
+
+    // The session handle revokes the owner's session, which later doors read: last.
+    const order = (Object.keys(credentials) as CredentialName[]).sort(
+      (a, b) => Number(a === 'session handle') - Number(b === 'session handle'),
+    );
+
+    for (const name of order) {
+      for (const door of credentials[name].doors) {
+        const answer = await ownDoor(w, credentials[name], door, totpSecret);
+
+        expect(
+          passes(door, answer),
+          `${name} at ${DOORS[door].name}: ${JSON.stringify(answer)}`,
+        ).toBe(true);
+      }
+    }
+  });
+
   it('lets each credential through its own doors', async () => {
     const names = Object.keys((await mintCredentials(await purposeWorld())).credentials);
 
     for (const name of names as CredentialName[]) {
       const w = await purposeWorld();
       const { credentials, totpSecret } = await mintCredentials(w);
-      const { value, owner, doors } = credentials[name];
 
-      for (const door of doors) {
-        // The challenge door's own knock sends a wrong code; the owner sends the right one.
-        const answer =
-          door === 'challenge'
-            ? await w.app.twoFactor.verifyChallenge({
-                challenge: value,
-                proof: {
-                  kind: 'totp',
-                  code: totpCode(decodeBase32IgnorePadding(totpSecret), timeStep(w.clock.now())),
-                },
-                meta: freshMeta(),
-              })
-            : await DOORS[door].knock(w, value, owner);
+      for (const door of credentials[name].doors) {
+        const answer = await ownDoor(w, credentials[name], door, totpSecret);
 
         expect(
           passes(door, answer),

@@ -299,6 +299,12 @@ export const DOORS = {
     knock: (w, value) =>
       w.codeApp.resetPassword({ token: value, password: NEW_PASSWORD, meta: freshMeta() }),
   },
+  // The code and recovery doors check the shape before any HMAC: a value that
+  // is not 6 to 9 digits, or not 10 recovery code symbols, is refused there, so
+  // no other credential here reaches their comparison whoever knocks (most
+  // knockers also hold no live code or factor). A181 covers what the shape
+  // check cannot: a well-shaped code or recovery code HMAC made under another
+  // key, inside a rotation window too.
   resetCode: {
     name: 'the reset code (verifyPasswordResetCode)',
     knock: (w, value, who) =>
@@ -630,7 +636,7 @@ export interface Knock {
 
 /** Presents every credential at every door not made for it, as its owner. */
 export async function knockEverywhere(w: PurposeWorld) {
-  const { credentials } = await mintCredentials(w);
+  const { credentials, totpSecret } = await mintCredentials(w);
   const knocks: Knock[] = [];
 
   for (const [credential, { value, owner, doors }] of Object.entries(credentials) as [
@@ -655,5 +661,28 @@ export async function knockEverywhere(w: PurposeWorld) {
 
   await w.app.flush();
 
-  return { credentials, knocks };
+  return { credentials, totpSecret, knocks };
+}
+
+/**
+ * Presents a credential at one of its own doors, as its owner would: the
+ * login challenge with the right TOTP code (the door's own knock sends a
+ * wrong one), everything else as the door's knock.
+ */
+export function ownDoor(
+  w: PurposeWorld,
+  credential: Credential,
+  door: DoorName,
+  totpSecret: string,
+): unknown {
+  if (door !== 'challenge') return DOORS[door].knock(w, credential.value, credential.owner);
+
+  return w.app.twoFactor.verifyChallenge({
+    challenge: credential.value,
+    proof: {
+      kind: 'totp',
+      code: totpCode(decodeBase32IgnorePadding(totpSecret), timeStep(w.clock.now())),
+    },
+    meta: freshMeta(),
+  });
 }
