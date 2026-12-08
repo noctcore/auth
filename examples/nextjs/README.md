@@ -2,7 +2,7 @@
 
 A Next.js 16 app on `@noctcore/auth-nextjs`: forms post to Server Actions wrapped by `nextAuth.action`, a Route Handler is wrapped by `nextAuth.route`, and the proxy only checks that a cookie is there.
 
-> Tested against @noctcore/auth 0.15.0 in CI. [Report a problem](https://github.com/noctcore/auth/issues/new?labels=area%3A+example)
+> Tested against @noctcore/auth 0.15.1 in CI. [Report a problem](https://github.com/noctcore/auth/issues/new?labels=area%3A+example)
 
 ## Stack
 
@@ -10,10 +10,10 @@ A Next.js 16 app on `@noctcore/auth-nextjs`: forms post to Server Actions wrappe
 | Package | Version |
 | --- | --- |
 | Node.js | >=22.12 |
-| @noctcore/auth | ^0.15.0 |
-| @noctcore/auth-nextjs | ^0.15.0 |
-| @noctcore/auth-prisma | ^0.15.0 |
-| @noctcore/auth-redis | ^0.15.0 |
+| @noctcore/auth | ^0.15.1 |
+| @noctcore/auth-nextjs | ^0.15.1 |
+| @noctcore/auth-prisma | ^0.15.1 |
+| @noctcore/auth-redis | ^0.15.1 |
 | @node-rs/argon2 | 2.2.2 |
 | @playwright/test | 1.65.2 |
 | @prisma/adapter-pg | 7.10.1 |

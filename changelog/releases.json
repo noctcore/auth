@@ -1,6 +1,38 @@
 {
   "versions": [
     {
+      "version": "0.15.1",
+      "date": "2026-12-08",
+      "entries": [
+        {
+          "kind": "behaviour",
+          "packages": ["@noctcore/auth", "@noctcore/auth-nextjs"],
+          "bump": "patch",
+          "summary": "An API key route now refuses a scope the API keys plugin does not list, and reads `apiKey` from its own options only.",
+          "behaviourChange": null,
+          "actionNeeded": "none. Defining `route(handler, { apiKey: { scope } })` with a scope outside the plugin's `scopes` now throws an `AuthConfigError` where it is defined; before, it answered `403` on every request. The scope is copied once at definition, so changing the options object afterwards changes nothing, and an `apiKey` or session option that only exists on `Object.prototype` is no longer read, so a polluted prototype cannot turn a plain route into a key route. `auth.apiKeys` gains a read-only `allowedScopes` list that the route checks against.",
+          "docs": null,
+          "body": "",
+          "pr": 436,
+          "issues": [429],
+          "commit": "cea48f6eb5b2a3f2543c60d16574b4a9c0a51cc1"
+        },
+        {
+          "kind": "fix",
+          "packages": ["@noctcore/auth-nestjs"],
+          "bump": "patch",
+          "summary": "The README now says a CommonJS project on `module: node16` gets TS1479 and must use `await import()`.",
+          "behaviourChange": null,
+          "actionNeeded": null,
+          "docs": null,
+          "body": "With `module: nodenext` on Node 22.12 or later the package imports as usual.",
+          "pr": 433,
+          "issues": [426],
+          "commit": "233c14c4fd938448e43dfd7619dff25ffa830634"
+        }
+      ]
+    },
+    {
       "version": "0.15.0",
       "date": "2026-12-08",
       "entries": [

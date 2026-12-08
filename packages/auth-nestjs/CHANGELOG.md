@@ -1,5 +1,13 @@
 # @noctcore/auth-nestjs
 
+## 0.15.1
+
+Release notes for every `@noctcore/auth*` package in 0.15.1, with the full text of each entry: [v0.15.1](https://github.com/noctcore/auth/releases/tag/v0.15.1).
+
+### Patch Changes
+
+- The README now says a CommonJS project on `module: node16` gets TS1479 and must use `await import()`. ([#433](https://github.com/noctcore/auth/pull/433))
+
 ## 0.15.0
 
 Release notes for every `@noctcore/auth*` package in 0.15.0, with the full text of each entry: [v0.15.0](https://github.com/noctcore/auth/releases/tag/v0.15.0).

@@ -2,7 +2,7 @@
 
 A small JSON API on `@noctcore/auth` with no framework: register, sign in, verify the address, sessions, organisation members, provider sign-in and a CLI login, all visible in `src/app.ts`.
 
-> Tested against @noctcore/auth 0.15.0 in CI. [Report a problem](https://github.com/noctcore/auth/issues/new?labels=area%3A+example)
+> Tested against @noctcore/auth 0.15.1 in CI. [Report a problem](https://github.com/noctcore/auth/issues/new?labels=area%3A+example)
 
 ## Stack
 
@@ -10,9 +10,9 @@ A small JSON API on `@noctcore/auth` with no framework: register, sign in, verif
 | Package | Version |
 | --- | --- |
 | Node.js | >=22.12 |
-| @noctcore/auth | ^0.15.0 |
-| @noctcore/auth-prisma | ^0.15.0 |
-| @noctcore/auth-redis | ^0.15.0 |
+| @noctcore/auth | ^0.15.1 |
+| @noctcore/auth-prisma | ^0.15.1 |
+| @noctcore/auth-redis | ^0.15.1 |
 | @node-rs/argon2 | 2.2.2 |
 | @prisma/adapter-pg | 7.10.1 |
 | @prisma/client | 7.10.1 |

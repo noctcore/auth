@@ -7,6 +7,24 @@ Every `@noctcore/auth*` package shares one version, so one section covers all of
 > [!WARNING]
 > Early 0.x releases are not meant for production apps yet. The API may have breaking changes before 1.0.
 
+## 0.15.1 (2026-12-08)
+
+### Behaviour changes and actions needed
+
+- `@noctcore/auth`, `@noctcore/auth-nextjs`: An API key route now refuses a scope the API keys plugin does not list, and reads `apiKey` from its own options only. ([#436](https://github.com/noctcore/auth/pull/436))
+
+  **Action needed:** none. Defining `route(handler, { apiKey: { scope } })` with a scope outside the plugin's `scopes` now throws an `AuthConfigError` where it is defined; before, it answered `403` on every request. The scope is copied once at definition, so changing the options object afterwards changes nothing, and an `apiKey` or session option that only exists on `Object.prototype` is no longer read, so a polluted prototype cannot turn a plain route into a key route. `auth.apiKeys` gains a read-only `allowedScopes` list that the route checks against.
+
+### Fixes
+
+- `@noctcore/auth-nestjs`: The README now says a CommonJS project on `module: node16` gets TS1479 and must use `await import()`. ([#433](https://github.com/noctcore/auth/pull/433))
+
+  <details><summary>Details</summary>
+
+  With `module: nodenext` on Node 22.12 or later the package imports as usual.
+
+  </details>
+
 ## 0.15.0 (2026-12-08)
 
 ### Behaviour changes and actions needed
