@@ -26,6 +26,13 @@ export function readDatabaseUrl(databaseUrl: string): {
   if (schema !== null && !SCHEMA_NAME.test(schema))
     throw new Error('DATABASE_URL: the schema parameter must be a plain lower-case name');
 
+  // node-postgres lets the URL's own `options` override the search_path set
+  // below, so the tables would silently land somewhere else: refuse both.
+  if (schema !== null && url.searchParams.has('options'))
+    throw new Error(
+      'DATABASE_URL: use either the schema parameter or options, not both (put search_path in options yourself)',
+    );
+
   return { connectionString: url.toString(), schema };
 }
 
