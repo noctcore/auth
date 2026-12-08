@@ -170,6 +170,9 @@ function passwordBlock() {
     'Changing it signs out every other device and renews this session.',
   );
 
+  // Where the code prompt shows when two-step sign-in is on.
+  const gate = h('div', { class: 'gate' });
+
   const form = createForm({
     name: 'Change password',
     fields: [
@@ -198,30 +201,36 @@ function passwordBlock() {
     },
     onSubmit: async (handle) => {
       const currentPassword = password(handle, 'currentPassword');
+      const newPassword = password(handle, 'newPassword');
 
-      const change = () =>
-        api.changePassword.mutate({
-          currentPassword,
-          newPassword: password(handle, 'newPassword'),
-        });
+      const change = async (): Promise<void> => {
+        await api.changePassword.mutate({ currentPassword, newPassword });
+        handle.reset();
+        handle.status('Password changed. Every other device is signed out.');
+      };
 
       try {
         await change();
+
+        return;
       } catch (error) {
-        if (authCode(error) !== 'fresh_auth_required') throw error;
+        const code = authCode(error);
 
         // The form already asked for the current password: use it as the
         // fresh proof instead of asking for it a second time.
-        await api.reauthenticate.mutate({ password: currentPassword });
-        await change();
+        if (code === 'fresh_auth_required')
+          await api.reauthenticate.mutate({ password: currentPassword });
+        else if (code !== 'second_factor_required') throw error;
       }
 
-      handle.reset();
-      handle.status('Password changed. Every other device is signed out.');
+      // With two-step sign-in on, the change also needs a code proved in this
+      // session. The proof is kept on the session, so it is asked for after
+      // the reauthenticate above, which renews the session.
+      await withProof(gate, 'change your password', change);
     },
   });
 
-  replace(body, form.form);
+  replace(body, form.form, gate);
 
   return element;
 }

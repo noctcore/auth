@@ -1,5 +1,6 @@
 // Every screen of the client, driven the way a person uses it, against the
 // Postgres stores.
+import type { Page } from '@playwright/test';
 import { expect, newBrowser, test } from './fixtures';
 import { CODE_ORIGIN, SHORT_FRESH_AUTH_SECONDS } from './settings';
 import { PASSWORD, fillSignIn, mailTo, newAccount, signIn, signedIn, webStorage } from './support';
@@ -121,23 +122,10 @@ test.describe('flows', () => {
   test('turning two-step sign-in off needs the password and a code', async ({ page }) => {
     await newAccount(page, 'step-up', { origin: CODE_ORIGIN });
 
+    const secret = await enrollTotp(page);
     const block = page.getByRole('region', { name: 'Two-step sign-in' });
     const password = block.getByRole('form', { name: 'Confirm your password' });
 
-    await block.getByRole('button', { name: 'Set up two-step sign-in' }).click();
-
-    // The sign-in may already be older than the short window here.
-    if (await password.isVisible()) {
-      await password.getByLabel('Current password').fill(PASSWORD);
-      await password.getByRole('button', { name: 'Confirm and continue' }).click();
-    }
-
-    const secret = (await block.getByTestId('totp-secret').innerText()).replace(/\s/gu, '');
-    const turnOn = block.getByRole('form', { name: 'Turn on two-step sign-in' });
-
-    await turnOn.getByLabel('Code the app shows').fill(totp(secret, nowMs()));
-    await turnOn.getByRole('button', { name: 'Turn on' }).click();
-    await block.getByRole('button', { name: 'I have saved them' }).click();
     await page.waitForTimeout((SHORT_FRESH_AUTH_SECONDS + 1) * 1000);
 
     await block.getByRole('button', { name: 'Turn off' }).click();
@@ -149,6 +137,32 @@ test.describe('flows', () => {
     await code.getByLabel(/authenticator app/u).fill(totp(secret, nowMs(), 1));
     await code.getByRole('button', { name: 'Confirm and continue' }).click();
     await expect(block.getByText('Two-step sign-in is off')).toBeVisible();
+  });
+
+  test('with two-step sign-in on, changing the password after the window asks for a code', async ({
+    page,
+  }) => {
+    await newAccount(page, 'change-2fa', { origin: CODE_ORIGIN });
+
+    const secret = await enrollTotp(page);
+
+    await page.waitForTimeout((SHORT_FRESH_AUTH_SECONDS + 1) * 1000);
+
+    const block = page.getByRole('region', { name: 'Password' });
+    const change = block.getByRole('form', { name: 'Change password' });
+
+    await change.getByLabel('Current password').fill(PASSWORD);
+    await change.getByLabel('New password').fill('a second brand new passphrase');
+    await change.getByRole('button', { name: 'Change password' }).click();
+
+    // The typed password renewed the proof; the code is asked for in place.
+    const code = block.getByRole('form', { name: 'Confirm with a code' });
+
+    await expect(block.getByText('Enter a code to change your password')).toBeVisible();
+    await code.getByLabel(/authenticator app/u).fill(totp(secret, nowMs(), 1));
+    await code.getByRole('button', { name: 'Confirm and continue' }).click();
+    await expect(code).toHaveCount(0);
+    await expect(change.getByRole('status')).toContainText('Password changed');
   });
 
   test('turn on two-step sign-in, then answer the challenge', async ({ page }) => {
@@ -223,6 +237,13 @@ test.describe('flows', () => {
     await expect(page.getByRole('heading', { level: 1, name: 'Your account' })).toBeVisible();
   });
 
+  test('a link cut short in the middle of an escape says it is incomplete', async ({ page }) => {
+    await page.goto('/reset-password#abc%E2%8');
+
+    await expect(page.getByText('This link is incomplete.')).toBeVisible();
+    await expect.poll(() => new URL(page.url()).hash).toBe('');
+  });
+
   test('sign out other devices, and the other device says why it was signed out', async ({
     browser,
     page,
@@ -271,3 +292,26 @@ test.describe('flows', () => {
     await expect(other.getByText('You signed out in another tab.')).toBeVisible();
   });
 });
+
+/** Turns two-step sign-in on from the account page and returns the TOTP secret. */
+async function enrollTotp(page: Page): Promise<string> {
+  const block = page.getByRole('region', { name: 'Two-step sign-in' });
+  const password = block.getByRole('form', { name: 'Confirm your password' });
+
+  await block.getByRole('button', { name: 'Set up two-step sign-in' }).click();
+
+  // The sign-in may already be older than the short window here.
+  if (await password.isVisible()) {
+    await password.getByLabel('Current password').fill(PASSWORD);
+    await password.getByRole('button', { name: 'Confirm and continue' }).click();
+  }
+
+  const secret = (await block.getByTestId('totp-secret').innerText()).replace(/\s/gu, '');
+  const turnOn = block.getByRole('form', { name: 'Turn on two-step sign-in' });
+
+  await turnOn.getByLabel('Code the app shows').fill(totp(secret, nowMs()));
+  await turnOn.getByRole('button', { name: 'Turn on' }).click();
+  await block.getByRole('button', { name: 'I have saved them' }).click();
+
+  return secret;
+}

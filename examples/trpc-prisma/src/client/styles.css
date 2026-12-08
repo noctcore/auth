@@ -629,7 +629,8 @@ main {
 
 /* Held while a proof prompt for another action is open. */
 .row[inert],
-.sessions[inert] {
+.sessions[inert],
+.form[inert] {
   opacity: 0.5;
 }
 
