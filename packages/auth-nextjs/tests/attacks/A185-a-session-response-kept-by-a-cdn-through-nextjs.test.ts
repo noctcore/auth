@@ -1,4 +1,4 @@
-// A701: one visitor's session response served to another by a CDN, through
+// A185: one visitor's session response served to another by a CDN, through
 // Next.js.
 //
 // A wrapped Route Handler asks to be cached with the headers a CDN reads
@@ -44,7 +44,7 @@ function cacheRules(response: Response): string[] {
   return names;
 }
 
-describe('A701: a session response kept by a CDN through Next.js', () => {
+describe('A185: a session response kept by a CDN through Next.js', () => {
   it('keeps a wrapped route private, no-store over every cache header the handler set', async () => {
     const { auth, next } = setup();
     const ada = new Browser();

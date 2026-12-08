@@ -1,4 +1,4 @@
-// A700: one visitor's session response served to another by a shared cache,
+// A184: one visitor's session response served to another by a shared cache,
 // on a plain Node server.
 //
 // A response that sets a session, pre-session or CSRF cookie, or that was
@@ -81,7 +81,7 @@ function fakeResponse() {
   };
 }
 
-describe('A700: a session response kept by a shared cache, on a plain Node server', () => {
+describe('A184: a session response kept by a shared cache, on a plain Node server', () => {
   it.skipIf(!hasLocalFilesAndSockets)(
     'keeps a response that sets a cookie private, no-store over a later setHeader',
     async () => {

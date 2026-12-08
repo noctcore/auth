@@ -1,4 +1,4 @@
-// A703: one visitor's session response served to another by a CDN, through
+// A187: one visitor's session response served to another by a CDN, through
 // tRPC.
 //
 // The app caches its queries at the edge with tRPC's `responseMeta` recipe
@@ -85,7 +85,7 @@ async function signedInStream(): Promise<Headers> {
   return response.headers;
 }
 
-describe('A703: a session response kept by a CDN through tRPC', () => {
+describe('A187: a session response kept by a CDN through tRPC', () => {
   it.each(['headers', 'object'] as const)(
     'keeps them private on the Node adapter even with an unwrapped responseMeta (%s form)',
     async (form) => {
