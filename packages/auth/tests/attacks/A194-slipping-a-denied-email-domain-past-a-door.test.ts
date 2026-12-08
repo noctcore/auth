@@ -11,11 +11,12 @@
 //
 // Stopped by: shared/email-domains.ts (one decision on the domain the
 //   configured normaliser produced; entries resolved through the same normaliser
-//   in either IDN spelling; `example.com` matches only itself, `*.example.com`
+//   and compared with the address's domain in one canonical spelling,
+//   lowercase punycode, whatever the normaliser keeps; `example.com` matches only itself, `*.example.com`
 //   only its subdomains, by whole labels; a policy function that throws or
 //   answers anything else denies), core/auth-core.ts (`parseNewEmail`, the
 //   neutral `email_domain_not_allowed` decided before any lookup), flows/register.ts,
-//   flows/email-change.ts, plugins/invitations/manage.ts and accept.ts (create,
+//   flows/email-change.ts (the request, and the confirm again), plugins/invitations/manage.ts and accept.ts (create,
 //   accept with or without a session, sign-up through an invitation, the last
 //   three checked again because the rule can change after create), and
 //   plugins/oauth/linking.ts (an account a first OAuth sign-in would create).

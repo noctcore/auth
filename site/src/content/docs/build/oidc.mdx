@@ -102,7 +102,7 @@ Each one supplies only its endpoints and the identity; the state, PKCE S256, the
 | --- | --- | --- |
 | `authorize({ provider, returnTo?, rememberMe?, meta })` | `{ url, cookie }`: set the cookie, redirect to `url` | `oauth_failed` (unknown provider, provider unreachable), `rate_limited` |
 | `authorizeLink({ session, provider, returnTo?, meta })` | the same | `fresh_auth_required`, `forbidden` (the account's address is unverified), `oauth_account_in_use` (a provider of this kind is linked already), `oauth_failed`, `rate_limited` |
-| `callback({ provider, params, cookieHeader, session?, meta })` | `{ kind: 'session', session, created }`, `{ kind: 'challenge', challenge, methods }` or `{ kind: 'linked' }`, each with `returnTo`; and always `clearStateCookie` | `oauth_failed`, `oauth_link_required`, `oauth_account_in_use`, `account_locked`, `fresh_auth_required`, `rate_limited`, and any refusal of the session |
+| `callback({ provider, params, cookieHeader, session?, meta })` | `{ kind: 'session', session, created }`, `{ kind: 'challenge', challenge, methods }` or `{ kind: 'linked' }`, each with `returnTo`; and always `clearStateCookie` | `oauth_failed`, `oauth_link_required`, `oauth_account_in_use`, `account_locked`, `fresh_auth_required`, `rate_limited`, `email_domain_not_allowed` (a new account's address is at a domain `email.domainPolicy` denies), and any refusal of the session |
 | `unlink({ session, provider, meta })` | | `fresh_auth_required`, `forbidden` (not linked), `last_sign_in_method` |
 | `accounts(session)` | the linked providers, without tokens | `session_expired` |
 | `providerTokens({ session, provider })` | the decrypted tokens, or `null` when none are kept | `session_expired` |
