@@ -3,7 +3,8 @@
 // an address, and each address of an IPv6 /64, a budget of its own (A179).
 //
 // This reads every source file of the core and the adapters and fails on any
-// read of a request's IP that is neither passed through `ipKey` nor one of
+// read of a request IP that is neither passed through `ipKey` (or
+// `rateLimitIpKey`, a stand-in throttle's fallback) nor one of
 // the uses listed below, which keep the full address on purpose (a record
 // shown to people, the captcha check) or hand it to the throttle, which keys
 // it itself. A new door that reads `meta.ip` must take one side or the other.
@@ -35,7 +36,7 @@ const KEPT: readonly (readonly [string, RegExp])[] = [
 ];
 
 const READ = /\bmeta\??\.ip\b/u;
-const KEYED = /\bipKey\([\w.?]*meta\??\.ip\)/gu;
+const KEYED = /\b(?:ipKey|rateLimitIpKey)\([\w.?]*meta\??\.ip\)/gu;
 
 function files(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
