@@ -48,6 +48,13 @@ export function renderAuthMail(event: AuthMailEvent): OutgoingMail {
         text: `After repeated wrong passwords, your account is locked until ${event.until.toISOString()}. A device you signed in from before can still sign in with your password.`,
       };
 
+    case 'password-breached':
+      return {
+        to: event.to,
+        subject: 'Your password appears in a data breach',
+        text: 'The password you signed in with is on a list of passwords leaked from other sites. Choose a new one now, one you use nowhere else.',
+      };
+
     case 'email-change-confirm':
       return {
         to: event.to,
