@@ -32,10 +32,10 @@
 //     static mutant: Timeout on CI runners, Survived when the full suite
 //     finishes).
 // - flows/email-change.ts:
-//   - L113, L257, L306: `'email-change'` mutated to `""` in the three
+//   - L113, L262, L316: `'email-change'` mutated to `""` in the three
 //     `permanentLockRefusal` calls (`permanentLockRefusal` only compares
 //     `door === 'session'`, so any other text takes the email-change door);
-//   - L701: `user?.email` made non-optional in `markRetryIfRestored` (inside a
+//   - L711: `user?.email` made non-optional in `markRetryIfRestored` (inside a
 //     `try { ... } catch { return; }`, so a null user throws and returns).
 // - http/csrf.ts:
 //   - L40: the regex `/[a-z]+/` vs `/[a-z]/` (same result);
@@ -103,15 +103,15 @@
 // - plugins/device-code:
 //   - approve.ts: L75 `NO_CODE = '\u0000not-a-user-code'` mutated to `""`
 //     (stand-in for constant-work lookup; neither is a valid 9-char user code);
-//     L102 `'all'` mutated to `""` in `limit(r, 'approve-site', 'all', ...)`
+//     L108 `'all'` mutated to `""` in `limit(r, 'approve-site', 'all', ...)`
 //     (`'approve-site'` only ever uses one global constant subject, so both keys
-//     hit the same single global counter bucket); L188 `if (r.keys && checked.value)`
+//     hit the same single global counter bucket); L194 `if (r.keys && checked.value)`
 //     mutated to `||` (`r.keys` is set iff `credential.kind === 'api-key'`,
 //     where `grantFor` returns a non-empty string while `checkApprover` returns
-//     `ok(null)`, so both sides always share truthiness); L223 `kind: 'denied'`
+//     `ok(null)`, so both sides always share truthiness); L229 `kind: 'denied'`
 //     mutated to `""` (holds while `DeviceLogins` is built only inside the
 //     library at `device-code/index.ts:120`, where `decide` checks
-//     `decision.kind === 'approved'` and writes `'denied'` otherwise); L259
+//     `decision.kind === 'approved'` and writes `'denied'` otherwise); L265
 //     `input.secondFactor === undefined` spread guard in `grantFor`
 //     (`authorizeCreation` reads `input.secondFactor`, so an explicit undefined
 //     matches an omitted key; needed for exactOptionalPropertyTypes);
@@ -122,10 +122,10 @@
 //     `!r.settings.clients.has(clientId)` (`clients` is `Map<string, string>`
 //     and `Map.prototype.has` uses SameValueZero without coercion, so any
 //     non-string returns false);
-//   - runtime.ts: L96 `typeof session.id !== 'string'` turned `false` in
+//   - runtime.ts: L98 `typeof session.id !== 'string'` turned `false` in
 //     `liveSession` (equivalence holds for stores keyed by string ids, where
 //     `sessions.findActive` returns null for any non-string id);
-//   - start.ts: L69 `typeof clientId !== 'string'` turned `false` before
+//   - start.ts: L75 `typeof clientId !== 'string'` turned `false` before
 //     `!r.settings.clients.has(clientId)` (same `Map.prototype.has` SameValueZero
 //     behaviour as `poll.ts:82`).
 // - plugins/oauth:
@@ -225,13 +225,13 @@
 //     (`typeof null === 'object'`, so `typeof rule !== 'object'` already passes
 //     null).
 // - throttle/throttle.ts:
-//   - L214 (2 mutants), L664 (2 mutants): `lock.count > 0` (`true`, `>= 0`) in
+//   - L229 (2 mutants), L679 (2 mutants): `lock.count > 0` (`true`, `>= 0`) in
 //     `gateLogin` and `lockState`. A lock counter only exists after an increment
 //     (count >= 1) and is deleted to unlock, so `lock !== null` decides;
-//   - L493, L499: `return { permanent: false }` mutated to `{}` in
+//   - L508, L514: `return { permanent: false }` mutated to `{}` in
 //     `countTowardPermanent` (private helper; callers only check truthiness of
 //     `.permanent` and `.newLock`, where undefined equals false);
-//   - L582 (2 mutants): `owed.count <= 0` (`false`, `< 0`) in `refundSuccess`
+//   - L597 (2 mutants): `owed.count <= 0` (`false`, `< 0`) in `refundSuccess`
 //     (`owed` is only incremented from 1 and reset, never decremented; even at 0,
 //     `claim.count` starts at 1 > 0 and backs out).
 // - tokens/one-time-tokens.ts:
@@ -256,6 +256,7 @@ export default {
     'src/plugins/**/*.ts',
     'src/http/csrf.ts',
     'src/http/ip.ts',
+    'src/shared/ip-canonical.ts',
     'src/flows/email-change.ts',
     'src/core/background.ts',
   ],
