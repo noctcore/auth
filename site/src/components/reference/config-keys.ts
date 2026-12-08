@@ -553,13 +553,13 @@ export const doors: readonly ConfigRow[] = [
   { key: 'email-change-revert', default: "10 per `'1m'`", does: 'IP: using a revert link.' },
   {
     key: 'login-daily',
-    default: "100 per `'24h'`, log only",
-    does: 'IP: failed sign-ins across every account; a correct password spends nothing. Enforced, it answers like a wrong password. See [Daily budgets](#daily-budgets).',
+    default: "100 per `'24h'`",
+    does: 'IP: failed sign-ins across every account; a correct password spends nothing. Spent, it answers like a wrong password. Shared addresses share it: see [Daily budgets](#daily-budgets).',
   },
   {
     key: 'register-daily',
-    default: "50 per `'24h'`, log only",
-    does: 'IP: every sign-up attempt. See [Daily budgets](#daily-budgets).',
+    default: "50 per `'24h'`",
+    does: 'IP: every sign-up attempt, taken address or new. See [Daily budgets](#daily-budgets).',
   },
 ];
 

@@ -1,4 +1,4 @@
-// A720: stuffing credentials into many accounts from one client address over a day.
+// A184: stuffing credentials into many accounts from one client address over a day.
 //
 // Every budget of the login lockout is per account (`perAccountIp`,
 // `perAccount`), and the login door counts per IP per minute (10 a minute,
@@ -8,13 +8,15 @@
 //
 // Stopped by: core/config.ts (the `login-daily` door: failed sign-ins per
 //   client IP across every account, 100 per 24 h; `register-daily` for
-//   sign-ups, 50 per 24 h; both in `'log'` mode until the app enforces them),
+//   sign-ups, 50 per 24 h; both enforced by default, `mode: 'log'` to measure),
 //   flows/login.ts (a slot is reserved before the verify and handed back by a
 //   correct password, so only failures spend it and a parallel burst cannot
 //   overrun it; spent, it refuses before the account budgets, after the same
 //   reads and verify, with the wrong password's answer), throttle/door-rules.ts
-//   (the door's mode and `perAddress` limits), core/auth-core.ts (log mode: one
-//   `rate_limit.logged` row and metric per window, nothing refused),
+//   (the door's mode and `perAddress` limits), core/auth-core.ts (one audit
+//   row per window; log mode refuses nothing; a refund lands only in the
+//   window that counted the hit, and a refund the store refuses is logged,
+//   never thrown at a correct password),
 //   throttle/ip-key.ts (keyed on the canonical address, an IPv6 address on its
 //   /64). Fails closed like every door: a counter store that cannot answer
 //   refuses the sign-in.
@@ -36,13 +38,6 @@ import {
 
 const LIMIT = DEFAULT_DOOR_LIMITS['login-daily'].limit;
 const WRONG = 'wrong passphrase!';
-
-/** Enforced at the default limit and window. */
-const ENFORCED = {
-  throttle: {
-    doors: { 'login-daily': { ...DEFAULT_DOOR_LIMITS['login-daily'], mode: 'enforce' } },
-  },
-} as const;
 
 /** Just over the login door's 10 a minute, so only the daily budget can refuse. */
 const PACE_MS = 6_100;
@@ -67,9 +62,9 @@ async function stuff(env: Env, count: number, ipAt: (i: number) => string) {
   return reasons;
 }
 
-describe('A720: stuffing many accounts from one address over a day', () => {
-  it('refuses 500 accounts from one IPv4 address once the budget is spent, and only that address', async () => {
-    const env = setup(ENFORCED);
+describe('A184: stuffing many accounts from one address over a day', () => {
+  it('refuses 500 accounts from one IPv4 address once the budget is spent, by default, and only that address', async () => {
+    const env = setup();
     const reasons = await stuff(env, 500, () => '203.0.113.9');
 
     expect(reasons.slice(0, LIMIT)).toEqual(Array(LIMIT).fill('unknown_user'));
@@ -100,7 +95,7 @@ describe('A720: stuffing many accounts from one address over a day', () => {
   });
 
   it('refuses 500 accounts from rotating addresses inside one IPv6 /64', async () => {
-    const env = setup(ENFORCED);
+    const env = setup();
     const reasons = await stuff(env, 500, (i) => `2001:db8:7:9:${i.toString(16)}::1`);
 
     expect(reasons.filter((r) => r === 'ip_daily_budget')).toHaveLength(500 - LIMIT);
@@ -112,7 +107,7 @@ describe('A720: stuffing many accounts from one address over a day', () => {
 
   it('answers a spent budget exactly like a wrong password, known address or not, and refuses a correct password too', async () => {
     const { hasher, verified } = countingHasher();
-    const env = await registered({ ...ENFORCED, password: { hasher, breachCheck: false } });
+    const env = await registered({ password: { hasher, breachCheck: false } });
     const { calls } = recordStoreCalls(env.stores);
 
     const trace = async (email: string, password: string, ip: string) => {
@@ -126,7 +121,8 @@ describe('A720: stuffing many accounts from one address over a day', () => {
 
     const open = await trace(EMAIL, WRONG, '198.51.100.1');
 
-    await stuff(env, LIMIT, () => '203.0.113.9');
+    // Past the crossing, whose one audit row costs the crossing request one more call.
+    await stuff(env, LIMIT + 1, () => '203.0.113.9');
 
     const known = await trace(EMAIL, WRONG, '203.0.113.9');
     const unknown = await trace('ghost@example.com', WRONG, '203.0.113.9');
@@ -159,7 +155,7 @@ describe('A720: stuffing many accounts from one address over a day', () => {
   });
 
   it('does not lock the accounts a caller keeps trying once its budget is spent', async () => {
-    const env = await registered(ENFORCED);
+    const env = await registered();
 
     await stuff(env, LIMIT, () => '203.0.113.9');
 
@@ -179,7 +175,7 @@ describe('A720: stuffing many accounts from one address over a day', () => {
   });
 
   it('keeps a client writing its own forwarded entries in one budget, and the entries cannot reset it', async () => {
-    const env = setup(ENFORCED);
+    const env = setup();
 
     const behindProxy = (i: number) =>
       clientIp({
@@ -196,7 +192,7 @@ describe('A720: stuffing many accounts from one address over a day', () => {
   });
 
   it('spends nothing on a correct password: only failures count', async () => {
-    const env = await registered(ENFORCED);
+    const env = await registered();
 
     const signIn = async (password: string) => {
       const answer = await env.auth.login({ email: EMAIL, password, meta: meta('203.0.113.9') });
@@ -247,14 +243,13 @@ describe('A720: stuffing many accounts from one address over a day', () => {
     expect(verified).toHaveLength(60);
   });
 
-  it('refuses nothing in log mode, the default, and writes one row and one metric when the budget fills', async () => {
+  it('refuses nothing in log mode, and writes one row and one metric when the budget fills', async () => {
     const counted: Record<string, string>[] = [];
 
     const env = await registered({
       metrics: { count: (_, labels = {}) => void counted.push({ ...labels }) },
+      throttle: { doors: { 'login-daily': { limit: LIMIT, window: '24h', mode: 'log' } } },
     });
-
-    expect(DEFAULT_DOOR_LIMITS['login-daily'].mode).toBe('log');
 
     const reasons = await stuff(env, 500, () => '203.0.113.9');
 
@@ -278,8 +273,68 @@ describe('A720: stuffing many accounts from one address over a day', () => {
     ]);
   });
 
+  it('writes one row per window even when correct passwords keep crossing the limit and handing it back', async () => {
+    const env = await registered({
+      throttle: { doors: { 'login-daily': { limit: 3, window: '24h', mode: 'log' } } },
+    });
+
+    await stuff(env, 3, () => '203.0.113.9');
+
+    // Each correct password takes the count to limit + 1, then refunds it to the limit.
+    for (let i = 0; i < 5; i++) {
+      const answer = await env.auth.login({
+        email: EMAIL,
+        password: PASSWORD,
+        meta: meta('203.0.113.9'),
+      });
+
+      expect(answer.ok).toBe(true);
+      env.clock.advance(2 * 60_000);
+    }
+
+    expect(env.audit.types().filter((t) => t === 'rate_limit.logged')).toHaveLength(1);
+
+    // The next window writes its own row.
+    env.clock.advance(24 * 60 * 60_000);
+    await stuff(env, 4, () => '203.0.113.9');
+    expect(env.audit.types().filter((t) => t === 'rate_limit.logged')).toHaveLength(2);
+  });
+
+  it('signs in a correct password whose refund the counter store refuses, and logs it', async () => {
+    const errors: [string, Record<string, unknown> | undefined][] = [];
+
+    const env = await registered({
+      logger: {
+        warn: () => undefined,
+        error: (message, context) => void errors.push([message, context]),
+      },
+    });
+
+    vi.spyOn(env.stores.counters, 'decrement').mockRejectedValue(new Error('counter store down'));
+
+    const answer = await env.auth.login({
+      email: EMAIL,
+      password: PASSWORD,
+      meta: meta('203.0.113.9'),
+    });
+
+    expect(answer.ok).toBe(true);
+
+    expect(errors).toEqual([
+      [
+        'Rate limit refund failed; the attempt stays counted',
+        { door: 'login-daily', error: 'counter store down' },
+      ],
+    ]);
+
+    // The slot stays spent: it only over-counts.
+    const window = await env.stores.counters.get('rl:login-daily:203.0.113.9');
+
+    expect(window?.count).toBe(1);
+  });
+
   it('fails closed when the counter store cannot count the budget', async () => {
-    const env = await registered(ENFORCED);
+    const env = await registered();
     const increment = env.stores.counters.increment.bind(env.stores.counters);
 
     vi.spyOn(env.stores.counters, 'increment').mockImplementation((key, windowMs) =>
@@ -344,8 +399,28 @@ describe('A720: stuffing many accounts from one address over a day', () => {
       'rate_limited:register-daily',
     ]);
 
-    // Log mode, the default, refuses nothing and writes one row.
-    const logged = setup();
+    // The default enforces 50 a day.
+    const enforced = setup();
+    const answersAtDefault: (string | true)[] = [];
+
+    for (let i = 0; i <= DEFAULT_DOOR_LIMITS['register-daily'].limit; i++) {
+      const answer = await enforced.auth.register({
+        email: `d${i}@example.com`,
+        password: PASSWORD,
+        meta: meta('203.0.113.9'),
+      });
+
+      answersAtDefault.push(answer.ok || answer.reason);
+      enforced.clock.advance(PACE_MS);
+    }
+
+    expect(answersAtDefault.at(-2)).toBe(true);
+    expect(answersAtDefault.at(-1)).toBe('rate_limited:register-daily');
+
+    // Log mode refuses nothing and writes one row.
+    const logged = setup({
+      throttle: { doors: { 'register-daily': { limit: 50, window: '24h', mode: 'log' } } },
+    });
 
     for (let i = 0; i <= DEFAULT_DOOR_LIMITS['register-daily'].limit; i++) {
       const answer = await logged.auth.register({

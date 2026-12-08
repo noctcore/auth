@@ -173,28 +173,42 @@ describe('door rules', () => {
       ).not.toThrow();
   });
 
-  it('puts every door in enforce mode by default but the two daily budgets, which log', () => {
-    const modes = Object.entries(DEFAULT_DOOR_LIMITS)
-      .filter(([, rule]) => rule.mode !== undefined)
-      .map(([door, rule]) => [door, rule.mode]);
+  it('enforces every door by default, the two daily budgets included', async () => {
+    expect(Object.values(DEFAULT_DOOR_LIMITS).filter((rule) => rule.mode !== undefined)).toEqual(
+      [],
+    );
 
-    expect(modes).toEqual([
-      ['login-daily', 'log'],
-      ['register-daily', 'log'],
-    ]);
+    const { auth } = setup({ throttle: { doors: { 'login-daily': { limit: 1, window: '24h' } } } });
+    const reasons: (string | false)[] = [];
+
+    for (let i = 0; i < 2; i++) {
+      const answer = await auth.login({
+        email: `u${i}@example.com`,
+        password: PASSWORD,
+        meta: meta('203.0.113.9'),
+      });
+
+      reasons.push(!answer.ok && answer.reason);
+    }
+
+    expect(reasons).toEqual(['unknown_user', 'ip_daily_budget']);
   });
 
-  it('keeps a daily door in log mode when the app sets only its limit and window', async () => {
-    const { auth, audit } = setup({
-      throttle: { doors: { 'login-daily': { limit: 1, window: '24h' } } },
-    });
+  it('refuses a broken rule under a key that names no door, as the doors themselves', () => {
+    expect(() =>
+      setup({ throttle: { doors: { 'login-dayly': { limit: 0, window: '24h' } } as never } }),
+    ).toThrow('throttle.doors.login-dayly.limit must be a whole number of at least 1');
 
-    for (const ip of ['203.0.113.9', '203.0.113.9'])
-      expect(
-        await auth.login({ email: 'u@example.com', password: PASSWORD, meta: meta(ip) }),
-      ).toMatchObject({ ok: false, reason: 'unknown_user' });
+    expect(() =>
+      setup({ throttle: { doors: { 'login-dayly': { limit: 3, window: 'soon' } } as never } }),
+    ).toThrow('throttle.doors.login-dayly.window must be a duration');
 
-    expect(audit.types()).toContain('rate_limit.logged');
+    // A well-formed rule, null or undefined, under such a key or a door, is left alone.
+    for (const door of ['login-dayly', 'login'])
+      expect(() => setup({ throttle: { doors: { [door]: undefined } as never } })).not.toThrow();
+
+    for (const rule of [{ limit: 3, window: '1m' }, null])
+      expect(() => setup({ throttle: { doors: { 'login-dayly': rule } as never } })).not.toThrow();
   });
 
   it('enforces a door the app puts in enforce mode, and logs one it puts in log mode', async () => {

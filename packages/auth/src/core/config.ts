@@ -59,10 +59,11 @@ export type Door =
    * Failed sign-ins from one client IP across every account, over a long
    * window (24 h by default). Only failures spend it: a correct password
    * hands its slot back. When it refuses, login answers exactly as for a
-   * wrong password. `'log'` mode by default.
+   * wrong password. Everyone behind one shared address shares it: raise
+   * `limit`, name the address in `perAddress`, or set `mode: 'log'`.
    */
   | 'login-daily'
-  /** Sign-up attempts from one client IP over a long window (24 h by default). `'log'` mode by default. */
+  /** Sign-up attempts from one client IP over a long window (24 h by default), taken address or new. */
   | 'register-daily';
 
 export const DEFAULT_DOOR_LIMITS: Readonly<Record<Door, DoorRule>> = {
@@ -81,8 +82,8 @@ export const DEFAULT_DOOR_LIMITS: Readonly<Record<Door, DoorRule>> = {
   'email-change-address': { limit: 3, window: '1h' },
   'email-change': { limit: 10, window: '1m' },
   'email-change-revert': { limit: 10, window: '1m' },
-  'login-daily': { limit: 100, window: '24h', mode: 'log' },
-  'register-daily': { limit: 50, window: '24h', mode: 'log' },
+  'login-daily': { limit: 100, window: '24h' },
+  'register-daily': { limit: 50, window: '24h' },
 };
 
 /** The doors whose rule takes `perAddress`: the long per-IP budgets, where one shared address can need more. */
