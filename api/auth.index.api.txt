@@ -102,6 +102,7 @@ DEFAULT_DOOR_LIMITS
 DEFAULT_IPV6_PREFIX
 DEFAULT_PASSWORD_POLICY
 DEVICE_CLOCK_SKEW_MS
+NO_STORE
 NO_SUCH_USER_ID
 OneTimeTokens
 SessionManager
@@ -127,15 +128,18 @@ csrfOriginAllowed
 csrfRequestAllowed
 definePlugin
 dummyHashFor
+enforceNoStore
 fail
 generateNumericCode
 generateToken
 handOutCsrfToken
 hexDigestsEqual
 hmacSha256Hex
+isCacheHeader
 isSafeMethod
 isTokenShape
 isTrustedAddress
+markNoStore
 maskIp
 noopMetrics
 normalizeEmail
@@ -354,6 +358,7 @@ EndedSession [interface]
     readonly ended: readonly string[]
     readonly fenced: boolean
     readonly session: StoredSession
+enforceNoStore [function]: (res: NoStoreTarget) => void
 FactorGate [type] = { readonly allowed: true; } | { readonly allowed: false; readonly newLock?: NewLock; }
 fail [function]: (code: AuthErrorCode, reason: string, extra?: { retryAfterSeconds?: number; }) => AuthFailure
 generateNumericCode [function]: (digits: number, random?: RandomSource) => string
@@ -375,6 +380,7 @@ InvitationStore [interface]
     findByHash(hash: string): Promise<StoredInvitation | null>
     listByScope(scope: string, now: number): Promise<StoredInvitation[]>
     revoke(scope: string, id: string): Promise<boolean>
+isCacheHeader [function]: (name: string) => boolean
 isSafeMethod [function]: (method: string) => boolean
 IssuedSession [interface]<A>
     readonly cookie: CookieSpec
@@ -446,6 +452,7 @@ Mailer [interface]
 MailRequestMeta [interface]
     readonly ip: string
     readonly userAgent?: string
+markNoStore [function]: (headers: Headers) => void
 maskIp [function]: (ip: string) => string
 MembershipStore [interface]
     addMember(member: StoredMember): Promise<boolean>
@@ -468,11 +475,18 @@ MintResult [type]<A> = { readonly ok: true; readonly token: string; readonly ses
 NewLock [interface]
     readonly permanent?: true
     readonly until: number
+NO_STORE [const]: "private, no-store"
 NO_SUCH_USER_ID [const]: "∅no-such-user"
 noopMetrics [const]: Metrics
 NormalizedEmail [type] = string & { readonly __normalizedEmail: true; }
 normalizeEmail [function]: (input: unknown) => NormalizedEmail | null
 normalizePassword [function]: (password: string) => string
+NoStoreTarget [interface]
+    appendHeader?(name: string, value: string | string[]): unknown
+    getHeaderNames?(): string[]
+    removeHeader?(name: string): unknown
+    setHeader(name: string, value: string | string[]): unknown
+    writeHead?(statusCode: number, ...rest: unknown[]): unknown
 ok [function]: { <T>(value: T): AuthSuccess<T>; (): AuthSuccess<void>; }
 OneTimeTokens [class]
     (new) (store: TokenStore, clock: Clock, random: RandomSource, secret: Uint8Array | readonly Uint8Array[] | undefined): OneTimeTokens
@@ -696,8 +710,12 @@ SessionSummary [interface]
     readonly lastActiveAt: number
     readonly userAgent: string
 SetCookieTarget [interface]
+    appendHeader?(name: string, value: string | string[]): unknown
     getHeader(name: string): number | string | string[] | undefined
-    setHeader(name: string, value: string[]): unknown
+    getHeaderNames?(): string[]
+    removeHeader?(name: string): unknown
+    setHeader(name: string, value: string | string[]): unknown
+    writeHead?(statusCode: number, ...rest: unknown[]): unknown
 sha256Hex [function]: (value: string) => string
 silentLogger [const]: Logger
 startCsrfPreSession [function]: (options: CsrfContext, sameSite: SameSite) => CsrfHandout
