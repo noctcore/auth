@@ -231,25 +231,31 @@ describe('oauth callback', () => {
     ).toMatchObject({ reason: 'state_unknown' });
   });
 
-  it('refuses a callback at another provider than the flow started at', async () => {
-    const other = scripted('other');
-    const app = await oauthApp({ providers: [other] });
-    const request = await app.start();
-    const params = app.idp.approve(request.url, 's');
-
-    expect(
-      await app.finish(params, app.cookieHeader(request), { provider: 'other' }),
-    ).toMatchObject({
-      reason: 'provider_mismatch',
+  // A callback at another provider than the flow started at: A194.
+  it('finishes each flow at the provider it started at, with two providers set up', async () => {
+    const other = scripted('other', {
+      identity: async () => ({
+        subject: 'o',
+        email: 'other@example.com',
+        emailVerified: true,
+        tokens: TOKENS,
+      }),
     });
 
-    const second = await app.start();
+    const app = await oauthApp({ providers: [other] });
 
-    expect(
-      await app.finish(app.idp.approve(second.url, 's'), app.cookieHeader(second), {
-        provider: 'nope',
-      }),
-    ).toMatchObject({ reason: 'provider_mismatch' });
+    app.idp.user('s', { email: 'acme@example.com', emailVerified: true });
+
+    expect(await app.signIn('s')).toMatchObject({ ok: true, value: { kind: 'session' } });
+
+    const { state, cookie } = await begin(app, 'other');
+
+    expect(await app.finish({ state, code: 'c' }, cookie, { provider: 'other' })).toMatchObject({
+      ok: true,
+      value: { kind: 'session' },
+    });
+
+    expect(other.exchanges).toBe(1);
   });
 
   it('ends the flow on an error from the provider', async () => {
