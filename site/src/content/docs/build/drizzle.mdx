@@ -17,6 +17,8 @@ bun add @noctcore/auth @noctcore/auth-drizzle drizzle-orm pg
 
 Drizzle is a peer dependency, tested from `0.44.4` up to (not including) `1.0`.
 
+A whole app on these stores and nothing else, NestJS on PostgreSQL with the column map, GitHub sign-in, the cleanup job and the migration check in CI, is the [`examples/nestjs-drizzle`](https://github.com/noctcore/auth/tree/main/examples/nestjs-drizzle) kit: `npx degit noctcore/auth/examples/nestjs-drizzle my-app`, then follow its README.
+
 ## Set it up
 
 1. **Add the tables.** Export the library's tables from your schema file and run `drizzle-kit generate` as usual; the new migration only creates tables. Without drizzle-kit, apply the files in `node_modules/@noctcore/auth-drizzle/migrations/` in order (every statement is `IF NOT EXISTS`); `0001_provider_accounts.sql` is only for the OAuth plugin. `authTables` (every table the package owns) includes the two OAuth tables, so an app without OAuth that spreads it migrates them too: export the tables one by one, as below, to leave them out. Keep the tables on the connection's `search_path`: the stores name them unqualified.
