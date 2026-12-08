@@ -1,33 +1,30 @@
 {
-  "name": "@noctcore/example-nestjs",
+  "name": "@noctcore/example-nestjs-drizzle",
   "version": "0.0.0",
   "private": true,
-  "description": "A NestJS app on @noctcore/auth-nestjs with Prisma and Redis, its compile test and its end-to-end test.",
+  "description": "A NestJS app on @noctcore/auth-nestjs with Drizzle and PostgreSQL only, its compile test and its end-to-end test.",
   "type": "module",
   "engines": {
     "node": ">=22.12"
   },
   "scripts": {
     "start": "tsx --env-file-if-exists=.env src/main.ts",
-    "postinstall": "prisma generate",
-    "db:generate": "prisma generate",
-    "db:push": "prisma db push",
-    "typecheck": "prisma generate && tsc --noEmit",
-    "test": "prisma generate && vitest run",
-    "test:integration": "prisma generate && prisma db push && vitest run --config vitest.integration.config.ts"
+    "db:migrate": "tsx --env-file-if-exists=.env src/cli.ts migrate",
+    "db:cleanup": "tsx --env-file-if-exists=.env src/cli.ts cleanup",
+    "db:check": "auth-drizzle-check-migrations drizzle/ --user-table users",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:integration": "tsx --env-file-if-exists=.env src/cli.ts migrate && vitest run --config vitest.integration.config.ts"
   },
   "dependencies": {
     "@nestjs/common": "12.6.3",
     "@nestjs/core": "12.6.3",
     "@nestjs/platform-express": "12.6.3",
     "@noctcore/auth": "^0.15.1",
+    "@noctcore/auth-drizzle": "^0.15.1",
     "@noctcore/auth-nestjs": "^0.15.1",
-    "@noctcore/auth-prisma": "^0.15.1",
-    "@noctcore/auth-redis": "^0.15.1",
     "@node-rs/argon2": "2.2.2",
-    "@prisma/adapter-pg": "7.10.1",
-    "@prisma/client": "7.10.1",
-    "ioredis": "6.1.0",
+    "drizzle-orm": "0.45.4",
     "pg": "8.23.1",
     "reflect-metadata": "0.2.2",
     "rxjs": "7.8.2"
@@ -37,7 +34,6 @@
     "@types/node": "22.20.7",
     "@types/pg": "8.23.1",
     "@types/supertest": "7.2.1",
-    "prisma": "7.10.1",
     "supertest": "7.3.2",
     "tsx": "4.23.15",
     "typescript": "5.9.3",

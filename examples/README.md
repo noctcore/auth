@@ -4,7 +4,7 @@ Each folder here is a kit: a whole app on `@noctcore/auth` that a user copies ou
 
 ## Adding a kit
 
-1. Name the folder `<framework>-<orm>` (the three first kits keep `basic`, `nestjs` and `nextjs`, because their degit URLs are already public). The package in it is private and named `@noctcore/example-<directory>`.
+1. Name the folder `<framework>-<orm>` (the first kits keep `basic` and `nextjs`, because their degit URLs are already public; the NestJS kit moved to `nestjs-drizzle` when it moved to Drizzle, and a release tag before that still has `examples/nestjs`). The package in it is private and named `@noctcore/example-<directory>`.
 2. Add an entry to `kits.json`:
    - `name`: what the docs call it, such as `Next.js`;
    - `directory`: the folder name;

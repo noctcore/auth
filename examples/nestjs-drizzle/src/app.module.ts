@@ -3,7 +3,6 @@
 import { Module, type DynamicModule } from '@nestjs/common';
 import type { Mailer } from '@noctcore/auth';
 import { AuthModule } from '@noctcore/auth-nestjs';
-import type { Redis } from 'ioredis';
 import { buildAuth, type AppUser } from './auth';
 import { CONFIG, type AppConfig } from './config';
 import {
@@ -12,8 +11,9 @@ import {
   AuthController,
   HealthController,
 } from './controllers';
-import type { PrismaClient } from './generated/prisma/client';
-import { InfraModule, MAILER, PRISMA, REDIS } from './infra.module';
+import type { Database } from './db';
+import { DATABASE, InfraModule, MAILER, OAUTH_FETCH } from './infra.module';
+import { OAuthController, ProvidersController } from './oauth.controller';
 
 @Module({})
 export class AppModule {
@@ -23,16 +23,28 @@ export class AppModule {
       imports: [
         InfraModule.withConfig(config),
         AuthModule.forRootAsync<AppUser>({
-          inject: [CONFIG, PRISMA, REDIS, MAILER],
-          useFactory: (c: AppConfig, prisma: PrismaClient, redis: Redis, mailer: Mailer) => ({
-            auth: buildAuth(c, prisma, redis, mailer),
+          inject: [CONFIG, DATABASE, MAILER, OAUTH_FETCH],
+          useFactory: (
+            c: AppConfig,
+            database: Database,
+            mailer: Mailer,
+            fetch: typeof globalThis.fetch,
+          ) => ({
+            auth: buildAuth(c, database.db, mailer, fetch),
             trustedHops: c.trustedHops,
             csrf: { secrets: [c.csrfSecret], allowedOrigins: [c.origin] },
             roles: (user) => [user.role],
           }),
         }),
       ],
-      controllers: [HealthController, AuthController, AccountController, AdminController],
+      controllers: [
+        HealthController,
+        AuthController,
+        AccountController,
+        AdminController,
+        OAuthController,
+        ProvidersController,
+      ],
     };
   }
 }

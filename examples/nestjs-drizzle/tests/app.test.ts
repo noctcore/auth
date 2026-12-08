@@ -1,8 +1,8 @@
 // The compile test: boots the whole AppModule, so a provider Nest cannot
 // resolve fails in CI, not at deploy. Then walks every route and fails on one
-// that answers without a session and is not marked @Public(). No Redis or
-// Postgres needed: both clients connect lazily, and a request without a
-// session cookie never reaches a store.
+// that answers without a session and is not marked @Public(). No Postgres
+// needed: the pool connects lazily, and a request without a session cookie
+// never reaches a store.
 import type { INestApplication } from '@nestjs/common';
 import { describeRoutes } from '@noctcore/auth-nestjs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -15,7 +15,11 @@ const PUBLIC_ROUTES = [
   'GET /auth/session',
   'POST /auth/register',
   'POST /auth/login',
+  'POST /auth/password-reset',
+  'POST /auth/password-reset/confirm',
   'POST /auth/logout',
+  'GET /auth/oauth/:provider',
+  'GET /auth/oauth/:provider/callback',
 ];
 
 describe('AppModule', () => {
@@ -60,6 +64,16 @@ describe('AppModule', () => {
         body: { error: { code: 'session_expired' } },
       });
     }
+  });
+
+  it('answers 404 on the GitHub routes when no GitHub app is configured', async () => {
+    const browser = new Browser(app);
+
+    expect((await browser.send('GET', '/auth/oauth/github')).status).toBe(404);
+  });
+
+  it('refuses half a GitHub app', async () => {
+    await expect(bootApp({ GITHUB_CLIENT_ID: 'id-only' })).rejects.toThrow(/GITHUB_CLIENT_SECRET/u);
   });
 
   it('refuses to boot in production without TRUST_PROXY', async () => {

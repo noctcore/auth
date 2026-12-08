@@ -80,6 +80,41 @@ export class AuthController {
     return this.cookies.set(res, result.value.session);
   }
 
+  /**
+   * Mails a reset link when the address has an account. The answer is the
+   * same either way, so the route tells nobody who has an account.
+   */
+  @Public()
+  @Post('password-reset')
+  async requestPasswordReset(@Body() body: { email?: unknown }, @AuthMeta() meta: RequestMeta) {
+    const result = await this.auth.requestPasswordReset({ email: str(body.email), meta });
+
+    if (!result.ok) throw refusal(result);
+
+    return { status: 'check-your-email' };
+  }
+
+  /**
+   * The reset page keeps the link's token in its fragment and POSTs it here
+   * with the new password. A reset signs every session of the account out.
+   */
+  @Public()
+  @Post('password-reset/confirm')
+  async resetPassword(
+    @Body() body: { token?: unknown; password?: unknown },
+    @AuthMeta() meta: RequestMeta,
+  ) {
+    const result = await this.auth.resetPassword({
+      token: str(body.token),
+      password: str(body.password),
+      meta,
+    });
+
+    if (!result.ok) throw refusal(result);
+
+    return { status: 'password-changed' };
+  }
+
   /** Public, so a browser with an expired session can still clear its cookies. */
   @Public()
   @Post('logout')
@@ -98,6 +133,33 @@ export class AccountController {
   @Get('me')
   me(@CurrentUser() user: AppUser) {
     return { user: { id: user.id, email: user.email, emailVerified: user.emailVerified } };
+  }
+
+  /** The code from the sign-up mail. Verifying re-issues the session, so it needs a new CSRF token. */
+  @Post('verify-email')
+  async verifyEmail(
+    @Body() body: { code?: unknown },
+    @CurrentSession() session: Session,
+    @AuthMeta() meta: RequestMeta,
+    @Res({ passthrough: true }) res: unknown,
+  ) {
+    const result = await this.auth.verifyEmailCode({ session, code: str(body.code), meta });
+
+    if (!result.ok) throw refusal(result);
+
+    const issued = result.value.session;
+
+    return issued ? { verified: true, ...this.cookies.set(res, issued) } : { verified: true };
+  }
+
+  /** A new code, replacing the one sent before. */
+  @Post('verify-email/resend')
+  async resendVerification(@CurrentSession() session: Session, @AuthMeta() meta: RequestMeta) {
+    const result = await this.auth.requestEmailVerification({ session, meta });
+
+    if (!result.ok) throw refusal(result);
+
+    return { sent: result.value.sent };
   }
 
   @Get('sessions')

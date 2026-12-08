@@ -8,10 +8,10 @@
       "docsPage": "build/node-server"
     },
     {
-      "name": "NestJS",
-      "directory": "nestjs",
+      "name": "NestJS with Drizzle",
+      "directory": "nestjs-drizzle",
       "adapter": "@noctcore/auth-nestjs",
-      "stores": ["@noctcore/auth-prisma", "@noctcore/auth-redis"],
+      "stores": ["@noctcore/auth-drizzle"],
       "docsPage": "build/nestjs"
     },
     {

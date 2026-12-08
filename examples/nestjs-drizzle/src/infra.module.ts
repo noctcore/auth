@@ -1,5 +1,6 @@
-// The app's connections and its mailer, as providers, so the tests can swap
-// the mailer and the auth module can inject all of them.
+// The app's database, its mailer and the fetch OAuth calls GitHub through, as
+// providers, so the tests can swap the mailer and the fetch and the auth module
+// can inject all of them.
 import {
   Global,
   Inject,
@@ -8,14 +9,12 @@ import {
   type OnApplicationShutdown,
 } from '@nestjs/common';
 import type { Mailer } from '@noctcore/auth';
-import { Redis } from 'ioredis';
 import { CONFIG, type AppConfig } from './config';
-import { createPrisma } from './db';
-import type { PrismaClient } from './generated/prisma/client';
+import { createDatabase, type Database } from './db';
 
-export const PRISMA = Symbol('prisma');
-export const REDIS = Symbol('redis');
+export const DATABASE = Symbol('database');
 export const MAILER = Symbol('mailer');
+export const OAUTH_FETCH = Symbol('oauth-fetch');
 
 /** Mail goes to stdout: this is a demo, not a mail setup. */
 const stdoutMailer: Mailer = {
@@ -29,10 +28,7 @@ const stdoutMailer: Mailer = {
 @Global()
 @Module({})
 export class InfraModule implements OnApplicationShutdown {
-  constructor(
-    @Inject(PRISMA) private readonly prisma: PrismaClient,
-    @Inject(REDIS) private readonly redis: Redis,
-  ) {}
+  constructor(@Inject(DATABASE) private readonly database: Database) {}
 
   static withConfig(config: AppConfig): DynamicModule {
     return {
@@ -40,28 +36,22 @@ export class InfraModule implements OnApplicationShutdown {
       providers: [
         { provide: CONFIG, useValue: config },
         {
-          provide: PRISMA,
-          useFactory: (c: AppConfig) => createPrisma(c.databaseUrl),
-          inject: [CONFIG],
-        },
-        {
-          provide: REDIS,
-          // Lazy: nothing connects until the first command, so the app can be
-          // compiled and its routes listed without a running Redis.
-          useFactory: (c: AppConfig) => new Redis(c.redisUrl, { lazyConnect: true }),
+          provide: DATABASE,
+          // Lazy: the pool connects on the first query.
+          useFactory: (c: AppConfig) => createDatabase(c.databaseUrl),
           inject: [CONFIG],
         },
         { provide: MAILER, useValue: stdoutMailer },
+        { provide: OAUTH_FETCH, useValue: globalThis.fetch },
       ],
-      exports: [CONFIG, PRISMA, REDIS, MAILER],
+      exports: [CONFIG, DATABASE, MAILER, OAUTH_FETCH],
     };
   }
 
   // AuthModule has already flushed the auth's background work (mail sends) in
   // `beforeApplicationShutdown`, which Nest runs before this hook, so nothing
-  // still needs these connections when they close.
+  // still needs the pool when it closes.
   async onApplicationShutdown(): Promise<void> {
-    await this.prisma.$disconnect();
-    this.redis.disconnect();
+    await this.database.pool.end();
   }
 }

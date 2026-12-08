@@ -50,21 +50,18 @@
         "vitest": "5.1.2",
       },
     },
-    "examples/nestjs": {
-      "name": "@noctcore/example-nestjs",
+    "examples/nestjs-drizzle": {
+      "name": "@noctcore/example-nestjs-drizzle",
       "version": "0.0.0",
       "dependencies": {
         "@nestjs/common": "12.6.3",
         "@nestjs/core": "12.6.3",
         "@nestjs/platform-express": "12.6.3",
         "@noctcore/auth": "^0.15.1",
+        "@noctcore/auth-drizzle": "^0.15.1",
         "@noctcore/auth-nestjs": "^0.15.1",
-        "@noctcore/auth-prisma": "^0.15.1",
-        "@noctcore/auth-redis": "^0.15.1",
         "@node-rs/argon2": "2.2.2",
-        "@prisma/adapter-pg": "7.10.1",
-        "@prisma/client": "7.10.1",
-        "ioredis": "6.1.0",
+        "drizzle-orm": "0.45.4",
         "pg": "8.23.1",
         "reflect-metadata": "0.2.2",
         "rxjs": "7.8.2",
@@ -74,7 +71,6 @@
         "@types/node": "22.20.7",
         "@types/pg": "8.23.1",
         "@types/supertest": "7.2.1",
-        "prisma": "7.10.1",
         "supertest": "7.3.2",
         "tsx": "4.23.15",
         "typescript": "5.9.3",
@@ -855,7 +851,7 @@
 
     "@noctcore/example-basic": ["@noctcore/example-basic@workspace:examples/basic"],
 
-    "@noctcore/example-nestjs": ["@noctcore/example-nestjs@workspace:examples/nestjs"],
+    "@noctcore/example-nestjs-drizzle": ["@noctcore/example-nestjs-drizzle@workspace:examples/nestjs-drizzle"],
 
     "@noctcore/example-nextjs": ["@noctcore/example-nextjs@workspace:examples/nextjs"],
 

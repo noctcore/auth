@@ -5,7 +5,8 @@
  * A copied example keeps its tables in the default `public` schema. Here the
  * examples and the adapters' integration tests share one database, so each
  * example gets a schema of its own, set as the URL's `schema` parameter (the
- * Prisma CLI and the example's `createPrisma` both read it). A DATABASE_URL
+ * Prisma CLI and the Prisma examples' `createPrisma` read it; the Drizzle
+ * example's `createDatabase` puts it on the connections' search_path). A DATABASE_URL
  * that already names a schema is used as it is; an unset one becomes the
  * docker-compose.yml database.
  *
@@ -23,7 +24,7 @@ import { fileURLToPath } from 'node:url';
 /** Each example's schema in the shared database. */
 export const EXAMPLE_SCHEMAS = {
   basic: 'example',
-  nestjs: 'example_nestjs',
+  'nestjs-drizzle': 'example_nestjs_drizzle',
   nextjs: 'example_nextjs',
 } as const;
 
