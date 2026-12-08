@@ -10,6 +10,7 @@ import GuideSummary from '../../../components/docs/GuideSummary.astro';
 import TrpcWiring from '../../../components/docs/diagrams/TrpcWiring.astro';
 import clientTs from '../../../../snippets/build/trpc/client.ts?raw';
 import fetchTs from '../../../../snippets/build/trpc/fetch.ts?raw';
+import pluginsTs from '../../../../snippets/build/trpc/plugins.ts?raw';
 import routerTestTs from '../../../../snippets/build/trpc/router.test.ts?raw';
 import routerTs from '../../../../snippets/build/trpc/router.ts?raw';
 import serverTs from '../../../../snippets/build/trpc/server.ts?raw';
@@ -210,6 +211,18 @@ logout: publicProcedure.use(writesCookies).meta({ rateLimit: 'exempt' }).mutatio
   button, and call the mutation on the click. See [Email
   verification](/auth/learn/email-verification/) for the trade-off.
 </Aside>
+
+## OAuth, API keys and device codes
+
+Some of these answers are not procedures. The provider's redirect back is a `GET` that answers a redirect with cookies, and a CLI or a script sends no cookie and no `Origin`, so it would be refused by the CSRF step every guarded builder runs.
+
+- **OAuth.** Serve the start and the callback as plain HTTP routes next to the tRPC handler, with the core's `start` and `callback` flows from the [Generic OIDC guide](/auth/build/oidc/). The flow's state cookie is their check. Unlinking from a signed-in user can be a procedure on the `freshAuth` builder. Linking has to set the flow's state cookie on its response, so serve `authorizeLink` as a plain route too.
+- **API keys.** Build key procedures on a bare procedure of their own that runs `verify` and `requireScope` (`withKey` in the [API keys guide](/auth/build/api-keys/#key-routes-and-the-csrf-check)), served by a handler of their own so they share no context with the cookie routes. `assertProceduresGuarded` flags a bare procedure as open, so run it on the cookie router and test the key router on its own.
+- **Device codes.** The CLI's start and poll routes are bare procedures the same way (or plain routes); lookup, approve and deny are ordinary `authed` mutations ([Device-code login](/auth/build/device-code/#the-clis-routes-and-csrf)).
+
+<Code code={pluginsTs} lang="ts" title="src/plugins.ts" />
+
+The OAuth plugin's four public codes are mapped by `toTRPCError` like the rest: `oauth_failed` to `BAD_REQUEST`, and `oauth_link_required`, `oauth_account_in_use` and `last_sign_in_method` to `CONFLICT`.
 
 ## Errors
 

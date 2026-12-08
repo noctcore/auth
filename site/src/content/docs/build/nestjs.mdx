@@ -8,12 +8,14 @@ import accountControllerTs from '../../../../snippets/build/nestjs/account.contr
 import appModuleTs from '../../../../snippets/build/nestjs/app.module.ts?raw';
 import appTestTs from '../../../../snippets/build/nestjs/app.test.ts?raw';
 import authControllerTs from '../../../../snippets/build/nestjs/auth.controller.ts?raw';
+import deviceCodeControllerTs from '../../../../snippets/build/nestjs/device-code.controller.ts?raw';
+import oauthControllerTs from '../../../../snippets/build/nestjs/oauth.controller.ts?raw';
 import mainTs from '../../../../snippets/build/nestjs/main.ts?raw';
 import mailModuleTs from '../../../../snippets/build/nestjs/mail.module.ts?raw';
 
 `@noctcore/auth-nestjs` wires the core into a Nest app with the parts that are easy to get wrong done by default: every route needs a session unless it says otherwise, CSRF is checked before any guard, and the client IP behind a proxy cannot be left to chance. The core stays the same: the flows return `AuthResult` values and never throw HTTP errors, and the module only decides who gets through.
 
-This guide builds on [A Node server with Redis and Prisma](/auth/build/node-server/): `auth.ts` and `config.ts` there are used as they are. A full app with its tests is in `examples/nestjs` in the repository.
+This guide builds on [A Node server with Redis and Prisma](/auth/build/node-server/): `auth.ts` and `config.ts` there are used as they are. The OAuth, API key and device-code controllers further down use the `auth.ts` of their own guides ([Generic OIDC](/auth/build/oidc/), [API keys](/auth/build/api-keys/), [Device-code login](/auth/build/device-code/)) in its place. A full app with its tests is in `examples/nestjs` in the repository.
 
 ```sh
 bun add @noctcore/auth-nestjs @noctcore/auth @nestjs/common @nestjs/core @nestjs/platform-express
@@ -104,6 +106,20 @@ Never verify on a GET or when the page loads: mail scanners fetch links in mail,
 The sessions routes name each session by its public `handle`, which is what `sessions.revoke` takes; a store key never reaches the response. A handle that names none of the caller's sessions, another user's included, answers `{ revoked: false }`. See [Session handles](/auth/learn/sessions-and-expiry/#session-handles).
 
 `@RequireRole('a', 'b')` accepts a user with either role. On a controller and a handler both, each list must be satisfied.
+
+## OAuth, API keys and device codes
+
+The plugins add flows, never routes, so each is a controller of yours. The guard order and the CSRF rule stay as above.
+
+**Sign in through a provider.** The start and the callback are `GET` routes marked `@Public()`: a visitor has no session, and the guard still resolves one when there is, so `@CurrentSession()` gives a link its session. A `GET` is a safe method, so no CSRF check applies to the provider's redirect back; the flow's own state cookie is the check. Redirect with `@Res()` and append every cookie, clearing the state cookie on every answer. Link and unlink are `POST` routes without `@Public()`, behind the CSRF check and `@RequireFreshAuth()`. The `oauth_failed`, `oauth_link_required`, `oauth_account_in_use` and `last_sign_in_method` codes are yours to map to a status (`toPublicError` gives you the code).
+
+<Code code={oauthControllerTs} lang="ts" title="src/oauth.controller.ts" />
+
+**Device codes.** The CLI's start and poll routes read no cookie and send no `Origin`, so list both paths in `csrf.exempt` and mark them `@Public()`; the approval routes are signed-in and stay behind the CSRF check.
+
+<Code code={deviceCodeControllerTs} lang="ts" title="src/device-code.controller.ts" />
+
+**API keys.** A key route is the same shape as the CLI's: `@Public()` plus an entry in `csrf.exempt`, then `withKey` from the [API keys guide](/auth/build/api-keys/#key-routes-and-the-csrf-check) in the handler. Exempt only routes that take a key and nothing else.
 
 ## The trust-proxy rule
 
