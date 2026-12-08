@@ -230,7 +230,7 @@ The policy applies everywhere: every flow and plugin, and `auth.normalizeEmail`.
 **`'unicode'` domains** also have no port, path, query, fragment, credentials or percent escape. Every label of the domain's ASCII (punycode) form is letters, digits and inner hyphens (at most 63) and decodes back to exactly the label typed, so nothing UTS 46 would remap is accepted (an ideographic full stop for a dot, a Greek iota subscript, an old Cyrillic letter form, `127.1`).
 
 <Aside type="caution" title="What 'unicode' does not catch">
-It has no UTS 39 confusables check, so an address written wholly in another script, or with another same-script lookalike, is a different, valid account; the verification mail is the backstop. Acceptance under `'unicode'` also depends on the runtime's URL parser and Unicode tables (Node, Bun, an edge runtime): uniqueness holds on one runtime, but an address stored under one runtime can be refused after a runtime upgrade that remaps one of its characters.
+It has no UTS 39 confusables check, so an address written wholly in another script, or with another same-script lookalike, is a different, valid account; the verification mail is the backstop. Acceptance under `'unicode'` also depends on the runtime's URL parser and Unicode tables (CI runs the suite on Node, Bun, Deno and Cloudflare workerd, see [Runtime support](/auth/start/runtime-support/)): uniqueness holds on one runtime, but an address stored under one runtime can be refused after a runtime upgrade that remaps one of its characters.
 </Aside>
 
 ### What every policy refuses

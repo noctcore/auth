@@ -132,6 +132,7 @@ failure shows as a failed run on `main` to fix, not as a blocked pull request.
 | Property tests with a new seed and 20000 cases | `fuzz · property tests (nightly)` | `FC_SEED=<n> FC_NUM_RUNS=20000 bunx vitest run tests/property` in `packages/auth` |
 | Mutation score at or above `break` in `packages/auth/stryker.config.mjs` | `mutation · stryker (weekly)` | `bun run test:mutation` |
 | OpenSSF Scorecard, target 7.5 | `scorecard` (weekly and on every push to `main`) | the badge in the README |
+| `packages/auth` suites on Bun, Deno and Cloudflare workerd | `runtimes · bun`, `runtimes · deno`, `runtimes · workerd` (weekly with the newest Bun and Deno, and on a pull request that changes `packages/auth`; a path-filtered workflow cannot be a required check) | in `packages/auth`: `bun run test:runtimes:bun`, `test:runtimes:deno` (needs Deno 2.9 or newer), `test:runtimes:workerd` |
 
 `bun run bench:timing` measures login, sign-up and reset timing on the wall clock. It is for
 reading, not a gate, and no job runs it. `bun run bench:timing:stores` measures sign-up on Postgres

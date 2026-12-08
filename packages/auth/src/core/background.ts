@@ -222,7 +222,9 @@ export class BackgroundTasks {
         resolve();
       }, this.#timeoutMs);
 
-      // A timer must not keep a finished process alive on its own.
+      // A timer must not keep a finished process alive on its own. Node, Bun, Deno
+      // and workerd return an object (the suite runs on all four), though a runtime
+      // whose setTimeout returns a number has no unref, so the call is optional.
       (timer as { unref?: () => void }).unref?.();
 
       void settled.then(() => {

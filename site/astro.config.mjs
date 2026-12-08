@@ -145,6 +145,7 @@ export default defineConfig({
         { label: 'Overview', link: '/' },
         { label: 'Getting started', link: '/start/getting-started/' },
         { label: 'Pick your stack', link: '/start/choose-a-stack/' },
+        { label: 'Runtime support', link: '/start/runtime-support/' },
         {
           label: 'Learn',
           items: [
