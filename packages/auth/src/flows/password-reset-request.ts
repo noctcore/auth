@@ -29,7 +29,11 @@ export async function requestPasswordReset<U extends AuthUser, A>(
 
   if (captcha) return captcha;
 
-  const limited = await core.rateLimit('password-reset-request', meta.ip, meta);
+  const limited = await core.rateLimit(
+    'password-reset-request',
+    core.throttle.ipKey(meta.ip),
+    meta,
+  );
 
   if (limited) return limited;
 

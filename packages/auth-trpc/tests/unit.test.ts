@@ -618,13 +618,36 @@ describe('the middleware bodies', () => {
       await call();
     }
 
+    // No address resolved: the caller is keyed on the core's key for `unknown`.
+    const unknown = env.auth.context.throttle.ipKey('unknown');
+
     // The counter store sees the window and limit only, never `keyBy`.
     expect(hit.mock.calls).toEqual([
-      ['trpc:export:unknown', { limit: 2, window: '1h' }],
-      ['trpc:search:unknown', { limit: 30, window: '1m' }],
-      ['trpc:other:unknown', { limit: 5, window: '1m' }],
-      ['trpc:search:unknown', { limit: 7, window: '1m' }],
-      ['trpc:plain:unknown', { limit: 10, window: '1m' }],
+      [`trpc:export:${unknown}`, { limit: 2, window: '1h' }],
+      [`trpc:search:${unknown}`, { limit: 30, window: '1m' }],
+      [`trpc:other:${unknown}`, { limit: 5, window: '1m' }],
+      [`trpc:search:${unknown}`, { limit: 7, window: '1m' }],
+      [`trpc:plain:${unknown}`, { limit: 10, window: '1m' }],
+    ]);
+  });
+
+  it('keys an anonymous caller on the canonical address and its IPv6 /64', async () => {
+    const env = options({ trustedHops: 1 });
+    const hit = vi.spyOn(env.auth.context.throttle, 'hit');
+    const router = t.router({ q: t.procedure.use(rateLimited('q')).query(() => 1) });
+    const sent = ['2001:DB8:1:2::a', '2001:db8:1:2:ffff::b', '::ffff:203.0.113.9', '203.0.113.9'];
+
+    for (const ip of sent) {
+      const ctx = await contextFor(env, 'GET', { 'x-forwarded-for': ip });
+
+      await t.createCallerFactory(router)(ctx).q();
+    }
+
+    expect(hit.mock.calls.map(([key]) => key)).toEqual([
+      'trpc:q:2001:db8:1:2::/64',
+      'trpc:q:2001:db8:1:2::/64',
+      'trpc:q:203.0.113.9',
+      'trpc:q:203.0.113.9',
     ]);
   });
 

@@ -128,7 +128,11 @@ export async function verifyEmailCode<U extends AuthUser, A>(
   settings: FlowSettings,
   input: { session: StoredSession<A>; code: string; meta: RequestMeta },
 ): Promise<AuthResult<VerifiedEmail<A>>> {
-  const limited = await core.rateLimit('email-verification', input.meta.ip, input.meta);
+  const limited = await core.rateLimit(
+    'email-verification',
+    core.throttle.ipKey(input.meta.ip),
+    input.meta,
+  );
 
   if (limited) return limited;
 
@@ -161,7 +165,11 @@ export async function verifyEmailLink<U extends AuthUser, A>(
   settings: FlowSettings,
   input: { token: string; session: StoredSession<A> | null; meta: RequestMeta },
 ): Promise<AuthResult<VerifiedEmail<A>>> {
-  const limited = await core.rateLimit('email-verification', input.meta.ip, input.meta);
+  const limited = await core.rateLimit(
+    'email-verification',
+    core.throttle.ipKey(input.meta.ip),
+    input.meta,
+  );
 
   if (limited) return limited;
 

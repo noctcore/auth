@@ -78,7 +78,7 @@ async function finish<A>(
 ): Promise<AuthResult<OAuthOutcome<A>>> {
   const { core } = r;
   const { meta, params } = input;
-  const limited = await limit(r, 'callback-ip', meta.ip, meta);
+  const limited = await limit(r, 'callback-ip', r.core.throttle.ipKey(meta.ip), meta);
 
   if (limited) return limited;
 

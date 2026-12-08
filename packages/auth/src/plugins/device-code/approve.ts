@@ -98,7 +98,13 @@ async function find<A>(r: Runtime, input: DeviceCodeInput<A>): Promise<AuthResul
   // refused tries still spend their per-user and per-address slots.
   const limited =
     (await limit(r, 'approve-user', live.userId, r.settings.approvalsPerUser, meta)) ??
-    (await limit(r, 'approve-ip', meta.ip, r.settings.approvalsPerIp, meta)) ??
+    (await limit(
+      r,
+      'approve-ip',
+      r.core.throttle.ipKey(meta.ip),
+      r.settings.approvalsPerIp,
+      meta,
+    )) ??
     (await limit(r, 'approve-site', 'all', r.settings.approvalsSiteWide, meta));
 
   if (limited) return limited;

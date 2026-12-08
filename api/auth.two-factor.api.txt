@@ -446,7 +446,7 @@ StoredToken [interface]
     readonly purpose: string
     readonly userId: string
 Throttle [class]
-    (new) (counters: CounterStore, clock: Clock, lockout?: LockoutOptions | null): Throttle
+    (new) (counters: CounterStore, clock: Clock, lockout?: LockoutOptions | null, ipv6Prefix?: number | null): Throttle
     addressSignedUp(account: string): Promise<void>
     claimRecoveryCodeRotation(userId: string, windowMs: number): Promise<boolean>
     clearAccount(account: string): Promise<void>
@@ -457,6 +457,7 @@ Throttle [class]
     gateFactor(account: string, rule: RateLimitRule): Promise<FactorGate>
     gateLogin(account: string, ip: string, deviceId?: string | null, owner?: string | null): Promise<LoginGate>
     hit(scope: string, rule: RateLimitRule): Promise<Hit>
+    ipKey(ip: string): string
     isPermanentlyLocked(userId: string): Promise<boolean>
     lockState(account: string, owner?: string | null): Promise<LockState>
     loginSucceeded(account: string, ip: string, deviceId?: string | null): Promise<void>
@@ -485,6 +486,7 @@ Throttle [class]
     private runningLock
     readonly countSuccesses: boolean
     readonly deviceMaxAgeMs: number
+    readonly ipv6Prefix: number
     readonly permanentDevices: boolean
     readonly revealLocked: boolean
     readonly sessionProofs: 'lockout' | 'door'

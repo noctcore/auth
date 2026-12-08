@@ -69,7 +69,7 @@ export async function login<U extends AuthUser, A>(
     return captcha;
   }
 
-  const limited = await core.rateLimit('login', meta.ip, meta);
+  const limited = await core.rateLimit('login', core.throttle.ipKey(meta.ip), meta);
 
   if (limited) return limited;
 

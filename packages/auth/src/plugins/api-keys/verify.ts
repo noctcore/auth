@@ -166,9 +166,11 @@ function strayKey(r: Runtime, input: VerifyApiKeyInput): StrayKey | null {
  * stored one; an id alone is recorded as claimed, since anyone can type one.
  */
 async function reportStray(r: Runtime, stray: StrayKey, meta: RequestMeta): Promise<void> {
-  if (await full(r, 'stray', meta.ip, r.settings.perIp)) return;
+  const ip = r.core.throttle.ipKey(meta.ip);
 
-  await countFailure(r, 'stray', meta.ip, r.settings.perIp, meta);
+  if (await full(r, 'stray', ip, r.settings.perIp)) return;
+
+  await countFailure(r, 'stray', ip, r.settings.perIp, meta);
 
   const exposed =
     stray.secret !== undefined && secretMatches(stray.secret, await r.store.find(stray.key));
@@ -244,12 +246,13 @@ export async function verifyApiKey(
   // also takes sessions can try one, even for an address whose window is full.
   if (presented === 'missing') return fail('invalid_token', 'api_key_missing');
 
-  const ipFull = await full(r, 'ip', meta.ip, perIp);
+  const ip = r.core.throttle.ipKey(meta.ip);
+  const ipFull = await full(r, 'ip', ip, perIp);
 
   if (ipFull) return ipFull;
 
   if (presented === 'malformed') {
-    await countFailure(r, 'ip', meta.ip, perIp, meta);
+    await countFailure(r, 'ip', ip, perIp, meta);
 
     return refused(r, 'invalid_token', 'invalid_api_key', null, meta, 'api_key.verify_failed');
   }
@@ -264,7 +267,7 @@ export async function verifyApiKey(
   const matches = secretMatches(secret, stored);
 
   if (!stored || !matches) {
-    await countFailure(r, 'ip', meta.ip, perIp, meta);
+    await countFailure(r, 'ip', ip, perIp, meta);
 
     if (!keyFull) await countFailure(r, 'key', id, perKey, meta);
 
