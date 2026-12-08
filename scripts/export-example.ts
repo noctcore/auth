@@ -1,0 +1,336 @@
+/**
+ * Copies an example out of the repository the way
+ * `npx degit noctcore/auth/examples/<name>` does, so CI can install and test
+ * the copy with no workspace around it.
+ *
+ * degit downloads GitHub's source tarball (the files git tracks, minus those
+ * .gitattributes marks `export-ignore`) and copies the example's folder as it
+ * is: nothing in it is rewritten. This script copies the same files from the
+ * working tree (tracked or new, not ignored, not export-ignored), so an
+ * uncommitted change is tested too, and refuses an example that a copy could
+ * not install:
+ *
+ * - every `@noctcore/*` dependency must be `^<the package's current version>`.
+ *   `workspace:*` installs nowhere outside the workspace, and an older range
+ *   would give a copy the last release instead of the code it was written for;
+ * - no copied file may point outside the example's folder (a relative import,
+ *   a `new URL('..', import.meta.url)`, a tsconfig `extends`): the folder is
+ *   all a copy gets.
+ *
+ * With `--tarballs <dir>` (the CI check) the `@noctcore/*` dependencies point
+ * at the tarballs `--pack` wrote, and an npm `overrides` entry sends every
+ * published package there too, so the packages' dependencies on each other
+ * resolve to the code under test, not to the registry. With `--latest` (the
+ * weekly drift check) every dependency is set to its newest published version.
+ * Without either, the copy is byte for byte what degit gives.
+ *
+ *   bun run build && bun scripts/export-example.ts --pack <tarballs>
+ *   bun scripts/export-example.ts <name> <dir> [--tarballs <tarballs> | --latest]
+ *   bun scripts/export-example.ts --check-lock <dir>
+ *
+ * `--check-lock`, run after `npm install` in a copy, fails unless every
+ * `@noctcore/*` package in its package-lock.json came from a tarball.
+ *
+ * <dir> must be outside the repository (so no parent package.json, lockfile or
+ * tsconfig leaks in) and empty or missing.
+ */
+import { spawnSync } from 'node:child_process';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { packPackage, publishedPackages, type PackageManifest } from './package-tarballs.js';
+
+const ROOT = fileURLToPath(new URL('../', import.meta.url));
+
+type Dependencies = Record<string, string>;
+
+interface KitManifest {
+  dependencies?: Dependencies;
+  devDependencies?: Dependencies;
+  overrides?: Dependencies;
+  [key: string]: unknown;
+}
+
+/** The example folders under examples/. */
+export function exampleNames(): string[] {
+  return readdirSync(join(ROOT, 'examples'), { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name)
+    .sort();
+}
+
+function git(args: readonly string[], input?: string): string {
+  const result = spawnSync('git', args, { cwd: ROOT, encoding: 'utf8', input });
+
+  if (result.status !== 0) throw new Error(`git ${args.join(' ')} failed: ${result.stderr}`);
+
+  return result.stdout;
+}
+
+/**
+ * The files a copy of the example gets, relative to its folder: tracked or new
+ * and not ignored, present in the working tree, and not export-ignored.
+ */
+export function kitFiles(name: string): string[] {
+  const folder = `examples/${name}/`;
+
+  const candidates = git([
+    'ls-files',
+    '-z',
+    '--cached',
+    '--others',
+    '--exclude-standard',
+    '--',
+    folder,
+  ])
+    .split('\0')
+    .filter((file) => file !== '' && existsSync(join(ROOT, file)));
+
+  // -z output is path, attribute, value triples, each NUL terminated.
+  const attributes = git(
+    ['check-attr', '-z', '--stdin', 'export-ignore'],
+    candidates.join('\0'),
+  ).split('\0');
+
+  const ignored = new Set<string>();
+
+  for (let i = 0; i + 2 < attributes.length; i += 3) {
+    if (attributes[i + 2] === 'set') ignored.add(attributes[i] ?? '');
+  }
+
+  return [...new Set(candidates)]
+    .filter((file) => !ignored.has(file))
+    .map((file) => file.slice(folder.length))
+    .sort();
+}
+
+/** Problems with the `@noctcore/*` dependency ranges, empty when every one is `^<current version>`. */
+export function manifestProblems(
+  manifest: KitManifest,
+  packages: readonly PackageManifest[],
+): string[] {
+  const versions = new Map(packages.map((pkg) => [pkg.name, pkg.version]));
+  const problems: string[] = [];
+
+  for (const field of ['dependencies', 'devDependencies'] as const) {
+    for (const [name, range] of Object.entries(manifest[field] ?? {})) {
+      if (!name.startsWith('@noctcore/')) continue;
+
+      const version = versions.get(name);
+
+      if (version === undefined) problems.push(`${field}: ${name} is not a published package`);
+      else if (range !== `^${version}`)
+        problems.push(`${field}: ${name} is "${range}", expected "^${version}"`);
+    }
+  }
+
+  return problems;
+}
+
+const SPECIFIER =
+  /(?:\bfrom\s+|\bimport\s*\(\s*|\brequire\s*\(\s*|\bnew URL\(\s*|"extends"\s*:\s*)["'](\.{1,2}(?:\/[^"']*)?)["']/gu;
+
+/** Each relative reference in a copied file that resolves outside the example's folder, as `file: specifier`. */
+export function outsideReferences(kitRoot: string, files: readonly string[]): string[] {
+  const found: string[] = [];
+
+  for (const file of files) {
+    if (!/\.(?:[cm]?[jt]sx?|json)$/u.test(file)) continue;
+
+    const text = readFileSync(join(kitRoot, file), 'utf8');
+
+    for (const match of text.matchAll(SPECIFIER)) {
+      const specifier = match[1] ?? '';
+      const target = relative(kitRoot, resolve(kitRoot, dirname(file), specifier));
+
+      if (target.startsWith('..') || isAbsolute(target)) found.push(`${file}: ${specifier}`);
+    }
+  }
+
+  return found;
+}
+
+/** The tarball `bun pm pack` writes for a package, e.g. noctcore-auth-prisma-0.14.0.tgz. */
+export function tarballName(pkg: PackageManifest): string {
+  return `${pkg.name.replace(/^@/u, '').replace('/', '-')}-${pkg.version}.tgz`;
+}
+
+/** The manifest with every `@noctcore/*` dependency, and an override per published package, on the tarballs. */
+export function onTarballs(
+  manifest: KitManifest,
+  packages: readonly PackageManifest[],
+  tarballs: string,
+): KitManifest {
+  const spec = new Map(
+    packages.map((pkg) => [
+      pkg.name,
+      `file:${resolve(tarballs, tarballName(pkg)).replaceAll('\\', '/')}`,
+    ]),
+  );
+
+  const swap = (deps: Dependencies = {}): Dependencies =>
+    Object.fromEntries(
+      Object.entries(deps).map(([name, range]) => [name, spec.get(name) ?? range]),
+    );
+
+  return {
+    ...manifest,
+    dependencies: swap(manifest.dependencies),
+    devDependencies: swap(manifest.devDependencies),
+    overrides: { ...manifest.overrides, ...Object.fromEntries(spec) },
+  };
+}
+
+/** The manifest with every dependency on its newest published version. */
+export function onLatest(manifest: KitManifest): KitManifest {
+  const latest = (deps: Dependencies = {}): Dependencies =>
+    Object.fromEntries(Object.keys(deps).map((name) => [name, 'latest']));
+
+  return {
+    ...manifest,
+    dependencies: latest(manifest.dependencies),
+    devDependencies: latest(manifest.devDependencies),
+  };
+}
+
+/**
+ * The `@noctcore/*` packages an npm lockfile installed from anywhere but a
+ * `file:` tarball, as `path resolved`: empty when the copy tested the code
+ * under test and nothing from the registry.
+ */
+export function registryInstalls(lockfile: {
+  packages?: Record<string, { resolved?: string }>;
+}): string[] {
+  return Object.entries(lockfile.packages ?? {})
+    .filter(([path]) => /(?:^|\/)node_modules\/@noctcore\/[^/]+$/u.test(path))
+    .filter(([, entry]) => !(entry.resolved ?? '').startsWith('file:'))
+    .map(([path, entry]) => `${path} ${entry.resolved ?? '(no resolved field)'}`);
+}
+
+function fail(message: string): never {
+  process.stderr.write(`export-example: ${message}\n`);
+  process.exit(1);
+}
+
+function pack(destination: string): void {
+  mkdirSync(destination, { recursive: true });
+
+  for (const { dir, manifest } of publishedPackages()) {
+    if (!existsSync(join(dir, 'dist')))
+      fail(`${manifest.name} has no dist/: run \`bun run build\` first`);
+
+    const tarball = packPackage(dir, destination);
+
+    if (tarball === undefined) fail(`packing ${manifest.name} failed`);
+
+    process.stdout.write(`${tarball}\n`);
+  }
+}
+
+function exportExample(
+  name: string,
+  destination: string,
+  mode: { tarballs?: string; latest: boolean },
+): void {
+  const source = join(ROOT, 'examples', name);
+  const target = resolve(destination);
+  const fromRoot = relative(ROOT, target);
+
+  if (!exampleNames().includes(name)) fail(`no example "${name}" (${exampleNames().join(', ')})`);
+  if (!fromRoot.startsWith('..') && !isAbsolute(fromRoot))
+    fail(`${target} is inside the repository; export outside it`);
+  if (existsSync(target) && readdirSync(target).length > 0) fail(`${target} is not empty`);
+
+  const packages = publishedPackages().map(({ manifest }) => manifest);
+  const files = kitFiles(name);
+  const manifestPath = join(source, 'package.json');
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as KitManifest;
+
+  const problems = [
+    ...manifestProblems(manifest, packages).map((problem) => `package.json ${problem}`),
+    ...outsideReferences(source, files).map(
+      (reference) => `points outside the example: ${reference}`,
+    ),
+  ];
+
+  if (problems.length > 0)
+    fail(`examples/${name} would not work as a copy:\n  - ${problems.join('\n  - ')}`);
+
+  for (const file of files) {
+    mkdirSync(dirname(join(target, file)), { recursive: true });
+    copyFileSync(join(source, file), join(target, file));
+  }
+
+  if (mode.tarballs !== undefined || mode.latest) {
+    const tarballs = mode.tarballs;
+
+    if (tarballs !== undefined) {
+      const missing = packages.filter((pkg) => !existsSync(join(tarballs, tarballName(pkg))));
+
+      if (missing.length > 0)
+        fail(
+          `no tarball for ${missing.map((pkg) => pkg.name).join(', ')} in ${tarballs}: run --pack`,
+        );
+    }
+
+    const rewritten =
+      tarballs === undefined ? onLatest(manifest) : onTarballs(manifest, packages, tarballs);
+
+    writeFileSync(join(target, 'package.json'), `${JSON.stringify(rewritten, null, 2)}\n`);
+  }
+
+  process.stdout.write(`examples/${name} -> ${target} (${files.length} files)\n`);
+}
+
+function main(argv: readonly string[]): void {
+  const [first = '', second = '', ...rest] = argv;
+
+  if (first === '--pack' && second !== '') {
+    pack(resolve(second));
+
+    return;
+  }
+
+  if (first === '--check-lock' && second !== '') {
+    const lockfile = join(resolve(second), 'package-lock.json');
+
+    if (!existsSync(lockfile)) fail(`no ${lockfile}: run npm install first`);
+
+    const found = registryInstalls(
+      JSON.parse(readFileSync(lockfile, 'utf8')) as Parameters<typeof registryInstalls>[0],
+    );
+
+    if (found.length > 0)
+      fail(`@noctcore packages not installed from the tarballs:\n  - ${found.join('\n  - ')}`);
+
+    process.stdout.write(`${lockfile}: every @noctcore package came from a tarball\n`);
+
+    return;
+  }
+
+  const tarballsAt = rest.indexOf('--tarballs');
+  const tarballs = tarballsAt === -1 ? undefined : rest[tarballsAt + 1];
+  const latest = rest.includes('--latest');
+
+  if (first === '' || second === '' || (tarballsAt !== -1 && !tarballs) || (latest && tarballs)) {
+    fail(
+      'usage: bun scripts/export-example.ts --pack <tarballs>\n' +
+        '       bun scripts/export-example.ts --check-lock <dir>\n' +
+        '       bun scripts/export-example.ts <name> <dir> [--tarballs <tarballs> | --latest]',
+    );
+  }
+
+  exportExample(first, second, {
+    ...(tarballs === undefined ? {} : { tarballs: resolve(tarballs) }),
+    latest,
+  });
+}
+
+if (import.meta.main) main(process.argv.slice(2));
