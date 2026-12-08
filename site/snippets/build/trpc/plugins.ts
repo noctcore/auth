@@ -148,6 +148,8 @@ export function createDeviceHandler(auth: DeviceAuth, trustedHops: number) {
       req,
       router,
       createContext: () => ({ req, meta: metaOf(req, remoteAddress, trustedHops) }),
+      // A poll answer can carry an access token: never let a cache keep it (RFC 6749 5.1, RFC 8628).
+      responseMeta: () => ({ headers: { 'cache-control': 'no-store' } }),
     });
 }
 
