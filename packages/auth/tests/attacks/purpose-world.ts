@@ -1,4 +1,4 @@
-// Shared setup for the purpose matrix (A740, A742, A743): one app with every
+// Shared setup for the purpose matrix (A180, A182, A183): one app with every
 // plugin that reads a credential (two-factor, OAuth, API keys, device codes,
 // invitations), link mode for every mailed proof, a second app over the same
 // stores in code mode (its reset door reads tickets), and every door that

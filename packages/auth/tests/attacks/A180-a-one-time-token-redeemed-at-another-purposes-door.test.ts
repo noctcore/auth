@@ -1,4 +1,4 @@
-// A740: a one-time token redeemed at a door made for another purpose.
+// A180: a one-time token redeemed at a door made for another purpose.
 //
 // Verification and reset links, reset tickets, email change and revert
 // links, login challenges, OAuth states and API key creation grants are all
@@ -11,7 +11,7 @@
 // The matrix is generated from `TOKEN_PURPOSE`. Every purpose has a row: the
 // doors that read it, or why it never reaches one (a marker holding no
 // secret, a device login row the device-code plugin reads by a keyed lookup
-// of its own, A742). For every purpose a token is minted, then:
+// of its own, A182). For every purpose a token is minted, then:
 // - at the token service, presented under every other purpose (peek, redeem,
 //   extend, keyed find), and as a code under every other purpose, for its own
 //   user and for another: always refused;
@@ -66,9 +66,9 @@ const ROWS: Record<PurposeKey, Row> = {
   emailRevertLockout: { never: 'a marker read by user, never redeemed' },
   emailRevertRetry: { never: 'a marker found by its revert link, only inside the revert door' },
   emailChangeBlock: { never: 'a marker read by user, never redeemed' },
-  deviceCode: { never: 'a device login row, found by a hash of the client id and code (A742)' },
-  deviceUserCode: { never: 'a device login row, found by the keyed hash of a user code (A742)' },
-  deviceDecision: { never: 'a device login row, found by a hash of the client id and code (A742)' },
+  deviceCode: { never: 'a device login row, found by a hash of the client id and code (A182)' },
+  deviceUserCode: { never: 'a device login row, found by the keyed hash of a user code (A182)' },
+  deviceDecision: { never: 'a device login row, found by a hash of the client id and code (A182)' },
 };
 
 /** The purpose a token is filed under: the grant's names the key id it pins. */
@@ -95,11 +95,11 @@ function service() {
   };
 }
 
-describe('A740: a one-time token redeemed at a door made for another purpose', () => {
+describe('A180: a one-time token redeemed at a door made for another purpose', () => {
   it('has a row for every token purpose in the registry', () => {
     expect(
       Object.keys(ROWS).sort(),
-      'A purpose in TOKEN_PURPOSE has no row in the A740 matrix: name its doors, or why none reads it',
+      'A purpose in TOKEN_PURPOSE has no row in the A180 matrix: name its doors, or why none reads it',
     ).toEqual(PURPOSES.slice().sort());
 
     for (const key of SECRET_PURPOSES) expect(doorsOf(key).length, key).toBeGreaterThan(0);
