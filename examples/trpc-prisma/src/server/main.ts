@@ -34,7 +34,7 @@ const server = createAppServer({
 
 const stopCleanup = scheduleCleanup(prisma, config.cleanupEveryMinutes);
 
-server.listen(config.port, () => {
+server.listen(config.port, config.host, () => {
   process.stdout.write(`listening on ${config.origin} (${dev ? 'dev' : 'production build'})\n`);
 });
 

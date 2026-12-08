@@ -3,6 +3,8 @@ import type { Duration } from '@noctcore/auth';
 
 export interface AppConfig {
   readonly databaseUrl: string;
+  /** The interface to listen on: 127.0.0.1 unless HOST says otherwise (0.0.0.0 in a container). */
+  readonly host: string;
   readonly port: number;
   /** The app's own origin, e.g. https://app.example: the only one allowed to send mutations. */
   readonly origin: string;
@@ -82,6 +84,7 @@ export function readConfig(vars: Readonly<Record<string, string | undefined>>): 
 
   return {
     databaseUrl: vars['DATABASE_URL'] ?? 'postgresql://auth:auth@localhost:5440/auth',
+    host: vars['HOST'] || '127.0.0.1',
     port: wholeNumber('PORT', vars['PORT'], 3200),
     origin: new URL(vars['APP_ORIGIN'] ?? 'http://localhost:3200').origin,
     authSecret,
