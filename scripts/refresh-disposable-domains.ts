@@ -59,6 +59,8 @@ const date = commit.commit.committer.date.slice(0, 10);
 
 if (!/^[0-9a-f]{40}$/u.test(commit.sha)) throw new Error('the commit answer has no commit id');
 
+if (!/^\d{4}-\d{2}-\d{2}$/u.test(date)) throw new Error('the commit answer has no commit date');
+
 const text = await checked(
   await fetch(`https://raw.githubusercontent.com/${REPO}/${commit.sha}/${FILE}`, {
     headers: { 'user-agent': USER_AGENT },
