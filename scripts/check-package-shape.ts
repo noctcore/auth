@@ -18,18 +18,11 @@
  * Run it after `bun run build`; it exits non-zero if either checker complains
  * about any package.
  */
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
-
-const PACKAGES = fileURLToPath(new URL('../packages/', import.meta.url));
-
-interface Manifest {
-  readonly name: string;
-  readonly private?: boolean;
-}
+import { packPackage, publishedPackages } from './package-tarballs.js';
 
 function run(command: string, args: readonly string[], cwd: string): boolean {
   // process.execPath is the running bun, so `bun x <bin>` resolves the pinned
@@ -42,13 +35,7 @@ function run(command: string, args: readonly string[], cwd: string): boolean {
   return result.status === 0;
 }
 
-const published = readdirSync(PACKAGES)
-  .sort()
-  .map((dir) => ({
-    dir: join(PACKAGES, dir),
-    manifest: JSON.parse(readFileSync(join(PACKAGES, dir, 'package.json'), 'utf8')) as Manifest,
-  }))
-  .filter(({ manifest }) => manifest.private !== true);
+const published = publishedPackages();
 
 const scratch = mkdtempSync(join(tmpdir(), 'package-shape-'));
 const failed: string[] = [];
@@ -56,20 +43,9 @@ const failed: string[] = [];
 try {
   for (const { dir, manifest } of published) {
     console.log(`\n=== ${manifest.name}`);
-    const before = new Set(readdirSync(scratch));
+    const tarball = packPackage(dir, scratch);
 
-    const packed = spawnSync(
-      process.execPath,
-      ['pm', 'pack', '--destination', scratch, '--quiet'],
-      {
-        cwd: dir,
-        stdio: ['ignore', 'ignore', 'inherit'],
-      },
-    );
-
-    const tarball = readdirSync(scratch).find((file) => !before.has(file));
-
-    if (packed.status !== 0 || tarball === undefined) {
+    if (tarball === undefined) {
       failed.push(`${manifest.name} (bun pm pack failed)`);
       continue;
     }
@@ -80,11 +56,7 @@ try {
     // `exports` and so can never see lint-meta-rules' subpath entries. Every
     // supported consumer (Node 22, ESLint 9+ flat config) resolves through
     // `exports`, which `node16` and `bundler` both check.
-    const typesOk = run(
-      'attw',
-      [join(scratch, tarball), '--profile', 'node16', '--format', 'table-flipped'],
-      dir,
-    );
+    const typesOk = run('attw', [tarball, '--profile', 'node16', '--format', 'table-flipped'], dir);
 
     if (!lintOk) failed.push(`${manifest.name} (publint)`);
     if (!typesOk) failed.push(`${manifest.name} (attw)`);
