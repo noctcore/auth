@@ -128,6 +128,7 @@ describe('A090: a lookalike address under the unicode email policy', () => {
 
       for (const [, email] of AT_LOOKALIKES) {
         expect(t.auth.normalizeEmail(email)).toBeNull();
+
         expect(await t.auth.register({ email, password: PASSWORD, meta: meta() })).toMatchObject({
           ok: false,
           code,
@@ -149,6 +150,7 @@ describe('A090: a lookalike address under the unicode email policy', () => {
 
       for (const [, email] of AT_LOOKALIKES.slice(0, 2)) {
         expect(t.auth.normalizeEmail(email)).toBeNull();
+
         expect(await t.auth.register({ email, password: PASSWORD, meta: meta() })).toMatchObject({
           ok: false,
           code: 'invalid_email',
