@@ -34,7 +34,7 @@
       - any-glob-to-any-file:
           [
             'packages/auth-nestjs/**',
-            'examples/nestjs/**',
+            'examples/nestjs-drizzle/**',
             'packages/auth-trpc/**',
             'packages/auth-nextjs/**',
             'examples/nextjs/**',
