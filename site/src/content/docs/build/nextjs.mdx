@@ -49,6 +49,8 @@ This guide builds on [A Node server with Redis and Prisma](/auth/build/node-serv
 npx degit noctcore/auth/examples/nextjs my-app
 ```
 
+The kit on `main` follows `main`, so it can use a change that is not released yet. For a copy that matches a release, add its release tag: `npx degit noctcore/auth/examples/nextjs#v<version> my-app`. Tags from before the kits stood alone hold examples that only run inside the repository.
+
 ```sh
 bun add @noctcore/auth-nextjs @noctcore/auth next react
 ```

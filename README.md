@@ -218,6 +218,11 @@ Each example is a kit you can copy out and run on its own, with its own `.env.ex
 npx degit noctcore/auth/examples/basic my-app   # or examples/nestjs, examples/nextjs
 ```
 
+The kits on `main` follow `main`, so they can use a change that is not released yet. For a copy
+that matches a release, add its release tag:
+`npx degit noctcore/auth/examples/basic#v<version> my-app`. Tags from before the kits stood alone hold
+examples that only run inside the repository.
+
 ## Docs
 
 The docs site, with a Learn guide that explains every defense in plain terms, lives at

@@ -18,7 +18,7 @@ The packages are on npm, but they are not ready for production yet, and the API 
 | tRPC 11, plain or through nestjs-trpc | `@noctcore/auth-trpc` | [Use with tRPC](/auth/build/trpc/) | none yet |
 | Next.js App Router | `@noctcore/auth-nextjs` | [Use with Next.js](/auth/build/nextjs/) | [nextjs](https://github.com/noctcore/auth/tree/main/examples/nextjs) |
 
-A kit is a whole app with Prisma, Redis and its tests that you copy out and run on its own: `npx degit noctcore/auth/examples/<kit> my-app`, then follow its README.
+A kit is a whole app with Prisma, Redis and its tests that you copy out and run on its own: `npx degit noctcore/auth/examples/<kit> my-app`, then follow its README. The kits on `main` follow `main`; for a copy that matches a release, add its release tag: `npx degit noctcore/auth/examples/<kit>#v<version> my-app`.
 
 An adapter holds no storage. It sits on top of the core and of whichever stores you pick next.
 
