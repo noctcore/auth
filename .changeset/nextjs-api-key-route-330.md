@@ -10,4 +10,4 @@ A refusal carries the plugin's public code alone, never the reason: `401 invalid
 
 Defining one throws an `AuthConfigError` when `scope` is missing or empty, when `session`, `csrf`, `role`, `freshAuth` or `allowEnrollment` sits beside `apiKey`, or when `createAuth` has no `apiKeys` plugin; `apiKey` on a Server Action throws too. Without `apiKey`, `route()` behaves as before.
 
-New exports: the types `ApiKeyContext`, `ApiKeyRouteOptions`, `ApiKeyRefusalCode` and `NextApiKeyFlows`. `NextAuthCore` gains an optional `apiKeys` (any `createAuth` result fits, with or without the plugin), and `EntryOptions` an `apiKey?: undefined`, so the compiler refuses the mixed options.
+The new exported types are `ApiKeyContext`, `ApiKeyRouteOptions`, `ApiKeyRefusalCode` and `NextApiKeyFlows`. `NextAuthCore` gains an optional `apiKeys` (any `createAuth` result fits, with or without the plugin), and `EntryOptions` an `apiKey?: undefined`, so the compiler refuses the mixed options.
