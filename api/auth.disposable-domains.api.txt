@@ -1,0 +1,13 @@
+# @noctcore/auth /disposable-domains
+
+## runtime exports
+disposableDomainRules
+disposableDomains
+disposableDomainsSource
+
+## declarations
+disposableDomainRules [const]: ReadonlyArray<string>
+disposableDomains [const]: ReadonlyArray<string>
+disposableDomainsSource [const]: Readonly<{ readonly url: "https://github.com/disposable-email-domains/disposable-email-domains"; readonly commit: "dca9932d56b7a38a6337efe296c8838bf0562a87"; readonly date: "2026-12-07"; readonly license: "CC0-1.0"; }>
+
+## types reached through the exports (not exported by name)
