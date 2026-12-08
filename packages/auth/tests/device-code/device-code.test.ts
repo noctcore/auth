@@ -288,6 +288,20 @@ describe('device code: lookup', () => {
 
     expect(same).toMatchObject({ value: { sameAddress: true } });
   });
+
+  it('reads two spellings of the start address as the same address', async () => {
+    const t = deviceApp();
+    const owner = await t.user();
+    const { userCode } = await t.start();
+
+    const view = (ip: string) =>
+      t.auth.deviceCode.lookup({ session: owner.session, userCode, meta: meta(ip) });
+
+    expect(await view(`::ffff:${CLI_IP}`)).toMatchObject({ value: { sameAddress: true } });
+    expect(await view(`::FFFF:${CLI_IP}`)).toMatchObject({ value: { sameAddress: true } });
+    // A neighbouring address is still another address: nothing is grouped here.
+    expect(await view('::ffff:198.51.100.21')).toMatchObject({ value: { sameAddress: false } });
+  });
 });
 
 describe('device code: the whole flow', () => {

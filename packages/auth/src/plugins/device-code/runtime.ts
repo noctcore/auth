@@ -9,6 +9,7 @@ import type { DeviceLogins, PendingLogin } from '../../ports/device-logins';
 import type { PluginContext } from '../../core/plugin-context';
 import type { AuthUser, StoredSession } from '../../ports/stores';
 import { fail, type AuthErrorCode, type AuthFailure } from '../../shared/errors';
+import { sameIp } from '../../shared/ip-canonical';
 import type { RequestMeta } from '../../shared/meta';
 import type { GrantFlows } from '../api-keys/grants';
 
@@ -44,7 +45,8 @@ export interface DeviceLoginView {
     readonly location: string | null;
   };
   /**
-   * Whether the login was started from the address this request comes from.
+   * Whether the login was started from the address this request comes from,
+   * in any spelling of it (`::ffff:203.0.113.9` is `203.0.113.9`).
    * False is common (a CLI on a remote server), and also what a login an
    * attacker started and sent you looks like: say so on the screen.
    */
@@ -59,7 +61,7 @@ export function loginView(r: Runtime, login: PendingLogin, meta: RequestMeta): D
     deviceName: login.deviceName,
     scopes: [...login.scopes],
     startedFrom: { ip: login.ip, userAgent: login.userAgent, location: login.location },
-    sameAddress: login.ip === meta.ip,
+    sameAddress: sameIp(login.ip, meta.ip),
     createdAt: new Date(login.createdAt),
     expiresAt: new Date(login.expiresAt),
   };
