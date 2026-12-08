@@ -117,6 +117,12 @@ See [Enumeration](/auth/learn/enumeration/): the counters are keyed on the addre
 
 Login, sign-up, reset requests, code checks and password changes each have a fixed window per IP or per user. Reset-code guesses are also counted per address, from every network, whether or not the address has an account or a code outstanding. Limits fail closed: if the counter store is down, the request is refused, not let through.
 
+### One address across many accounts
+
+Every budget above is per account, and the login door counts per minute, so a caller who tries one leaked password per account, across thousands of accounts, at a steady pace never trips any of them. The `login-daily` door counts the failed sign-ins of one client IP across every account over a day (an IPv6 address by its network), and `register-daily` its sign-ups. Only failures spend `login-daily`: the attempt reserves a slot before the verify and a correct password hands it back. Enforced, a spent budget answers exactly like a wrong password, after the same verify, so it is no oracle for which accounts exist, and it refuses before the account budgets, so it locks nobody out.
+
+Both start in log mode, because everyone behind one address shares the budget: an office NAT, a carrier's CGNAT, a VPN exit. Measure, then enforce, and give a known shared address its own limit; see [Daily budgets](/auth/reference/configuration/#daily-budgets).
+
 <Aside type="caution" title="Run Redis with noeviction">
   Limits cannot survive a store that silently drops keys. On Redis, run with `maxmemory-policy
   noeviction`, because an evicted lock key ends a lock early and an evicted counter resets a budget.
@@ -208,6 +214,7 @@ It also agrees with the guide's warning on strict IP limits: the per-IP door lim
 | [A110](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A110-winning-back-the-lockout-budget-without-a-completed-sign-in.test.ts) | Winning back the lockout budget without a completed sign-in, with successes not counted | `throttle/throttle.ts`, `core/auth-core.ts` |
 | [A120](https://github.com/noctcore/auth/blob/main/packages/auth-prisma/tests/attacks/A120-a-counter-without-an-expiry-on-postgres.test.ts) | A throttle counter on the Postgres store that never expires, or lets a burst share one count | `auth-prisma/counter-store.ts` |
 | [A122](https://github.com/noctcore/auth/blob/main/packages/auth-prisma/tests/attacks/A122-guessing-while-the-counter-database-is-down.test.ts) | Guessing passwords while the database behind the Postgres counter store is down | `auth-prisma/counter-store.ts`, `throttle/throttle.ts` |
+| [A720](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A720-stuffing-many-accounts-from-one-address-over-a-day.test.ts) | Stuffing credentials into many accounts from one address over a day | `flows/login.ts`, `throttle/door-rules.ts`, `core/auth-core.ts` |
 
 </div>
 
