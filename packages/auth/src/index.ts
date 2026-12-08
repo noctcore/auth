@@ -50,6 +50,7 @@ export {
   type BreachChecker,
   type BreachOutcome,
   type BreachVerdict,
+  type PwnedPasswordsCacheOptions,
   type PwnedPasswordsChecker,
   type PwnedPasswordsOptions,
 } from './password/breach';
