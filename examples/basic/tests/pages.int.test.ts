@@ -274,7 +274,18 @@ describe.skipIf(!servicesUp)('the link pages in a browser', () => {
   it('does not follow a return path that leaves the origin', async () => {
     const { user, secret } = await withTwoFactor('hostile');
 
-    for (const [index, returnTo] of ['/\t/evil.com', '//evil.com', '/\\evil.com'].entries()) {
+    const hostile = [
+      '/\t/evil.com',
+      '//evil.com',
+      '/\\evil.com',
+      '/..//evil.com',
+      '/.//evil.com',
+      '/a/..//evil.com',
+      '/%2e%2e//evil.com',
+      '/%2E%2E/%2Fevil.com',
+    ];
+
+    for (const [index, returnTo] of hostile.entries()) {
       const started = await challengeInBrowser(user.email);
 
       const { page, problems } = await open(

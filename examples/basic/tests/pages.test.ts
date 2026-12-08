@@ -50,6 +50,11 @@ const REJECTED = [
   '/\\/evil.com',
   'https://evil.com',
   'evil.com',
+  '/..//evil.com',
+  '/.//evil.com',
+  '/a/..//evil.com',
+  '/%2e%2e//evil.com',
+  '/%2E%2E/%2Fevil.com',
   '',
 ];
 
