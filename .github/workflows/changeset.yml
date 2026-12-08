@@ -26,6 +26,11 @@ on:
 permissions:
   contents: read
 
+# A newer push to the same pull request makes the older run worthless.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   status:
     name: changeset status

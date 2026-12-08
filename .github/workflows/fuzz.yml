@@ -22,6 +22,11 @@ on:
 permissions:
   contents: read
 
+# A running search is never cut short by the next trigger.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   fuzz:
     name: fuzz · property tests (nightly)
