@@ -202,7 +202,8 @@ export class Throttle {
    * one even when a refund takes the count back under the limit and the
    * next hit crosses it again. The marker lapses `NOTICE_MARGIN_MS` before
    * the window does, so the round trip between the hit and this call can
-   * never carry it into the next window and swallow that window's row.
+   * never carry it into the next window and swallow that window's row; in
+   * that last second a refund followed by a re-cross can write one more row.
    * Throws when the store fails.
    *
    * @internal The core's door limits use it.
