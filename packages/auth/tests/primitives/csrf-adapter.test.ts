@@ -355,7 +355,7 @@ describe('appendSetCookie', () => {
 
     const res: SetCookieTarget & { readonly value: unknown } = {
       getHeader: () => value,
-      // Only the cookies: the `Cache-Control` it also sets is A700's.
+      // Only the cookies: the `Cache-Control` it also sets is A184's.
       setHeader: (name, next) => {
         if (name === 'set-cookie') value = next;
       },

@@ -1,4 +1,4 @@
-// A702: one visitor's session response served to another by a CDN, through
+// A186: one visitor's session response served to another by a CDN, through
 // a Nest app.
 //
 // The app marks routes cacheable the Nest way: `@Header('Cache-Control',
@@ -137,7 +137,7 @@ const cdnRules = (headers: Readonly<Record<string, unknown>>) =>
     ['cdn-cache-control', 'surrogate-control'].includes(name.toLowerCase()),
   );
 
-describe('A702: a session response kept by a CDN through Nest', () => {
+describe('A186: a session response kept by a CDN through Nest', () => {
   it("keeps a first visit's handout private over @Header, an interceptor and a middleware", async () => {
     t = await bootCached();
 
