@@ -274,6 +274,7 @@ describe('pwnedPasswords range cache', () => {
       verdict: 'unavailable',
       reason: 'unparsable-body',
     });
+
     await checker('password');
     expect(fetch).toHaveBeenCalledTimes(2);
   });
