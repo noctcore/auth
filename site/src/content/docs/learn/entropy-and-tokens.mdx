@@ -89,6 +89,9 @@ The guide recommends a 32-byte session secret from a cryptographically secure so
 | ---- | ------ | ---------- |
 | [A013](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A013-code-guessing.test.ts) | Guessing a short code | `tokens/one-time-tokens.ts`, `flows/password-reset.ts` |
 | [A042](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A042-recovery-code-brute-force.test.ts) | Brute forcing a recovery code | `plugins/two-factor/recovery-codes.ts`, `plugins/two-factor/proofs.ts`, `throttle/throttle.ts` |
+| [A180](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A180-a-one-time-token-redeemed-at-another-purposes-door.test.ts) | A one-time token redeemed at a door made for another purpose | `crypto/purposes.ts`, `tokens/one-time-tokens.ts` |
+| [A181](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A181-a-derived-key-or-hmac-verified-under-another-purpose.test.ts) | A value keyed for one purpose verified where another purpose verifies, inside a rotation window too | `crypto/keys.ts`, `crypto/purposes.ts`, `core/auth-core.ts` |
+| [A182](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A182-a-credential-presented-at-a-door-made-for-another.test.ts) | A credential presented at a door made for another kind of credential | `crypto/purposes.ts`, `tokens/one-time-tokens.ts`, `plugins/api-keys/verify.ts` |
 
 </div>
 

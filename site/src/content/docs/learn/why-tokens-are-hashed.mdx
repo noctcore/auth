@@ -109,6 +109,7 @@ The guide hashes its session secret with SHA-256 before storage and compares the
 | [A030](https://github.com/noctcore/auth/blob/main/packages/auth-trpc/tests/attacks/A030-hash-field-in-an-output.test.ts) | Leaking a password or token hash through a tRPC output | `auth-trpc/schemas.ts` |
 | [A078](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A078-secret-comparison-timing.test.ts) | Learning a secret from how long its comparison takes | `crypto/hash.ts` |
 | [A125](https://github.com/noctcore/auth/blob/main/packages/auth-nextjs/tests/attacks/A125-secrets-in-the-rsc-payload.test.ts) | Reading a session token, its store key, the trusted-device token, a password hash or a secret out of a Next.js page's RSC payload | `auth-nextjs/state.ts` |
+| [A183](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A183-a-refused-credential-in-logs-audit-rows-or-errors.test.ts) | A refused credential copied into a log line, an audit row or an error | `core/auth-core.ts`, `shared/describe-error.ts` |
 
 </div>
 
