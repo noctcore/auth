@@ -25,6 +25,7 @@ A tRPC 11 server on the fetch adapter with `@noctcore/auth-trpc`, and a small br
 | prisma | 7.10.1 |
 | tsx | 4.23.15 |
 | typescript | 5.9.3 |
+| uqr | 0.1.3 |
 | vite | 8.3.8 |
 | vitest | 5.1.2 |
 | zod | 4.6.7 |
@@ -66,7 +67,7 @@ Mail is printed to stdout, links and codes included, so the flows work on your m
 | The client: CSRF header, mutations one per request, a refusal mapped to a sentence | `src/client/trpc.ts` | [Use with tRPC](https://noctcore.github.io/auth/build/trpc/) |
 | An error message for every public code | `src/client/errors.ts` | [Enumeration](https://noctcore.github.io/auth/learn/enumeration/) |
 | Verify an address by link on a click, never on load | `src/client/views/verify-email.ts` | [Email verification](https://noctcore.github.io/auth/learn/email-verification/) |
-| Two-step sign-in: enroll, recovery codes, the challenge | `src/client/views/account.ts` | [Two-factor](https://noctcore.github.io/auth/build/two-factor/) |
+| Two-step sign-in: enroll by QR code, recovery codes, the challenge, and a step-up to turn it off | `src/client/views/account.ts` | [Two-factor](https://noctcore.github.io/auth/build/two-factor/) |
 | A session revoked on another device, noticed in every tab | `src/client/app.ts` | [Sessions and expiry](https://noctcore.github.io/auth/learn/sessions-and-expiry/) |
 | The cleanup job for expired rows | `src/server/cleanup.ts` | [The cleanup job](https://noctcore.github.io/auth/build/without-redis/#the-cleanup-job-and-its-index) |
 | The flows and the attacks in a real browser | `e2e/attacks.spec.ts` | [Testing](https://noctcore.github.io/auth/security/testing/) |
@@ -80,7 +81,7 @@ Mail is printed to stdout, links and codes included, so the flows work on your m
 5. `src/client/views/verify-email.ts`: verifies an address only on the POST a button click sends, and `verifyEmailLink` is a mutation, so a GET is refused. Stops: a mail scanner or link preview verifying an address by opening the link ([Learn: Email verification](https://noctcore.github.io/auth/learn/email-verification/)).
 6. `src/server/security-headers.ts`: sends a Content-Security-Policy with no inline script, and `Referrer-Policy: no-referrer`, on the page, its assets and the API. Stops: markup injected into the page reading a token, and the reset page's address leaking to another site ([Learn: Password reset](https://noctcore.github.io/auth/learn/password-reset/)).
 7. `src/client/errors.ts`: maps each public code to one sentence, so `invalid_credentials` reads the same for an unknown address and a wrong password. Stops: the sign-in form telling an attacker who has an account ([Learn: Enumeration](https://noctcore.github.io/auth/learn/enumeration/)).
-8. `src/server/auth.ts`: stores the TOTP secret encrypted with `TOTP_KEY` (`src/server/cipher.ts`) in `PrismaTwoFactorStore`, and the plugin refuses a code used once. Stops: a copy of the database giving out working second factors, and a code read over a shoulder being replayed ([Learn: Second factors](https://noctcore.github.io/auth/learn/second-factors/)).
+8. `src/server/auth.ts`: stores the TOTP secret encrypted with `TOTP_KEY` (`src/server/cipher.ts`) in `PrismaTwoFactorStore`, and the plugin refuses a code used once. Turning it off and replacing the recovery codes answer `second_factor_required` until a code goes through `twoFactorStepUp` (`src/client/fresh-auth.ts` asks for it in place). Stops: a copy of the database giving out working second factors, a code read over a shoulder being replayed, and a stolen password alone removing the second factor ([Learn: Second factors](https://noctcore.github.io/auth/learn/second-factors/)).
 9. `src/client/app.ts`: checks the session on focus and every 30 seconds, and tells the other tabs over a `BroadcastChannel` when it ends. Stops: a tab that still looks signed in after the session was revoked from another device ([Learn: Sessions and expiry](https://noctcore.github.io/auth/learn/sessions-and-expiry/)).
 10. `src/server/config.ts`: requires `TRUST_PROXY` in production and rejects a value that is not a whole number. Stops: a client choosing its own IP through `X-Forwarded-For` to dodge the per-IP limits ([Learn: Trust proxy and client IPs](https://noctcore.github.io/auth/learn/trust-proxy-and-client-ips/)).
 
@@ -88,7 +89,11 @@ Mail is printed to stdout, links and codes included, so the flows work on your m
 
 - Add procedures next to the existing ones in `src/server/router.ts`, on `publicProcedure` or `protectedProcedure`; `npm test` fails on one built on neither.
 - Two-step sign-in needs a two-factor store of its own: here `PrismaTwoFactorStore` on four tables (`AuthTwoFactor`, `AuthRecoveryCodes`, `AuthTrustedDevice`, `AuthStepUp`). Drop the plugin and those models if you do not want it.
-- The kit leaves out "remember this device" (`trustedDevices: false`): the tRPC adapter does not write that cookie, so every sign-in asks for a code.
+- What the kit leaves out:
+  - "Remember this device" (`trustedDevices: false`): the tRPC adapter does not write that cookie, so every sign-in asks for a code.
+  - OAuth sign-in: `src/client/errors.ts` already has a sentence for each OAuth code (`oauth_failed`, `oauth_link_required`, `oauth_account_in_use`, `last_sign_in_method`), so adding a provider needs no new messages.
+  - A real mailer: mail is printed to the server terminal.
+  - Passkeys and magic links.
 - Behind a CDN or reverse proxy, send the same Content-Security-Policy and `Referrer-Policy: no-referrer` there, or let the server's headers through unchanged; set `TRUST_PROXY` and `APP_ORIGIN` for your deployment.
 - Run `npm run cleanup` from cron, or keep the job inside the server (`CLEANUP_EVERY_MINUTES`, 0 turns it off).
 - Swap the mail printer (`src/server/mailer.ts`) for a real mailer, and add your own columns to the `User` model in `prisma/schema.prisma`.
