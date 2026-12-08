@@ -159,6 +159,8 @@ describe('api keys: create', () => {
     [{ name: 'x'.repeat(101) }, 'invalid_name'],
     [{ name: 'line\nbreak' }, 'invalid_name'],
     [{ name: 42 }, 'invalid_name'],
+    [{ name: 'deploy \uD83D' }, 'invalid_name'],
+    [{ name: '\uDE00 deploy' }, 'invalid_name'],
     [{ scopes: 'repo:read' }, 'invalid_scopes'],
     [{ scopes: [1] }, 'invalid_scopes'],
   ])('refuses %o', async (input, reason) => {
@@ -175,6 +177,15 @@ describe('api keys: create', () => {
         ...(input as object),
       }),
     ).toMatchObject({ ok: false, code: 'forbidden', reason });
+  });
+
+  it('accepts a name with an emoji, a valid surrogate pair, and stores it as typed', async () => {
+    const t = apiKeyApp();
+    const owner = await t.user();
+    const created = await t.key(owner, { name: 'deploy \u{1F600}' });
+
+    expect(created.key.name).toBe('deploy \u{1F600}');
+    expect((await t.store.find(created.key.id))?.name).toBe('deploy \u{1F600}');
   });
 
   it('caps the keys one user holds, and the keys one user creates per window', async () => {
