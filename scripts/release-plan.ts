@@ -9,14 +9,18 @@
  *   `release` environment) has something to do.
  * - both false: nothing to do, and nobody is asked for an approval.
  *
- * npm is asked over its public registry API (no token). A registry answer other
- * than 200 or 404 fails the run: guessing "published" would skip a release and
- * guessing "unpublished" would prompt for an approval that does nothing.
+ * npm is asked with `npm view <name>@<version> version` (no token, no shell): exit 0
+ * means published, an E404 means not on npm, and anything else (a network error, a
+ * registry outage) fails the run: guessing "published" would skip a release and
+ * guessing "unpublished" would prompt for an approval that does nothing. The name
+ * and version read from each manifest must look like a package name and a semver
+ * version before they reach the command.
  *
  * With GITHUB_OUTPUT set (in the workflow) the two values are appended to it; the
  * values are always printed too, so `bun scripts/release-plan.ts` shows the plan
  * locally.
  */
+import { spawnSync } from 'node:child_process';
 import { appendFileSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -45,16 +49,23 @@ function publicPackages(): Manifest[] {
     .filter((manifest) => manifest.private !== true);
 }
 
-async function isOnNpm({ name, version }: Manifest): Promise<boolean> {
-  const response = await fetch(
-    `https://registry.npmjs.org/${name.replace('/', '%2F')}/${encodeURIComponent(version)}`,
-    { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(15_000) },
-  );
+const PACKAGE_NAME = /^@[a-z0-9-]+\/[a-z0-9-]+$/u;
+const SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u;
 
-  if (response.status === 200) return true;
-  if (response.status === 404) return false;
+function isOnNpm({ name, version }: Manifest): boolean {
+  if (!PACKAGE_NAME.test(name) || !SEMVER.test(version))
+    throw new Error(`unexpected package name or version: ${name}@${version}`);
 
-  throw new Error(`npm answered ${response.status} for ${name}@${version}`);
+  const result = spawnSync('npm', ['view', `${name}@${version}`, 'version'], {
+    encoding: 'utf8',
+    shell: process.platform === 'win32',
+    timeout: 60_000,
+  });
+
+  if (result.status === 0) return true;
+  if (result.stderr.includes('E404')) return false;
+
+  throw new Error(`npm view failed for ${name}@${version}: ${result.stderr || result.error}`);
 }
 
 const changesets = pendingChangesets().length > 0;
@@ -62,7 +73,7 @@ let unpublished = false;
 
 if (!changesets) {
   const packages = publicPackages();
-  const known = await Promise.all(packages.map((manifest) => isOnNpm(manifest)));
+  const known = packages.map((manifest) => isOnNpm(manifest));
 
   packages.forEach((manifest, index) => {
     if (known[index]) return;
