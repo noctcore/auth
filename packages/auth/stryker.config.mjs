@@ -83,9 +83,9 @@
 //     element);
 //   - L266: `groups.length < 3` vs `<= 3` (the extra group is sliced off).
 // - plugins/api-keys:
-//   - create.ts: L217 (2 no coverage) `= ''` destructuring defaults for `id` and
+//   - create.ts: L215 (2 no coverage) `= ''` destructuring defaults for `id` and
 //     `token` in `createFromGrant` (`GRANT` always captures both groups;
-//     noUncheckedIndexedAccess needs them); L441 `catch { return undefined; }`
+//     noUncheckedIndexedAccess needs them); L439 `catch { return undefined; }`
 //     emptied in `expiry` (`ttlMs` stays undefined and `undefined > 0` is false);
 //   - format.ts: L36 the `u` flag on `keyPattern` (ASCII only);
 //   - runtime.ts: L36 `DUMMY_HASH = secretHash('')` string mutated to
@@ -115,7 +115,7 @@
 //     `input.secondFactor === undefined` spread guard in `grantFor`
 //     (`authorizeCreation` reads `input.secondFactor`, so an explicit undefined
 //     matches an omitted key; needed for exactOptionalPropertyTypes);
-//   - codes.ts: L30 the `u` flag on `NORMALIZED` (ASCII only);
+//   - codes.ts: L31 the `u` flag on `NORMALIZED` (ASCII only);
 //   - options.ts: L148 `options.locate !== undefined` guard before `assertFunction`
 //     (`assertFunction` already returns early for undefined and null);
 //   - poll.ts: L82 `typeof clientId !== 'string'` turned `false` before
@@ -162,8 +162,8 @@
 //     if a non-string like `['RS256']` coerces past `Object.hasOwn`,
 //     `input.algorithms` holds only strings and `Array.prototype.includes` uses
 //     SameValueZero without coercion, refusing with `id_token_algorithm`);
-//   - linking.ts: L194 `catch { return null; }` emptied in `openToken` (`sealed`
-//     stays undefined and the next line returns null) and L198
+//   - linking.ts: L195 `catch { return null; }` emptied in `openToken` (`sealed`
+//     stays undefined and the next line returns null) and L199
 //     `typeof sealed !== 'object'` turned `false` (`JSON.parse` never returns
 //     undefined, `sealed === null` is still checked, and property reads on any
 //     JSON primitive yield undefined, returning null);
@@ -182,11 +182,11 @@
 //   - challenge.ts: L227 `userId === null` turned `false` in
 //     `if (!proved.replaceImported || userId === null)` (`proved.replaceImported`
 //     is only true when a real user's imported recovery code was consumed);
-//   - enforcement.ts: L100 `typeof ms === 'number'` turned `true` before
-//     `Number.isFinite(ms)` (`Number.isFinite` rejects non-numbers); L107
+//   - enforcement.ts: L101 `typeof ms === 'number'` turned `true` before
+//     `Number.isFinite(ms)` (`Number.isFinite` rejects non-numbers); L108
 //     `policy.graceEndsAt !== null` turned `true` before
 //     `policy.graceEndsAt > now` (`null > now` coerces to `0 > now`, false for
-//     positive timestamps); L303, L392 `if (!user)` turned `false` in
+//     positive timestamps); L304, L393 `if (!user)` turned `false` in
 //     `sessionStanding` and `pastGrace` (`enforcement` is wrapped in
 //     `viewed(..., () => ({ required: true }))`, where `frozenUser(null)` fails
 //     cleanly without calling the app's policy, returning the same
@@ -194,7 +194,7 @@
 //   - index.ts: L112-113 (4 mutants) `ttlMs !== undefined && epochTtlMs !== undefined`
 //     guards in `assertEpochOutlivesTrustedDevices` (an undefined operand makes
 //     the sum or comparison NaN/undefined, which is never greater);
-//   - options.ts: L343 `option !== null` turned `true` in `resolveTrustedDevices`
+//   - options.ts: L344 `option !== null` turned `true` in `resolveTrustedDevices`
 //     (`typeof null === 'object'`, so the third check already passes null);
 //   - proofs.ts: L66 the `'totp'` kind from `parseProof` turned into `""`
 //     (anything that is not `'recovery-code'` is checked as a TOTP code); L105
