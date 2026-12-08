@@ -68,7 +68,7 @@ export const secondFactorView: View = {
     const lead = h(
       'p',
       { class: 'lead' },
-      'Your password was right. Now enter the 6-digit code your authenticator app shows.',
+      'Your password was right. Now enter the 6‑digit code your authenticator app shows.',
     );
 
     const toggle = h(
@@ -86,7 +86,7 @@ export const secondFactorView: View = {
       replace(
         lead,
         method === 'totp'
-          ? 'Your password was right. Now enter the 6-digit code your authenticator app shows.'
+          ? 'Your password was right. Now enter the 6‑digit code your authenticator app shows.'
           : 'Your password was right. Now enter one of the recovery codes you saved. Each works once.',
       );
 
@@ -102,6 +102,17 @@ export const secondFactorView: View = {
       );
     });
 
+    // Leaving drops the challenge held in memory, so sign-in starts clean.
+    const startOver = h(
+      'a',
+      { href: ROUTES.signIn, 'data-route': true },
+      'Start over from sign in',
+    );
+
+    startOver.addEventListener('click', () => {
+      holdChallenge(null);
+    });
+
     return {
       title: 'Two-step sign-in',
       files: ['src/client/views/second-factor.ts', 'src/server/router.ts (secondFactor)'],
@@ -109,11 +120,7 @@ export const secondFactorView: View = {
       body: [
         form.form,
         h('p', { class: 'aside-link' }, toggle),
-        h(
-          'p',
-          { class: 'aside-link' },
-          h('a', { href: ROUTES.signIn, 'data-route': true }, 'Start over from sign in'),
-        ),
+        h('p', { class: 'aside-link' }, startOver),
       ],
       notes: NOTES,
     };
