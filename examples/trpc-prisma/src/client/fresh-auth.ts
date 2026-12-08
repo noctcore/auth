@@ -79,7 +79,7 @@ const PROMPTS: Readonly<Record<string, Prompt>> = {
  */
 function holdSiblings(slot: HTMLElement, held: boolean): void {
   slot.parentElement
-    ?.querySelectorAll<HTMLElement>(':scope > .row, :scope > .sessions')
+    ?.querySelectorAll<HTMLElement>(':scope > .row, :scope > .sessions, :scope > .form')
     .forEach((element) => {
       element.inert = held;
     });
