@@ -55,9 +55,10 @@ export type AuthEventType =
    */
   | 'password.breach_check_unavailable'
   /**
-   * A correct password at login is on the breach list
-   * (`password.breachCheckAtLogin`); the sign-in went ahead. Carries the user
-   * id, never the password, its hash or its hash prefix.
+   * A login's password is on the breach list (`password.breachCheckAtLogin`):
+   * written after a correct password, before any second factor, for every
+   * such login; the sign-in went ahead. Carries the user id, never the
+   * password, its hash or its hash prefix.
    */
   | 'password.breached_at_login'
   | 'account.locked'

@@ -4,24 +4,30 @@
  * be listed a year later. At login the plaintext is in hand, so the same
  * checker the write path uses (`password.breachCheck`) runs again.
  *
- * When it runs: only once the password proved correct and no hook refused the
- * account (login.ts calls this where the correct password is credited, before
- * a second-factor challenge or the session). A wrong password, an unknown
- * address, a locked account and a refused one never reach it, so the check
- * can tell a caller nothing the answer has not already told them.
+ * When it runs: only for a login that answers with a session or a
+ * second-factor challenge, so a correct password no hook refused. login.ts
+ * starts it as the last step, after the login's own store calls and audit
+ * rows. A wrong password, an unknown address and an account the lockout or a
+ * hook refuses never reach it, so the check can tell a caller nothing the
+ * answer has not already told them.
  *
- * Why off the response path: the verdict cannot change the answer (a breached
+ * Why after the answer: the verdict cannot change the answer (a breached
  * password still signs in), so waiting for it would only add the range API's
  * latency, and on an outage its whole timeout, to every sign-in. The check
  * runs as a background task (`background.waitUntil` keeps it alive on a
- * runtime that freezes after the response); it is capped like a mail, so
+ * runtime that freezes after the response) whose first step is to wait for
+ * the next macrotask: even a verdict from the cache or an in-process checker
+ * starts its work (the marker, the audit row, the hooks, the mail) only after
+ * the code awaiting the login has run on. The task is capped like a mail, so
  * under `background.maxPending` it can be dropped (logged and counted), and
  * the sign-in is unchecked, as on an outage.
  *
- * On `breached`: the `password.breached_at_login` audit row and the
- * `onBreachedPassword` hooks, for every such login, each in a task
- * `maxPending` never drops, and the `password-breached` mail to the owner
- * once a year at most per stored password hash (`Throttle.breachNoticeOnce`).
+ * On `breached`: the `password.breached_at_login` audit row for every such
+ * login, in a task `maxPending` never drops. The `onBreachedPassword` hooks
+ * (in their own uncapped task) and the `password-breached` mail run only when
+ * the login sets the account's breach marker (`Throttle.breachNoticeOnce`):
+ * once a year at most per stored password hash. A marker the store refuses
+ * sends no mail but still runs the hooks, so the app still hears of it.
  * On `unavailable`: logged, counted and audited by the core, like the write
  * path, and nothing else.
  */
@@ -35,8 +41,9 @@ export interface BreachCheckOwner {
   readonly id: string;
   readonly email: string;
   /**
-   * The stored hash the password verified against (never null once it did):
-   * the mail's dedupe marker is bound to it.
+   * The hash stored once the login is done (after its rehash, if it made
+   * one; never null once the password verified): the marker is bound to it,
+   * so a hash upgrade does not count as a new password.
    */
   readonly passwordHash: string | null;
 }
@@ -53,6 +60,8 @@ export function checkBreachAtLogin<U extends AuthUser, A>(
   core.background(
     'breach check at login',
     async () => {
+      await nextMacrotask();
+
       const verdict = await core.breachVerdictAtLogin(password, owner.id, meta);
 
       if (verdict === 'breached') await onBreached(core, owner, meta);
@@ -61,15 +70,25 @@ export function checkBreachAtLogin<U extends AuthUser, A>(
   );
 }
 
+/** Resolves on a later turn of the event loop, after every pending microtask. */
+function nextMacrotask(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
 async function onBreached<U extends AuthUser, A>(
   core: AuthCore<U, A>,
   owner: BreachCheckOwner,
   meta: RequestMeta,
 ): Promise<void> {
   core.auditInBackground({ type: 'password.breached_at_login', userId: owner.id }, meta);
+
+  const first = await firstNotice(core, owner);
+
+  if (first === false) return;
+
   runHooks(core, owner, meta);
 
-  if (await firstNotice(core, owner))
+  if (first)
     await core.deliver({
       type: 'password-breached',
       to: owner.email,
@@ -86,8 +105,11 @@ function runHooks<U extends AuthUser, A>(
 ): void {
   const hooks = core.hooks.onBreachedPassword;
 
+  if (hooks.length === 0) return;
+
   // Uncapped like the audit row: the check's own task holds a slot, so a
-  // capped task here would be dropped under `maxPending: 1`.
+  // capped task here would be dropped under `maxPending: 1`. At most one per
+  // account and stored hash a year, as the marker allows.
   core.background(
     'onBreachedPassword hooks',
     async () => {
@@ -107,11 +129,15 @@ function runHooks<U extends AuthUser, A>(
   );
 }
 
-/** Whether this login sends the mail; a marker the store refuses sends none (logged). */
+/**
+ * Whether this login set the marker (true), found it set (false), or could
+ * not write it (undefined, logged): the hooks run unless it was found set,
+ * the mail only when this login set it.
+ */
 async function firstNotice<U extends AuthUser, A>(
   core: AuthCore<U, A>,
   owner: BreachCheckOwner,
-): Promise<boolean> {
+): Promise<boolean | undefined> {
   try {
     return await core.throttle.breachNoticeOnce(owner.id, owner.passwordHash);
   } catch (error) {
@@ -120,6 +146,6 @@ async function firstNotice<U extends AuthUser, A>(
       error: describeError(error),
     });
 
-    return false;
+    return undefined;
   }
 }

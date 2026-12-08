@@ -312,9 +312,11 @@ export interface AuthHooks<U extends AuthUser, A> {
    * A correct password at login is on the breach list
    * (`password.breachCheckAtLogin`). The sign-in is not refused: make the user
    * choose a new password here (flag the account so your app sends them to the
-   * password change page). Runs off the response path, for every such login
-   * (the `password-breached` mail goes once); errors are logged, never thrown
-   * into the flow. `meta` is the login's request.
+   * password change page). Runs off the response path, after a correct
+   * password and before any second factor, beside the `password-breached`
+   * mail: once a year at most per account and stored password hash (again
+   * when the marker store fails). Errors are logged, never thrown into the
+   * flow. `meta` is the login's request.
    */
   onBreachedPassword: (context: {
     userId: string;
