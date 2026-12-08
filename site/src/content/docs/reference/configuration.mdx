@@ -521,6 +521,10 @@ The predicate runs before the middleware validates the session and cannot read r
 
 The predicate and the meta are read from the calls tRPC parsed before it built the context. When tRPC names no call, the request touches. With nestjs-trpc and `AuthModule` mounted, the session is validated by both, and a poll is passive only when marked in both; see [Use with tRPC](/auth/build/trpc/#background-polls) for that and the other cases where this has no effect.
 
+### Next.js API key routes: `route(handler, { apiKey })`
+
+`createNextAuth` takes no option for API keys: a Route Handler opts in where it is defined, with `apiKey: { scope }`, and the keys are checked by the `apiKeys` plugin installed in `createAuth` ([below](#apikeysoptions)). Such a route skips the CSRF check, never reads the session cookie, and needs the key on every method. Defining one throws an `AuthConfigError` when `scope` is missing or empty, when `session`, `csrf`, `role`, `freshAuth` or `allowEnrollment` sits beside it, or when `createAuth` has no `apiKeys` plugin. Source: `auth-nextjs/src/api-key.ts`. Guide: [API key routes](/auth/build/nextjs/#api-key-routes).
+
 ### Handing out the CSRF token
 
 For a client that cannot read the `csrf` cookie. The token is the one the adapter already set as the cookie on that response, bound to the same session or pre-session. Source: `auth-nestjs/src/session-cookies.ts`, `auth-trpc/src/context.ts`, `auth-trpc/src/response-meta.ts`.
