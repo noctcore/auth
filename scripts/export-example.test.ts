@@ -171,6 +171,24 @@ describe('outsideReferences', () => {
   });
 });
 
+describe('outsideReferences, side-effect imports', () => {
+  test('finds a bare import that leaves the folder, and leaves a bare package or inside one alone', () => {
+    withFolder(
+      {
+        'src/a.ts': "import '../../../packages/auth/src/setup';",
+        'src/b.ts': 'import "../../escape";',
+        'src/c.ts': "import 'reflect-metadata';\nimport './polyfill';",
+      },
+      (dir) => {
+        expect(outsideReferences(dir, ['src/a.ts', 'src/b.ts', 'src/c.ts'])).toEqual([
+          'src/a.ts: ../../../packages/auth/src/setup',
+          'src/b.ts: ../../escape',
+        ]);
+      },
+    );
+  });
+});
+
 describe('manifest rewrites', () => {
   const manifest = {
     name: 'kit',

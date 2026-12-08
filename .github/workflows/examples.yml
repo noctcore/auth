@@ -21,6 +21,9 @@ name: examples
 #                               install, typecheck and unit tests. Hosted runners
 #                               have no service containers there.
 #
+# `examples-conformance` is separate and fast: scripts/check-kits.ts holds the kits'
+# READMEs, manifest and docs page to one template (examples/README.md).
+#
 # Weekly (and by hand with `latest`), the same jobs install every dependency of
 # every kit at its newest published version, the @noctcore packages from npm
 # instead of tarballs, to catch upstream drift (Next.js, Prisma, NestJS) before a
@@ -37,6 +40,8 @@ on:
       - 'examples/**'
       - 'packages/**'
       - 'scripts/export-example.ts'
+      - 'scripts/check-kits.ts'
+      - 'site/src/content/docs/start/choose-a-stack.mdx'
       - 'scripts/package-tarballs.ts'
       - 'tsconfig.base.json'
       - '.gitattributes'
@@ -63,6 +68,23 @@ env:
   LATEST: ${{ github.event_name == 'schedule' || inputs.latest == true }}
 
 jobs:
+  # Every kit has the shape examples/README.md describes: kits.json, the README
+  # headings, the stack table, no workspace ranges, a .env.example, and a row on the
+  # "Pick your stack" page. Needs no services and no build.
+  examples-conformance:
+    name: examples-conformance
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.2
+      - run: bun install --frozen-lockfile
+      - run: bun scripts/check-kits.ts
+
   examples-standalone:
     name: examples-standalone
     runs-on: ubuntu-24.04
