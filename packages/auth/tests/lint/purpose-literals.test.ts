@@ -21,8 +21,9 @@
 //   opens a ciphertext (`seal`, `sealToken`, `encrypt`, `decrypt`), whether
 //   the object is written in the call, spread into it, or built before it in
 //   a variable (`const o = { purpose: 'x' }; seal(o)`, also `let o; o = {
-//   purpose: 'x' }`, an object picked by a conditional or `??`, a `purpose`
-//   getter, or `o.purpose = 'x'`). Variables are matched by name within the
+//   purpose: 'x' }`, an object picked by a conditional, `??`, `||` or `&&`
+//   (in the call, in a spread or in a variable), a `purpose` getter, or
+//   `o.purpose = 'x'`). Variables are matched by name within the
 //   function that declares or assigns them and the functions inside it, so
 //   an `o` of another function is not read, while a same-named `o` in an
 //   enclosing scope is (shadowing is not modelled);
@@ -36,7 +37,8 @@
 // `trim`, `trimStart`, `trimEnd`, `toLowerCase`, `toUpperCase`,
 // `toLocaleLowerCase`, `toLocaleUpperCase`, `normalize`, `concat`, `slice`,
 // `substring`, `padStart`, `padEnd`, `repeat`, `replace`, `replaceAll` or
-// `join` on a literal (`'x'.trim()`, `['a', 'b'].join(':')`). A stored row's
+// `join` on a literal (`'x'.trim()`, `['a', 'b'].join(':')`); for `concat` the
+// arguments count too (`prefix.concat('x')`). A stored row's
 // `purpose:` field elsewhere is data, not a declaration.
 //
 // The registry itself is the one file allowed all of these. It reads syntax,
@@ -118,6 +120,13 @@ const PASS_THROUGH = new Set([
   ts.SyntaxKind.AmpersandAmpersandToken,
   ts.SyntaxKind.PlusToken,
   ts.SyntaxKind.CommaToken,
+]);
+
+/** The operators that pick one of their operands as an options object. */
+const PICKS = new Set([
+  ts.SyntaxKind.QuestionQuestionToken,
+  ts.SyntaxKind.BarBarToken,
+  ts.SyntaxKind.AmpersandAmpersandToken,
 ]);
 
 /**
@@ -358,14 +367,7 @@ function purposeLiterals(code: string, file = 'file.ts'): string[] {
     if (ts.isConditionalExpression(node))
       return [...objectsIn(node.whenTrue), ...objectsIn(node.whenFalse)];
 
-    if (
-      ts.isBinaryExpression(node) &&
-      [
-        ts.SyntaxKind.QuestionQuestionToken,
-        ts.SyntaxKind.BarBarToken,
-        ts.SyntaxKind.AmpersandAmpersandToken,
-      ].includes(node.operatorToken.kind)
-    )
+    if (ts.isBinaryExpression(node) && PICKS.has(node.operatorToken.kind))
       return [...objectsIn(node.left), ...objectsIn(node.right)];
 
     return [];
@@ -403,6 +405,20 @@ function purposeLiterals(code: string, file = 'file.ts'): string[] {
     seen = new Set<string>(),
   ): ts.Expression[] => {
     const node = unwrap(argument);
+
+    // An object picked by a conditional, `??`, `||` or `&&`, written in the call
+    // or in a spread: every branch is read as the argument itself would be.
+    if (ts.isConditionalExpression(node))
+      return [
+        ...optionsPurposes(node.whenTrue, call, seen),
+        ...optionsPurposes(node.whenFalse, call, seen),
+      ];
+
+    if (ts.isBinaryExpression(node) && PICKS.has(node.operatorToken.kind))
+      return [
+        ...optionsPurposes(node.left, call, seen),
+        ...optionsPurposes(node.right, call, seen),
+      ];
 
     if (ts.isObjectLiteralExpression(node))
       return node.properties.flatMap((property) => {
@@ -560,6 +576,12 @@ describe('the purpose literal guard', () => {
     ['an options object passed to an unrelated call', "const o = { purpose: 'x' }; log(o);"],
     ['an options object of another name', "const o = { purpose: 'x' }; seal(p);"],
     [
+      'a conditional of registry options in a seal call',
+      'seal(flag ? { purpose: SEALED_PURPOSE.a } : { purpose: SEALED_PURPOSE.b });',
+    ],
+    ['a conditional with no literal in a spread', 'seal({ ...(given ?? base), token });'],
+    ['a conditional options object in an unrelated call', "log(flag ? { purpose: 'x' } : base);"],
+    [
       'a different function sealing an object (scope)',
       "function a() { const o = { purpose: 'conformance' }; store.put(o); } function b(o) { return seal(o); }",
     ],
@@ -683,6 +705,22 @@ describe('the purpose literal guard', () => {
       'an options object of an enclosing function',
       "function a() { const o = { purpose: 'x' }; return () => seal(o); }",
     ],
+    ['a conditional options object in a seal call', "seal(flag ? { purpose: 'x' } : base);"],
+    ['a fallback options object in a seal call', "seal(given ?? { purpose: 'x' });"],
+    ['an or-picked options object in a seal call', "seal(given || { purpose: 'x' });"],
+    ['an and-picked options object in a seal call', "seal(ok && { purpose: 'x' });"],
+    ['a conditional options object in a spread', "seal({ ...(flag ? { purpose: 'x' } : {}), t });"],
+    [
+      'a fallback to a variable in a spread',
+      "const base = { purpose: 'x' }; seal({ ...(given ?? base) });",
+    ],
+    [
+      'a conditional naming a variable in a seal call',
+      "const base = { purpose: 'x' }; seal(flag ? base : other);",
+    ],
+    ['a nested conditional in a seal call', "seal(a ? b : c ? { purpose: 'x' } : d);"],
+    ['a conditional options object in a decrypt call', "decrypt(flag ? { purpose: 'x' } : base);"],
+    ['a parenthesised conditional in a seal call', "seal((flag ? { purpose: 'x' } : base) as O);"],
     ['a renamed destructuring assignment default', "({ purpose: kind = 'x' } = o);"],
     ['a wrapper call', "tokens.redeemLink(String('x'), t);"],
     ['a wrapper call with a template', 'tokens.redeemLink(String(`grant:${id}`), t);'],
@@ -731,6 +769,16 @@ describe('the purpose literal guard', () => {
     [
       'an options object picked by a conditional',
       "const o = flag ? { purpose: 'x' } : { purpose: 'y' }; seal(o);",
+      2,
+    ],
+    [
+      'both branches of a conditional options object in a seal call',
+      "seal(flag ? { purpose: 'x' } : { purpose: 'y' });",
+      2,
+    ],
+    [
+      'every pick of a chained fallback in a seal call',
+      "seal(a ?? { purpose: 'x' } ?? { purpose: 'y' });",
       2,
     ],
   ])('refuses every literal in %s', (_, code, count) => {
