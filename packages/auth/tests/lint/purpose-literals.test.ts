@@ -20,14 +20,23 @@
 // - one given as the `purpose` of an object passed to a call that seals or
 //   opens a ciphertext (`seal`, `sealToken`, `encrypt`, `decrypt`), whether
 //   the object is written in the call, spread into it, or built before it in
-//   a variable of the same file (`const o = { purpose: 'x' }; seal(o)`, also
-//   `o.purpose = 'x'`).
+//   a variable (`const o = { purpose: 'x' }; seal(o)`, also `let o; o = {
+//   purpose: 'x' }`, an object picked by a conditional or `??`, a `purpose`
+//   getter, or `o.purpose = 'x'`). Variables are matched by name within the
+//   function that declares or assigns them and the functions inside it, so
+//   an `o` of another function is not read, while a same-named `o` in an
+//   enclosing scope is (shadowing is not modelled);
+// - one given as a renamed destructuring assignment default
+//   (`({ purpose: kind = 'x' } = o)`).
 // "Can reach" walks both branches of a conditional, the operands of `??`,
 // `||`, `&&` and `+`, parentheses and type assertions, the elements and
 // values of array and object literals (a purpose list or map), the value a
 // getter of such a map returns, and the string wrappers `String('x')`,
-// `new String('x')`, ``String.raw`x` ``, `'x'.toString()` (also `trim`,
-// `toLowerCase` and the like) and `['a', 'b'].join(':')`. A stored row's
+// `new String('x')`, ``String.raw`x` ``, a call of `toString`, `valueOf`,
+// `trim`, `trimStart`, `trimEnd`, `toLowerCase`, `toUpperCase`,
+// `toLocaleLowerCase`, `toLocaleUpperCase`, `normalize`, `concat`, `slice`,
+// `substring`, `padStart`, `padEnd`, `repeat`, `replace`, `replaceAll` or
+// `join` on a literal (`'x'.trim()`, `['a', 'b'].join(':')`). A stored row's
 // `purpose:` field elsewhere is data, not a declaration.
 //
 // The registry itself is the one file allowed all of these. It reads syntax,
@@ -43,7 +52,13 @@
 // - a lowercase `purpose` property assigned or declared outside a seal call
 //   (`row.purpose = 'x'`, a class field `purpose`): that is a stored row's
 //   data, which the guard has to keep allowing;
-// - a computed key in a seal options object (`{ ['purpose']: 'x' }`).
+// - a computed key in a seal options object (`{ ['purpose']: 'x' }`);
+// - any other string method or call shape: `'x'.at(0)`, a chain through
+//   `split`, `'x'['trim']()`, `globalThis.String('x')`,
+//   `String.raw({ raw: ['x'] })`;
+// - a chained assignment (`purpose = a = 'x'`), and `this` as the options
+//   object (`this.purpose = 'x'; seal(this)`);
+// - an options object assigned inside a nested function and sealed outside it.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import ts from 'typescript';
@@ -300,28 +315,80 @@ function targetOf(target: ts.Expression): Target | null {
 }
 
 /** Every purpose literal outside the registry in `code`, as `line: text`. */
-export function purposeLiterals(code: string, file = 'file.ts'): string[] {
+function purposeLiterals(code: string, file = 'file.ts'): string[] {
   const source = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true);
   const found = new Map<number, string>();
 
-  // The options objects of this file by variable name: built by a declaration,
-  // or given a `purpose` by a later assignment (`o.purpose = 'x'`).
-  const objects = new Map<string, ts.ObjectLiteralExpression[]>();
-  const assigned = new Map<string, ts.Expression[]>();
+  // The options objects of this file by variable name: built by a declaration
+  // or an assignment (`o = { purpose: 'x' }`, through a conditional or `??`), or
+  // given a `purpose` by a later assignment (`o.purpose = 'x'`). Each is kept
+  // with the function it sits in, and a seal call sees only those of the
+  // functions around it (and the file's top level).
+  interface Held<T> {
+    readonly scope: ts.Node;
+    readonly value: T;
+  }
+
+  const objects = new Map<string, Held<ts.ObjectLiteralExpression>[]>();
+  const assigned = new Map<string, Held<ts.Expression>[]>();
+
+  const scopeOf = (node: ts.Node): ts.Node => {
+    let at = node.parent;
+
+    while (!ts.isFunctionLike(at) && !ts.isSourceFile(at)) at = at.parent;
+
+    return at;
+  };
+
+  const visible = (held: Held<unknown>, call: ts.Node): boolean => {
+    for (let at: ts.Node | undefined = call; at; at = at.parent) if (at === held.scope) return true;
+
+    return false;
+  };
+
+  const keep = <T>(map: Map<string, Held<T>[]>, name: string, at: ts.Node, value: T): void => {
+    map.set(name, [...(map.get(name) ?? []), { scope: scopeOf(at), value }]);
+  };
+
+  /** The object literals an expression can be: through a conditional, `??`, `||` and `&&`. */
+  const objectsIn = (expression: ts.Expression): ts.ObjectLiteralExpression[] => {
+    const node = unwrap(expression);
+
+    if (ts.isObjectLiteralExpression(node)) return [node];
+    if (ts.isConditionalExpression(node))
+      return [...objectsIn(node.whenTrue), ...objectsIn(node.whenFalse)];
+
+    if (
+      ts.isBinaryExpression(node) &&
+      [
+        ts.SyntaxKind.QuestionQuestionToken,
+        ts.SyntaxKind.BarBarToken,
+        ts.SyntaxKind.AmpersandAmpersandToken,
+      ].includes(node.operatorToken.kind)
+    )
+      return [...objectsIn(node.left), ...objectsIn(node.right)];
+
+    return [];
+  };
 
   const collect = (node: ts.Node): void => {
     if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
-      const value = unwrap(node.initializer);
-
-      if (ts.isObjectLiteralExpression(value))
-        objects.set(node.name.text, [...(objects.get(node.name.text) ?? []), value]);
+      for (const object of objectsIn(node.initializer)) keep(objects, node.name.text, node, object);
     }
 
     if (ts.isBinaryExpression(node) && ASSIGNMENT.has(node.operatorToken.kind)) {
       const target = targetOf(node.left);
 
+      if (
+        target !== null &&
+        !target.member &&
+        node.operatorToken.kind === ts.SyntaxKind.EqualsToken
+      ) {
+        for (const object of objectsIn(node.right)) keep(objects, target.name, node, object);
+      }
+
       if (target?.member && target.name === 'purpose' && target.owner !== undefined)
-        assigned.set(target.owner, [...(assigned.get(target.owner) ?? []), node.right]);
+        keep(assigned, target.owner, node, node.right);
     }
 
     ts.forEachChild(node, collect);
@@ -330,7 +397,11 @@ export function purposeLiterals(code: string, file = 'file.ts'): string[] {
   collect(source);
 
   /** The literals that can be the `purpose` of an options object given to a seal call. */
-  const optionsPurposes = (argument: ts.Expression, seen = new Set<string>()): ts.Expression[] => {
+  const optionsPurposes = (
+    argument: ts.Expression,
+    call: ts.Node,
+    seen = new Set<string>(),
+  ): ts.Expression[] => {
     const node = unwrap(argument);
 
     if (ts.isObjectLiteralExpression(node))
@@ -338,7 +409,12 @@ export function purposeLiterals(code: string, file = 'file.ts'): string[] {
         if (ts.isPropertyAssignment(property) && propertyName(property.name) === 'purpose')
           return literalsIn(property.initializer);
 
-        return ts.isSpreadAssignment(property) ? optionsPurposes(property.expression, seen) : [];
+        if (ts.isGetAccessor(property) && propertyName(property.name) === 'purpose')
+          return returned(property.body).flatMap((value) => literalsIn(value));
+
+        return ts.isSpreadAssignment(property)
+          ? optionsPurposes(property.expression, call, seen)
+          : [];
       });
 
     if (!ts.isIdentifier(node) || seen.has(node.text)) return [];
@@ -346,8 +422,12 @@ export function purposeLiterals(code: string, file = 'file.ts'): string[] {
     seen.add(node.text);
 
     return [
-      ...(objects.get(node.text) ?? []).flatMap((object) => optionsPurposes(object, seen)),
-      ...(assigned.get(node.text) ?? []).flatMap((value) => literalsIn(value)),
+      ...(objects.get(node.text) ?? [])
+        .filter((held) => visible(held, call))
+        .flatMap((held) => optionsPurposes(held.value, call, seen)),
+      ...(assigned.get(node.text) ?? [])
+        .filter((held) => visible(held, call))
+        .flatMap((held) => literalsIn(held.value)),
     ];
   };
 
@@ -369,7 +449,7 @@ export function purposeLiterals(code: string, file = 'file.ts'): string[] {
       if (name === PURPOSE_LIST) report(literalsIn(node.arguments[1]));
 
       if (name !== null && SEALING.test(name)) {
-        for (const argument of node.arguments) report(optionsPurposes(argument));
+        for (const argument of node.arguments) report(optionsPurposes(argument, node));
       }
     }
 
@@ -397,6 +477,15 @@ export function purposeLiterals(code: string, file = 'file.ts'): string[] {
     // A destructuring assignment default: `({ purpose = 'x' } = o)`.
     if (ts.isShorthandPropertyAssignment(node) && NAMED_VARIABLE.test(node.name.text))
       report(literalsIn(node.objectAssignmentInitializer));
+
+    // A renamed destructuring assignment default: `({ purpose: kind = 'x' } = o)`.
+    if (
+      ts.isPropertyAssignment(node) &&
+      NAMED_VARIABLE.test(propertyName(node.name) ?? '') &&
+      ts.isBinaryExpression(node.initializer) &&
+      node.initializer.operatorToken.kind === ts.SyntaxKind.EqualsToken
+    )
+      report(literalsIn(node.initializer.right));
 
     // A later assignment: `purpose = 'x'`, `o.GRANT_PURPOSE = 'x'`.
     if (ts.isBinaryExpression(node) && ASSIGNMENT.has(node.operatorToken.kind)) {
@@ -470,6 +559,25 @@ describe('the purpose literal guard', () => {
     ],
     ['an options object passed to an unrelated call', "const o = { purpose: 'x' }; log(o);"],
     ['an options object of another name', "const o = { purpose: 'x' }; seal(p);"],
+    [
+      'a different function sealing an object (scope)',
+      "function a() { const o = { purpose: 'conformance' }; store.put(o); } function b(o) { return seal(o); }",
+    ],
+    [
+      'a different function decrypting a row (scope)',
+      "function a(row) { row.purpose = 'conformance'; } function b(row) { return decrypt(row); }",
+    ],
+    ['a string method outside the list (a documented limit)', "tokens.redeemLink('x'.at(0), t);"],
+    ['a split chain (a documented limit)', "tokens.redeemLink('x:y'.split(':').join('-'), t);"],
+    ['a method by a string key (a documented limit)', "tokens.redeemLink('x'['trim'](), t);"],
+    ['a global String (a documented limit)', "tokens.redeemLink(globalThis.String('x'), t);"],
+    ['a raw call (a documented limit)', "tokens.redeemLink(String.raw({ raw: ['x'] }), t);"],
+    ['a chained assignment (a documented limit)', "purpose = a = 'x';"],
+    ['this as the options object (a documented limit)', "this.purpose = 'x'; seal(this);"],
+    [
+      'an assignment in a nested function (a documented limit)',
+      "const o = {}; function f() { o.purpose = 'x'; } seal(o);",
+    ],
     [
       'a copied options object (a documented limit)',
       "const o = { purpose: 'x' }; const b = o; seal(b);",
@@ -567,6 +675,15 @@ describe('the purpose literal guard', () => {
       'a bracket purpose assigned to an options object',
       "const o = {}; o['purpose'] = 'x'; decrypt(o);",
     ],
+    ['an options object assigned later', "let o; o = { purpose: 'x' }; seal(o);"],
+    ['an options object with a fallback', "const o = given ?? { purpose: 'x' }; seal(o);"],
+    ['a purpose getter in a seal call', "seal({ get purpose() { return 'x'; } });"],
+    ['a prebuilt purpose getter', "const o = { get purpose() { return 'x'; } }; seal(o);"],
+    [
+      'an options object of an enclosing function',
+      "function a() { const o = { purpose: 'x' }; return () => seal(o); }",
+    ],
+    ['a renamed destructuring assignment default', "({ purpose: kind = 'x' } = o);"],
     ['a wrapper call', "tokens.redeemLink(String('x'), t);"],
     ['a wrapper call with a template', 'tokens.redeemLink(String(`grant:${id}`), t);'],
     ['a constructed wrapper', "tokens.redeemLink(new String('x'), t);"],
@@ -611,6 +728,11 @@ describe('the purpose literal guard', () => {
     ['a getter in a seal options object', "seal({ purpose: { get p() { return 'x'; } } });", 1],
     ['a getter in a default', "function f(purpose = { get p() { return 'x'; } }) {}", 1],
     ['a getter in an assignment', "purpose = { get p() { return 'x'; } };", 1],
+    [
+      'an options object picked by a conditional',
+      "const o = flag ? { purpose: 'x' } : { purpose: 'y' }; seal(o);",
+      2,
+    ],
   ])('refuses every literal in %s', (_, code, count) => {
     expect(purposeLiterals(code)).toHaveLength(count);
   });
