@@ -1,0 +1,70 @@
+name: runtimes
+
+# The packages/auth unit and attack suites (244 files, against the in-memory
+# stores) on the runtimes the docs name besides Node: Bun, Deno and Cloudflare
+# workerd. Node 22 and 24 run in `ci.yml`. It runs when the core changes and
+# weekly, so a release of a runtime that breaks the core shows up on main
+# without waiting for a pull request. Not a required check: a path-filtered
+# workflow that does not run would leave a required check pending forever.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'packages/auth/**'
+      - 'bun.lock'
+      - '.github/workflows/runtimes.yml'
+  pull_request:
+    paths:
+      - 'packages/auth/**'
+      - 'bun.lock'
+      - '.github/workflows/runtimes.yml'
+  schedule:
+    - cron: '17 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: runtimes-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  runtimes:
+    name: runtimes · ${{ matrix.runtime }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        runtime: [bun, deno, workerd]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # vitest and the package scripts start through a Node shebang, so Node is
+      # pinned like in ci.yml. The Bun and Deno legs run the suite under their
+      # own runtime; the weekly run takes the newest of each, the others the
+      # versions below.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ github.event_name == 'schedule' && 'latest' || '1.4.2' }}
+      - if: matrix.runtime == 'deno'
+        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: ${{ github.event_name == 'schedule' && 'v2.x' || '2.9.8' }}
+      - name: Runtime versions
+        run: |
+          node --version
+          bun --version
+      - if: matrix.runtime == 'deno'
+        run: deno --version
+      - run: bun install --frozen-lockfile
+      # AUTH_EXPECT_RUNTIME (set by the script) makes tests/runtimes fail when the
+      # suite quietly ran on another runtime.
+      - name: packages/auth suites on ${{ matrix.runtime }}
+        working-directory: packages/auth
+        run: bun run test:runtimes:${{ matrix.runtime }}
