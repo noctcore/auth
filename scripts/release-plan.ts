@@ -10,9 +10,12 @@
  * - both false: nothing to do, and nobody is asked for an approval.
  *
  * npm is asked with `npm view <name>@<version> version` (no token, no shell): exit 0
- * means published, an E404 means not on npm, and anything else (a network error, a
- * registry outage) fails the run: guessing "published" would skip a release and
- * guessing "unpublished" would prompt for an approval that does nothing. The name
+ * with the version on stdout means published, an E404 means not on npm, and anything
+ * else (a network error, a registry outage, unexpected output) fails the run:
+ * guessing "published" would skip a release and guessing "unpublished" would prompt
+ * for an approval that does nothing. On an E404 the release tag on origin
+ * (`git ls-remote --tags origin`: `<name>@<version>` or `v<version>`) also counts as
+ * published, because npm shows a trusted publish a few minutes after the job ends. The name
  * and version read from each manifest must look like a package name and a semver
  * version before they reach the command.
  *
@@ -27,7 +30,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 
-interface Manifest {
+export interface Manifest {
   name: string;
   version: string;
   private?: boolean;
@@ -52,41 +55,123 @@ function publicPackages(): Manifest[] {
 const PACKAGE_NAME = /^@[a-z0-9-]+\/[a-z0-9-]+$/u;
 const SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u;
 
-function isOnNpm({ name, version }: Manifest): boolean {
-  if (!PACKAGE_NAME.test(name) || !SEMVER.test(version))
-    throw new Error(`unexpected package name or version: ${name}@${version}`);
+export interface Run {
+  status: number | null;
+  stdout: string;
+  stderr: string;
+}
 
-  const result = spawnSync('npm', ['view', `${name}@${version}`, 'version'], {
+export type Runner = (command: string, args: string[]) => Run;
+
+const runCommand: Runner = (command, args) => {
+  const result = spawnSync(command, args, {
     encoding: 'utf8',
     shell: process.platform === 'win32',
     timeout: 60_000,
   });
 
-  if (result.status === 0) return true;
-  if (result.stderr.includes('E404')) return false;
+  return {
+    status: result.status,
+    stdout: result.stdout ?? '',
+    stderr: result.stderr || String(result.error ?? ''),
+  };
+};
 
-  throw new Error(`npm view failed for ${name}@${version}: ${result.stderr || result.error}`);
+/** The tags the release workflow pushes for a version: one per package and the combined release. */
+export function releaseTags({ name, version }: Manifest): string[] {
+  return [`${name}@${version}`, `v${version}`];
 }
 
-const changesets = pendingChangesets().length > 0;
-let unpublished = false;
+/** Parses `git ls-remote --tags` output into tag names (peeled `^{}` lines folded in). */
+export function parseTags(output: string): Set<string> {
+  const tags = new Set<string>();
 
-if (!changesets) {
-  const packages = publicPackages();
-  const known = packages.map((manifest) => isOnNpm(manifest));
+  for (const line of output.split('\n')) {
+    const ref = line.split('\t')[1]?.trim();
 
-  packages.forEach((manifest, index) => {
-    if (known[index]) return;
+    if (ref?.startsWith('refs/tags/'))
+      tags.add(ref.slice('refs/tags/'.length).replace(/\^\{\}$/u, ''));
+  }
 
-    unpublished = true;
-    console.log(`not on npm yet: ${manifest.name}@${manifest.version}`);
-  });
+  return tags;
 }
 
-const lines = [`changesets=${changesets}`, `unpublished=${unpublished}`];
+/**
+ * Whether a version counts as published. npm answering is the proof; when npm says
+ * E404 the release tag on origin is the second proof, because npm shows a trusted
+ * publish a few minutes after the job ends while the tag is pushed only after a
+ * successful publish. `remoteTags` is called only when npm says E404.
+ */
+export function isPublished(
+  manifest: Manifest,
+  run: Runner,
+  remoteTags: () => Set<string>,
+  log: (line: string) => void = console.log,
+): boolean {
+  const { name, version } = manifest;
 
-console.log(lines.join('\n'));
+  if (!PACKAGE_NAME.test(name) || !SEMVER.test(version))
+    throw new Error(`unexpected package name or version: ${name}@${version}`);
 
-const output = process.env['GITHUB_OUTPUT'];
+  const result = run('npm', ['view', `${name}@${version}`, 'version']);
 
-if (output) appendFileSync(output, `${lines.join('\n')}\n`);
+  if (result.status === 0) {
+    if (result.stdout.trim() === version) return true;
+
+    throw new Error(`npm view returned "${result.stdout.trim()}" for ${name}@${version}`);
+  }
+
+  if (!result.stderr.includes('E404'))
+    throw new Error(`npm view failed for ${name}@${version}: ${result.stderr}`);
+
+  const tags = remoteTags();
+  const tag = releaseTags(manifest).find((candidate) => tags.has(candidate));
+
+  if (tag === undefined) return false;
+
+  log(`npm does not show ${name}@${version} yet, but the tag ${tag} exists: counted as published`);
+
+  return true;
+}
+
+function fetchRemoteTags(run: Runner): () => Set<string> {
+  let cached: Set<string> | undefined;
+
+  return () => {
+    if (cached) return cached;
+
+    const result = run('git', ['ls-remote', '--tags', 'origin']);
+
+    if (result.status !== 0) throw new Error(`git ls-remote failed: ${result.stderr}`);
+
+    cached = parseTags(result.stdout);
+
+    return cached;
+  };
+}
+
+function main(): void {
+  const changesets = pendingChangesets().length > 0;
+  let unpublished = false;
+
+  if (!changesets) {
+    const remoteTags = fetchRemoteTags(runCommand);
+
+    for (const manifest of publicPackages()) {
+      if (isPublished(manifest, runCommand, remoteTags)) continue;
+
+      unpublished = true;
+      console.log(`not on npm yet: ${manifest.name}@${manifest.version}`);
+    }
+  }
+
+  const lines = [`changesets=${changesets}`, `unpublished=${unpublished}`];
+
+  console.log(lines.join('\n'));
+
+  const output = process.env['GITHUB_OUTPUT'];
+
+  if (output) appendFileSync(output, `${lines.join('\n')}\n`);
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) main();
