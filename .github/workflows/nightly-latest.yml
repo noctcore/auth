@@ -1,0 +1,186 @@
+name: nightly latest
+
+# The peer range floor jobs in ci.yml prove the lowest framework versions the
+# packages claim. This workflow proves the newest ones, every night, before a
+# user hits them: it installs the latest release of each framework an adapter
+# peers on (and Next.js canary), then runs the adapter's typecheck and tests the
+# same way the floor jobs do.
+#
+#   - next            `next@latest` and `next@canary` for @noctcore/auth-nextjs
+#   - nestjs          `@nestjs/*@latest` for @noctcore/auth-nestjs
+#   - trpc            `@trpc/*@latest` and `zod@latest` for @noctcore/auth-trpc
+#   - drizzle         `drizzle-orm@latest` for @noctcore/auth-drizzle (real Postgres)
+#   - prisma          `prisma`, `@prisma/client` and `@prisma/adapter-pg` at latest
+#                     for @noctcore/auth-prisma (real Postgres)
+#
+# Not a required check: a failure shows as a red scheduled run on main, to read
+# and fix (a peer range that is too wide, or an adapter that needs a change for a
+# new framework release). Each job prints the versions that resolved.
+#
+# Read only, no secrets, every action pinned to a full commit SHA with its version
+# beside it. Start it by hand with `gh workflow run "nightly latest"`.
+on:
+  schedule:
+    - cron: '23 2 * * *'
+  workflow_dispatch: {}
+  # TEMPORARY: proves one green run on the PR; removed before merge.
+  pull_request:
+    paths: ['.github/workflows/nightly-latest.yml']
+
+permissions:
+  contents: read
+
+# A newer run replaces a running one: only the latest result matters.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  next:
+    name: next@${{ matrix.tag }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        tag: [latest, canary]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.2
+      - run: bun install --frozen-lockfile
+      - name: Install next@${{ matrix.tag }}
+        working-directory: packages/auth-nextjs
+        run: bun add --dev "next@${TAG}"
+        env:
+          TAG: ${{ matrix.tag }}
+      - name: Show the resolved version
+        working-directory: packages/auth-nextjs
+        run: node -p "'next ' + require('next/package.json').version"
+      - run: bun run --filter '@noctcore/auth' build
+      - name: Typecheck and test the adapter
+        working-directory: packages/auth-nextjs
+        run: bun run typecheck && bun run test
+
+  nestjs:
+    name: nestjs@latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.2
+      - run: bun install --frozen-lockfile
+      - name: Install the newest NestJS
+        working-directory: packages/auth-nestjs
+        run: bun add --dev @nestjs/common@latest @nestjs/core@latest @nestjs/platform-express@latest @nestjs/testing@latest
+      - name: Show the resolved version
+        working-directory: packages/auth-nestjs
+        run: node -p "'@nestjs/core ' + require('@nestjs/core/package.json').version"
+      - run: bun run --filter '@noctcore/auth' build
+      - name: Typecheck and test the adapter
+        working-directory: packages/auth-nestjs
+        run: bun run typecheck && bun run test
+
+  trpc:
+    name: trpc and zod@latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.2
+      - run: bun install --frozen-lockfile
+      - name: Install the newest tRPC and Zod
+        working-directory: packages/auth-trpc
+        run: bun add --dev @trpc/server@latest @trpc/client@latest zod@latest
+      - name: Show the resolved versions
+        working-directory: packages/auth-trpc
+        run: node -p "'@trpc/server ' + require('@trpc/server/package.json').version + ', zod ' + require('zod/package.json').version"
+      - run: bun run --filter '@noctcore/auth' build
+      - name: Typecheck and test the adapter
+        working-directory: packages/auth-trpc
+        run: bun run typecheck && bun run test
+
+  drizzle:
+    name: drizzle-orm@latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        # Pinned to a digest because zizmor flags a floating image; bump it by hand.
+        image: postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+        env:
+          POSTGRES_USER: auth
+          POSTGRES_PASSWORD: auth
+          POSTGRES_DB: auth
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U auth -d auth" --health-interval 2s --health-timeout 2s --health-retries 20
+    env:
+      DATABASE_URL: postgresql://auth:auth@localhost:5432/auth
+      AUTH_REQUIRE_SERVICES: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.2
+      - run: bun install --frozen-lockfile
+      - name: Install the newest drizzle-orm
+        working-directory: packages/auth-drizzle
+        run: bun add --dev drizzle-orm@latest
+      - name: Show the resolved version
+        working-directory: packages/auth-drizzle
+        run: node -p "'drizzle-orm ' + require('drizzle-orm/package.json').version"
+      - run: bun run --filter '@noctcore/auth' build
+      - name: Typecheck and test the package
+        working-directory: packages/auth-drizzle
+        run: bun run typecheck && bun run test && bun run test:integration
+
+  prisma:
+    name: prisma@latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        # Pinned to a digest because zizmor flags a floating image; bump it by hand.
+        image: postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+        env:
+          POSTGRES_USER: auth
+          POSTGRES_PASSWORD: auth
+          POSTGRES_DB: auth
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U auth -d auth" --health-interval 2s --health-timeout 2s --health-retries 20
+    env:
+      DATABASE_URL: postgresql://auth:auth@localhost:5432/auth
+      AUTH_REQUIRE_SERVICES: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.2
+      - run: bun install --frozen-lockfile
+      - name: Install the newest Prisma
+        working-directory: packages/auth-prisma
+        run: bun add --dev prisma@latest @prisma/client@latest @prisma/adapter-pg@latest
+      - name: Show the resolved versions
+        working-directory: packages/auth-prisma
+        run: node -p "'prisma ' + require('prisma/package.json').version + ', @prisma/client ' + require('@prisma/client/package.json').version"
+      - run: bun run --filter '@noctcore/auth' build
+      - name: Typecheck and test the package
+        working-directory: packages/auth-prisma
+        run: bun run typecheck && bun run test && bun run test:integration
