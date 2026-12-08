@@ -99,6 +99,7 @@
 AuthConfigError
 BACKGROUND_METRIC
 DEFAULT_DOOR_LIMITS
+DEFAULT_IPV6_PREFIX
 DEFAULT_PASSWORD_POLICY
 DEVICE_CLOCK_SKEW_MS
 NO_SUCH_USER_ID
@@ -112,6 +113,7 @@ adoptLegacySessions
 appendSetCookie
 assertExactOrigins
 bindCsrfToSession
+canonicalIp
 checkPasswordPolicy
 clearsSessionCookie
 clientIp
@@ -143,6 +145,7 @@ parseCookieHeader
 parseTrustProxy
 pwnedPasswords
 randomBytes
+rateLimitIpKey
 readCsrfCookies
 refuse
 resolveClientIpHeader
@@ -204,7 +207,7 @@ AuthConfig [interface]<U extends AuthUser, A, P extends readonly AuthPlugin[]>
     readonly secret: Uint8Array | string
     readonly session?: SessionOptions<A> & { readonly cookie?: SessionCookieConfig; /** How recent a credential proof must be for sensitive actions. Default 10 min. */ readonly freshAuthAge?: Duration; /** * Which session management doors ask for a credential proof inside * `freshAuthAge`. Both default to true. False skips only the age check: * the door still needs a live session of the same user, and every other * door (email change, two-factor management) still checks freshness. */ readonly requireFreshAuth?: { /** Revoking another device's session with `sessions.revoke`. Default true. */ readonly revokeSession?: boolean; /** Signing out every other device with `sessions.revokeOthers`. Default true. */ readonly revokeOtherSessions?: boolean; }; }
     readonly stores: { readonly users: UserStore<U>; readonly sessions: SessionStore; readonly tokens: TokenStore; readonly counters: CounterStore; }
-    readonly throttle?: { readonly lockout?: LockoutOptions; readonly doors?: Partial<Record<Door, RateLimitRule>>; }
+    readonly throttle?: { readonly lockout?: LockoutOptions; readonly doors?: Partial<Record<Door, RateLimitRule>>; /** * The IPv6 network every per-IP counter groups by, in bits: 64 (a /64, * the usual allocation of one home line or server) by default, from 32 * to 128 (128 groups nothing). IPv4 addresses are keyed one by one. */ readonly ipv6Prefix?: number; }
     readonly urls?: { /** Required for link verification. Put the token in the path or fragment and set `Referrer-Policy: no-referrer`. */ readonly verifyEmail?: (token: string) => string; /** Required for link resets. */ readonly resetPassword?: (token: string) => string; /** Required for link confirmation of an email change. */ readonly confirmEmailChange?: (token: string) => string; /** Required to use the email change flows: the revert link mailed to the old address. */ readonly revertEmailChange?: (token: string) => string; }
 AuthConfigError [class]
     (new) (message?: string): AuthConfigError
@@ -268,6 +271,7 @@ bindCsrfToSession [function]: (options: CsrfContext, session: CsrfSessionRef, sa
 BreachChecker [type] = (password: string) => Promise<BreachVerdict>
 BreachOutcome [type] = { readonly verdict: 'clean' | 'breached'; } | UnavailableOutcome
 BreachVerdict [type] = 'clean' | 'breached' | 'unavailable'
+canonicalIp [function]: (text: string) => string | undefined
 CaptchaDoor [type] = 'login' | 'register' | 'password-reset' | 'email-verification'
 CaptchaVerdict [type] = 'pass' | 'reject' | 'unavailable'
 CaptchaVerifier [interface]
@@ -334,6 +338,7 @@ CsrfSettingsInput [interface]
     readonly headerName?: string | undefined
     readonly secrets: readonly (string | Uint8Array)[]
 DEFAULT_DOOR_LIMITS [const]: Readonly<Record<Door, RateLimitRule>>
+DEFAULT_IPV6_PREFIX [const]: 64
 DEFAULT_PASSWORD_POLICY [const]: PasswordPolicy
 definePlugin [function]: <const Id extends string, F extends object>(plugin: AuthPlugin<Id, F>) => AuthPlugin<Id, F>
 DEVICE_CLOCK_SKEW_MS [const]: 60000
@@ -575,6 +580,7 @@ PwnedPasswordsOptions [interface]
     readonly userAgent?: string
 randomBytes [function]: (length: number, random?: RandomSource) => Uint8Array
 RandomSource [type] = (bytes: Uint8Array) => void
+rateLimitIpKey [function]: (ip: string, ipv6Prefix?: number) => string
 RateLimitRule [interface]
     readonly limit: number
     readonly window: Duration
@@ -766,7 +772,7 @@ StoredTrustedDevice [interface]
     readonly userId: string
 systemClock [const]: Clock
 Throttle [class]
-    (new) (counters: CounterStore, clock: Clock, lockout?: LockoutOptions | null): Throttle
+    (new) (counters: CounterStore, clock: Clock, lockout?: LockoutOptions | null, ipv6Prefix?: number | null): Throttle
     addressSignedUp(account: string): Promise<void>
     claimRecoveryCodeRotation(userId: string, windowMs: number): Promise<boolean>
     clearAccount(account: string): Promise<void>
@@ -777,6 +783,7 @@ Throttle [class]
     gateFactor(account: string, rule: RateLimitRule): Promise<FactorGate>
     gateLogin(account: string, ip: string, deviceId?: string | null, owner?: string | null): Promise<LoginGate>
     hit(scope: string, rule: RateLimitRule): Promise<Hit>
+    ipKey(ip: string): string
     isPermanentlyLocked(userId: string): Promise<boolean>
     lockState(account: string, owner?: string | null): Promise<LockState>
     loginSucceeded(account: string, ip: string, deviceId?: string | null): Promise<void>
@@ -805,6 +812,7 @@ Throttle [class]
     private runningLock
     readonly countSuccesses: boolean
     readonly deviceMaxAgeMs: number
+    readonly ipv6Prefix: number
     readonly permanentDevices: boolean
     readonly revealLocked: boolean
     readonly sessionProofs: 'lockout' | 'door'

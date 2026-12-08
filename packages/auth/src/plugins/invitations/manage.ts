@@ -70,7 +70,7 @@ export async function createInvitation<A>(
   if (!inviter) return refused(r, 'forbidden', 'inviter_missing', session.userId, meta);
 
   const limited =
-    (await limit(r, 'ip', meta.ip, r.settings.perIp, meta)) ??
+    (await limit(r, 'ip', r.core.throttle.ipKey(meta.ip), r.settings.perIp, meta)) ??
     (await limit(r, 'inviter', inviter.id, r.settings.perInviter, meta));
 
   if (limited) return limited;

@@ -134,7 +134,7 @@ export async function authorize(
   input: AuthorizeInput,
 ): Promise<AuthResult<AuthorizationRequest>> {
   const { meta } = input;
-  const limited = await limit(r, 'authorize-ip', meta.ip, meta);
+  const limited = await limit(r, 'authorize-ip', r.core.throttle.ipKey(meta.ip), meta);
 
   if (limited) return limited;
 
@@ -158,7 +158,7 @@ export async function authorizeLink<A>(
   input: AuthorizeLinkInput<A>,
 ): Promise<AuthResult<AuthorizationRequest>> {
   const { meta } = input;
-  const limited = await limit(r, 'authorize-ip', meta.ip, meta);
+  const limited = await limit(r, 'authorize-ip', r.core.throttle.ipKey(meta.ip), meta);
 
   if (limited) return limited;
 

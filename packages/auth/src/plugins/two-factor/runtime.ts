@@ -102,7 +102,10 @@ export function clientTag(meta: RequestMeta): string {
 
 /** One hit on the per-IP window for code checks; a failure result when over it. */
 export async function limitIp(runtime: Runtime, meta: RequestMeta): Promise<AuthFailure | null> {
-  const hit = await runtime.core.throttle.hit(`two-factor:${meta.ip}`, runtime.settings.perIp);
+  const hit = await runtime.core.throttle.hit(
+    `two-factor:${runtime.core.throttle.ipKey(meta.ip)}`,
+    runtime.settings.perIp,
+  );
 
   if (hit.allowed) return null;
 

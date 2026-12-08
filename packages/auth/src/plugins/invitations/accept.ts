@@ -226,7 +226,7 @@ async function pending(
   token: string,
   meta: RequestMeta,
 ): Promise<AuthResult<StoredInvitation>> {
-  const limited = await limit(r, 'ip', meta.ip, r.settings.perIp, meta);
+  const limited = await limit(r, 'ip', r.core.throttle.ipKey(meta.ip), r.settings.perIp, meta);
 
   if (limited) return limited;
 

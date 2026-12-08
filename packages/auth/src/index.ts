@@ -109,6 +109,7 @@ export {
   resolveTrustedHops,
   type TrustedHops,
 } from './http/ip';
+export { canonicalIp, DEFAULT_IPV6_PREFIX, rateLimitIpKey } from './throttle/ip-key';
 export {
   isTrustedAddress,
   resolveTrustedProxies,

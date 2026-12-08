@@ -56,6 +56,7 @@
  * Guide: Learn, "Brute force and lockout".
  */
 import { counterKeys as keys } from './counter-keys';
+import { rateLimitIpKey, resolveIpv6Prefix } from './ip-key';
 import {
   assertWindowRule,
   windowRule,
@@ -107,11 +108,14 @@ export class Throttle {
    * default `'lockout'`): login's budgets, or only the door's own limit.
    */
   readonly sessionProofs: 'lockout' | 'door';
+  /** The IPv6 network a per-IP key groups by (`throttle.ipv6Prefix`, default 64 bits). */
+  readonly ipv6Prefix: number;
 
   constructor(
     private readonly counters: CounterStore,
     private readonly clock: Clock,
     lockout?: LockoutOptions | null,
+    ipv6Prefix?: number | null,
   ) {
     // A default parameter replaces only undefined: null must give the defaults too.
     const options = lockout ?? {};
@@ -130,6 +134,7 @@ export class Throttle {
     this.countSuccesses = options.countSuccesses ?? true;
     this.sessionProofs = options.sessionProofs ?? 'lockout';
     this.lockLadderMs = lockLadder(options);
+    this.ipv6Prefix = resolveIpv6Prefix(ipv6Prefix);
 
     assertLockoutOptions(options, [
       ['perAccountIp', this.perAccountIp],
@@ -142,6 +147,16 @@ export class Throttle {
       throw new AuthConfigError('throttle.lockout.baseLock must be longer than zero');
     if (this.maxLockMs <= 0)
       throw new AuthConfigError('throttle.lockout.maxLock must be longer than zero');
+  }
+
+  /**
+   * The key a per-IP counter uses for a client address (`rateLimitIpKey`
+   * under this throttle's `ipv6Prefix`): every per-IP rate limit passes the
+   * client IP through this, never the address as written, so spelling
+   * variants count as one client and an IPv6 network as one caller.
+   */
+  ipKey(ip: string): string {
+    return rateLimitIpKey(ip, this.ipv6Prefix);
   }
 
   /** One hit on a fixed window. Throws when the store fails (fail closed). */
@@ -224,7 +239,7 @@ export class Throttle {
     }
 
     const pair = await this.counters.increment(
-      keys.accountIp(account, ip),
+      keys.accountIp(account, this.ipKey(ip)),
       this.perAccountIp.windowMs,
     );
 
@@ -531,7 +546,7 @@ export class Throttle {
       return;
     }
 
-    await this.counters.reset(keys.accountIp(account, ip));
+    await this.counters.reset(keys.accountIp(account, this.ipKey(ip)));
 
     if (!this.countSuccesses) await this.owe(account);
   }

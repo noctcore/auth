@@ -236,6 +236,12 @@ export interface AuthConfig<U extends AuthUser, A, P extends readonly AuthPlugin
   readonly throttle?: {
     readonly lockout?: LockoutOptions;
     readonly doors?: Partial<Record<Door, RateLimitRule>>;
+    /**
+     * The IPv6 network every per-IP counter groups by, in bits: 64 (a /64,
+     * the usual allocation of one home line or server) by default, from 32
+     * to 128 (128 groups nothing). IPv4 addresses are keyed one by one.
+     */
+    readonly ipv6Prefix?: number;
   };
   /** Checked on login, register and the reset request. Fails closed. */
   readonly captcha?: CaptchaVerifier;

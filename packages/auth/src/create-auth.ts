@@ -262,7 +262,12 @@ export function createAuth<
 
   const tokens = new OneTimeTokens(config.stores.tokens, clock, random, codeKeys);
 
-  const throttle = new Throttle(config.stores.counters, clock, config.throttle?.lockout);
+  const throttle = new Throttle(
+    config.stores.counters,
+    clock,
+    config.throttle?.lockout,
+    config.throttle?.ipv6Prefix,
+  );
 
   assertStoreOutlivesDeviceTokens(config.stores.sessions, throttle.deviceMaxAgeMs);
 

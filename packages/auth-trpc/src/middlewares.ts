@@ -552,7 +552,7 @@ function callerOf(
 ): string {
   const userId = keyBy === 'user' ? state.session?.userId : undefined;
 
-  if (!userId) return state.meta.ip;
+  if (!userId) return internals.options.auth.context.throttle.ipKey(state.meta.ip);
 
   return `user:${internals.options.auth.context.keyedHash(USER_KEY_PURPOSE, userId)}`;
 }

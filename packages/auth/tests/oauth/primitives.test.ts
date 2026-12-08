@@ -860,7 +860,7 @@ describe('oauth options', () => {
       const flows = (
         plugin.flows as (c: unknown) => { authorize: (i: unknown) => Promise<unknown> }
       )({
-        throttle: { hit: async () => ({ allowed: true }) },
+        throttle: { hit: async () => ({ allowed: true }), ipKey: (ip: string) => ip },
         tokens: {
           issueLink: async () => ({ token: 't' }),
           redeemLink: async () => ({ status: 'unknown' }),

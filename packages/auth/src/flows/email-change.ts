@@ -237,7 +237,12 @@ export async function confirmEmailChangeCode<U extends AuthUser, A>(
   input: { session: StoredSession<A>; code: string; meta: RequestMeta },
 ): Promise<AuthResult<ChangedEmail<A>>> {
   const support = requireSupport(core, settings);
-  const limited = await core.rateLimit('email-change', input.meta.ip, input.meta);
+
+  const limited = await core.rateLimit(
+    'email-change',
+    core.throttle.ipKey(input.meta.ip),
+    input.meta,
+  );
 
   if (limited) return limited;
 
@@ -279,7 +284,12 @@ export async function confirmEmailChangeLink<U extends AuthUser, A>(
   input: { token: string; session: StoredSession<A> | null; meta: RequestMeta },
 ): Promise<AuthResult<ChangedEmail<A>>> {
   const support = requireSupport(core, settings);
-  const limited = await core.rateLimit('email-change', input.meta.ip, input.meta);
+
+  const limited = await core.rateLimit(
+    'email-change',
+    core.throttle.ipKey(input.meta.ip),
+    input.meta,
+  );
 
   if (limited) return limited;
 
@@ -475,7 +485,7 @@ export async function revertEmailChange<U extends AuthUser, A>(
 ): Promise<AuthResult<void>> {
   const support = requireSupport(core, settings);
   const { meta } = input;
-  const limited = await core.rateLimit('email-change-revert', meta.ip, meta);
+  const limited = await core.rateLimit('email-change-revert', core.throttle.ipKey(meta.ip), meta);
 
   if (limited) return limited;
 

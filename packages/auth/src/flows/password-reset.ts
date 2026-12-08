@@ -50,7 +50,7 @@ export async function verifyPasswordResetCode<U extends AuthUser, A>(
   input: { email: string; code: string; meta: RequestMeta },
 ): Promise<AuthResult<{ ticket: string; expiresAt: number }>> {
   const { meta } = input;
-  const limited = await core.rateLimit('password-reset-code', meta.ip, meta);
+  const limited = await core.rateLimit('password-reset-code', core.throttle.ipKey(meta.ip), meta);
 
   if (limited) return limited;
 
@@ -150,7 +150,7 @@ export async function inspectPasswordReset<U extends AuthUser, A>(
   input: { token: string; meta: RequestMeta },
 ): Promise<AuthResult<PasswordResetInspection>> {
   const { meta } = input;
-  const limited = await core.rateLimit('password-reset', meta.ip, meta);
+  const limited = await core.rateLimit('password-reset', core.throttle.ipKey(meta.ip), meta);
 
   if (limited) return limited;
 
@@ -231,7 +231,7 @@ export async function resetPassword<U extends AuthUser, A>(
   input: { token: string; password: string; secondFactor?: string; meta: RequestMeta },
 ): Promise<AuthResult<void>> {
   const { meta } = input;
-  const limited = await core.rateLimit('password-reset', meta.ip, meta);
+  const limited = await core.rateLimit('password-reset', core.throttle.ipKey(meta.ip), meta);
 
   if (limited) return limited;
 

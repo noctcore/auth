@@ -62,7 +62,13 @@ export async function startDeviceLogin(
 
   // Counted first, for any client id: a flood of junk starts is throttled
   // like real ones and cannot fill the audit log with refusal rows.
-  const limited = await limit(r, 'start-ip', meta.ip, r.settings.startsPerIp, meta);
+  const limited = await limit(
+    r,
+    'start-ip',
+    r.core.throttle.ipKey(meta.ip),
+    r.settings.startsPerIp,
+    meta,
+  );
 
   if (limited) return limited;
 
