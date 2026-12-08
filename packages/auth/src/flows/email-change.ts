@@ -14,7 +14,9 @@
  *   a code, so the response never says whether it is taken.
  * - Confirm: the code, typed in a live signed-in session of the same account
  *   (a link works only in such a session too), is single use and bound to the
- *   user, the address it was sent to and the address it replaces. Reset and
+ *   user, the address it was sent to and the address it replaces. The new
+ *   address's domain is checked against `email.domainPolicy` again (the rule
+ *   can change after the request; refused, the code is spent). Reset and
  *   verification tokens die and the revert link is written (with a hold on the
  *   old address) BEFORE the address moves, so no failure leaves the address
  *   moved without its revert link. The store moves the address as a
@@ -32,7 +34,10 @@
  *   and whoever holds the old mailbox must not be able to strip the owner's. The link is spent only
  *   once the address is back: if the old address was taken meanwhile, the
  *   account is locked out (email-lockout.ts) and the link lives as long as the
- *   lockout. A password change or a reset does not void it.
+ *   lockout. A password change or a reset does not void it. The old address
+ *   comes back without asking `email.domainPolicy`: the revert takes an
+ *   account back from whoever moved it, and a domain denied since must not
+ *   keep the owner out.
  *
  * Guide: Learn, "Email change"; Build, "Email change".
  */
@@ -349,6 +354,18 @@ async function finishChange<U extends AuthUser, A>(
       core,
       redemption.userId,
       fail('invalid_token', 'email_change_address_changed'),
+      meta,
+    );
+
+  // `email.domainPolicy` again: it can change between the request and the
+  // confirm (a function policy without a restart). The code is spent, like
+  // every refusal after it checks out: the user asks again, and the request
+  // answers the same refusal while the domain stays denied.
+  if (!core.admitsDomain(to))
+    return changeFailed(
+      core,
+      user.id,
+      fail('email_domain_not_allowed', 'email_domain_denied'),
       meta,
     );
 
