@@ -14,7 +14,8 @@
 //   configured normaliser produced; entries resolved through the same normaliser
 //   and compared with the address's domain in one canonical spelling,
 //   lowercase punycode without trailing dots (also the dot an ideographic or
-//   fullwidth full stop becomes), whatever the normaliser keeps; `example.com`
+//   fullwidth full stop becomes), whatever the normaliser keeps, and a domain
+//   with no such spelling (the URL parser refuses it, an empty label) refused; `example.com`
 //   matches only itself, `*.example.com` only its subdomains, by whole labels; a policy function that throws or
 //   answers anything else denies), core/auth-core.ts (`parseNewEmail`, the
 //   neutral `email_domain_not_allowed` decided before any lookup), flows/register.ts,
@@ -157,6 +158,11 @@ describe('A197: slipping a denied email domain past a door', () => {
       ['a dot and a soft hyphen', 'eve@mailinator.com.\u00AD'],
       ['a subdomain and an ideographic full stop', 'eve@mail.mailinator.com\u3002'],
       ['upper case', 'eve@MAILINATOR.COM'],
+      ['a bad punycode label and a middle ideographic full stop', 'eve@xn--zz.mailinator\u3002com'],
+      [
+        'a right-to-left letter and a trailing ideographic full stop',
+        'eve@\u05D0a.mailinator.com\u3002',
+      ],
     ])(
       '%s is the same domain under a custom normaliser that keeps it as typed',
       async (_, email) => {

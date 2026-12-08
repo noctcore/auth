@@ -8,12 +8,14 @@
  *
  * The decision reads the domain of the address AFTER the configured
  * `email.normalize` policy, then compares it in one canonical spelling
- * (lowercase ASCII, punycode for a Unicode label, no trailing dots, including
- * the ideographic and fullwidth full stops the conversion maps to a dot;
- * `canonicalDomain`), so `Example.COM` and `example.com`, a Unicode spelling
- * and its punycode, and `example.com。` are one domain even under a custom
- * normaliser that keeps case or accepts both IDN forms. The rule entries go through the same normaliser at startup,
- * then the same canonical spelling.
+ * (lowercase ASCII, punycode for a Unicode label, ideographic and fullwidth
+ * full stops read as dots, no trailing dots; `canonicalDomain`), so
+ * `Example.COM` and `example.com`, a Unicode spelling and its punycode, and
+ * `example.com。` are one domain even under a custom normaliser that keeps
+ * case or accepts both IDN forms. A domain with no such spelling (the URL
+ * parser refuses it, or a label is empty) is refused by every policy. The
+ * rule entries go through the same normaliser at startup, then the same
+ * canonical spelling, and an entry with no such spelling is refused there.
  *
  * Rule syntax (`allow` and `deny` entries):
  *
@@ -40,9 +42,11 @@ export type EmailDomainDecision = 'allow' | 'deny';
  * canonical spelling, whatever `email.normalize` kept: lowercase, without
  * trailing dots, and in its ASCII (punycode) form, so a Unicode domain arrives
  * as `xn--bcher-kva.de`, never `bücher.de` (decode it yourself if you
- * need the Unicode form). Trailing dots are removed after the conversion, so
- * `evil.com。` arrives as `evil.com`; a domain with nothing left is denied
- * without asking. It must answer `'allow'` or `'deny'` synchronously. A throw
+ * need the Unicode form). The ideographic, fullwidth and halfwidth full stops
+ * count as dots and trailing dots are removed, so `evil.com。` arrives as
+ * `evil.com`. A domain the URL parser refuses or reads as more than a host, a
+ * domain with nothing left once its dots are removed and one with an empty
+ * label are denied without asking. It must answer `'allow'` or `'deny'` synchronously. A throw
  * or any other answer (a Promise included) denies the address and is logged
  * with a fixed message, never the domain.
  */
@@ -89,26 +93,43 @@ function domainOf(email: string): string {
   return email.slice(email.lastIndexOf('@') + 1).replace(/\.+$/u, '');
 }
 
+// The full stops UTS 46 maps to `.`: ideographic, fullwidth, halfwidth.
+const FOREIGN_FULL_STOP = /[\u3002\uFF0E\uFF61]/gu;
+
 /**
  * The one spelling a domain is compared and decided in, whatever the
- * normaliser kept: A to Z lowercased, then the URL parser's ASCII (punycode)
- * form, which also folds Unicode case and maps a Unicode label to its `xn--`
- * label, then without trailing dots. A custom `email.normalize` may keep a
- * domain's case or accept both IDN spellings; both sides (rule entries and
- * addresses) go through this, so `EVIL.com`, `evil.com`, `BÜCHER.de`,
+ * normaliser kept, or null when it has none. A custom `email.normalize` may
+ * keep a domain's case or accept both IDN spellings; both sides (rule entries
+ * and addresses) go through this, so `EVIL.com`, `evil.com`, `BÜCHER.de`,
  * `bücher.de` and `xn--bcher-kva.de` each match one rule.
  *
- * The dots are stripped again after the conversion because the parser maps
- * the ideographic and fullwidth full stops (`。`, `．`, `｡`) to `.` and drops
- * ignorable characters such as a soft hyphen, so `evil.com。` and `evil.com.`
- * followed by U+00AD only end in a dot once converted. A name the URL parser
- * refuses is fully lowercased as it is. An empty answer (a domain of nothing
- * but dots) matches no rule and is refused by every policy.
+ * In order: A to Z lowercased and the ideographic, fullwidth and halfwidth
+ * full stops (`。`, `．`, `｡`) turned into `.`, then the URL parser's ASCII
+ * (punycode) form, which also folds Unicode case, maps a Unicode label to its
+ * `xn--` label and drops ignorable characters such as a soft hyphen, then
+ * without trailing dots (stripped after the conversion, since `evil.com.`
+ * followed by U+00AD only ends in a dot once converted).
+ *
+ * Null, refused by every policy: a name the URL parser refuses or would read
+ * as more than a host (a bad `xn--` label, a bidi or joiner failure, a `%`),
+ * since its labels cannot be told apart reliably; a domain with nothing left
+ * once its trailing dots are removed; and an empty label anywhere
+ * (`.evil.com`, `evil..com`).
  */
-function canonicalDomain(domain: string): string {
-  return asciiForm(domain.replace(/[A-Z]/gu, (c) => c.toLowerCase()))
-    .toLowerCase()
-    .replace(/\.+$/u, '');
+function canonicalDomain(domain: string): string | null {
+  const name = domain.replace(/[A-Z]/gu, (c) => c.toLowerCase()).replace(FOREIGN_FULL_STOP, '.');
+
+  if (NOT_HOST.test(name)) return null;
+
+  let host: string;
+
+  try {
+    host = new URL(`http://${name}/`).hostname.replace(/\.+$/u, '');
+  } catch {
+    return null;
+  }
+
+  return host.split('.').includes('') ? null : host;
 }
 
 /** Exact domains, and the parents whose every subdomain matches. */
@@ -199,9 +220,9 @@ function ruleSet(emails: ResolvedEmailNormalizer, key: string, entries: unknown)
 
     const domain = canonicalDomain(rule.domain);
 
-    if (domain === '')
+    if (domain === null)
       throw new AuthConfigError(
-        `email.domainPolicy.${key} has an entry with no domain left once its trailing dots are removed: ${JSON.stringify(entry)}`,
+        `email.domainPolicy.${key} has an entry the URL parser does not read as a host name, or with an empty label: ${JSON.stringify(entry)}`,
       );
 
     (rule.below ? below : exact).add(domain);
@@ -218,7 +239,7 @@ function deciderPolicy(
     try {
       const domain = canonicalDomain(domainOf(email));
 
-      if (domain === '') return false;
+      if (domain === null) return false;
 
       const decision: unknown = decide(domain);
 
@@ -279,7 +300,7 @@ export function resolveEmailDomainPolicy(
   return (email) => {
     const domain = canonicalDomain(domainOf(email));
 
-    if (domain === '' || (deny && matches(deny, domain))) return false;
+    if (domain === null || (deny && matches(deny, domain))) return false;
 
     return allow ? matches(allow, domain) : true;
   };

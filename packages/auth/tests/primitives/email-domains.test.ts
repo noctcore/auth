@@ -238,12 +238,6 @@ describe('a custom normaliser that keeps case and accepts both IDN spellings', (
     expect(admits('u@acme.co')).toBe(false);
   });
 
-  it('folds A to Z even in a name the URL parser refuses', () => {
-    const admits = policy({ deny: ['xn--zzzzzzzzzzzzzz.de'] }, keeping);
-
-    expect(admits('u@XN--ZZZZZZZZZZZZZZ.DE')).toBe(false);
-  });
-
   it('a policy function gets one canonical spelling: lowercase punycode', () => {
     const decide = vi.fn(() => 'allow' as const);
     const admits = policy(decide, keeping);
@@ -272,6 +266,8 @@ describe('a custom normaliser that keeps case and accepts both IDN spellings', (
     for (const domain of [...DOTTED, 'mail.evil.com。'])
       expect(admits(`u@${domain}`), domain).toBe(false);
 
+    expect(admits('u@mail。evil.com')).toBe(false);
+    expect(admits('u@mail．evil｡com')).toBe(false);
     expect(admits('u@good.com。')).toBe(true);
   });
 
@@ -324,14 +320,83 @@ describe('a custom normaliser that keeps case and accepts both IDN spellings', (
     expect(policy({ deny: ['evil.com'] }, keeping)('u@good.com')).toBe(true);
   });
 
-  it('refuses at startup an entry with nothing left once its dots are removed', () => {
-    expect(() => policy({ deny: ['。'] }, keeping)).toThrow(AuthConfigError);
+  it.each([
+    '。',
+    'xn--zz.evil.com',
+    'XN--ZZ.EVIL.COM',
+    '*.xn--zz.com',
+    '.evil.com',
+    'evil..com',
+    'evil.。com',
+  ])('refuses at startup the entry %j, which has no canonical spelling', (entry) => {
+    expect(() => policy({ deny: [entry] }, keeping)).toThrow(AuthConfigError);
   });
 
-  it('fully lowercases a name the URL parser refuses, non-ASCII letters included', () => {
-    const admits = policy({ deny: ['xn--zzzzzzzzzzzzzz.dé'] }, keeping);
+  // Names the URL parser refuses (a bad `xn--` label, a right-to-left letter
+  // next to a left-to-right one, a zero-width joiner, a leading combining
+  // mark) or would read as more than a host (`%`), each with a full stop from
+  // another script at the end or in the middle, and names with an empty
+  // label. None has a reliable list of labels, so every policy refuses them.
+  const UNREADABLE = [
+    'xn--zz.evil.com',
+    'xn--zz.evil.com。',
+    'xn--zz.evil。com',
+    '\u05D0a.evil.com。',
+    '\u05D0a.evil。com',
+    'a\u200D.evil.com。',
+    'a\u200D.evil。com',
+    '\u0301a.evil.com。',
+    '\u0301a.evil。com',
+    'a%41.evil.com',
+    'a%41.evil。com',
+    '.evil.com',
+    'evil..com',
+    'mail.。evil.com',
+  ];
 
-    expect(admits('u@XN--ZZZZZZZZZZZZZZ.DÉ')).toBe(false);
+  it('a wildcard and an exact deny rule refuse a name with no canonical spelling', () => {
+    for (const rules of [['evil.com', '*.evil.com'], ['*.evil.com'], ['evil.com']]) {
+      const admits = policy({ deny: rules }, keeping);
+
+      for (const domain of UNREADABLE)
+        expect(admits(`u@${domain}`), `${domain} ${rules.join()}`).toBe(false);
+
+      expect(admits('u@good.com')).toBe(true);
+    }
+  });
+
+  it('an allow rule never lets in a name with no canonical spelling', () => {
+    const admits = policy({ allow: ['evil.com', '*.evil.com'] }, keeping);
+
+    for (const domain of UNREADABLE) expect(admits(`u@${domain}`), domain).toBe(false);
+
+    expect(admits('u@mail.evil.com')).toBe(true);
+  });
+
+  it('a policy function is never asked about a name with no canonical spelling', () => {
+    const decide = vi.fn(() => 'allow' as const);
+    const admits = policy(decide, keeping);
+
+    for (const domain of UNREADABLE) expect(admits(`u@${domain}`), domain).toBe(false);
+
+    expect(decide).not.toHaveBeenCalled();
+    expect(admits('u@mail.evil.com')).toBe(true);
+    expect(decide.mock.calls).toEqual([['mail.evil.com']]);
+  });
+
+  it('the disposable-domain list refuses a name with no canonical spelling under a listed domain', () => {
+    const admits = policy({ deny: [...disposableDomainRules] }, keeping);
+
+    for (const domain of [
+      'xn--zz.mailinator。com',
+      'xn--zz.mailinator.com。',
+      '\u05D0a.mailinator。com',
+      'a%41.mailinator.com',
+      'mailinator..com',
+    ])
+      expect(admits(`u@${domain}`), domain).toBe(false);
+
+    expect(admits('u@acme.com')).toBe(true);
   });
 
   it('a policy function gets punycode under the unicode policy too', () => {
