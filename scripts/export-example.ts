@@ -135,7 +135,7 @@ export function manifestProblems(
 }
 
 const SPECIFIER =
-  /(?:\bfrom\s+|\bimport\s*\(\s*|\brequire\s*\(\s*|\bnew URL\(\s*|"extends"\s*:\s*)["'](\.{1,2}(?:\/[^"']*)?)["']/gu;
+  /(?:\bfrom\s+|\bimport\s*\(\s*|\bimport\s*(?=["'])|\brequire\s*\(\s*|\bnew URL\(\s*|"extends"\s*:\s*)["'](\.{1,2}(?:\/[^"']*)?)["']/gu;
 
 /** Each relative reference in a copied file that resolves outside the example's folder, as `file: specifier`. */
 export function outsideReferences(kitRoot: string, files: readonly string[]): string[] {

@@ -1,0 +1,25 @@
+{
+  "kits": [
+    {
+      "name": "node:http",
+      "directory": "basic",
+      "adapter": "@noctcore/auth",
+      "stores": ["@noctcore/auth-prisma", "@noctcore/auth-redis"],
+      "docsPage": "build/node-server"
+    },
+    {
+      "name": "NestJS",
+      "directory": "nestjs",
+      "adapter": "@noctcore/auth-nestjs",
+      "stores": ["@noctcore/auth-prisma", "@noctcore/auth-redis"],
+      "docsPage": "build/nestjs"
+    },
+    {
+      "name": "Next.js",
+      "directory": "nextjs",
+      "adapter": "@noctcore/auth-nextjs",
+      "stores": ["@noctcore/auth-prisma", "@noctcore/auth-redis"],
+      "docsPage": "build/nextjs"
+    }
+  ]
+}
