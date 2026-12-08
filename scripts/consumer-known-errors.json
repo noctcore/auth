@@ -1,18 +1,1 @@
-[
-  {
-    "modes": ["node16"],
-    "file": "node_modules/@noctcore/auth-nestjs/dist/index.d.cts",
-    "code": "TS1479",
-    "message": "@nestjs/common",
-    "count": 1,
-    "reason": "#395: NestJS 12 is an ES module only package, and node16 forbids a CommonJS declaration file from requiring one. nodenext (TypeScript 5.8 and later) allows it."
-  },
-  {
-    "modes": ["node16"],
-    "file": "node_modules/@noctcore/auth-nestjs/dist/index.d.cts",
-    "code": "TS1479",
-    "message": "@nestjs/core",
-    "count": 1,
-    "reason": "#395: the same finding for @nestjs/core."
-  }
-]
+[]

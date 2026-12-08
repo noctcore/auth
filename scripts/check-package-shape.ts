@@ -56,7 +56,23 @@ try {
     // `exports` and so can never see lint-meta-rules' subpath entries. Every
     // supported consumer (Node 22, ESLint 9+ flat config) resolves through
     // `exports`, which `node16` and `bundler` both check.
-    const typesOk = run('attw', [tarball, '--profile', 'node16', '--format', 'table-flipped'], dir);
+    // A package whose `exports` carry no `require` condition is ES module only
+    // on purpose (NestJS 12 is too), so a CommonJS `require` resolving to ESM
+    // is its documented shape, not a finding. Every other rule still applies.
+    const esmOnly = !JSON.stringify(manifest.exports ?? {}).includes('"require"');
+
+    const typesOk = run(
+      'attw',
+      [
+        tarball,
+        '--profile',
+        'node16',
+        '--format',
+        'table-flipped',
+        ...(esmOnly ? ['--ignore-rules', 'cjs-resolves-to-esm'] : []),
+      ],
+      dir,
+    );
 
     if (!lintOk) failed.push(`${manifest.name} (publint)`);
     if (!typesOk) failed.push(`${manifest.name} (attw)`);
