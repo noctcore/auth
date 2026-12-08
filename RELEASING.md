@@ -84,7 +84,7 @@ touches `.changeset/`, `changelog/`, this file, `scripts/release-*` or the relea
 
 npm makes a trusted publish visible a few minutes after the job ends (0.14.0 took up to four
 minutes), so the plan job also counts a version as published when its release tag
-(`@noctcore/<name>@<version>` or `v<version>`) exists on origin, and prints a note when npm does not
+(`@noctcore/<name>@<version>`, the one the workflow pushes per package) exists on origin, and prints a note when npm does not
 show it yet. If a second approval request for `publish` appears right after a release anyway,
 reject it: everything is already published, and approving it fails with `E409 Cannot publish over
 previously staged version`.
