@@ -1,5 +1,11 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { serializeCookie, toPublicError, type AuthFailure, type CookieSpec } from '@noctcore/auth';
+import {
+  enforceNoStore,
+  serializeCookie,
+  toPublicError,
+  type AuthFailure,
+  type CookieSpec,
+} from '@noctcore/auth';
 
 // Every code the flows can return maps to a status. Anything else is a 400.
 const STATUS: Partial<Record<string, number>> = {
@@ -18,9 +24,11 @@ export function send(
   cookies: readonly CookieSpec[] = [],
   headers: Record<string, string> = {},
 ): void {
+  // `private, no-store`, whatever `headers` says: every answer here is about
+  // a session or sets a cookie, and a shared cache must never keep one.
+  enforceNoStore(res);
   res.writeHead(status, {
     'content-type': 'application/json',
-    'cache-control': 'no-store',
     // Reset and verification links carry their token in the URL.
     'referrer-policy': 'no-referrer',
     ...headers,

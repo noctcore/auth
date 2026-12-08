@@ -171,6 +171,10 @@ Every flow that issues a session hands it to `ctx.auth.setSession(issued)`, in a
 
 So the first procedure of a batch to reach `writesCookies` claims the request, and any other marked procedure in the same batch is refused before it runs: the client sees `internal`, and the server gets an `AuthConfigError`. Which one wins depends on timing, not on its place in the batch. As a backstop, a second `setSession`, `signOut` or `clearSession` call in one request throws before writing. Procedures without the marker share a batch freely.
 
+### Never cached
+
+A response that carries a session or a cookie (a session token on the request, any cookie the adapter writes, `ctx.auth.csrfToken()`) is `Cache-Control: private, no-store`. On the Node adapters the header holds over your `responseMeta` and anything else that sets one. On the fetch adapter tRPC builds the response from the headers your `responseMeta` returns, so wrap it: `responseMeta: authResponseMeta(yourResponseMeta)` (or `authResponseMeta()` when you have none) in every handler. [Caches in front of the app](/auth/learn/trust-proxy-and-client-ips/#caches-in-front-of-the-app) covers what to configure on a CDN.
+
 ## Rate limit tiers, per-user keys and exemptions
 
 `createAuthMiddlewares(t, { rateLimits })` takes named rules, checked when the middlewares are made (a bad name, a `limit` that is not a whole number of at least 1, a `window` that is not a duration longer than zero, or a bad `keyBy` throws an `AuthConfigError` at boot, and so does the same in a rule passed to `rateLimited`):

@@ -1066,7 +1066,7 @@ export const csrfHandout: readonly ConfigRow[] = [
     key: 'SessionCookies.csrfToken(request, response)',
     type: '{ csrfToken: string }',
     default: 'none',
-    does: 'On NestJS, returns the CSRF token of the request for a client that cannot read the cookie, from a `@Public()` GET route, and marks the response `no-store`.',
+    does: 'On NestJS, returns the CSRF token of the request for a client that cannot read the cookie, from a `@Public()` GET route, and marks the response `private, no-store` over any cache header the app sets later.',
   },
   {
     key: 'ctx.auth.csrfToken()',
@@ -1078,6 +1078,6 @@ export const csrfHandout: readonly ConfigRow[] = [
     key: 'authResponseMeta(responseMeta?)',
     type: '(opts) => ResponseMeta',
     default: 'none',
-    does: 'Wraps your tRPC `responseMeta` so its cache headers cannot replace the `no-store` on a response that handed out a token. Pass it to the tRPC handler.',
+    does: 'Wraps your tRPC `responseMeta` so its cache headers cannot replace the `private, no-store` on a response that carries a session or a cookie. Needed on the fetch adapter; the Node adapters hold the header anyway. Pass it to the tRPC handler.',
   },
 ];
