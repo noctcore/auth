@@ -159,8 +159,6 @@ describe('api keys: create', () => {
     [{ name: 'x'.repeat(101) }, 'invalid_name'],
     [{ name: 'line\nbreak' }, 'invalid_name'],
     [{ name: 42 }, 'invalid_name'],
-    [{ name: 'deploy \uD83D' }, 'invalid_name'],
-    [{ name: '\uDE00 deploy' }, 'invalid_name'],
     [{ scopes: 'repo:read' }, 'invalid_scopes'],
     [{ scopes: [1] }, 'invalid_scopes'],
   ])('refuses %o', async (input, reason) => {
@@ -177,6 +175,23 @@ describe('api keys: create', () => {
         ...(input as object),
       }),
     ).toMatchObject({ ok: false, code: 'forbidden', reason });
+  });
+
+  // Not in the `it.each` table above: a lone surrogate in a test title cannot cross a worker's websocket.
+  it('refuses a name with a lone surrogate, whichever half is left', async () => {
+    const t = apiKeyApp();
+    const owner = await t.user();
+
+    for (const name of ['deploy \uD83D', '\uDE00 deploy'])
+      expect(
+        await t.auth.apiKeys.create({
+          session: owner.session,
+          name,
+          scopes: ['repo:read'],
+          expiresIn: '1d',
+          meta: meta(),
+        }),
+      ).toMatchObject({ ok: false, code: 'forbidden', reason: 'invalid_name' });
   });
 
   it('accepts a name with an emoji, a valid surrogate pair, and stores it as typed', async () => {
