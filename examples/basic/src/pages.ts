@@ -44,18 +44,33 @@ function hasControlOrBackslash(value: string): boolean {
 }
 
 /**
+ * True for a normalized path that is a plain same-origin path: one `/`, then
+ * not another `/` or a backslash. Dot segments are resolved before this is
+ * asked, so `/..//evil.com` (which normalizes to `//evil.com`, a
+ * protocol-relative URL) fails here even though the input looked fine.
+ */
+function isPlainPath(path: string): boolean {
+  return path === '/' || /^\/[^/\\]/u.test(path);
+}
+
+/**
  * The path (with its query and fragment) when `value` is a path on `origin`,
- * else null. It must start with one `/`, hold no control character (the URL
- * parser drops a tab or newline, so `/\t/evil.com` would become `//evil.com`)
- * and no backslash, and must resolve to `origin` itself.
+ * else null. The input must start with one `/`, hold no control character
+ * (the URL parser drops a tab or newline, so `/\t/evil.com` would become
+ * `//evil.com`), no backslash and no encoded slash or backslash. The returned
+ * value is the normalized path and is checked itself: it never starts with
+ * `//`, so it is safe as a redirect target on the same origin.
  */
 export function sameOriginPath(value: string | null | undefined, origin: string): string | null {
-  if (!value?.startsWith('/') || hasControlOrBackslash(value)) return null;
+  if (!value?.startsWith('/') || hasControlOrBackslash(value) || /%(?:2f|5c)/iu.test(value))
+    return null;
 
   try {
     const url = new URL(value, origin);
 
-    return url.origin === new URL(origin).origin ? `${url.pathname}${url.search}${url.hash}` : null;
+    if (url.origin !== new URL(origin).origin || !isPlainPath(url.pathname)) return null;
+
+    return `${url.pathname}${url.search}${url.hash}`;
   } catch {
     return null;
   }
@@ -86,17 +101,24 @@ const SCRIPT = `
 
   let csrfToken = await csrf();
 
-  // The same rule as sameOriginPath in src/pages.ts.
+  // The same rule as sameOriginPath in src/pages.ts, checked on the normalized path.
   const target = () => {
     const path = spec.redirectTo;
 
-    if (typeof path !== 'string' || !path.startsWith('/') || /[\\u0000-\\u001f\\u007f\\\\]/.test(path))
+    if (
+      typeof path !== 'string' ||
+      !path.startsWith('/') ||
+      /[\\u0000-\\u001f\\u007f\\\\]/.test(path) ||
+      /%(?:2f|5c)/i.test(path)
+    )
       return null;
 
     try {
       const url = new URL(path, location.origin);
 
-      return url.origin === location.origin ? url.pathname + url.search + url.hash : null;
+      return url.origin === location.origin && /^\\/([^/\\\\]|$)/.test(url.pathname)
+        ? url.pathname + url.search + url.hash
+        : null;
     } catch {
       return null;
     }
