@@ -107,6 +107,10 @@ export function buildRouter(auth: TestAuth) {
 
   return t.router({
     health: publicProcedure.query(() => ({ ok: true })),
+    // A subscription, which tRPC serves over HTTP as an event stream.
+    events: publicProcedure.subscription(async function* () {
+      yield { n: 1 };
+    }),
     whoami: publicProcedure.query(async ({ ctx }) => ({
       user: (await ctx.auth.user())?.id ?? null,
     })),

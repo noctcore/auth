@@ -18,7 +18,9 @@
 //   builds its `Response` from the headers as they are, `authResponseMeta`
 //   drops the app's cache headers on such a response). On the fetch adapter
 //   without `authResponseMeta` the app's headers win: the Build page says to
-//   wrap it.
+//   wrap it. A subscription's event stream keeps the `no-transform` tRPC
+//   asks for: `private, no-store, no-transform` on the Node adapter, and on
+//   the fetch adapter tRPC's own `no-cache, no-transform` joined by the mark.
 // Learn: Trust proxy and client IPs, "Caches in front of the app"; Build, "Use with tRPC"
 import { NO_STORE } from '@noctcore/auth';
 import type { ResponseMeta } from '@trpc/server/http';
@@ -69,6 +71,20 @@ function expectPrivate(headers: Headers): void {
   expect(headers.get('cdn-cache-control')).toBeNull();
 }
 
+/** A signed-in browser opening the `events` subscription's stream, with its headers. */
+async function signedInStream(): Promise<Headers> {
+  const browser = new Browser(env);
+
+  await browser.client.health.query();
+  await browser.client.login.mutate({ email: EMAIL, password: PASSWORD });
+  const response = await browser.fetch(`${env.url}/events`, { method: 'GET' });
+
+  expect(response.headers.get('content-type')).toContain('text/event-stream');
+  await response.text();
+
+  return response.headers;
+}
+
 describe('A703: a session response kept by a CDN through tRPC', () => {
   it.each(['headers', 'object'] as const)(
     'keeps them private on the Node adapter even with an unwrapped responseMeta (%s form)',
@@ -98,4 +114,29 @@ describe('A703: a session response kept by a CDN through tRPC', () => {
       expect(seen.again.get('cdn-cache-control')).toBe(PUBLIC);
     },
   );
+
+  it.each(['unwrapped', 'wrapped'] as const)(
+    "keeps a signed-in subscription's stream private and its no-transform on the Node adapter (%s)",
+    async (form) => {
+      env = await boot({
+        transport: 'node',
+        responseMeta: form === 'wrapped' ? authResponseMeta(appMeta.headers) : appMeta.headers,
+      });
+
+      const headers = await signedInStream();
+
+      expect(headers.get('cache-control')).toBe(`${NO_STORE}, no-transform`);
+      expect(headers.get('cdn-cache-control')).toBeNull();
+    },
+  );
+
+  it("keeps a signed-in subscription's stream private on the fetch adapter, joined to tRPC's own", async () => {
+    env = await boot({ transport: 'fetch', responseMeta: authResponseMeta(appMeta.headers) });
+
+    const headers = await signedInStream();
+
+    // tRPC sets its stream headers over the context's, then joins the context's to them.
+    expect(headers.get('cache-control')).toBe(`no-cache, no-transform, ${NO_STORE}`);
+    expect(headers.get('cdn-cache-control')).toBeNull();
+  });
 });
