@@ -16,7 +16,7 @@ npm run db:push               # creates the tables in the public schema
 npm start                     # http://localhost:3000
 ```
 
-The kit on `main` follows `main`, so it can use a change that is not released yet. For a copy that matches a release, add its release tag: `npx degit noctcore/auth/examples/nestjs#v<version> my-app`. Tags from before the kits stood alone hold examples that only run inside the repository.
+The kit on `main` follows `main`, so it can use a change that is not released yet. For a copy that matches a release, add its release tag: `npx degit noctcore/auth/examples/nestjs#v<version> my-app`. A tag copy works from the first release after 0.15.0: 0.15.0 and earlier tags hold examples that only run inside the repository.
 
 Bun works the same way (`bun install`, `bun run db:push`, `bun run start`). The `.devcontainer` folder opens the kit in a dev container with the services next to it.
 
