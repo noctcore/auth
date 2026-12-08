@@ -90,6 +90,24 @@ describe('fixed-window rate limit', () => {
     expect(await throttle.noticeOnce('k', clock.now() + MIN)).toBe(true);
   });
 
+  it('lets the notice marker lapse a second before its window ends, so it never outlives it', async () => {
+    const resetAt = clock.now() + MIN;
+
+    expect(await throttle.noticeOnce('k', resetAt)).toBe(true);
+    clock.advance(MIN - 1_001);
+    expect(await throttle.noticeOnce('k', resetAt)).toBe(false);
+    clock.advance(1);
+    expect(await throttle.noticeOnce('k', resetAt)).toBe(true);
+
+    // A window inside the margin still gets its marker, for a millisecond.
+    const late = clock.now() + 500;
+
+    expect(await throttle.noticeOnce('late', late)).toBe(true);
+    expect(await throttle.noticeOnce('late', late)).toBe(false);
+    clock.advance(1);
+    expect(await throttle.noticeOnce('late', late)).toBe(true);
+  });
+
   it('peeks without counting: refused once the window holds the limit, until it ends', async () => {
     const rule = { limit: 2, window: '1m' } as const;
 

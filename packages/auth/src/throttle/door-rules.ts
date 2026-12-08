@@ -23,7 +23,12 @@ export interface DoorRulesInput<D extends string> {
   readonly defaults: Readonly<Record<D, DoorRule>>;
   /** The app's rules (`throttle.doors`); a door left out or null keeps its default. */
   readonly doors: Partial<Record<D, DoorRule | null | undefined>>;
-  /** The doors that take `perAddress`. */
+  /**
+   * The daily doors: they take `perAddress`, and their window is at least
+   * `MIN_DAILY_WINDOW_MS` (a refund tells its window from the next by half
+   * a window, which a window of seconds cannot give across a store's round
+   * trip).
+   */
   readonly perAddressDoors: readonly D[];
   /**
    * The throttle's per-IP key (`Throttle.ipKey`), so a `perAddress` entry
@@ -32,19 +37,31 @@ export interface DoorRulesInput<D extends string> {
   readonly ipKey: (ip: string) => string;
 }
 
+/** The shortest window a daily door takes: one minute. */
+const MIN_DAILY_WINDOW_MS = 60_000;
+
 export class DoorRules<D extends string> {
   readonly #rules = new Map<D, ResolvedDoorRule>();
   /** Per door, the limit for each named caller, under its per-IP key. */
   readonly #perAddress = new Map<D, ReadonlyMap<string, number>>();
 
   constructor({ defaults, doors, perAddressDoors, ipKey }: DoorRulesInput<D>) {
-    // Every rule the app set is checked, under a key that names no door (a
-    // misspelling, never read) too. Left out or null: nothing to check.
+    const names = Object.keys(defaults) as D[];
+
+    // A key that names no door (a misspelling) would never be read: the door
+    // it meant would quietly keep its default, so it is refused, null too.
+    // Every rule set under a real door is checked; left out or null keeps
+    // the default.
     for (const [door, set] of Object.entries(doors) as [D, DoorRule | null | undefined][]) {
+      if (!names.includes(door))
+        throw new AuthConfigError(
+          `throttle.doors.${door} is not a door; the doors are ${names.join(', ')}`,
+        );
+
       if (set !== undefined && set !== null) checkRule(door, set, perAddressDoors);
     }
 
-    for (const door of Object.keys(defaults) as D[]) {
+    for (const door of names) {
       const fallback = defaults[door];
       // Left out or null: the door reads its default.
       const set = doors[door] ?? undefined;
@@ -86,6 +103,9 @@ function checkRule<D extends string>(door: D, rule: DoorRule, perAddressDoors: r
   // A door rule has no default limit to fall back on: a missing one is refused too.
   assertWindowRule(name, { limit: rule.limit ?? Number.NaN, windowMs });
   assertOneOf(`${name}.mode`, rule.mode, ['enforce', 'log']);
+
+  if (perAddressDoors.includes(door) && windowMs < MIN_DAILY_WINDOW_MS)
+    throw new AuthConfigError(`${name}.window must be at least 1m on a daily budget`);
 
   if (rule.perAddress !== undefined && rule.perAddress !== null && !perAddressDoors.includes(door))
     throw new AuthConfigError(`${name}.perAddress is only for ${perAddressDoors.join(' and ')}`);

@@ -191,7 +191,11 @@ export interface Hit {
   readonly firstRefusal: boolean;
 }
 
-/** A `Hit` with the end of the window it was counted in, in ms since the epoch. */
+/**
+ * A `Hit` with the end of the window it was counted in, in ms since the epoch.
+ *
+ * @internal Returned by `Throttle.windowHit`, for the core's door limits.
+ */
 export interface WindowHit extends Hit {
   readonly resetAt: number;
 }

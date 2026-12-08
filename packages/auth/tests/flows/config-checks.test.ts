@@ -194,21 +194,46 @@ describe('door rules', () => {
     expect(reasons).toEqual(['unknown_user', 'ip_daily_budget']);
   });
 
-  it('refuses a broken rule under a key that names no door, as the doors themselves', () => {
+  it('refuses a key that names no door, and lists the doors', () => {
+    // The list runs through every door, the daily budgets last.
+    const doors = 'login, register, password-reset-request,';
+
+    // A well-formed rule under a misspelt key would never be read, so the door
+    // it meant would keep its default: refused, as null and undefined are.
+    for (const rule of [
+      { limit: 300, window: '24h' },
+      { limit: 0, window: '24h' },
+      null,
+      undefined,
+    ])
+      expect(() => setup({ throttle: { doors: { login_daily: rule } as never } })).toThrow(
+        `throttle.doors.login_daily is not a door; the doors are ${doors}`,
+      );
+
+    expect(() => setup({ throttle: { doors: { login_daily: null } as never } })).toThrow(
+      /, login-daily, register-daily$/,
+    );
+
+    // Null or undefined under a real door keeps its default.
+    for (const rule of [null, undefined])
+      expect(() => setup({ throttle: { doors: { login: rule } as never } })).not.toThrow();
+  });
+
+  it('refuses a daily budget window under a minute', () => {
+    for (const door of ['login-daily', 'register-daily'] as const) {
+      expect(() => setup({ throttle: { doors: { [door]: { limit: 5, window: '59s' } } } })).toThrow(
+        `throttle.doors.${door}.window must be at least 1m on a daily budget`,
+      );
+
+      expect(() =>
+        setup({ throttle: { doors: { [door]: { limit: 5, window: '1m' } } } }),
+      ).not.toThrow();
+    }
+
+    // The burst doors take any window.
     expect(() =>
-      setup({ throttle: { doors: { 'login-dayly': { limit: 0, window: '24h' } } as never } }),
-    ).toThrow('throttle.doors.login-dayly.limit must be a whole number of at least 1');
-
-    expect(() =>
-      setup({ throttle: { doors: { 'login-dayly': { limit: 3, window: 'soon' } } as never } }),
-    ).toThrow('throttle.doors.login-dayly.window must be a duration');
-
-    // A well-formed rule, null or undefined, under such a key or a door, is left alone.
-    for (const door of ['login-dayly', 'login'])
-      expect(() => setup({ throttle: { doors: { [door]: undefined } as never } })).not.toThrow();
-
-    for (const rule of [{ limit: 3, window: '1m' }, null])
-      expect(() => setup({ throttle: { doors: { 'login-dayly': rule } as never } })).not.toThrow();
+      setup({ throttle: { doors: { login: { limit: 5, window: '10s' } } } }),
+    ).not.toThrow();
   });
 
   it('enforces a door the app puts in enforce mode, and logs one it puts in log mode', async () => {
