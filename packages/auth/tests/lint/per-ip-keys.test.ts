@@ -1234,28 +1234,38 @@ describe('the per-IP key guard', () => {
     20_000,
   );
 
-  // The flat destructuring patterns and the line mapping, at 2 MB. Before they were
-  // scanned once, a `{` followed by a run of `ip ` took about 12 s at 100 KB, and a
-  // single line of hits took seconds to map to lines (about 2 s at 1 MB).
+  // The flat destructuring patterns and the line mapping. Before they were scanned
+  // once, a `{` followed by a run of `ip ` took about 12 s at 100 KB, and a single
+  // line of hits took seconds to map to lines (about 2 s at 1 MB). The limit is
+  // relative: a run may take at most 12 times a run over the same amount of
+  // ordinary code, plus a second, so a slow CI machine does not fail it while a
+  // quadratic scan (hundreds of times slower at these sizes) always does.
   it.each([
-    ['a brace and a long run of ip', '{', 'ip ', ''],
-    ['a meta key and a long run of ip', 'meta: {', ' ip', ''],
-    ['a brace, a long run of ip and a type colon', '{', 'ip ', '}: '],
-    ['a brace, a long run of ip and a source', '{', 'ip ', '} = '],
-    ['one line of destructures of meta', '', '{ip}=meta ', ''],
-    ['one line of typed destructures', '', '{ip}: RequestMeta ', ''],
-    ['one line of member reads', '', 'meta.ip ', ''],
+    ['a brace and a long run of ip', 200_000, '{', 'ip ', ''],
+    ['a meta key and a long run of ip', 200_000, 'meta: {', ' ip', ''],
+    ['a brace, a long run of ip and a type colon', 200_000, '{', 'ip ', '}: '],
+    ['a brace, a long run of ip and a source', 200_000, '{', 'ip ', '} = '],
+    ['one line of destructures of meta', 2_000_000, '', '{ip}=meta ', ''],
+    ['one line of typed destructures', 2_000_000, '', '{ip}: RequestMeta ', ''],
+    ['one line of member reads', 2_000_000, '', 'meta.ip ', ''],
   ])(
-    'reads %s at 2 MB in linear time',
-    (_, head, unit, tail) => {
-      const text = head + unit.repeat(Math.ceil(2_000_000 / unit.length)) + tail;
-      const started = performance.now();
+    'reads %s in linear time',
+    (_, size, head, unit, tail) => {
+      const timed = (text: string): number => {
+        const started = performance.now();
 
-      rawReads(door, text);
+        rawReads(door, text);
 
-      expect(performance.now() - started).toBeLessThan(5000);
+        return performance.now() - started;
+      };
+
+      const filler = 'const total = first + second;\n';
+      const baseline = timed(filler.repeat(Math.ceil(size / filler.length)));
+      const shaped = timed(head + unit.repeat(Math.ceil(size / unit.length)) + tail);
+
+      expect(shaped).toBeLessThan(baseline * 12 + 1000);
     },
-    30_000,
+    120_000,
   );
 
   it('allows the rateLimitIpKey fallback only in auth-trpc', () => {
