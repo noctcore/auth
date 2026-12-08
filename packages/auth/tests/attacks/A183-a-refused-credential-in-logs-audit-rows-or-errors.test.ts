@@ -1,4 +1,4 @@
-// A743: a refused credential copied into a log line, an audit row or an error.
+// A183: a refused credential copied into a log line, an audit row or an error.
 //
 // A door that refuses a value still sees it. If it logged what it was shown,
 // wrote it into the audit row of the failure, or echoed it in the error it
@@ -8,7 +8,7 @@
 // often a real one (a leaked reset link pasted into the wrong form), so the
 // copy would be a working credential.
 //
-// Every credential of A742 is minted and presented at every door made for
+// Every credential of A182 is minted and presented at every door made for
 // another; then every log line, every audit row and every answer and thrown
 // error of the run is searched for each credential, and for its secret part
 // (the longest segment of a dotted or underscored value, a code without its
@@ -18,7 +18,7 @@
 //   value), shared/describe-error.ts (a logged error is named, not quoted),
 //   each door's refusal (a code and a reason, never the input); per-kind
 //   checks: A154 (API keys), A173 (device logins).
-// Learn: Why tokens are hashed (/auth/learn/why-tokens-are-hashed/); core attacks A154, A173, A742
+// Learn: Why tokens are hashed (/auth/learn/why-tokens-are-hashed/); core attacks A154, A173, A182
 import { describe, expect, it } from 'vitest';
 
 import { DOORS, knockEverywhere, purposeWorld } from './purpose-world';
@@ -36,7 +36,7 @@ const text = (value: unknown) => {
   return JSON.stringify(value) ?? String(value);
 };
 
-describe('A743: a refused credential copied into a log line, an audit row or an error', () => {
+describe('A183: a refused credential copied into a log line, an audit row or an error', () => {
   it('appears in no log line, audit row, answer or thrown error', async () => {
     const w = await purposeWorld();
     const { credentials, knocks } = await knockEverywhere(w);

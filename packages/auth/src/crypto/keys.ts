@@ -12,7 +12,7 @@
  * part of the message every key is derived from, so a value made under one
  * key (a session handle, say) never verifies under another (a device
  * cookie), under the current secret or a previous one. A shared key would
- * make every door a door for every value it signs (attacks A740 to A743).
+ * make every door a door for every value it signs (attacks A180 to A183).
  */
 import { encodeHexLowerCase } from '@oslojs/encoding';
 import { hmacSha256Hex, secretsEqual } from './hash';

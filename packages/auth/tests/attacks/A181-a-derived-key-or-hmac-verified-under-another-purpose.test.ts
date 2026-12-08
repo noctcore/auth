@@ -1,4 +1,4 @@
-// A741: a value keyed for one purpose verified where another purpose verifies.
+// A181: a value keyed for one purpose verified where another purpose verifies.
 //
 // One server secret keys everything: stored code HMACs, trusted-device
 // cookies, public session handles, and every keyed hash (recovery codes,
@@ -193,18 +193,18 @@ async function run(doors: readonly Door[]) {
   return crossed;
 }
 
-describe('A741: a value keyed for one purpose verified where another purpose verifies', () => {
+describe('A181: a value keyed for one purpose verified where another purpose verifies', () => {
   it('has a door for every root key purpose', () => {
     expect(
       Object.keys(ROOT_DOORS).sort(),
-      'A purpose in ROOT_KEY_PURPOSE has no door in A741: add one before shipping it',
+      'A purpose in ROOT_KEY_PURPOSE has no door in A181: add one before shipping it',
     ).toEqual(Object.keys(ROOT_KEY_PURPOSE).sort());
   });
 
   it('has a door for every keyed-hash purpose', () => {
     expect(
       Object.keys(KEYED_DOORS).sort(),
-      'A purpose in KEYED_HASH_PURPOSE has no door in A741: add one before shipping it',
+      'A purpose in KEYED_HASH_PURPOSE has no door in A181: add one before shipping it',
     ).toEqual(Object.keys(KEYED_HASH_PURPOSE).sort());
   });
 

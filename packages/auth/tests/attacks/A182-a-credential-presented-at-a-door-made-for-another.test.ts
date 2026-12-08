@@ -1,4 +1,4 @@
-// A742: a credential presented at a door made for another kind of credential.
+// A182: a credential presented at a door made for another kind of credential.
 //
 // The app hands out many bearer values: the session token, the trusted-device
 // cookie, session handles, CSRF tokens, mailed links, codes and tickets, the
@@ -79,9 +79,9 @@ const ROOT_CARRIERS: Record<keyof typeof ROOT_KEY_PURPOSE, Carrier> = {
   sessionHandles: 'session handle',
 };
 
-describe('A742: a credential presented at a door made for another kind of credential', () => {
+describe('A182: a credential presented at a door made for another kind of credential', () => {
   it('names the credential behind every purpose in the registry', async () => {
-    const message = 'A purpose has no row in the A742 carriers: name its credential, or why none';
+    const message = 'A purpose has no row in the A182 carriers: name its credential, or why none';
 
     expect(Object.keys(TOKEN_CARRIERS).sort(), message).toEqual(Object.keys(TOKEN_PURPOSE).sort());
 
