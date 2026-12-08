@@ -16,7 +16,7 @@
 // custom `email.normalize`: the custom normaliser gets the raw input first and
 // the shared output checks run on what it returns, so one that folds NFKC
 // lands the address on the victim's own spelling (one account, not a second),
-// and one that does not is refused for having no `@`.
+// and one that does not is refused: its output may not hold either lookalike.
 //
 // Stopped by: shared/email.ts: the unicode policy refuses control, format, separator,
 //   private-use, unassigned and default-ignorable code points, anything NFKC would change,
@@ -27,7 +27,8 @@
 //   by design: the verification mail is the check, and THREAT_MODEL.md names the residual risk.
 //   A fullwidth or small commercial at: `standard` refuses any non-ASCII character
 //   (`invalid_email`), `ascii` answers `email_not_ascii`, `unicode` refuses what NFKC would
-//   change; a custom normaliser's output must hold exactly one ASCII `@` (`isUsableOutput`).
+//   change; a custom normaliser's output must hold exactly one ASCII `@` and no U+FF20 or
+//   U+FE6B (`UNSAFE_OUTPUT` in `isUsableOutput`).
 // Learn: Security defaults (/auth/security/)
 import { describe, expect, it } from 'vitest';
 
@@ -145,10 +146,13 @@ describe('A090: a lookalike address under the unicode email policy', () => {
         return /^[^\s@,;:<>()"\\[\]]+@[^\s@,;:<>()"\\[\]]+$/u.test(value) ? value : null;
       };
 
-    it('is refused through a custom normaliser that does not fold it: the output has no @', async () => {
+    it('is refused through a custom normaliser that does not fold it: the shared output check', async () => {
+      // Without a real @ the normaliser's own shape check answers null. With one beside
+      // the lookalike the output holds exactly one ASCII @ and passes it, so the shared
+      // output check is what refuses the last two.
       const t = setup({ email: { normalize: mailbox((email) => email) } });
 
-      for (const [, email] of AT_LOOKALIKES.slice(0, 2)) {
+      for (const [, email] of AT_LOOKALIKES) {
         expect(t.auth.normalizeEmail(email)).toBeNull();
 
         expect(await t.auth.register({ email, password: PASSWORD, meta: meta() })).toMatchObject({

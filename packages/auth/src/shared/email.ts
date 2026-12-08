@@ -18,9 +18,10 @@ export type NormalizedEmail = string & { readonly __normalizedEmail: true };
  *   non-ASCII character (answered `invalid_email`). Internationalised domains
  *   must arrive as punycode.
  * - Every policy, built in or custom, refuses an address with whitespace, a
- *   control character or an RFC 5322 special other than the one `@`
- *   (`, ; : < > ( ) " \\ [ ]`): one address must stay one plain mailbox in a
- *   mail header. Every built-in policy takes only a host name as the domain:
+ *   control character, an RFC 5322 special other than the one `@`
+ *   (`, ; : < > ( ) " \\ [ ]`), a lone UTF-16 surrogate, or a fullwidth or
+ *   small commercial at (U+FF20, U+FE6B): one address must stay one plain
+ *   mailbox in a mail header, and one spelling when it is stored. Every built-in policy takes only a host name as the domain:
  *   letter-digit-hyphen labels of 1 to 63 characters, no empty label, a last
  *   label that is not all digits (see `isHostName`). The `unicode` policy
  *   also takes only a domain the URL parser keeps exactly as typed (see
@@ -76,8 +77,13 @@ const NON_ASCII = /[^\p{ASCII}]/u;
 // one `@`: `,` and `;` (a list of recipients), `<` and `>` (a display name),
 // `:` (group syntax), `(` and `)` (a comment the parser strips), `"` and `\\`
 // (quoting) and `[` and `]` (a domain literal). Built-in and custom policies
-// share this one rule, so one accepted address is one plain mailbox.
-const UNSAFE_OUTPUT = /[\p{Cc}\p{White_Space}\u2028\u2029,;:<>()"\\[\]]/u;
+// share this one rule, so one accepted address is one plain mailbox. Also a
+// lone surrogate (not text: UTF-8 stores it as U+FFFD, so two spellings would
+// store as one, and a row's JSON data cannot hold it), and the fullwidth and
+// small commercial at (U+FF20, U+FE6B), which render as a second `@`: the
+// built-in policies refuse all of these already, and a custom normaliser's
+// output is held to the same.
+const UNSAFE_OUTPUT = /[\p{Cc}\p{Cs}\p{White_Space}\u2028\u2029,;:<>()"\\[\]\uFF20\uFE6B]/u;
 // A DNS label in its ASCII form: letters, digits and hyphens, 1 to 63 of
 // them, not starting or ending with a hyphen.
 const LDH_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u;
@@ -438,7 +444,7 @@ function checkCustomNormalizer(normalize: EmailNormalizer): void {
 
     if (!isUsableOutput(first))
       throw new AuthConfigError(
-        `email.normalize must return null or an address with exactly one @, a non-empty local part and domain, no whitespace, control characters or RFC 5322 specials (, ; : < > ( ) " \\ [ ]), at most ${MAX_LENGTH} bytes (${describeSample(index)})`,
+        `email.normalize must return null or an address with exactly one @, a non-empty local part and domain, no whitespace, control characters, RFC 5322 specials (, ; : < > ( ) " \\ [ ]), lone surrogates or fullwidth at signs, at most ${MAX_LENGTH} bytes (${describeSample(index)})`,
       );
 
     if (second !== first)

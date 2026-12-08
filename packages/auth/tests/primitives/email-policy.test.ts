@@ -327,6 +327,13 @@ describe('the characters every policy refuses', () => {
     'victim@[192.0.2.1]',
     'a[b]@example.com',
     'ada\u0000@example.com',
+    // Not text: stored as U+FFFD (one spelling for two addresses), refused in JSON.
+    'ad\uD800a@example.com',
+    'ada@exa\uDC00mple.com',
+    // A second at that renders like the first.
+    'paypal\uFF20example.com@evil.example',
+    'ada\uFE6B@example.com',
+    'ada@evil.example\uFF20example.com',
   ];
 
   // Refuses only what the startup sample probes (a quoted local part), then
