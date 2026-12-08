@@ -17,6 +17,7 @@ import {
   emailChange,
   emailVerification,
   essentials,
+  ipKeys,
   legacySessionsOptions,
   lockout,
   nestjsAdapterOptions,
@@ -329,7 +330,7 @@ Put the token in the path or the fragment, not the query string, and send `Refer
 
 ## Throttle
 
-Two keys: `throttle.lockout` for the login lockout, `throttle.doors` for the per-door rate limits. Each rule is `{ limit, window }`; a part you leave out keeps its default.
+Three keys: `throttle.lockout` for the login lockout, `throttle.doors` for the per-door rate limits, `throttle.ipv6Prefix` for how a per-IP limit names its caller. Each rule is `{ limit, window }`; a part you leave out keeps its default.
 
 ### Lockout
 
@@ -413,6 +414,18 @@ Source: `core/auth-core.ts`, `core/plugin-context.ts`.
 **Mail budgets are spent before the mail is handed over.** `password-reset-mail`, `email-verification-request` and `email-change-request` count a request even when its mail is then dropped or fails (see [Mail](/auth/build/mail/#a-dropped-or-failed-mail-still-spends-the-budget)).
 
 **The per-address door has a trade-off**: anyone who knows an address can spend its budget and block that address's code-mode reset for 15 minutes. Link-mode reset, the default, does not use it.
+
+### Per-IP keys
+
+How every per-IP limit names its caller: the door limits keyed by IP, the lockout's `perAccountIp`, the plugins' per-IP windows and the tRPC adapter's `rateLimited`. Source: `throttle/ip-key.ts`.
+
+<ConfigTable rows={ipKeys} />
+
+A limit counts the address in one canonical form, not as the request spelled it: IPv4 in dotted decimal, an IPv4-mapped address (`::ffff:203.0.113.9`) as the IPv4 address, any other IPv6 address in RFC 5952 form (lowercase, shortest, zone id dropped). So `::1` and `0:0:0:0:0:0:0:1` are one caller.
+
+An IPv6 address is then cut to its first `ipv6Prefix` bits, because one home line or server normally owns a whole /64 and could otherwise send each request from a new address. With the default, `2001:db8:1:2::a` and `2001:db8:1:2:ffff::b` share one budget, written `2001:db8:1:2::/64` in the counter store. A smaller prefix groups more (a /48 or a /56 catches a caller who holds a whole site allocation) at the cost of putting more of your real users behind one budget; `128` groups nothing. IPv4 addresses are always counted one by one. Text that is not an address (an adapter's `unknown`) is counted under a hash of the text, apart from every address.
+
+Audit rows, session records and the session list keep the full address; only the counter keys change.
 
 ## Collaborators
 
@@ -542,6 +555,7 @@ Source: `plugins/device-code/options.ts`. Guide: [Device-code login](/auth/build
 - `throttle.lockout.durations` is not a list, is empty, has an entry that is not a duration or is zero, or is set together with `baseLock` or `maxLock`;
 - `throttle.lockout.revealLocked` or `throttle.lockout.permanent.trustedDevices` is not `true` or `false`;
 - `throttle.lockout.countSuccesses` is not `true` or `false`;
+- `throttle.ipv6Prefix` is not a whole number from 32 to 128;
 - `throttle.lockout.permanent.afterLocks` is not a whole number of at least 1;
 - `previousSecret` holds a value that is not a string or bytes, is shorter than the minimum for `secret`, or repeats `secret` or another previous secret (an empty string counts as shorter), or is a list with an empty slot;
 - `plugins` is not a list, holds an empty slot or an entry that is not a plugin with an `id`, a plugin's `flows` is not a function or its `requires` is not a list;

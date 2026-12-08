@@ -496,6 +496,16 @@ export const lockout: readonly ConfigRow[] = [
   },
 ];
 
+/** How a per-IP limit names its caller. */
+export const ipKeys: readonly ConfigRow[] = [
+  {
+    key: 'throttle.ipv6Prefix',
+    type: 'number',
+    default: '`64`',
+    does: 'The IPv6 network, in bits, that every per-IP limit counts as one caller. Must be a whole number from 32 to 128. See [Per-IP keys](#per-ip-keys).',
+  },
+];
+
 /** `throttle.doors`: the key is the door, `does` is what the limit is keyed by. */
 export const doors: readonly ConfigRow[] = [
   { key: 'login', default: "10 per `'1m'`", does: 'IP' },
