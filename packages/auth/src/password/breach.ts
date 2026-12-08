@@ -8,6 +8,12 @@
  * `unavailable` and the flow accepts the password, logs it and counts it. A
  * breach list being down must not stop anyone from registering.
  *
+ * Each range answer is kept per prefix for `cache.ttlMs` (an hour by
+ * default), so a busy sign-in path (`password.breachCheckAtLogin`) does not
+ * call the API on every request. The cache is keyed on the five-character
+ * prefix alone and holds only the listed suffixes: no user id, no password,
+ * no verdict of any one account. An `unavailable` answer is never kept.
+ *
  * `check` returns the verdict with its cause (`BreachOutcome`), and the
  * optional `onResult` hook gets the same outcome for every call, so an
  * operator can tell a timeout from a changed response format. An outcome never
@@ -19,6 +25,7 @@
 import { sha1 } from '@oslojs/crypto/sha1';
 import { encodeHexUpperCase } from '@oslojs/encoding';
 
+import { systemClock, type Clock } from '../ports/clock';
 import type { Logger } from '../ports/logger';
 import { silentLogger } from '../ports/logger';
 import {
@@ -27,7 +34,8 @@ import {
   type OutcomeHook,
   type UnavailableOutcome,
 } from '../ports/provider-outcome';
-import { assertFunction, assertPositive, assertString } from '../shared/config-checks';
+import { assertCount, assertFunction, assertPositive, assertString } from '../shared/config-checks';
+import { AuthConfigError } from '../shared/errors';
 
 export type BreachVerdict = 'clean' | 'breached' | 'unavailable';
 
@@ -61,6 +69,27 @@ export interface PwnedPasswordsOptions {
   readonly onResult?: OutcomeHook<BreachOutcome>;
   /** Where a failing `onResult` is reported. Default silent. */
   readonly logger?: Logger;
+  /**
+   * How long a range answer is kept, per prefix, and how many prefixes at
+   * most (the oldest goes first). Default `{ ttlMs: 3600000, maxEntries: 256 }`;
+   * one entry holds a prefix's listed suffixes, about 32 KB. False keeps none.
+   */
+  readonly cache?: PwnedPasswordsCacheOptions | false;
+  /** What the cache reads the time from. Default the system clock. */
+  readonly clock?: Clock;
+}
+
+export interface PwnedPasswordsCacheOptions {
+  /** Default 3600000 ms (an hour). */
+  readonly ttlMs?: number;
+  /** Default 256. */
+  readonly maxEntries?: number;
+}
+
+/** A prefix's listed suffixes (count above zero), each followed by a newline, and when they lapse. */
+interface CachedRange {
+  readonly listed: string;
+  readonly expiresAt: number;
 }
 
 const RANGE_LINE = /^([0-9A-F]{35}):(\d+)$/u;
@@ -72,6 +101,87 @@ function assertPwnedPasswordsOptions(options: PwnedPasswordsOptions): void {
   assertString('pwnedPasswords: userAgent', options.userAgent);
   assertString('pwnedPasswords: baseUrl', options.baseUrl);
   assertFunction('pwnedPasswords: onResult', options.onResult);
+
+  const clock: unknown = options.clock;
+
+  if (clock !== undefined && clock !== null && typeof (clock as Clock).now !== 'function')
+    throw new AuthConfigError('pwnedPasswords: clock must be a clock with now()');
+
+  const { cache } = options;
+
+  if (cache === undefined || cache === null || cache === false) return;
+  if (typeof cache !== 'object')
+    throw new AuthConfigError('pwnedPasswords: cache must be an object or false');
+
+  assertPositive('pwnedPasswords: cache.ttlMs', cache.ttlMs);
+  assertCount('pwnedPasswords: cache.maxEntries', cache.maxEntries);
+}
+
+/** The range answers of one checker, by prefix; a lapsed entry goes when fetched again or pushed out. */
+class RangeCache {
+  readonly #entries = new Map<string, CachedRange>();
+  readonly #ttlMs: number;
+  readonly #maxEntries: number;
+  readonly #clock: Clock;
+
+  constructor(options: PwnedPasswordsCacheOptions, clock: Clock) {
+    this.#clock = clock;
+    this.#ttlMs = options.ttlMs ?? 3600000;
+    this.#maxEntries = options.maxEntries ?? 256;
+  }
+
+  get(prefix: string): string | undefined {
+    const entry = this.#entries.get(prefix);
+
+    if (!entry) return undefined;
+
+    // A lapsed entry stays until it is fetched again or pushed out: entries
+    // lapse in the order they were stored, so it is always the oldest.
+    return entry.expiresAt > this.#clock.now() ? entry.listed : undefined;
+  }
+
+  set(prefix: string, listed: string): void {
+    // Moved to the newest place, and never counted against the cap twice (two
+    // checks of one prefix can both fetch).
+    this.#entries.delete(prefix);
+
+    if (this.#entries.size >= this.#maxEntries) {
+      const [oldest] = this.#entries.keys();
+
+      this.#entries.delete(oldest as string);
+    }
+
+    this.#entries.set(prefix, { listed, expiresAt: this.#clock.now() + this.#ttlMs });
+  }
+}
+
+/**
+ * The listed suffixes of a range body, each followed by a newline, or null
+ * when a line is not a range line. A suffix is 35 hex characters with no
+ * newline, so one found in the list is always a whole entry, never the end
+ * of one entry and the start of the next.
+ */
+function parseRange(body: string): string | null {
+  let listed = '';
+
+  for (const raw of body.split(/\r?\n/u)) {
+    // ASCII only: toUpperCase() folds some non-ASCII characters into ASCII
+    // ones (the ligature U+FB00 becomes "FF"), which would let a malformed
+    // line pass the format check below.
+    const line = raw.trim().replace(/[a-z]+/gu, (letters) => letters.toUpperCase());
+
+    if (line === '') continue;
+
+    const match = RANGE_LINE.exec(line);
+
+    // An error page served with 200, a captive portal, a changed format: not
+    // an answer about this password.
+    if (!match) return null;
+    // Count 0 is padding, never a breach.
+    if (Number(match[2]) > 0) listed += `${match[1]}\n`;
+  }
+
+  return listed;
 }
 
 export function pwnedPasswords(options?: PwnedPasswordsOptions | null): PwnedPasswordsChecker {
@@ -87,10 +197,17 @@ export function pwnedPasswords(options?: PwnedPasswordsOptions | null): PwnedPas
   const logger = options.logger ?? silentLogger;
   const { onResult } = options;
 
-  async function lookup(password: string): Promise<BreachOutcome> {
-    const digest = encodeHexUpperCase(sha1(new TextEncoder().encode(password)));
-    const prefix = digest.slice(0, 5);
-    const suffix = digest.slice(5);
+  const cache =
+    options.cache === false
+      ? null
+      : new RangeCache(options.cache ?? {}, options.clock ?? systemClock);
+
+  /** The prefix's listed suffixes, from the cache or the API; an outcome when the API cannot answer. */
+  async function range(prefix: string): Promise<string | UnavailableOutcome> {
+    const cached = cache?.get(prefix);
+
+    if (cached !== undefined) return cached;
+
     let body: string;
 
     try {
@@ -107,26 +224,22 @@ export function pwnedPasswords(options?: PwnedPasswordsOptions | null): PwnedPas
       return { verdict: 'unavailable', reason: failureReason(error) };
     }
 
-    let breached = false;
+    const listed = parseRange(body);
 
-    for (const raw of body.split(/\r?\n/u)) {
-      // ASCII only: toUpperCase() folds some non-ASCII characters into ASCII
-      // ones (the ligature U+FB00 becomes "FF"), which would let a malformed
-      // line pass the format check below.
-      const line = raw.trim().replace(/[a-z]+/gu, (letters) => letters.toUpperCase());
+    if (listed === null) return { verdict: 'unavailable', reason: 'unparsable-body' };
 
-      if (line === '') continue;
+    cache?.set(prefix, listed);
 
-      const match = RANGE_LINE.exec(line);
+    return listed;
+  }
 
-      // An error page served with 200, a captive portal, a changed format: not
-      // an answer about this password.
-      if (!match) return { verdict: 'unavailable', reason: 'unparsable-body' };
-      // Count 0 is padding, never a breach.
-      if (match[1] === suffix && Number(match[2]) > 0) breached = true;
-    }
+  async function lookup(password: string): Promise<BreachOutcome> {
+    const digest = encodeHexUpperCase(sha1(new TextEncoder().encode(password)));
+    const listed = await range(digest.slice(0, 5));
 
-    return { verdict: breached ? 'breached' : 'clean' };
+    if (typeof listed !== 'string') return listed;
+
+    return { verdict: listed.includes(digest.slice(5)) ? 'breached' : 'clean' };
   }
 
   async function check(password: string): Promise<BreachOutcome> {
