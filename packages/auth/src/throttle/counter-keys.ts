@@ -14,6 +14,8 @@ export function accountKey(normalizedEmail: string): string {
 export const counterKeys = {
   /** A fixed-window rate limit for one door and caller (a per-IP caller is `Throttle.ipKey` of the address). */
   rateLimit: (scope: string) => `rl:${scope}`,
+  /** Present once a rate limit's window has written its one audit row; lapses with the window. */
+  rateLimitNotice: (scope: string) => `rln:${scope}`,
   /** Present while the account is locked; its TTL is the lock. */
   lock: (account: string) => `lock:${account}`,
   /** Attempts from one IP against one account; `ip` is the per-IP key (`Throttle.ipKey`), never the raw address. */
