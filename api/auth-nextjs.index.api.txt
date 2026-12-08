@@ -49,6 +49,7 @@ GuardOptions [interface]
 GuardResult [type]<T> = { readonly ok: true; readonly value: T; } | Refusal
 MAX_TRUSTED_HOPS [const]: 16
 NextApiKeyFlows [interface]
+    readonly allowedScopes?: readonly string[]
     requireScope(verified: VerifiedApiKey, scope: string, meta?: RequestMeta): Promise<AuthResult<void>>
     verify(input: VerifyApiKeyInput): Promise<AuthResult<VerifiedApiKey>>
 NextAuth [type]<U extends AuthUser = AuthUser, A = unknown> = ReturnType<typeof createNextAuth<U, A>>

@@ -17,7 +17,8 @@
  *
  * - With `apiKey: { scope }` instead, none of the above: no CSRF check, no
  *   session cookie read, no cookie set, and the key from the `Authorization`
- *   header checked by the API keys plugin (`api-key.ts`), on every method.
+ *   header checked by the API keys plugin (`api-key.ts`), on every method the route
+ *   is exported for.
  *
  * Every response the wrapper returns, the handler's included, is marked
  * `Cache-Control: private, no-store` (the core's `markNoStore`), so an
@@ -119,10 +120,10 @@ function apiKeyRoute<U extends AuthUser, C>(
   entry: ApiKeyRouteOptions,
   handler: Handler<ApiKeyContext<U>, C>,
 ): Wrapped<C> {
-  assertApiKeyEntry(entry, options);
+  const scope = assertApiKeyEntry(entry, options);
 
   return async (request, segment) => {
-    const checked = await checkApiKey<U>(request, options, entry);
+    const checked = await checkApiKey<U>(request, options, scope);
 
     if (!checked.ok) return finish(checked.response, []);
 

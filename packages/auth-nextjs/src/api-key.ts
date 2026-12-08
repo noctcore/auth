@@ -22,7 +22,9 @@
  * owner's; the cookie is not looked at. The cookie header still reaches
  * `verify`, which refuses a request that carries a key in a cookie.
  *
- * Every method needs the key (GET, HEAD and OPTIONS too). A refusal carries
+ * Every method exported through `route()` needs the key (GET, HEAD and
+ * OPTIONS too; Next.js answers OPTIONS itself for a method the app does not
+ * export). A refusal carries
  * the plugin's public code only, never its reason: 401 `invalid_token` with
  * `WWW-Authenticate: Bearer` for a missing, malformed, unknown, wrong,
  * expired or revoked key, a deleted or disabled owner, or a key outside the
@@ -80,24 +82,36 @@ const STATUS: Record<ApiKeyRefusalCode, number> = {
 /** The session options an API key route cannot take: each one reads or guards a session. */
 const SESSION_OPTIONS = ['session', 'csrf', 'role', 'freshAuth', 'allowEnrollment'] as const;
 
-/** True when the route asked for the API key mode. */
+/**
+ * True when the route asked for the API key mode. Only an own property counts:
+ * an `apiKey` on a polluted `Object.prototype` must not turn every plain route
+ * into a key route.
+ */
 export function isApiKeyEntry(entry: object): entry is ApiKeyRouteOptions {
-  return (entry as { apiKey?: unknown }).apiKey !== undefined;
+  return Object.hasOwn(entry, 'apiKey') && (entry as { apiKey?: unknown }).apiKey !== undefined;
 }
 
 /**
  * Thrown where the route is defined: a key route without a scope, with a
- * session option next to it (it would never be read, so it could only
- * mislead), or on an auth without the API keys plugin.
+ * scope the API keys plugin does not list, with a session option next to it
+ * (it would never be read, so it could only mislead), or on an auth without
+ * the API keys plugin. Returns the scope, read once from an own property here:
+ * the route checks this copy on every request, so changing the options object
+ * later, or a polluted prototype, changes nothing.
  */
-export function assertApiKeyEntry(entry: ApiKeyRouteOptions, options: ResolvedOptions): void {
-  const scope: unknown = (entry.apiKey as { scope?: unknown } | null)?.scope;
+export function assertApiKeyEntry(entry: ApiKeyRouteOptions, options: ResolvedOptions): string {
+  // Object() so a missing or non-object `apiKey` reads as no own `scope`, not as a TypeError.
+  const config = Object(entry.apiKey) as { scope?: unknown };
+  const scope: unknown = Object.hasOwn(config, 'scope') ? config.scope : undefined;
 
   if (typeof scope !== 'string' || scope === '')
     throw new AuthConfigError('apiKey needs the scope every request must hold: { scope: string }');
 
   for (const name of SESSION_OPTIONS) {
-    if ((entry as unknown as Readonly<Record<string, unknown>>)[name] !== undefined) {
+    if (
+      Object.hasOwn(entry, name) &&
+      (entry as unknown as Readonly<Record<string, unknown>>)[name] !== undefined
+    ) {
       throw new AuthConfigError(
         `An API key route reads no session and skips the CSRF check, so it cannot take \`${name}\``,
       );
@@ -108,6 +122,13 @@ export function assertApiKeyEntry(entry: ApiKeyRouteOptions, options: ResolvedOp
 
   if (typeof flows?.verify !== 'function' || typeof flows.requireScope !== 'function')
     throw new AuthConfigError('An API key route needs the apiKeys plugin in createAuth');
+
+  if (flows.allowedScopes !== undefined && !flows.allowedScopes.includes(scope))
+    throw new AuthConfigError(
+      `apiKey scope "${scope}" is not in the apiKeys plugin's scopes, so every request would be refused with 403`,
+    );
+
+  return scope;
 }
 
 /**
@@ -144,7 +165,7 @@ function answer(failure: AuthFailure): Response {
 export async function checkApiKey<U extends AuthUser>(
   request: Request,
   options: ResolvedOptions,
-  entry: ApiKeyRouteOptions,
+  scope: string,
 ): Promise<
   | { readonly ok: true; readonly context: ApiKeyContext<U> }
   | { readonly ok: false; readonly response: Response }
@@ -164,7 +185,7 @@ export async function checkApiKey<U extends AuthUser>(
 
     if (!verified.ok) return { ok: false, response: answer(verified) };
 
-    const allowed = await flows.requireScope(verified.value, entry.apiKey.scope, meta);
+    const allowed = await flows.requireScope(verified.value, scope, meta);
 
     if (!allowed.ok) return { ok: false, response: answer(allowed) };
 

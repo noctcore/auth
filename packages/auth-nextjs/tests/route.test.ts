@@ -654,4 +654,102 @@ describe('route() with an API key', () => {
 
     expect((await call(plain, {})).status).toBe(403);
   });
+
+  it('treats a session option set to undefined beside apiKey as unset', () => {
+    const { next } = keySetup({ roles: () => [] });
+
+    expect(() =>
+      next.route(() => new Response(), {
+        apiKey: { scope: 'repo:read' },
+        session: undefined,
+        csrf: undefined,
+        role: undefined,
+        freshAuth: undefined,
+        allowEnrollment: undefined,
+      } as never),
+    ).not.toThrow();
+  });
+
+  it('refuses at definition a scope the API keys plugin does not list', () => {
+    const { next } = keySetup();
+
+    expect(() => next.route(() => new Response(), { apiKey: { scope: 'repo:delete' } })).toThrow(
+      new AuthConfigError(
+        'apiKey scope "repo:delete" is not in the apiKeys plugin\'s scopes, so every request would be refused with 403',
+      ),
+    );
+
+    for (const scope of ['repo:read', 'repo:write'])
+      expect(() => next.route(() => new Response(), { apiKey: { scope } })).not.toThrow();
+  });
+
+  it('checks the scope only when the auth exposes the plugin allowlist', () => {
+    const { auth } = keySetup();
+
+    const bare = setup({
+      auth: Object.assign(Object.create(auth) as typeof auth, {
+        apiKeys: { verify: auth.apiKeys.verify, requireScope: auth.apiKeys.requireScope },
+      }),
+    }).next;
+
+    expect(() => bare.route(() => new Response(), { apiKey: { scope: 'anything' } })).not.toThrow();
+  });
+
+  it('reads apiKey and its scope from own properties: a polluted prototype turns no route into a key route', async () => {
+    const { next, keyFor } = keySetup();
+    const { token } = await keyFor();
+    const pollute = (name: string, value: unknown) => Reflect.set(Object.prototype, name, value);
+    const clean = () =>
+      ['apiKey', 'scope', 'csrf', 'role'].forEach((n) =>
+        Reflect.deleteProperty(Object.prototype, n),
+      );
+
+    try {
+      pollute('apiKey', { scope: 'repo:read' });
+
+      // A plain route stays a session route: no Origin, no key accepted.
+      const plain = next.route(() => new Response('ran'));
+
+      expect((await call(plain, bearer(token))).status).toBe(403);
+
+      clean();
+      pollute('scope', 'repo:read');
+
+      // The scope is not inherited from the prototype either.
+      expect(() => next.route(() => new Response(), { apiKey: {} } as never)).toThrow(
+        /needs the scope every request must hold/u,
+      );
+
+      clean();
+      pollute('csrf', 'token');
+      pollute('role', 'admin');
+
+      // A session option on the prototype is not an option of this route.
+      const key = next.route(() => new Response('ran'), { apiKey: { scope: 'repo:read' } });
+
+      expect(await (await call(key, bearer(token))).text()).toBe('ran');
+    } finally {
+      clean();
+    }
+  });
+
+  it('copies the scope at definition: changing the options object later has no effect', async () => {
+    const { next, keyFor } = keySetup();
+    const { token } = await keyFor('ada@example.com', ['repo:read']);
+    const options = { apiKey: { scope: 'repo:read' } };
+    const repos = next.route(() => new Response('ran'), options);
+
+    options.apiKey.scope = 'repo:write';
+
+    expect(await (await call(repos, bearer(token))).text()).toBe('ran');
+
+    options.apiKey = { scope: 'repo:delete' };
+
+    expect(await (await call(repos, bearer(token))).text()).toBe('ran');
+
+    // A key without the defined scope is still refused, so the copy is the scope checked.
+    const write = next.route(() => new Response('ran'), { apiKey: { scope: 'repo:write' } });
+
+    expect((await call(write, bearer(token))).status).toBe(403);
+  });
 });

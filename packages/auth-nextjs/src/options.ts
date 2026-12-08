@@ -22,6 +22,11 @@ import type { VerifiedApiKey, VerifyApiKeyInput } from '@noctcore/auth/api-keys'
 
 /** The API keys plugin's flows an API key route calls (`auth.apiKeys` when the plugin is installed). */
 export interface NextApiKeyFlows {
+  /**
+   * The scopes the plugin's allowlist holds. A route defined with a scope
+   * outside it throws; an auth that does not expose the list is not checked.
+   */
+  readonly allowedScopes?: readonly string[];
   verify(input: VerifyApiKeyInput): Promise<AuthResult<VerifiedApiKey>>;
   requireScope(
     verified: VerifiedApiKey,
