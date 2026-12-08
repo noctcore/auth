@@ -425,6 +425,8 @@ A limit counts the address in one canonical form, not as the request spelled it:
 
 An IPv6 address is then cut to its first `ipv6Prefix` bits, because one home line or server normally owns a whole /64 and could otherwise send each request from a new address. With the default, `2001:db8:1:2::a` and `2001:db8:1:2:ffff::b` share one budget, written `2001:db8:1:2::/64` in the counter store. A smaller prefix groups more (a /48 or a /56 catches a caller who holds a whole site allocation) at the cost of putting more of your real users behind one budget; `128` groups nothing. IPv4 addresses are always counted one by one. Text that is not an address (an adapter's `unknown`) is counted under a hash of the text, apart from every address.
 
+The lockout's `perAccountIp` budget is per network too. A correct password hands back the budget of the network it came from, so a sign-in by the owner from one address in a network (a /64 by default) also clears what another caller in the same network had spent guessing at that account. The account-wide `perAccount` budget still bounds that guessing.
+
 Audit rows, session records and the session list keep the full address; only the counter keys change.
 
 ## Collaborators
