@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import {
   kitDrift,
@@ -13,7 +14,7 @@ import {
   shippedMigrations,
 } from './kit-schemas.js';
 
-const ROOT = new URL('../', import.meta.url).pathname;
+const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const shipped = readFileSync(join(ROOT, SHIPPED_PRISMA), 'utf8');
 
 const TOKEN = `model AuthToken {
@@ -65,7 +66,9 @@ model AuthToken {
 
   test('fails on an added or removed column or index', () => {
     expect(prismaDrift(TOKEN, TOKEN.replace('  @@index([purpose])\n', ''))).toHaveLength(1);
-    expect(prismaDrift(TOKEN, TOKEN.replace('}', '  extra String\n}'))).toHaveLength(1);
+    expect(
+      prismaDrift(TOKEN, TOKEN.replace('  @@index', '  extra String\n  @@index')),
+    ).toHaveLength(1);
   });
 
   test('fails on an Auth model the package does not ship', () => {
