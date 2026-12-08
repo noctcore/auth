@@ -15,12 +15,23 @@
  * the proxy too, and a token replaced under it would fail its own check). The
  * cookies are set on the response and also forwarded on the request, so the
  * page rendered for this very request (a first visit) can read the token.
+ *
+ * A response that hands out cookies, and the redirect, are marked
+ * `Cache-Control: private, no-store` (the core's `markNoStore`). The proxy
+ * returns the response object to your code: a `Cache-Control` your own proxy
+ * sets on it afterwards is yours, and the adapter cannot take it back, so do
+ * not set one on a response that carries `Set-Cookie`.
  */
 import { NextResponse, type NextRequest } from 'next/server';
-import { AuthConfigError, isSafeMethod, serializeCookie, type CookieSpec } from '@noctcore/auth';
+import {
+  AuthConfigError,
+  isSafeMethod,
+  markNoStore,
+  serializeCookie,
+  type CookieSpec,
+} from '@noctcore/auth';
 import { handOut } from './csrf';
 import type { ResolvedOptions } from './options';
-import { NO_STORE } from './scope';
 
 export interface PresenceProxyOptions {
   /**
@@ -108,10 +119,14 @@ export function createPresenceProxy(
       target.search = '';
 
       // 303 turns a form post into a GET of the sign-in page; 307 keeps a GET a GET.
-      return new NextResponse(null, {
+      const redirect = new NextResponse(null, {
         status: isSafeMethod(request.method) ? 307 : 303,
-        headers: { location: target.href, 'cache-control': NO_STORE },
+        headers: { location: target.href },
       });
+
+      markNoStore(redirect.headers);
+
+      return redirect;
     }
 
     if (!isSafeMethod(request.method)) return NextResponse.next();
@@ -128,7 +143,7 @@ export function createPresenceProxy(
     const response = NextResponse.next({ request: { headers } });
 
     // A shared cache that kept this response would hand every visitor the same pre-session.
-    response.headers.set('cache-control', NO_STORE);
+    markNoStore(response.headers);
 
     for (const cookie of handout.cookies)
       response.headers.append('set-cookie', serializeCookie(cookie));
