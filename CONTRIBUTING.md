@@ -96,7 +96,7 @@ packages from [pkg.pr.new](https://pkg.pr.new): the `preview packages` workflow 
 packages and a bot comment on the PR lists an install command per package, for example:
 
 ```sh
-bun add https://pkg.pr.new/noctcore/auth/@noctcore/auth@<pr-number>
+bun add https://pkg.pr.new/@noctcore/auth@<short-commit-sha>
 ```
 
 Install the packages you use from the same comment, so they all come from one build. The URL keeps
