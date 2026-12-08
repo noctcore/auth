@@ -157,7 +157,7 @@ export const password: readonly ConfigRow[] = [
     key: 'password.breachCheckAtLogin',
     type: 'boolean',
     default: '`false`',
-    does: 'Also check a password that proved correct at login, off the response path: a breached one still signs in, writes `password.breached_at_login`, runs the `onBreachedPassword` hooks and mails the owner once a year at most per stored password hash. Needs `breachCheck`.',
+    does: 'Also check a password that proved correct at login, off the response path: a breached one still signs in and writes `password.breached_at_login`; the first such login per stored password hash in a year runs the `onBreachedPassword` hooks and mails the owner. The only check that uses the checker\'s cache. Needs `breachCheck`.',
   },
 ];
 
@@ -192,7 +192,7 @@ export const pwnedPasswordsOptions: readonly ConfigRow[] = [
     key: 'cache',
     type: '{ ttlMs?, maxEntries? } | false',
     default: 'on',
-    does: 'Range answers kept per hash prefix, so repeated checks skip the API. Keyed on the prefix alone; an unavailable answer is never kept. `false` keeps none.',
+    does: 'Range answers kept per hash prefix for the check at login only (`password.breachCheckAtLogin`); write-time checks never read it. Keyed on the prefix alone; an answer can be up to `ttlMs` old; an unavailable answer is never kept. `false` keeps none.',
   },
   {
     key: 'cache.ttlMs',
