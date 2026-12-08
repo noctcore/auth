@@ -135,6 +135,8 @@ describe('A700: a session response kept by a shared cache, on a plain Node serve
         res.writeHead = ((...args: unknown[]) => {
           res.setHeader('Cache-Control', PUBLIC);
           res.appendHeader('CDN-Cache-Control', PUBLIC);
+          // Last: appended to the mark already set, which Node does without setHeader.
+          res.appendHeader('Cache-Control', PUBLIC);
 
           return writeHead(...args);
         }) as typeof res.writeHead;
@@ -145,6 +147,99 @@ describe('A700: a session response kept by a shared cache, on a plain Node serve
 
       expect(headers['cache-control']).toBe(NO_STORE);
       expect(headers['cdn-cache-control']).toBeUndefined();
+    },
+  );
+
+  it.skipIf(!hasLocalFilesAndSockets)(
+    'keeps the mark alone over an appendHeader of Cache-Control in the middle of the response',
+    async () => {
+      let midway: unknown;
+
+      const headers = await serve((res) => {
+        appendSetCookie(res, session);
+        res.appendHeader('Cache-Control', PUBLIC);
+        // Read before anything else sets a header, which would set the mark again.
+        midway = res.getHeader('cache-control');
+        res.appendHeader('Surrogate-Control', 'max-age=600');
+        res.end();
+      });
+
+      expect(midway).toBe(NO_STORE);
+      expect(headers['cache-control']).toBe(NO_STORE);
+      expect(headers['surrogate-control']).toBeUndefined();
+    },
+  );
+
+  it.skipIf(!hasLocalFilesAndSockets)(
+    'keeps the no-transform an event stream asks for, however it is set, and adds it nowhere else',
+    async () => {
+      // Handed to writeHead with the rest of the stream's headers.
+      const stream = await serve((res) => {
+        appendSetCookie(res, session);
+
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream',
+          'Cache-Control': 'private, no-cache, no-store, must-revalidate, max-age=0, no-transform',
+        });
+
+        res.end();
+      });
+
+      expect(stream['cache-control']).toBe('private, no-store, no-transform');
+
+      // Set before the mark, then after it with setHeader and appendHeader.
+      const before = await serve((res) => {
+        res.setHeader('Cache-Control', 'no-cache, No-Transform');
+        appendSetCookie(res, session);
+        res.end();
+      });
+
+      const after = await serve((res) => {
+        enforceNoStore(res);
+        res.setHeader('Cache-Control', ['no-cache', 'no-transform']);
+        res.end();
+      });
+
+      const appended = await serve((res) => {
+        enforceNoStore(res);
+        res.appendHeader('Cache-Control', 'no-transform');
+        res.end();
+      });
+
+      for (const headers of [before, after, appended]) {
+        expect(headers['cache-control']).toBe('private, no-store, no-transform');
+      }
+
+      // A directive that only looks like it is not kept.
+      const lookalike = await serve((res) => {
+        enforceNoStore(res);
+        res.setHeader('Cache-Control', 'no-transformed, x-no-transform');
+        res.setHeader('Surrogate-Control', 'no-transform');
+        res.end();
+      });
+
+      expect(lookalike['cache-control']).toBe(NO_STORE);
+    },
+  );
+
+  it.skipIf(!hasLocalFilesAndSockets)(
+    "lets Node's own error for a header name that is not a string surface",
+    async () => {
+      let thrown: unknown;
+
+      await serve((res) => {
+        appendSetCookie(res, session);
+
+        try {
+          res.setHeader(undefined as unknown as string, 'x');
+        } catch (error) {
+          thrown = error;
+        }
+
+        res.end();
+      });
+
+      expect(thrown).toMatchObject({ code: 'ERR_INVALID_HTTP_TOKEN' });
     },
   );
 
@@ -245,6 +340,7 @@ describe('A700: a session response kept by a shared cache, on a plain Node serve
 
     expect(set.get('cache-control')).toBe(NO_STORE);
     expect(target.writeHead).toBeUndefined();
+    expect(target.appendHeader).toBeUndefined();
   });
 
   it('removes nothing from a response that can list or remove headers but not both', () => {
@@ -286,5 +382,37 @@ describe('A700: a session response kept by a shared cache, on a plain Node serve
 
     expect(names.sort()).toEqual(['cache-control', 'set-cookie', 'x-app']);
     expect(headers.get('cache-control')).toBe(NO_STORE);
+  });
+
+  it('keeps the no-transform of a fetch Headers, and adds it to no other', () => {
+    const stream = new Headers({ 'cache-control': 'no-cache, no-transform' });
+    const other = new Headers({ 'cache-control': 'no-cache', 'surrogate-control': 'no-transform' });
+
+    markNoStore(stream);
+    markNoStore(other);
+
+    expect(stream.get('cache-control')).toBe('private, no-store, no-transform');
+    expect(other.get('cache-control')).toBe(NO_STORE);
+  });
+
+  it('keeps a no-transform handed to writeHead in any form, and reads only Cache-Control for it', () => {
+    const pairs = fakeResponse();
+
+    enforceNoStore(pairs);
+    pairs.writeHead(200, [['Cache-Control', 'no-transform']]);
+    expect(pairs.set.get('cache-control')).toBe('private, no-store, no-transform');
+
+    const flat = fakeResponse();
+
+    enforceNoStore(flat);
+    flat.writeHead(200, ['cache-control', ['no-cache', 'no-transform']]);
+    expect(flat.set.get('cache-control')).toBe('private, no-store, no-transform');
+
+    const other = fakeResponse();
+
+    enforceNoStore(other);
+    other.writeHead(200, { 'Surrogate-Control': 'no-transform', 'x-a': 'no-transform' });
+    other.setHeader('Edge-Control', 'no-transform');
+    expect(other.set.get('cache-control')).toBe(NO_STORE);
   });
 });
