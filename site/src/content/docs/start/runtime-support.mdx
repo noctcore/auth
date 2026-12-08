@@ -13,12 +13,12 @@ The packages need Node 22 or newer, and the core also runs on Bun, Deno and Clou
 
 | Runtime | Version in CI | What runs | Job |
 | --- | --- | --- | --- |
-| Node | 22 (the floor) and 24 (current LTS) | every suite of every package | `test`, `test · node 24`, `test · windows` |
+| Node | 22 (the floor) and 24 (current LTS) | the unit, attack and property suites of every package on both versions; the integration suites (real Redis and PostgreSQL) on Node 22 only | `test`, `test · node 24`, `test · windows` |
 | Bun | 1.4.2 | `packages/auth`: unit, attack and property tests on the in-memory stores | `runtimes · bun` |
 | Deno | 2.9.8 | the same suite | `runtimes · deno` |
-| Cloudflare workerd | the one in `@cloudflare/vitest-plugin`, with `nodejs_compat` and `fetch_redirect_error` | the same suite, minus the files that need a native module, ESLint or the repository on disk | `runtimes · workerd` |
+| Cloudflare workerd | the one in `@cloudflare/vitest-plugin`, with `nodejs_compat` and `fetch_redirect_error` | the same suite, minus the files that need a native module, ESLint or the repository on disk; attack A151's local-socket case skips and the attack index test is excluded | `runtimes · workerd` |
 
-The runtimes job runs when `packages/auth` changes and every Monday, and the Monday run takes the newest Bun and Deno, so a release that breaks the core shows up as a failed run on `main`. It is not a required check: a path-filtered workflow that does not run would leave a required check waiting forever. A test file that cannot run on a runtime is listed, with the reason, in `packages/auth/vitest.workerd.config.ts`; on Bun and Deno nothing is excluded.
+The runtimes job runs when `packages/auth` changes and every Monday, and the Monday run takes the newest Bun and Deno, so a release that breaks the core shows up as a failed run on `main`. It is not a required check: a path-filtered workflow that does not run would leave a required check waiting forever. A test file that cannot run on a runtime is listed, with the reason, in `packages/auth/vitest.workerd.config.ts`; on Bun and Deno nothing is excluded. On workerd, besides the native Argon2 and ESLint files, the attack index test (it reads the repository from disk) is excluded and one case of A151 (it opens a local socket) skips itself.
 
 ## Per package
 
@@ -45,4 +45,4 @@ The stores and adapters are tested against real Redis and PostgreSQL on Node onl
 
 ## Same answers on every runtime
 
-The comparison of secrets runs on `crypto.timingSafeEqual` where `process.getBuiltinModule` finds it (Node, Bun, Deno, and Workers with `nodejs_compat`), and on a JavaScript loop that never stops early otherwise. The attack tests, the secret-comparison one included ([A078](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A078-secret-comparison-timing.test.ts)), run on every runtime in the table.
+The comparison of secrets runs on `crypto.timingSafeEqual` where `process.getBuiltinModule` finds it (Node, Bun, Deno, and Workers with `nodejs_compat`), and on a JavaScript loop that never stops early otherwise. The attack tests, the secret-comparison one included ([A078](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A078-secret-comparison-timing.test.ts)), run on every runtime in the table (on workerd all but the two exceptions above).
