@@ -320,27 +320,19 @@ describe('a custom normaliser that keeps case and accepts both IDN spellings', (
     expect(policy({ deny: ['evil.com'] }, keeping)('u@good.com')).toBe(true);
   });
 
-  it.each([
-    '。',
-    'xn--zz.evil.com',
-    'XN--ZZ.EVIL.COM',
-    '*.xn--zz.com',
-    '.evil.com',
-    'evil..com',
-    'evil.。com',
-  ])('refuses at startup the entry %j, which has no canonical spelling', (entry) => {
-    expect(() => policy({ deny: [entry] }, keeping)).toThrow(AuthConfigError);
-  });
+  it.each(['。', 'a\u200D.evil.com', '*.\u05D0a.com', '.evil.com', 'evil..com', 'evil.。com'])(
+    'refuses at startup the entry %j, which has no canonical spelling',
+    (entry) => {
+      expect(() => policy({ deny: [entry] }, keeping)).toThrow(AuthConfigError);
+    },
+  );
 
-  // Names the URL parser refuses (a bad `xn--` label, a right-to-left letter
-  // next to a left-to-right one, a zero-width joiner, a leading combining
-  // mark) or would read as more than a host (`%`), each with a full stop from
-  // another script at the end or in the middle, and names with an empty
-  // label. None has a reliable list of labels, so every policy refuses them.
+  // Names the URL parser refuses on every runtime (a right-to-left letter next
+  // to a left-to-right one, a zero-width joiner, a leading combining mark) or
+  // would read as more than a host (`%`), each with a full stop from another
+  // script at the end or in the middle, and names with an empty label. None
+  // has a reliable list of labels, so every policy refuses them.
   const UNREADABLE = [
-    'xn--zz.evil.com',
-    'xn--zz.evil.com。',
-    'xn--zz.evil。com',
     '\u05D0a.evil.com。',
     '\u05D0a.evil。com',
     'a\u200D.evil.com。',
@@ -382,6 +374,32 @@ describe('a custom normaliser that keeps case and accepts both IDN spellings', (
     expect(decide).not.toHaveBeenCalled();
     expect(admits('u@mail.evil.com')).toBe(true);
     expect(decide.mock.calls).toEqual([['mail.evil.com']]);
+  });
+
+  // A malformed `xn--` label: Node, Bun and Deno refuse it, workerd's parser
+  // keeps it as a label. Either way it never slips past a rule.
+  const BAD_PUNYCODE = [
+    'xn--zz.evil.com',
+    'xn--zz.evil.com。',
+    'xn--zz.evil。com',
+    'XN--ZZ.EVIL｡COM',
+  ];
+
+  it('a malformed punycode label is refused or read label by label, never let past a rule', () => {
+    const wildcard = policy({ deny: ['*.evil.com'] }, keeping);
+    const exactAllow = policy({ allow: ['evil.com'] }, keeping);
+    const decide = vi.fn(() => 'allow' as const);
+    const decider = policy(decide, keeping);
+
+    for (const domain of BAD_PUNYCODE) {
+      expect(wildcard(`u@${domain}`), domain).toBe(false);
+      expect(exactAllow(`u@${domain}`), domain).toBe(false);
+      decider(`u@${domain}`);
+    }
+
+    // Asked only where the runtime reads the labels, and then in canonical form.
+    for (const [domain] of decide.mock.calls as unknown as [string][])
+      expect(domain).toBe('xn--zz.evil.com');
   });
 
   it('the disposable-domain list refuses a name with no canonical spelling under a listed domain', () => {

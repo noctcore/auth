@@ -111,7 +111,8 @@ const FOREIGN_FULL_STOP = /[\u3002\uFF0E\uFF61]/gu;
  * followed by U+00AD only ends in a dot once converted).
  *
  * Null, refused by every policy: a name the URL parser refuses or would read
- * as more than a host (a bad `xn--` label, a bidi or joiner failure, a `%`),
+ * as more than a host (a bidi or joiner failure, a `%`; a malformed `xn--` label
+ * on runtimes whose parser refuses it, while workerd reads it as a label),
  * since its labels cannot be told apart reliably; a domain with nothing left
  * once its trailing dots are removed; and an empty label anywhere
  * (`.evil.com`, `evil..com`).
