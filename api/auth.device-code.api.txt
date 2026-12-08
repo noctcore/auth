@@ -154,7 +154,7 @@ CounterWindow [interface]
     readonly count: number
     readonly resetAt: number
 DistributiveOmit [type]<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never
-Door [type] = 'login' | 'register' | 'password-reset-request' /** Per user: reset mails one account can receive. */ | 'password-reset-mail' | 'password-reset' | 'password-reset-code' | 'email-verification' /** Per user: verification mails one account can request. */ | 'email-verification-request' /** Per user. */ | 'password-change' /** Per user: re-entering the password for a sensitive action. */ | 'reauthenticate' /** * Per address: reset-code guesses for one email, known or not, from all IPs. * Trade-off: anyone who knows an address can spend this budget and block * that address's code-mode reset for 15 minutes. Link-mode reset (the * default) does not use this door and is unaffected. */ | 'password-reset-code-address' /** Per user: email change requests one account can make. */ | 'email-change-request' /** * Per address: email change requests naming one new address, from every * account. Keyed like the lockout, on a hash of the normalised address. */ | 'email-change-address' /** Confirming an email change with a code or a link. */ | 'email-change' /** Using a revert link. */ | 'email-change-revert' /** * Failed sign-ins from one client IP across every account, over a long * window (24 h by default). Only failures spend it: a correct password * hands its slot back. When it refuses, login answers exactly as for a * wrong password. `'log'` mode by default. */ | 'login-daily' /** Sign-up attempts from one client IP over a long window (24 h by default). `'log'` mode by default. */ | 'register-daily'
+Door [type] = 'login' | 'register' | 'password-reset-request' /** Per user: reset mails one account can receive. */ | 'password-reset-mail' | 'password-reset' | 'password-reset-code' | 'email-verification' /** Per user: verification mails one account can request. */ | 'email-verification-request' /** Per user. */ | 'password-change' /** Per user: re-entering the password for a sensitive action. */ | 'reauthenticate' /** * Per address: reset-code guesses for one email, known or not, from all IPs. * Trade-off: anyone who knows an address can spend this budget and block * that address's code-mode reset for 15 minutes. Link-mode reset (the * default) does not use this door and is unaffected. */ | 'password-reset-code-address' /** Per user: email change requests one account can make. */ | 'email-change-request' /** * Per address: email change requests naming one new address, from every * account. Keyed like the lockout, on a hash of the normalised address. */ | 'email-change-address' /** Confirming an email change with a code or a link. */ | 'email-change' /** Using a revert link. */ | 'email-change-revert' /** * Failed sign-ins from one client IP across every account, over a long * window (24 h by default). Only failures spend it: a correct password * hands its slot back. When it refuses, login answers exactly as for a * wrong password. Everyone behind one shared address shares it: raise * `limit`, name the address in `perAddress`, or set `mode: 'log'`. */ | 'login-daily' /** Sign-up attempts from one client IP over a long window (24 h by default), taken address or new. */ | 'register-daily'
 Duration [type] = number | `${number}${'ms' | 's' | 'm' | 'h' | 'd'}`
 EmailChangeResult [type] = 'changed' | 'taken' | 'stale'
 EndedSession [interface]
@@ -411,6 +411,7 @@ Throttle [class]
     isPermanentlyLocked(userId: string): Promise<boolean>
     lockState(account: string, owner?: string | null): Promise<LockState>
     loginSucceeded(account: string, ip: string, deviceId?: string | null): Promise<void>
+    noticeOnce(scope: string, resetAt: number): Promise<boolean>
     peek(scope: string, rule: RateLimitRule): Promise<{ readonly allowed: boolean; readonly retryAfterSeconds: number; }>
     permanentTier: boolean
     private countAttempt
@@ -441,9 +442,10 @@ Throttle [class]
     readonly revealLocked: boolean
     readonly sessionProofs: 'lockout' | 'door'
     recordFailure(account: string, owner?: string | null): Promise<{ newLock?: NewLock; }>
-    refund(scope: string): Promise<void>
+    refund(scope: string, rule: RateLimitRule, reserved: number): Promise<void>
     refundSuccess(account: string): Promise<void>
     signInCompleted(account: string): Promise<void>
+    windowHit(scope: string, rule: RateLimitRule): Promise<WindowHit>
 TokenRedemption [type] = { readonly status: 'valid'; readonly userId: string; readonly data: Readonly<Record<string, string>>; /** When the token stops working, in ms since the epoch. */ readonly expiresAt: number; } | { readonly status: 'expired' | 'consumed' | 'exhausted' | 'mismatch'; readonly namedUserId: string; } | { readonly status: 'unknown'; }
 TokenStore [interface]
     consume(purpose: string, hash: string): Promise<StoredToken | null>
@@ -464,4 +466,10 @@ UserStore [interface]<U extends AuthUser = AuthUser>
     markEmailVerified(id: string, email: NormalizedEmail): Promise<boolean>
     setPasswordHash(id: string, passwordHash: string, options?: { readonly expected?: string | null; readonly email?: NormalizedEmail; }): Promise<boolean>
 ValidateResult [type]<A> = { readonly ok: true; readonly session: StoredSession<A>; } | { readonly ok: false; readonly reason: SessionRefusal; }
+WindowHit [interface]
+    readonly allowed: boolean
+    readonly count: number
+    readonly firstRefusal: boolean
+    readonly resetAt: number
+    readonly retryAfterSeconds: number
 WithPasswordHash [type]<U> = U & { readonly passwordHash: string | null; }
