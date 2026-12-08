@@ -53,6 +53,7 @@ import {
   clientIp,
   createAuth,
   createCsrfToken,
+  enforceNoStore,
   parseCookieHeader,
   serializeCookie,
   toPublicError,
@@ -795,9 +796,12 @@ function send(
   cookies: CookieSpec[] = [],
   headers: Record<string, string> = {},
 ) {
+  // Every answer here is about a session or sets a cookie: private, no-store,
+  // whatever a caller passes in `headers` (the core's `enforceNoStore`).
+  enforceNoStore(res);
+
   res.writeHead(status, {
     'content-type': 'application/json',
-    'cache-control': 'no-store',
     'referrer-policy': 'no-referrer',
     ...headers,
     ...(cookies.length ? { 'set-cookie': cookies.map(serializeCookie) } : {}),
@@ -812,9 +816,10 @@ function send(
  * its allowlist when the flow started (never a value read from the callback).
  */
 function found(res: ServerResponse, location: string, cookies: CookieSpec[] = []) {
+  enforceNoStore(res);
+
   res.writeHead(302, {
     location,
-    'cache-control': 'no-store',
     'referrer-policy': 'no-referrer',
     ...(cookies.length ? { 'set-cookie': cookies.map(serializeCookie) } : {}),
   });
