@@ -1,5 +1,15 @@
 # @noctcore/auth-nextjs
 
+## 0.15.1
+
+Release notes for every `@noctcore/auth*` package in 0.15.1, with the full text of each entry: [v0.15.1](https://github.com/noctcore/auth/releases/tag/v0.15.1).
+
+### Patch Changes
+
+- An API key route now refuses a scope the API keys plugin does not list, and reads `apiKey` from its own options only. ([#436](https://github.com/noctcore/auth/pull/436))
+
+  **Action needed:** none. Defining `route(handler, { apiKey: { scope } })` with a scope outside the plugin's `scopes` now throws an `AuthConfigError` where it is defined; before, it answered `403` on every request. The scope is copied once at definition, so changing the options object afterwards changes nothing, and an `apiKey` or session option that only exists on `Object.prototype` is no longer read, so a polluted prototype cannot turn a plain route into a key route. `auth.apiKeys` gains a read-only `allowedScopes` list that the route checks against.
+
 ## 0.15.0
 
 Release notes for every `@noctcore/auth*` package in 0.15.0, with the full text of each entry: [v0.15.0](https://github.com/noctcore/auth/releases/tag/v0.15.0).

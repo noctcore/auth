@@ -2,7 +2,7 @@
 
 The same JSON API as [the node:http kit](https://github.com/noctcore/auth/tree/main/examples/basic), on NestJS with `@noctcore/auth-nestjs`: every route needs a session unless it says `@Public()`.
 
-> Tested against @noctcore/auth 0.15.0 in CI. [Report a problem](https://github.com/noctcore/auth/issues/new?labels=area%3A+example)
+> Tested against @noctcore/auth 0.15.1 in CI. [Report a problem](https://github.com/noctcore/auth/issues/new?labels=area%3A+example)
 
 ## Stack
 
@@ -14,10 +14,10 @@ The same JSON API as [the node:http kit](https://github.com/noctcore/auth/tree/m
 | @nestjs/core | 12.6.3 |
 | @nestjs/platform-express | 12.6.3 |
 | @nestjs/testing | 12.6.3 |
-| @noctcore/auth | ^0.15.0 |
-| @noctcore/auth-nestjs | ^0.15.0 |
-| @noctcore/auth-prisma | ^0.15.0 |
-| @noctcore/auth-redis | ^0.15.0 |
+| @noctcore/auth | ^0.15.1 |
+| @noctcore/auth-nestjs | ^0.15.1 |
+| @noctcore/auth-prisma | ^0.15.1 |
+| @noctcore/auth-redis | ^0.15.1 |
 | @node-rs/argon2 | 2.2.2 |
 | @prisma/adapter-pg | 7.10.1 |
 | @prisma/client | 7.10.1 |
