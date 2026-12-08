@@ -56,9 +56,9 @@
     "@noctcore/auth": "0.13.0"
   },
   "devDependencies": {
-    "@nestjs/common": "12.5.0",
-    "@nestjs/core": "12.5.0",
-    "@nestjs/platform-express": "12.5.0",
+    "@nestjs/common": "12.6.3",
+    "@nestjs/core": "12.6.3",
+    "@nestjs/platform-express": "12.6.3",
     "@nestjs/testing": "12.6.3",
     "@trpc/client": "11.35.1",
     "@trpc/server": "11.35.1",
