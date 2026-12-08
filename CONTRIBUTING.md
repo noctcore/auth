@@ -55,6 +55,11 @@ bun run services:up && bun run test:integration
 `docker-compose.yml`). Without them the integration suites skip locally; CI sets
 `AUTH_REQUIRE_SERVICES=1` so they can never skip there.
 
+The examples share that database with the adapters' tests, so the root scripts run them through
+`scripts/run-example.ts`, which gives each its own Postgres schema (the `schema` parameter of
+`DATABASE_URL`); a copied example uses the default `public` schema. Run an example's own script
+the same way, e.g. `bun scripts/run-example.ts nestjs test:integration`, not from its folder.
+
 - `bun run format` rewrites every file with Prettier; `format:check` only reports.
 - `bun run lint` uses type information, so run it after `bun run build` (the adapters read the
   core package's emitted declarations) and `bun run typecheck` (which generates the Prisma

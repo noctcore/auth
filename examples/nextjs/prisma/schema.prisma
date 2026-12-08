@@ -7,9 +7,8 @@ datasource db {
   provider = "postgresql"
 }
 
-// The example lives in its own Postgres schema ("example_nextjs", see
-// prisma.config.ts and src/lib/db.ts), so it can share a database with the
-// other examples and the adapter's integration tests.
+// The tables live in the Postgres schema named by DATABASE_URL's `schema`
+// parameter, `public` when there is none (prisma.config.ts, src/lib/db.ts).
 model User {
   id            String    @id @default(cuid())
   email         String    @unique

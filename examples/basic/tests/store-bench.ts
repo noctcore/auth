@@ -4,10 +4,9 @@
 // PostgreSQL. The numbers are for a person comparing the backends on their
 // own hardware; this script is not run in CI and never fails a build.
 //
-//   bun run services:up
-//   bun run build
-//   bun run bench:stores                    median of 3 rounds of 5000 ops, 32 in flight
-//   bun run bench:stores -- --ops 20000 --concurrency 64
+//   docker compose up -d --wait             Redis and PostgreSQL (docker-compose.yml)
+//   npm run bench:stores                    median of 3 rounds of 5000 ops, 32 in flight
+//   npm run bench:stores -- --ops 20000 --concurrency 64
 //
 // Each run uses its own Redis prefix and ids, and deletes what it created.
 import { PrismaPg } from '@prisma/adapter-pg';
@@ -27,7 +26,7 @@ import {
 import { uniqueId } from '@noctcore/auth/testing';
 import { RedisCounterStore, RedisSessionStore } from '@noctcore/auth-redis';
 import { Redis } from 'ioredis';
-import { DB_SCHEMA } from '../src/db';
+import { readDatabaseUrl } from '../src/db';
 import { PrismaClient } from '../src/generated/prisma/client';
 
 function arg(name: string, fallback: number): number {
@@ -48,11 +47,13 @@ const redisUrl = process.env['REDIS_URL'] ?? 'redis://localhost:6390';
 const run = uniqueId('bench');
 
 // The raw statements name the tables unqualified: point search_path at the
-// example's schema. The pool matches the concurrency, as a sized app would.
+// schema DATABASE_URL names. The pool matches the concurrency, as a sized app would.
+const { connectionString, schema } = readDatabaseUrl(databaseUrl);
+
 const prisma = new PrismaClient({
   adapter: new PrismaPg(
-    { connectionString: databaseUrl, options: `-c search_path=${DB_SCHEMA}`, max: CONCURRENCY },
-    { schema: DB_SCHEMA },
+    { connectionString, options: `-c search_path=${schema}`, max: CONCURRENCY },
+    { schema },
   ),
 });
 
