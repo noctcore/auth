@@ -235,11 +235,13 @@ export function pwnedPasswords(options?: PwnedPasswordsOptions | null): PwnedPas
 
   async function lookup(password: string): Promise<BreachOutcome> {
     const digest = encodeHexUpperCase(sha1(new TextEncoder().encode(password)));
-    const listed = await range(digest.slice(0, 5));
+    const prefix = digest.slice(0, 5);
+    const suffix = digest.slice(5);
+    const listed = await range(prefix);
 
     if (typeof listed !== 'string') return listed;
 
-    return { verdict: listed.includes(digest.slice(5)) ? 'breached' : 'clean' };
+    return { verdict: listed.includes(suffix) ? 'breached' : 'clean' };
   }
 
   async function check(password: string): Promise<BreachOutcome> {
