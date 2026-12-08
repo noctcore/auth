@@ -37,7 +37,7 @@ import {
   type AuthResult,
 } from '../../shared/errors';
 import type { RequestMeta } from '../../shared/meta';
-import { isStorableText } from '../../shared/text';
+import { isStorableText, storableText } from '../../shared/text';
 
 // The plugin is written against any app's user and attribute types.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -260,7 +260,12 @@ function event<A>(
   return { type, userId: input.session.userId, data: data(input, extra) };
 }
 
-/** The ids and roles of an audit row. Never an email, never a session id. */
+/**
+ * The ids and roles of an audit row. Never an email, never a session id. The
+ * scope and target are request text on a refusal for `invalid_target`, so a
+ * lone surrogate or NUL becomes U+FFFD: an app's jsonb sink would throw on it
+ * and the row would be lost.
+ */
 function data<A>(input: MemberActionInput<A>, extra: Readonly<Record<string, string>>) {
-  return { scope: input.scope, target: input.userId, ...extra };
+  return { scope: storableText(input.scope), target: storableText(input.userId), ...extra };
 }
