@@ -22,6 +22,7 @@
 //   procedure, with no catch), the error formatter answering `internal`
 //   without the message, core `validateRequest` letting the error out (A190).
 // Learn: Build, "Use with tRPC"; Sessions and expiry
+import { inspect } from 'node:util';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { boot, Browser, failure as failed, type Booted } from '../support';
 
@@ -113,6 +114,7 @@ describe('A193: a broken store or a throwing hook read as signed in, through tRP
         // Signed in while everything answers.
         expect((await browser.client.me.query()).id).toBe(booted.userId);
         expect(await browser.client.whoami.query()).toEqual({ user: booted.userId });
+        expect(await browser.client.sensitive.mutate()).toEqual({ done: true });
 
         fail(failure);
 
@@ -129,7 +131,8 @@ describe('A193: a broken store or a throwing hook read as signed in, through tRP
           expect(JSON.stringify(error.shape)).not.toContain('10.0.0.5');
         }
 
-        expect(JSON.stringify(logged)).not.toContain('10.0.0.5');
+        // `inspect` shows a logged Error's message, stack and cause, which JSON drops.
+        expect(inspect(logged, { depth: null })).not.toContain('10.0.0.5');
       });
     }
   }

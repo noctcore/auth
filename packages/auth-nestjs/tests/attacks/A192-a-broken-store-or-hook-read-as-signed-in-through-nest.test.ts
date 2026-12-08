@@ -18,6 +18,7 @@
 //   src/csrf-check.ts (the same 500 when the session read fails), core
 //   `validateRequest` letting the error out (A190).
 // Learn: Build, "Use with NestJS"; Sessions and expiry
+import { inspect } from 'node:util';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { boot, Browser, type Booted } from '../support';
 
@@ -125,7 +126,8 @@ describe('A192: a broken store or a throwing hook read as signed in, through Nes
       }
 
       expect(logged).not.toEqual([]);
-      expect(JSON.stringify(logged)).not.toContain('10.0.0.5');
+      // `inspect` shows a logged Error's message, stack and cause, which JSON drops.
+      expect(inspect(logged, { depth: null })).not.toContain('10.0.0.5');
     });
   }
 });
