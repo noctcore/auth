@@ -48,6 +48,7 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.2
+          no-cache: true # these jobs run unlocked upstream code: never save or restore the shared bun cache
       - run: bun install --frozen-lockfile
       - name: Install next@${{ matrix.tag }}
         working-directory: packages/auth-nextjs
@@ -73,6 +74,7 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.2
+          no-cache: true # these jobs run unlocked upstream code: never save or restore the shared bun cache
       - run: bun install --frozen-lockfile
       - name: Install the newest NestJS
         working-directory: packages/auth-nestjs
@@ -96,6 +98,7 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.2
+          no-cache: true # these jobs run unlocked upstream code: never save or restore the shared bun cache
       - run: bun install --frozen-lockfile
       - name: Install the newest tRPC and Zod
         working-directory: packages/auth-trpc
@@ -133,6 +136,7 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.2
+          no-cache: true # these jobs run unlocked upstream code: never save or restore the shared bun cache
       - run: bun install --frozen-lockfile
       - name: Install the newest drizzle-orm
         working-directory: packages/auth-drizzle
@@ -170,6 +174,7 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.2
+          no-cache: true # these jobs run unlocked upstream code: never save or restore the shared bun cache
       - run: bun install --frozen-lockfile
       - name: Install the newest Prisma
         working-directory: packages/auth-prisma
