@@ -16,6 +16,7 @@ import { mailMeta } from '../ports/mail';
 import type { AuthUser } from '../ports/stores';
 import { ok, type AuthResult } from '../shared/errors';
 import type { RequestMeta } from '../shared/meta';
+import { storableText } from '../shared/text';
 
 const DEDUPE_WINDOW_MS = 60_000;
 
@@ -49,7 +50,7 @@ export async function requestPasswordReset<U extends AuthUser, A>(
   const job: PasswordResetJob = {
     email,
     ip: meta.ip,
-    ...(meta.userAgent === undefined ? {} : { userAgent: meta.userAgent }),
+    ...(meta.userAgent === undefined ? {} : { userAgent: storableText(meta.userAgent) }),
     dedupeKey: sha256Hex(`password-reset:${email}:${bucket}`),
   };
 

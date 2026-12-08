@@ -1,3 +1,4 @@
+import { isStorableText } from '../../src/shared/text';
 import { describe, expect, it, vi } from 'vitest';
 import { refuse, type PasswordResetJob } from '../../src';
 import { meta, NEW_PASSWORD, settled, setup } from './setup';
@@ -239,6 +240,24 @@ describe('the request meta on the reset mail', () => {
       ip: '198.51.100.9',
       userAgent: 'Firefox/140',
     });
+  });
+
+  it('hands the queue a user agent a database can hold, and leaves a clean one as sent', async () => {
+    const t = queued();
+
+    for (const [sent, queuedAs] of [
+      ['Fire\uD800fox/140', 'Fire\uFFFDfox/140'],
+      ['Fire\u0000fox', 'Fire\uFFFDfox'],
+      ['Firefox \u{1F600}', 'Firefox \u{1F600}'],
+    ] as const) {
+      await t.auth.requestPasswordReset({
+        email: `${queuedAs.length}@example.com`,
+        meta: { ip: '198.51.100.9', userAgent: sent },
+      });
+
+      expect(t.jobs.at(-1)?.userAgent).toBe(queuedAs);
+      expect(isStorableText(JSON.stringify(t.jobs.at(-1)))).toBe(true);
+    }
   });
 
   it('carries the same for a code mailed in-process', async () => {

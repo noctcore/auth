@@ -1,3 +1,4 @@
+import { isStorableText } from '../../src/shared/text';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
@@ -537,5 +538,44 @@ describe('membership text a database cannot hold', () => {
       ).toEqual({ ok: false, code: 'forbidden', reason });
 
     expect(find).not.toHaveBeenCalled();
+  });
+
+  it('writes the refusal row with the scope and target as text a jsonb sink can hold', async () => {
+    const t = membershipApp();
+    const admin = await t.member('admin');
+    const target = await t.member('member');
+
+    const before = t.audit.events.length;
+
+    for (const [input, row] of [
+      [{ scope: 'org\uD800x' }, { scope: 'org\uFFFDx', target: target.userId }],
+      [{ scope: 'org\u0000' }, { scope: 'org\uFFFD', target: target.userId }],
+      [{ userId: 'user\uDC00' }, { scope: SCOPE, target: 'user\uFFFD' }],
+    ] as const) {
+      expect(
+        await t.auth.membership.changeRole({ ...acting(admin, target), role: 'member', ...input }),
+      ).toEqual({ ok: false, code: 'forbidden', reason: 'invalid_target' });
+
+      expect(t.audit.events.at(-1)).toMatchObject({
+        type: 'membership.refused',
+        reason: 'invalid_target',
+        data: row,
+      });
+    }
+
+    for (const flow of ['add', 'remove'] as const)
+      expect(
+        await t.auth.membership[flow]({
+          ...acting(admin, target),
+          role: 'member',
+          scope: 'org\uD800',
+        }),
+      ).toEqual({ ok: false, code: 'forbidden', reason: 'invalid_target' });
+
+    const written = t.audit.events.slice(before);
+
+    expect(written).toHaveLength(5);
+
+    for (const event of written) expect(isStorableText(JSON.stringify(event))).toBe(true);
   });
 });
