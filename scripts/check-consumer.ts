@@ -20,11 +20,21 @@
  *    allowlist entry (one that no longer imports Node) fails too, so the list
  *    stays true. Peer dependencies are left external: they are the consumer's.
  *
- * Run it after `bun run build`; it needs network access for the install.
+ * The fixture is installed the way the repo installs: from the registry with
+ * `--ignore-scripts` (no lifecycle script of a downloaded package runs), with
+ * the repo's `bunfig.toml` copied in so the release-age cooldown applies, and
+ * every peer and tool pinned to the exact version `bun.lock` records, so the
+ * versions it type checks against are the versions the repo tests. What can
+ * still float is the transitive tree below those pins (there is no lockfile for
+ * the scratch project); a third-party declaration file is never judged, only
+ * ours.
+ *
+ * Run it after `bun run build`. It needs network access for the install and
+ * fails with a clear message when the registry is unreachable.
  *
  *   bun scripts/check-consumer.ts
  */
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { builtinModules } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -45,6 +55,8 @@ const KNOWN_ERRORS = JSON.parse(
   readonly modes: readonly string[];
   readonly file: string;
   readonly code: string;
+  readonly message: string;
+  readonly count: number;
   readonly reason: string;
 }[];
 
@@ -69,44 +81,36 @@ function entrySpecifiers(manifest: PackageManifest): string[] {
     .map((key) => (key === '.' ? manifest.name : `${manifest.name}${key.slice(1)}`));
 }
 
-/** Versions the workspace already tests with, by package name. */
-function testedVersions(): Map<string, string> {
-  const versions = new Map<string, string>();
-  const root = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as PackageManifest;
+/** The exact version `bun.lock` records for a package at the top of the tree. */
+function lockedVersion(lock: string, name: string): string {
+  const key = `    "${name}": ["${name}@`;
+  const start = lock.indexOf(key);
 
-  for (const manifest of [root, ...publishedPackages().map((p) => p.manifest)]) {
-    for (const [name, version] of Object.entries(manifest.devDependencies ?? {})) {
-      if (!versions.has(name)) versions.set(name, version);
-    }
-  }
+  if (start === -1) throw new Error(`bun.lock has no top-level entry for ${name}`);
 
-  return versions;
+  const from = start + key.length;
+
+  return lock.slice(from, lock.indexOf('"', from));
 }
 
-/** The peers every package declares, each at the version the workspace tests. */
+/** The peers every package declares, plus the tools, each at the version bun.lock pins. */
 function fixtureDependencies(): Record<string, string> {
-  const tested = testedVersions();
+  const lock = readFileSync(join(ROOT, 'bun.lock'), 'utf8');
 
-  const deps: Record<string, string> = {
-    typescript: tested.get('typescript') ?? 'latest',
-    '@types/node': tested.get('@types/node') ?? 'latest',
+  const names = new Set([
+    'typescript',
+    '@types/node',
     // Types that the adapters' declarations name without a dependency on them.
-    '@types/react': tested.get('@types/react') ?? 'latest',
-    rxjs: tested.get('rxjs') ?? 'latest',
-    'reflect-metadata': tested.get('reflect-metadata') ?? 'latest',
-  };
+    '@types/react',
+    'rxjs',
+    'reflect-metadata',
+  ]);
 
   for (const { manifest } of published) {
-    for (const [name, range] of Object.entries(manifest.peerDependencies ?? {})) {
-      // The Prisma client's peer is installed at the version of the prisma CLI the workspace uses.
-      const pinned =
-        tested.get(name) ?? (name === '@prisma/client' ? tested.get('prisma') : undefined);
-
-      deps[name] = pinned ?? range;
-    }
+    for (const name of Object.keys(manifest.peerDependencies ?? {})) names.add(name);
   }
 
-  return deps;
+  return Object.fromEntries([...names].sort().map((name) => [name, lockedVersion(lock, name)]));
 }
 
 function importLines(specifiers: readonly string[], style: 'esm' | 'cjs'): string {
@@ -139,7 +143,10 @@ function installFixture(fixture: string, tarballs: ReadonlyMap<string, string>):
     ),
   );
 
-  const result = spawnSync(process.execPath, ['install', '--no-save'], {
+  // The repo's cooldown (minimumReleaseAge) applies to the scratch project too.
+  copyFileSync(join(ROOT, 'bunfig.toml'), join(fixture, 'bunfig.toml'));
+
+  const result = spawnSync(process.execPath, ['install', '--ignore-scripts', '--no-save'], {
     cwd: fixture,
     stdio: 'inherit',
   });
@@ -179,36 +186,63 @@ function typecheck(fixture: string, mode: (typeof MODES)[number]): void {
     encoding: 'utf8',
   });
 
-  const errors = `${result.stdout}${result.stderr}`
-    .split('\n')
-    .filter((line) => /error TS\d+/.test(line));
+  const output = `${result.stdout}${result.stderr}`;
 
-  // Declarations of @noctcore packages and the fixture's own files are ours;
-  // anything else under node_modules belongs to a third party.
-  const ours = errors.filter(
-    (line) => !line.startsWith('node_modules/') || line.startsWith('node_modules/@noctcore/'),
-  );
+  if (result.error !== undefined || result.status === null) {
+    problems.push(`${mode.name}: tsc did not run to the end (${String(result.error ?? 'killed')})`);
+
+    return;
+  }
+
+  const errors = output.split('\n').filter((line) => /error TS\d+/u.test(line));
+
+  if (result.status !== 0 && errors.length === 0) {
+    problems.push(`${mode.name}: tsc exited ${result.status} without a diagnostic:\n${output}`);
+
+    return;
+  }
+
+  // A path as written in a diagnostic, with the package manager's own layout
+  // (node_modules/.bun/@noctcore+auth@.../node_modules/@noctcore/auth) folded
+  // back to node_modules/@noctcore/auth.
+  const normal = (line: string) =>
+    line
+      .replaceAll('\\', '/')
+      .replace(
+        /node_modules\/\.bun\/@noctcore\+[^/]+\/node_modules\/@noctcore\//gu,
+        'node_modules/@noctcore/',
+      );
+
+  // Our declarations (@noctcore packages) and the fixture's own files are ours;
+  // anything else belongs to a third party. A diagnostic with no file (a
+  // configuration error) is ours too.
+  const ours = errors.map(normal).filter((line) => {
+    const file = /^(.*?)\(\d+,\d+\): error /u.exec(line)?.[1];
+
+    return (
+      file === undefined || file.startsWith('src/') || file.includes('node_modules/@noctcore/')
+    );
+  });
 
   const theirs = errors.length - ours.length;
-  // Known errors are findings in our own declarations that wait for a source
-  // change. Each is listed with its reason; one that stops occurring must go.
   const known = KNOWN_ERRORS.filter((entry) => entry.modes.includes(mode.name));
 
-  const unexpected = ours.filter(
-    (line) =>
-      !known.some(
-        (entry) => line.startsWith(`${entry.file}(`) && line.includes(`error ${entry.code}`),
-      ),
-  );
+  const matches = (entry: (typeof KNOWN_ERRORS)[number], line: string) =>
+    line.startsWith(`${entry.file}(`) &&
+    line.includes(`error ${entry.code}`) &&
+    line.includes(entry.message);
+
+  // Known errors are findings in our own declarations that wait for a source
+  // change. Each pins its code, a piece of its message and how often it occurs;
+  // one more or one fewer fails, so a new error in the same file cannot hide.
+  const unexpected = ours.filter((line) => !known.some((entry) => matches(entry, line)));
 
   for (const entry of known) {
-    const hit = ours.some(
-      (line) => line.startsWith(`${entry.file}(`) && line.includes(`error ${entry.code}`),
-    );
+    const seen = ours.filter((line) => matches(entry, line)).length;
 
-    if (!hit) {
+    if (seen !== entry.count) {
       problems.push(
-        `${mode.name}: scripts/consumer-known-errors.json lists ${entry.code} in ${entry.file}, which no longer occurs: remove it`,
+        `${mode.name}: scripts/consumer-known-errors.json expects ${entry.count} x ${entry.code} "${entry.message}" in ${entry.file}, found ${seen}: update or remove it`,
       );
     }
   }
@@ -324,7 +358,11 @@ try {
     tarballs.set(manifest.name, tarball);
   }
 
-  if (!installFixture(fixture, tarballs)) throw new Error('installing the packed tarballs failed');
+  if (!installFixture(fixture, tarballs)) {
+    throw new Error(
+      'installing the packed tarballs and their peers failed: check:consumer installs from the npm registry, so it needs network access (and the peers pinned in bun.lock must be older than the cooldown in bunfig.toml)',
+    );
+  }
 
   // Read the entry points from what was installed, not from the source tree.
   const specifiers = published.flatMap(({ manifest }) => {

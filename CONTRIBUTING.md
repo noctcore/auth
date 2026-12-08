@@ -75,7 +75,11 @@ bun run services:up && bun run test:integration
   its reason. The bundle fails when an entry point reaches a Node built-in (`node:*`) or the native
   Argon2 module, unless the entry is in `scripts/node-only-entries.json` (the `argon2` and `testing`
   entries of the core and the drizzle and redis stores). A listing that no longer applies fails too,
-  so both lists stay true.
+  so both lists stay true. A known error pins its code, a piece of its message and its count, so one
+  more or fewer fails. **`check:package` needs network access** (the consumer check installs from
+  the npm registry and fails with a message saying so when offline). The install runs with
+  `--ignore-scripts`, with the repo's `bunfig.toml` cooldown, and with every peer and tool pinned to
+  the version `bun.lock` records; only the transitive tree below those pins can float.
 
 ## Conventions
 
