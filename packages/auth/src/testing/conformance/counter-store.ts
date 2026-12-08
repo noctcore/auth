@@ -40,9 +40,11 @@ export function counterStoreConformance(
    * as its clock at the answer plus the time the backend says is left, so two
    * answers for one window differ by call time only. A store that moves the
    * end on a hit (a sliding window) differs by at least the gap between the
-   * first answer and the start of `mutate`. The bound is the slower of the two
-   * answered calls, so the check holds only while that bound is below the gap;
-   * when the calls were too slow to tell the two apart it waits longer and
+   * first answer and the start of `mutate`, less 2 ms of truncation. The bound
+   * is the slower of the two answered calls plus 3 ms (the truncation and 1 ms
+   * of clock jitter), and a run is judged only while the bound plus those 3 ms
+   * stays below the gap. Otherwise
+   * the calls were too slow to tell the two apart, so it waits longer and
    * measures again, and fails after a few attempts: a too-slow run never
    * passes unchecked. `mutate` does the later calls and returns the last
    * answer, timed.
@@ -69,7 +71,7 @@ export function counterStoreConformance(
       // Whole-ms truncation of each answer (2 ms) plus 1 ms for clock jitter.
       const slack = Math.max(first.took, last.took) + 3;
 
-      if (slack < gap) {
+      if (slack + 3 < gap) {
         assert.ok(Math.abs(last.window.resetAt - first.window.resetAt) <= slack, message);
 
         return;

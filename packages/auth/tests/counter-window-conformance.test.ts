@@ -14,9 +14,13 @@ function counter(options: {
   slide: boolean;
   firstDelay: number;
   rearmOnDecrement?: boolean;
+  adaptive?: boolean;
 }): CounterStore {
   const rows = new Map<string, { count: number; end: number }>();
   let calls = 0;
+  let firstAnswered = 0;
+  let secondStarted = 0;
+  const perKey = new Map<string, number>();
 
   const answer = (key: string, windowMs: number): CounterWindow => {
     const row = rows.get(key) ?? { count: 0, end: Date.now() + windowMs };
@@ -32,11 +36,30 @@ function counter(options: {
 
   return {
     async increment(key, windowMs) {
+      const started = performance.now();
+      const nth = (perKey.get(key) ?? 0) + 1;
+
+      perKey.set(key, nth);
       calls += 1;
 
       if (calls === 1) await sleep(options.firstDelay);
+      if (nth === 2) secondStarted = started;
 
-      return answer(key, windowMs);
+      const result = answer(key, windowMs);
+
+      // Adversarial: answer the third hit just under the bound the case allows
+      // (the gap less 3 ms), spinning on the real clock so the timing is exact.
+      if (options.adaptive && nth === 3) {
+        const target = secondStarted - firstAnswered - 3.1;
+
+        while (performance.now() - started < target) {
+          // spin
+        }
+      }
+
+      if (nth === 1) firstAnswered = performance.now();
+
+      return result;
     },
     get(key) {
       const row = rows.get(key);
@@ -78,6 +101,14 @@ describe('counter window-end conformance cases', () => {
       await expect(named(store, 'counts hits').run()).resolves.toBeUndefined();
     }, 20_000);
   }
+
+  // The case cannot judge such a run (its bound is within 3 ms of the gap), so
+  // it measures again with growing waits and then fails instead of passing.
+  it('fail a sliding window that times its last call just under the bound', async () => {
+    const store = counter({ slide: true, firstDelay: 0, adaptive: true });
+
+    await expect(named(store, 'counts hits').run()).rejects.toThrow();
+  }, 60_000);
 
   it('fail a decrement that re-arms the window', async () => {
     const store = counter({ slide: false, firstDelay: 0, rearmOnDecrement: true });
