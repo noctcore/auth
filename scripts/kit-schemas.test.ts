@@ -66,6 +66,7 @@ model AuthToken {
 
   test('fails on an added or removed column or index', () => {
     expect(prismaDrift(TOKEN, TOKEN.replace('  @@index([purpose])\n', ''))).toHaveLength(1);
+
     expect(
       prismaDrift(TOKEN, TOKEN.replace('  @@index', '  extra String\n  @@index')),
     ).toHaveLength(1);
