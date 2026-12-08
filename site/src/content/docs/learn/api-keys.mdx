@@ -151,6 +151,7 @@ The plugin's limits written out. How to wire it, routes and scanner registration
 | [A156](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A156-revoking-a-key-through-a-forged-leak-report.test.ts) | Revoking someone's API key through a forged leak report | `plugins/api-keys/manage.ts`, `plugins/api-keys/runtime.ts` |
 | [A157](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A157-locking-an-api-key-out-by-its-public-id.test.ts) | Locking an API key out by its public id | `plugins/api-keys/verify.ts` |
 | [A158](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A158-a-way-in-outliving-a-retried-email-revert.test.ts) | A way in outliving a retried email revert | `flows/email-change.ts`, `plugins/api-keys/index.ts` |
+| [A200](https://github.com/noctcore/auth/blob/main/packages/auth-nextjs/tests/attacks/A200-riding-a-session-cookie-into-a-nextjs-api-key-route.test.ts) | Riding a session cookie into a Next.js API key route, which skips the CSRF check | `auth-nextjs/api-key.ts`, `auth-nextjs/route.ts`, `plugins/api-keys/verify.ts` |
 
 </div>
 
