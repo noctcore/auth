@@ -174,7 +174,7 @@ async function authorize<A>(
     return refused(r, input, 'session_expired', 'session_not_live', action);
 
   // A scope, user id or role a database could not hold (a NUL, a lone
-  // surrogate) is refused before any store call.
+  // surrogate) is refused before any membership store call.
   if (!isStorableText(input.scope) || !isStorableText(input.userId))
     return refused(r, input, 'forbidden', 'invalid_target', action);
 
@@ -260,6 +260,14 @@ function event<A>(
   return { type, userId: input.session.userId, data: data(input, extra) };
 }
 
+/** What the row holds for a scope or target that is not a string at all. */
+const NOT_A_STRING = '[non-string]';
+
+/** Request text for an audit row: made storable, or a fixed marker for a value that is no string. */
+function rowText(value: unknown): string {
+  return typeof value === 'string' ? storableText(value) : NOT_A_STRING;
+}
+
 /**
  * The ids and roles of an audit row. Never an email, never a session id. The
  * scope and target are request text on a refusal for `invalid_target`, so a
@@ -267,5 +275,5 @@ function event<A>(
  * and the row would be lost.
  */
 function data<A>(input: MemberActionInput<A>, extra: Readonly<Record<string, string>>) {
-  return { scope: storableText(input.scope), target: storableText(input.userId), ...extra };
+  return { scope: rowText(input.scope), target: rowText(input.userId), ...extra };
 }

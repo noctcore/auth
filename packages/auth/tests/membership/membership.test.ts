@@ -578,4 +578,29 @@ describe('membership text a database cannot hold', () => {
 
     for (const event of written) expect(isStorableText(JSON.stringify(event))).toBe(true);
   });
+
+  it('refuses a scope or user id that is not a string with a typed failure, never a throw', async () => {
+    const t = membershipApp();
+    const admin = await t.member('admin');
+    const target = await t.member('member');
+
+    for (const flow of ['changeRole', 'add', 'remove'] as const)
+      for (const input of [
+        { scope: 7 as never },
+        { scope: null as never },
+        { scope: undefined as never },
+        { userId: 42 as never },
+      ]) {
+        const before = t.audit.events.length;
+
+        expect(
+          await t.auth.membership[flow]({ ...acting(admin, target), role: 'member', ...input }),
+        ).toEqual({ ok: false, code: 'forbidden', reason: 'invalid_target' });
+
+        const row = t.audit.events.slice(before).at(-1);
+
+        expect(row).toMatchObject({ type: 'membership.refused', reason: 'invalid_target' });
+        expect(JSON.stringify(row?.data)).toContain('[non-string]');
+      }
+  });
 });

@@ -260,6 +260,17 @@ describe('the request meta on the reset mail', () => {
     }
   });
 
+  it('leaves out a user agent that is no string instead of throwing', async () => {
+    const t = queued();
+
+    await t.auth.requestPasswordReset({
+      email: EMAIL,
+      meta: { ip: '198.51.100.9', userAgent: 42 as never },
+    });
+
+    expect(t.jobs[0]).not.toHaveProperty('userAgent');
+  });
+
   it('carries the same for a code mailed in-process', async () => {
     const t = setup({ passwordReset: { kind: 'code' } });
 
