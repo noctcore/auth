@@ -222,11 +222,14 @@ function checkAuthResolution(
   }
 
   const expected = realpathSync(top);
+  let checked = 0;
 
   for (const { manifest } of published) {
     const needs = { ...manifest.dependencies, ...manifest.peerDependencies };
 
     if (manifest.name === '@noctcore/auth' || !('@noctcore/auth' in needs)) continue;
+
+    checked += 1;
 
     let dir = realpathSync(join(fixture, 'node_modules', manifest.name));
     let found: string | undefined;
@@ -245,6 +248,8 @@ function checkAuthResolution(
       );
     }
   }
+
+  if (checked === 0) problems.push('no package that depends on @noctcore/auth was checked');
 
   if (problems.length === before)
     console.log(
