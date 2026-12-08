@@ -4,9 +4,19 @@
 // the history entry, so it is not left in a screenshot or a shared URL.
 
 export function takeFragmentToken(): string | null {
-  const token = decodeURIComponent(location.hash.slice(1));
+  const raw = location.hash.slice(1);
 
   if (location.hash !== '') history.replaceState(history.state, '', location.pathname);
+
+  // A link cut short in a mail client can end in half an escape (`%E2%8`):
+  // decodeURIComponent throws on it, and the page shows "incomplete link".
+  let token: string;
+
+  try {
+    token = decodeURIComponent(raw);
+  } catch {
+    return null;
+  }
 
   return token === '' ? null : token;
 }
