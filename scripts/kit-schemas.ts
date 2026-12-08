@@ -13,17 +13,23 @@
  * The rules, because a kit extends the shipped schema with its own tables and
  * copies only the plugins it uses:
  *
- * - Prisma: every kit model whose name is a shipped model's must match the
- *   shipped model line for line, ignoring comments, blank lines and spacing.
- *   A kit may leave a shipped model out (a plugin it does not use) and may add
- *   models of its own, but a model named `Auth*` that the package does not ship
- *   fails (a model the package renamed or dropped), and a kit that depends on
- *   `@noctcore/auth-prisma` must hold `AuthToken`, which every app needs.
- * - Drizzle: a folder in a kit that holds any shipped migration file must hold
- *   every shipped migration, byte for byte (line endings aside), and a shipped
- *   `down/` file, when the kit copied one, must match too. A kit that only
- *   exports the package's tables and lets drizzle-kit generate its migrations
- *   copies no shipped file, so there is nothing to compare.
+ * - Prisma: every kit model or enum whose name is a shipped one's must match
+ *   the shipped block line for line, ignoring comments, blank lines and
+ *   spacing. A kit may add models of its own, but a model or enum named `Auth`
+ *   plus a capital that the package does not ship fails (one the package
+ *   renamed or dropped). A kit may leave out the models of a plugin it does
+ *   not use, but not those of a store it uses: every `Prisma*Store` class named
+ *   in the kit's source (and `prismaStores`) needs the models that class reads
+ *   and writes, which `storeModels` derives from the package source.
+ * - Drizzle: a kit that depends on `@noctcore/auth-drizzle` must hold the
+ *   shipped migrations, every file byte for byte (line endings aside), in some
+ *   folder; a shipped `down/` file, when the kit copied one, must match too. A
+ *   copy renumbered or renamed, or drizzle-kit's own generated names
+ *   (`0000_brave_wolf.sql`), do not count. A kit that generates its own
+ *   migrations from the exported tables instead declares a check of its own in
+ *   its package.json, `"noctcoreKit": { "migrationCheck": "<script>" }`, where
+ *   `<script>` is a script of that package.json that its `test` script runs
+ *   (`npm run <script>`), so the declaration names a check that runs.
  *
  * Kits are discovered by listing examples/, so a kit added later is covered
  * with no change here.
@@ -39,49 +45,74 @@ export const SHIPPED_MIGRATIONS = 'packages/auth-drizzle/migrations';
 
 const SKIPPED_FOLDERS = new Set(['node_modules', '.git', 'generated', 'dist', '.next']);
 
-/** Each model of a Prisma schema, by name, as its field and attribute lines with comments and spacing removed. */
-export function prismaModels(schema: string): Map<string, string[]> {
-  const models = new Map<string, string[]>();
+/** A name the package owns: `Auth` and a capital, so a kit's own `Authors` is its own. */
+const SHIPPED_NAME = /^Auth[A-Z]/u;
 
-  for (const match of schema.matchAll(/^model\s+(\w+)\s*\{([\s\S]*?)^\}/gmu)) {
-    const lines = (match[2] ?? '')
-      .split(/\r?\n/u)
-      .map((line) =>
-        line
-          .replace(/\s*\/\/.*$/u, '')
-          .trim()
-          .replace(/\s+/gu, ' '),
-      )
-      .filter((line) => line !== '');
+/** The line without its `//` comment; a `//` inside a double-quoted string is kept. */
+export function stripComment(line: string): string {
+  let quoted = false;
 
-    models.set(match[1] ?? '', lines);
+  for (let i = 0; i < line.length; i++) {
+    const char = line[i];
+
+    if (char === '\\' && quoted) i++;
+    else if (char === '"') quoted = !quoted;
+    else if (!quoted && char === '/' && line[i + 1] === '/') return line.slice(0, i);
   }
 
-  return models;
+  return line;
 }
 
-/** Differences between a kit's Prisma models and the shipped ones, empty when the kit's copies match. */
+/** Each `model` (or `enum`) block of a Prisma schema, by name, as its lines with comments and spacing removed. */
+export function prismaBlocks(
+  schema: string,
+  kind: 'model' | 'enum' = 'model',
+): Map<string, string[]> {
+  const blocks = new Map<string, string[]>();
+  const pattern = new RegExp(`^[ \\t]*${kind}\\s+(\\w+)\\s*\\{([\\s\\S]*?)^[ \\t]*\\}`, 'gmu');
+
+  for (const match of schema.matchAll(pattern)) {
+    const lines = (match[2] ?? '')
+      .split(/\r?\n/u)
+      .map((line) => stripComment(line).trim().replace(/\s+/gu, ' '))
+      .filter((line) => line !== '');
+
+    blocks.set(match[1] ?? '', lines);
+  }
+
+  return blocks;
+}
+
+/** Each model of a Prisma schema, by name. */
+export function prismaModels(schema: string): Map<string, string[]> {
+  return prismaBlocks(schema, 'model');
+}
+
+/** Differences between a kit's Prisma models and enums and the shipped ones, empty when the kit's copies match. */
 export function prismaDrift(shipped: string, kit: string): string[] {
-  const reference = prismaModels(shipped);
   const problems: string[] = [];
 
-  for (const [name, lines] of prismaModels(kit)) {
-    const original = reference.get(name);
+  for (const kind of ['model', 'enum'] as const) {
+    const reference = prismaBlocks(shipped, kind);
 
-    if (original === undefined) {
-      if (name.startsWith('Auth')) problems.push(`model ${name} is not in the shipped schema`);
+    for (const [name, lines] of prismaBlocks(kit, kind)) {
+      const original = reference.get(name);
 
-      continue;
-    }
+      if (original === undefined) {
+        if (SHIPPED_NAME.test(name)) problems.push(`${kind} ${name} is not in the shipped schema`);
 
-    if (original.join('\n') !== lines.join('\n')) {
-      const index = original.findIndex((line, i) => line !== lines[i]);
-      const at = index === -1 ? original.length : index;
+        continue;
+      }
 
-      problems.push(
-        `model ${name} differs from the shipped one at line ${at + 1}: ` +
-          `shipped "${original[at] ?? '(end)'}", kit "${lines[at] ?? '(end)'}"`,
-      );
+      if (original.join('\n') !== lines.join('\n')) {
+        const index = original.findIndex((line, i) => line !== lines[i]);
+        const at = index === -1 ? original.length : index;
+
+        problems.push(
+          `${kind} ${name} differs from the shipped one at line ${at + 1}: ` +
+            `shipped "${original[at] ?? '(end)'}", kit "${lines[at] ?? '(end)'}"`,
+        );
+      }
     }
   }
 
@@ -92,16 +123,79 @@ function normalize(text: string): string {
   return text.replace(/\r\n/gu, '\n');
 }
 
-function files(folder: string, extension: string): string[] {
+function files(folder: string, ...extensions: string[]): string[] {
   if (!existsSync(folder)) return [];
 
   return readdirSync(folder, { withFileTypes: true }).flatMap((entry) => {
     const path = join(folder, entry.name);
 
-    if (entry.isDirectory()) return SKIPPED_FOLDERS.has(entry.name) ? [] : files(path, extension);
+    if (entry.isDirectory())
+      return SKIPPED_FOLDERS.has(entry.name) ? [] : files(path, ...extensions);
 
-    return entry.name.endsWith(extension) ? [path] : [];
+    return extensions.some((extension) => entry.name.endsWith(extension)) ? [path] : [];
   });
+}
+
+/** The text of the interface `name` in `source`, with the doc comment above it. */
+function interfaceBlock(source: string, name: string): string {
+  const at = source.indexOf(`export interface ${name} `);
+
+  if (at === -1) return '';
+
+  const from = source.lastIndexOf('\n}\n', at);
+  const to = source.indexOf('\n}\n', at);
+
+  return source.slice(from === -1 ? 0 : from, to === -1 ? source.length : to);
+}
+
+/**
+ * The shipped models each store class of auth-prisma reads and writes, derived
+ * from its source: the models its file names (raw SQL tables, `AuthToken`) and
+ * the `prisma.auth*` delegates of the delegates interface its constructor takes.
+ */
+export function storeModels(root: string = ROOT): Map<string, string[]> {
+  const folder = join(root, 'packages/auth-prisma/src');
+  const shipped = new Set(prismaModels(readFileSync(join(root, SHIPPED_PRISMA), 'utf8')).keys());
+  const delegates = readFileSync(join(folder, 'delegates.ts'), 'utf8');
+  const stores = new Map<string, string[]>();
+
+  for (const file of files(folder, '.ts')) {
+    const text = readFileSync(file, 'utf8');
+    const store = /export class (Prisma\w+Store)\b/u.exec(text)?.[1];
+
+    if (store === undefined) continue;
+
+    const names = new Set(text.match(/\bAuth[A-Z]\w*/gu));
+    const delegate = /constructor\(private readonly \w+: (\w+)/u.exec(text)?.[1];
+
+    for (const found of interfaceBlock(delegates, delegate ?? '').matchAll(
+      /prisma\.(auth[A-Z]\w*)/gu,
+    ))
+      names.add((found[1] ?? '').replace(/^a/u, 'A'));
+
+    stores.set(store, [...names].filter((name) => shipped.has(name)).sort());
+  }
+
+  return stores;
+}
+
+/** What a kit's source uses without the model it needs, one line per store and missing model. */
+export function missingStoreModels(
+  stores: ReadonlyMap<string, readonly string[]>,
+  source: string,
+  kitModels: ReadonlySet<string>,
+): string[] {
+  const used = new Set(source.match(/\bPrisma\w+Store\b/gu));
+
+  if (/\bprismaStores\b/u.test(source)) used.add('PrismaTokenStore');
+
+  return [...used]
+    .sort()
+    .flatMap((store) =>
+      (stores.get(store) ?? [])
+        .filter((model) => !kitModels.has(model))
+        .map((model) => `${store} is used but model ${model} is not in the kit's schema`),
+    );
 }
 
 /** The shipped `.sql` files as `path inside migrations/ -> text`, e.g. `down/0000_auth_tables.down.sql`. */
@@ -116,11 +210,16 @@ export function shippedMigrations(root: string = ROOT): Map<string, string> {
   );
 }
 
-/** Differences between the shipped migrations and the copies in a kit's folders, empty when every copy matches. */
+/**
+ * Differences between the shipped migrations and the copies in a kit's folders,
+ * empty when every copy matches. With `required`, a kit that holds no copy at
+ * all (no folder with a shipped file name) fails too.
+ */
 export function migrationDrift(
   shipped: ReadonlyMap<string, string>,
   kitRoot: string,
   kitSqlFiles: readonly string[],
+  required = false,
 ): string[] {
   const problems: string[] = [];
   const up = [...shipped.keys()].filter((name) => !name.includes('/'));
@@ -129,6 +228,13 @@ export function migrationDrift(
   for (const file of kitSqlFiles) {
     if (up.includes(basename(file))) folders.add(dirname(file));
   }
+
+  if (required && folders.size === 0)
+    problems.push(
+      `depends on @noctcore/auth-drizzle but holds no copy of the shipped migrations (${up.join(', ')}): ` +
+        `copy ${SHIPPED_MIGRATIONS}/ into the kit, or declare a check of its own ` +
+        `("noctcoreKit": { "migrationCheck": "<script>" } in package.json, run by the test script)`,
+    );
 
   for (const folder of folders) {
     const shownFolder = relative(kitRoot, folder).replaceAll('\\', '/') || '.';
@@ -149,6 +255,36 @@ export function migrationDrift(
   return problems;
 }
 
+interface KitManifest {
+  dependencies?: Record<string, string>;
+  devDependencies?: Record<string, string>;
+  scripts?: Record<string, string>;
+  noctcoreKit?: { migrationCheck?: unknown };
+}
+
+/** The script a kit declares as its own migration check, when it names one that its `test` script runs. */
+export function declaredMigrationCheck(manifest: KitManifest): {
+  script?: string;
+  problem?: string;
+} {
+  const declared = manifest.noctcoreKit?.migrationCheck;
+  const scripts = manifest.scripts ?? {};
+
+  if (declared === undefined) return {};
+
+  if (typeof declared !== 'string' || scripts[declared] === undefined)
+    return {
+      problem: `noctcoreKit.migrationCheck names ${JSON.stringify(declared)}, which is not a script`,
+    };
+
+  const escaped = declared.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+
+  if (!new RegExp(`\\bnpm run ${escaped}(?![\\w:-])`, 'u').test(scripts['test'] ?? ''))
+    return { problem: `noctcoreKit.migrationCheck "${declared}" is not run by the test script` };
+
+  return { script: declared };
+}
+
 /** The kit folders under examples/. */
 export function kitFolders(root: string = ROOT): string[] {
   const examples = join(root, 'examples');
@@ -165,11 +301,12 @@ export function kitDrift(kitRoot: string, root: string = ROOT): string[] {
   const problems: string[] = [];
   const manifestPath = join(kitRoot, 'package.json');
 
-  const manifest = existsSync(manifestPath)
-    ? (JSON.parse(readFileSync(manifestPath, 'utf8')) as {
-        dependencies?: Record<string, string>;
-      })
+  const manifest: KitManifest = existsSync(manifestPath)
+    ? (JSON.parse(readFileSync(manifestPath, 'utf8')) as KitManifest)
     : {};
+
+  const depends = (name: string): boolean =>
+    name in { ...manifest.devDependencies, ...manifest.dependencies };
 
   const kitModels = new Set<string>();
 
@@ -182,10 +319,26 @@ export function kitDrift(kitRoot: string, root: string = ROOT): string[] {
       problems.push(`${relative(kitRoot, path)}: ${problem}`);
   }
 
-  if ('@noctcore/auth-prisma' in (manifest.dependencies ?? {}) && !kitModels.has('AuthToken'))
-    problems.push('depends on @noctcore/auth-prisma but no .prisma file holds the AuthToken model');
+  if (depends('@noctcore/auth-prisma')) {
+    const source = files(kitRoot, '.ts', '.tsx', '.mts', '.js', '.mjs')
+      .map((path) => readFileSync(path, 'utf8'))
+      .join('\n');
 
-  problems.push(...migrationDrift(shippedMigrations(root), kitRoot, files(kitRoot, '.sql')));
+    problems.push(...missingStoreModels(storeModels(root), source, kitModels));
+  }
+
+  const declared = declaredMigrationCheck(manifest);
+
+  if (declared.problem !== undefined) problems.push(declared.problem);
+
+  problems.push(
+    ...migrationDrift(
+      shippedMigrations(root),
+      kitRoot,
+      files(kitRoot, '.sql'),
+      depends('@noctcore/auth-drizzle') && declared.script === undefined,
+    ),
+  );
 
   return problems;
 }
