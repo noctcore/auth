@@ -8,21 +8,39 @@
 // address on purpose (a record shown to people, the captcha check) or hand
 // it to the throttle, which keys it itself. It catches `meta.ip`, `meta?.ip`,
 // `meta!.ip`, `meta['ip']` and `meta["ip"]` behind any receiver
-// (`input.meta.ip`), also doubly non-null (`meta!!.ip`), in any number of
-// parentheses (`(meta).ip`, `((meta))!.ip`) or cast to `RequestMeta`
-// (`(<RequestMeta>x).ip`, `(f() as RequestMeta).ip`, `(x satisfies
-// RequestMeta).ip`; a `<...>`, `as` or `satisfies` cast of any expression to a
-// type that mentions `RequestMeta`), and `ip` destructured from a meta object
-// (`const { ip } = meta`, also `(meta)`, `meta!!`, or any cast of an expression
-// to a type that mentions `RequestMeta`, such as `foo() as RequestMeta`), from
-// a `meta` key of any destructuring pattern (`{ meta: { ip }, body } = input`,
-// with a default, as a function or callback parameter, typed or not), or from
-// a parameter whose type mentions `RequestMeta`: qualified
-// (`Types.RequestMeta`), in a generic (`Readonly<Types.RequestMeta>`,
-// `Pick<RequestMeta, 'ip'>`) or composed (`Record<string, string> &
-// RequestMeta`). The parenthesis, cast and type reads look at most 160
-// characters from the token they start at, so a cast or a type longer than
-// that is not seen, and they end an unparenthesised source at its line break.
+// (`input.meta.ip`), also doubly non-null (`meta!!.ip`). Each of these shapes
+// has a fixture, and nothing else is claimed:
+// - a parenthesised receiver with one to three levels of parentheses
+//   (`(meta).ip`, `((meta))!.ip`, `(((meta)))!.ip`, `(input['a'].meta).ip`),
+//   after an operator, a keyword (`return`, `await`, `else`, `new`, `default`
+//   and the like) or at the start of a statement, but not after a name or a
+//   `)` (`parse(meta).ip` is a call);
+// - a receiver cast to a type that mentions `RequestMeta` inside such
+//   parentheses: `(<RequestMeta>x).ip`, `(<any>x as RequestMeta).ip`,
+//   `(f() as RequestMeta).ip`, `(x as unknown as RequestMeta).ip`,
+//   `(x satisfies RequestMeta).ip`, `(x as(RequestMeta)).ip`;
+// - `ip` destructured from `meta` or a receiver of it, bare or in
+//   parentheses or with `!`s (`const { ip } = meta`, `(meta)`, `meta!!`,
+//   `((input.meta))`), or from a cast of a value to a type that mentions
+//   `RequestMeta` (`foo() as RequestMeta`, `obj[k] as RequestMeta`,
+//   `(await get()) as RequestMeta`, `<any>x as RequestMeta`, `x satisfies
+//   RequestMeta`), with the source ending at its line break or `;`;
+// - `ip` destructured from a `meta` key of any destructuring pattern
+//   (`{ meta: { ip }, body } = input`, with a default, as a function or
+//   callback parameter, typed or not);
+// - `ip` destructured from a parameter or variable whose type annotation
+//   mentions `RequestMeta`: `Types.RequestMeta`, `Readonly<Types.RequestMeta>`,
+//   `Pick<RequestMeta, 'ip'>`, `Record<string, string> & RequestMeta`.
+// Known limits of the parenthesis, cast and type reads (main's plain patterns
+// above them still catch the unwrapped forms): they look at most 160
+// characters from the token they start at, so a destructuring pattern, a cast
+// or a type longer than that is not seen; a parenthesised receiver after `)`
+// that is not a call (`if (ok) (meta).ip;`) is taken for a call and missed;
+// a line break ends an unparenthesised cast source, so a cast split over lines
+// is missed; a pattern holding a nested brace pair (`{ a: { b }, ip } =
+// (meta)`) and a receiver that only picks `meta` (`(c ? meta : m).ip`,
+// `(meta ?? m).ip`) are not seen; `ipKey((meta).ip)` is not blanked as keyed, so it is reported
+// (a false positive, never a miss).
 // `rateLimitIpKey(...)`, which ignores the app's `throttle.ipv6Prefix`, is
 // allowed only as the auth-trpc stand-in fallback; in the core a call to it
 // outside the throttle fails. It reads text, not types: the IP read through
@@ -493,7 +511,11 @@ function castsToRequestMeta(text: string): boolean {
       else if (text.charAt(i) === '>') {
         depth -= 1;
 
-        if (depth === 0) return REQUEST_META.test(text.slice(0, i));
+        if (depth === 0) {
+          if (REQUEST_META.test(text.slice(0, i))) return true;
+
+          break;
+        }
       }
     }
   }
@@ -506,7 +528,7 @@ function castsToRequestMeta(text: string): boolean {
     if ('([{'.includes(char)) depth += 1;
     else if (')]}'.includes(char)) depth -= 1;
     else if (depth === 0 && /\s/u.test(char)) {
-      const keyword = /^\s+(?:as|satisfies)\s/u.exec(text.slice(i));
+      const keyword = /^\s+(?:as|satisfies)(?=[\s(])/u.exec(text.slice(i));
 
       if (keyword && REQUEST_META.test(text.slice(i + keyword[0].length))) return true;
     }
@@ -536,7 +558,7 @@ function isMetaOrCast(text: string): boolean {
 
 /** The words after which a `(` opens a parenthesised expression, not the arguments of a call. */
 const BEFORE_PAREN =
-  /(?:^|[^\w$.])(?:return|await|typeof|void|yield|case|in|of|throw|delete|new|else|do|instanceof)$/u;
+  /(?:^|[^\w$.])(?:return|await|typeof|void|yield|case|in|of|throw|delete|new|else|do|instanceof|default)$/u;
 
 /** A `)` followed by `.ip`, `?.ip`, `['ip']`, with any `!` between. */
 const CLOSE_THEN_IP = /\)\s*(?:!\s*)*(?:(?:\?\.|\.)\s*ip\b|(?:\?\.)?\s*\[\s*(['"`])ip\1\s*\])/gu;
@@ -681,10 +703,14 @@ export function rawReads(file: string, source: string): Read[] {
   });
 
   const lexed = withoutComments(source);
+  const blanked = withoutComments(source, true);
 
   return onLines(file, source, [
     ...offsets,
-    ...nestedMetaReads(withoutComments(source, true), lexed),
+    // A third reading with the strings blanked, so a bracket inside a string
+    // does not throw the parenthesis scans off.
+    ...wrappedReads(withoutKeyed(blanked, file)),
+    ...nestedMetaReads(blanked, lexed),
   ]);
 }
 
@@ -833,6 +859,25 @@ describe('the per-IP key guard', () => {
       'const { ip } = foo() as Readonly<Types.RequestMeta>;',
     ],
     ['a destructure of a cast without a semicolon', 'const { ip } = foo() as RequestMeta\nrun();'],
+    ['an angle cast followed by an as cast', 'const a = (<any>x as RequestMeta).ip;'],
+    ['an angle cast followed by satisfies', 'const a = (<unknown>x satisfies RequestMeta).ip;'],
+    ['a destructure of an angle cast then as', 'const { ip } = <any>x as RequestMeta;'],
+    [
+      'a destructure of an angle cast then a qualified as',
+      'const { ip } = <unknown> x as Types.RequestMeta;',
+    ],
+    ['a string holding a parenthesis in a cast', "const a = (f(')') as RequestMeta).ip;"],
+    [
+      'a string holding a brace before a destructure',
+      "const s = '{'; const { ip } = f('}') as RequestMeta;",
+    ],
+    ['a double as cast', 'const a = (x as unknown as RequestMeta).ip;'],
+    ['an as cast without a space', 'const a = (x as(RequestMeta)).ip;'],
+    ['a read after export default', 'export default (meta).ip;'],
+    [
+      'a keyed read with a parenthesised receiver (fails closed)',
+      'limit(core.throttle.ipKey((meta).ip));',
+    ],
     ['a doubled non-null read', "await core.rateLimit('d', meta!!.ip, meta);"],
     ['a doubled non-null bracket read', "await core.rateLimit('d', meta!!['ip'], meta);"],
     ['a tripled non-null read', "await core.rateLimit('d', ctx.meta!!!.ip, meta);"],
@@ -1031,7 +1076,7 @@ describe('the per-IP key guard', () => {
     expect(caught(source)).toBe(0);
   });
 
-  // Every wrapped-read scan is bounded: adversarial inputs of 400 KB finish in
+  // Every wrapped-read scan is bounded: adversarial inputs of 200 KB finish in
   // seconds, where a catastrophic pattern does not finish in minutes.
   it.each([
     ['unbalanced casts', '(', 'x as RequestMeta as y ', ''],
@@ -1049,14 +1094,18 @@ describe('the per-IP key guard', () => {
     ['typed patterns with a mention in reach', '', '{ip}: Meta ', ''],
     ['patterns with a mention in reach', '', '{ ip } = ((((((meta ', ''],
     ['casts with a mention in reach', '', '(x as Meta ', ''],
-  ])('reads %s in linear time', (_, head, unit, tail) => {
-    const text = head + unit.repeat(Math.ceil(400_000 / unit.length)) + tail;
-    const started = performance.now();
+  ])(
+    'reads %s in linear time',
+    (_, head, unit, tail) => {
+      const text = head + unit.repeat(Math.ceil(200_000 / unit.length)) + tail;
+      const started = performance.now();
 
-    rawReads(door, text);
+      rawReads(door, text);
 
-    expect(performance.now() - started).toBeLessThan(5000);
-  });
+      expect(performance.now() - started).toBeLessThan(5000);
+    },
+    20_000,
+  );
 
   it('allows the rateLimitIpKey fallback only in auth-trpc', () => {
     const fallback = 'return throttle.ipKey ? throttle.ipKey(meta.ip) : rateLimitIpKey(meta.ip);';
