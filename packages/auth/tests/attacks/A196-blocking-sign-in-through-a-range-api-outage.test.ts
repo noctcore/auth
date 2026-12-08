@@ -1,4 +1,4 @@
-// A191: blocking or slowing every sign-in by taking down, or holding open, the breach range API.
+// A196: blocking or slowing every sign-in by taking down, or holding open, the breach range API.
 //
 // With `password.breachCheckAtLogin` on, every correct password asks a third
 // party. If the sign-in waited for that answer, whoever can slow the range API
@@ -10,7 +10,7 @@
 //   `background.maxPending` cap drops is logged and the sign-in goes ahead
 //   unchecked), core/auth-core.ts (an `unavailable` verdict is logged,
 //   counted and audited, and refuses nothing).
-// Learn: Passwords (/auth/learn/passwords/); core attacks A189
+// Learn: Passwords (/auth/learn/passwords/); core attacks A194
 import { describe, expect, it, vi } from 'vitest';
 
 import { pwnedPasswords } from '../../src/password/breach';
@@ -42,7 +42,7 @@ async function app(
   return { ...env, logger };
 }
 
-describe('A191: blocking sign-in through a range API outage', () => {
+describe('A196: blocking sign-in through a range API outage', () => {
   it('signs in at once while the range API never answers', async () => {
     const hung = vi.fn(() => new Promise<Response>(() => undefined));
     const env = await app(hung);

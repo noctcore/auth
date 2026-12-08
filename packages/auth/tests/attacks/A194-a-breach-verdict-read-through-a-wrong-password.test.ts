@@ -1,4 +1,4 @@
-// A189: reading the breach verdict at login through a wrong password, in the answer or its timing.
+// A194: reading the breach verdict at login through a wrong password, in the answer or its timing.
 //
 // With `password.breachCheckAtLogin` on, a login can check its password
 // against the breach list. If a wrong password were checked too, a caller
@@ -13,7 +13,7 @@
 //   flows/breach-at-login.ts (the check runs off the response path, so even a
 //   correct password's answer, store calls and timing are the same whatever
 //   the verdict).
-// Learn: Passwords (/auth/learn/passwords/); core attacks A088, A190, A191
+// Learn: Passwords (/auth/learn/passwords/); core attacks A088, A195, A196
 import { describe, expect, it, vi } from 'vitest';
 
 import { pwnedPasswords } from '../../src/password/breach';
@@ -84,7 +84,7 @@ function shape(value: unknown): unknown {
   ) as unknown;
 }
 
-describe('A189: reading the breach verdict through a wrong password', () => {
+describe('A194: reading the breach verdict through a wrong password', () => {
   it('never checks a wrong password, listed or not, and answers both the same way', async () => {
     const env = await app(true);
     const listed = await env.login(WRONG_LISTED);

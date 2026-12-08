@@ -1,4 +1,4 @@
-// A190: tying an account to its password's hash prefix through what the breach check at login records.
+// A195: tying an account to its password's hash prefix through what the breach check at login records.
 //
 // The write-time check runs for a password no account holds yet, but at login
 // the check runs for a known user. The five-character SHA-1 prefix the range
@@ -17,7 +17,7 @@
 //   id, address and request only), throttle/counter-keys.ts (the mail's
 //   marker is a SHA-256 of the user id and the stored hash, nothing of the
 //   lookup).
-// Learn: Passwords (/auth/learn/passwords/); core attacks A088, A189
+// Learn: Passwords (/auth/learn/passwords/); core attacks A088, A194
 import { describe, expect, it, vi } from 'vitest';
 
 import { pwnedPasswords } from '../../src/password/breach';
@@ -88,7 +88,7 @@ async function signIn(ending: keyof typeof endings) {
   return { env, login, labels, counterKeys, seen, mails };
 }
 
-describe('A190: the breach hash prefix beside a user id', () => {
+describe('A195: the breach hash prefix beside a user id', () => {
   it.each(Object.keys(endings) as (keyof typeof endings)[])(
     'keeps the prefix, the suffix and the password out of every sink on a %s check',
     async (ending) => {
