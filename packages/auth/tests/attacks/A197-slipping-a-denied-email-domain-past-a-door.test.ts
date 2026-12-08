@@ -4,7 +4,8 @@
 // incident) or allows only its own. An attacker tries to bring an address at
 // that domain in through a door the rule forgot (an email change, an
 // invitation, accepting an old invitation), or spells the domain another way
-// (case, Unicode, punycode, a trailing dot, a subdomain, a lookalike name that
+// (case, Unicode, punycode, a trailing dot or a full stop from another
+// script, a subdomain, a lookalike name that
 // only ends in the same letters), or uses the refusal itself as an oracle: a
 // denied address that answers differently, or after different work, when it
 // already has an account.
@@ -12,8 +13,9 @@
 // Stopped by: shared/email-domains.ts (one decision on the domain the
 //   configured normaliser produced; entries resolved through the same normaliser
 //   and compared with the address's domain in one canonical spelling,
-//   lowercase punycode, whatever the normaliser keeps; `example.com` matches only itself, `*.example.com`
-//   only its subdomains, by whole labels; a policy function that throws or
+//   lowercase punycode without trailing dots (also the dot an ideographic or
+//   fullwidth full stop becomes), whatever the normaliser keeps; `example.com`
+//   matches only itself, `*.example.com` only its subdomains, by whole labels; a policy function that throws or
 //   answers anything else denies), core/auth-core.ts (`parseNewEmail`, the
 //   neutral `email_domain_not_allowed` decided before any lookup), flows/register.ts,
 //   flows/email-change.ts (the request, and the confirm again), plugins/invitations/manage.ts and accept.ts (create,
@@ -147,6 +149,28 @@ describe('A197: slipping a denied email domain past a door', () => {
         code: 'invalid_email',
       });
     });
+
+    it.each([
+      ['an ideographic full stop', 'eve@mailinator.com\u3002'],
+      ['a fullwidth full stop', 'eve@mailinator.com\uFF0E'],
+      ['a halfwidth ideographic full stop', 'eve@mailinator.com\uFF61'],
+      ['a dot and a soft hyphen', 'eve@mailinator.com.\u00AD'],
+      ['a subdomain and an ideographic full stop', 'eve@mail.mailinator.com\u3002'],
+      ['upper case', 'eve@MAILINATOR.COM'],
+    ])(
+      '%s is the same domain under a custom normaliser that keeps it as typed',
+      async (_, email) => {
+        const t = setup({
+          email: {
+            normalize: (value) =>
+              /^[^\s@,;:<>()"\\[\]]+@[^\s@,;:<>()"\\[\]]+$/u.test(value) ? value : null,
+            domainPolicy: { deny: ['mailinator.com', '*.mailinator.com'] },
+          },
+        });
+
+        expect(await t.auth.register({ email, password: PASSWORD, meta: meta() })).toEqual(DENIED);
+      },
+    );
 
     it('under the unicode policy, composed, decomposed and upper-case spellings and a punycode rule are one domain', async () => {
       const t = setup({
