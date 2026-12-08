@@ -132,6 +132,24 @@ describe('api keys: create', () => {
     });
   });
 
+  // Not in the table below: a lone surrogate in a test title is not text either,
+  // and the workerd pool cannot send it to the runner.
+  it('refuses a name with a lone surrogate', async () => {
+    const t = apiKeyApp();
+    const owner = await t.user();
+
+    for (const name of ['CI \uD800', '\uDC00CI'])
+      expect(
+        await t.auth.apiKeys.create({
+          session: owner.session,
+          name,
+          scopes: ['repo:read'],
+          expiresIn: '1d',
+          meta: meta(),
+        }),
+      ).toMatchObject({ ok: false, code: 'forbidden', reason: 'invalid_name' });
+  });
+
   it.each([
     [{ expiresIn: '366d' }, 'invalid_expiry'],
     [{ expiresIn: 0 }, 'invalid_expiry'],
@@ -140,8 +158,6 @@ describe('api keys: create', () => {
     [{ name: '   ' }, 'invalid_name'],
     [{ name: 'x'.repeat(101) }, 'invalid_name'],
     [{ name: 'line\nbreak' }, 'invalid_name'],
-    [{ name: 'CI \uD800' }, 'invalid_name'],
-    [{ name: '\uDC00CI' }, 'invalid_name'],
     [{ name: 42 }, 'invalid_name'],
     [{ scopes: 'repo:read' }, 'invalid_scopes'],
     [{ scopes: [1] }, 'invalid_scopes'],
