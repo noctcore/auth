@@ -10,8 +10,8 @@ name: nightly latest
 #   - nestjs          `@nestjs/*@latest` for @noctcore/auth-nestjs
 #   - trpc            `@trpc/*@latest` and `zod@latest` for @noctcore/auth-trpc
 #   - drizzle         `drizzle-orm@latest` for @noctcore/auth-drizzle (real Postgres)
-#   - prisma          `prisma`, `@prisma/client` and `@prisma/adapter-pg` at latest
-#                     for @noctcore/auth-prisma (real Postgres)
+#   - prisma          the stable `@prisma/client@latest` with the matching `prisma` and
+#                     `@prisma/adapter-pg` for @noctcore/auth-prisma (real Postgres)
 #
 # Not a required check: a failure shows as a red scheduled run on main, to read
 # and fix (a peer range that is too wide, or an adapter that needs a change for a
@@ -59,7 +59,7 @@ jobs:
           TAG: ${{ matrix.tag }}
       - name: Show the resolved version
         working-directory: packages/auth-nextjs
-        run: node -p "'next ' + require('next/package.json').version"
+        run: node -p "'next ' + require('./node_modules/next/package.json').version"
       - run: bun run --filter '@noctcore/auth' build
       - name: Typecheck and test the adapter
         working-directory: packages/auth-nextjs
@@ -82,7 +82,7 @@ jobs:
         run: bun add --dev @nestjs/common@latest @nestjs/core@latest @nestjs/platform-express@latest @nestjs/testing@latest
       - name: Show the resolved version
         working-directory: packages/auth-nestjs
-        run: node -p "'@nestjs/core ' + require('@nestjs/core/package.json').version"
+        run: node -p "'@nestjs/core ' + require('./node_modules/@nestjs/core/package.json').version"
       - run: bun run --filter '@noctcore/auth' build
       - name: Typecheck and test the adapter
         working-directory: packages/auth-nestjs
@@ -105,7 +105,7 @@ jobs:
         run: bun add --dev @trpc/server@latest @trpc/client@latest zod@latest
       - name: Show the resolved versions
         working-directory: packages/auth-trpc
-        run: node -p "'@trpc/server ' + require('@trpc/server/package.json').version + ', zod ' + require('zod/package.json').version"
+        run: node -p "'@trpc/server ' + require('./node_modules/@trpc/server/package.json').version + ', zod ' + require('./node_modules/zod/package.json').version"
       - run: bun run --filter '@noctcore/auth' build
       - name: Typecheck and test the adapter
         working-directory: packages/auth-trpc
@@ -142,7 +142,7 @@ jobs:
         run: bun add --dev drizzle-orm@latest
       - name: Show the resolved version
         working-directory: packages/auth-drizzle
-        run: node -p "'drizzle-orm ' + require('drizzle-orm/package.json').version"
+        run: node -p "'drizzle-orm ' + require('./node_modules/drizzle-orm/package.json').version"
       - run: bun run --filter '@noctcore/auth' build
       - name: Typecheck and test the package
         working-directory: packages/auth-drizzle
@@ -176,10 +176,16 @@ jobs:
       - run: bun install --frozen-lockfile
       - name: Install the newest Prisma
         working-directory: packages/auth-prisma
-        run: bun add --dev prisma@latest @prisma/client@latest @prisma/adapter-pg@latest
+        # `prisma@latest` can be a release candidate of the next major (8.0.0-rc at the
+        # time of writing) that the peer range <8 excludes, so the version to test is
+        # the stable `@prisma/client@latest`, and the CLI and adapter are set to match it.
+        run: |
+          VERSION="$(npm view @prisma/client@latest version)"
+          echo "Newest stable Prisma client: $VERSION"
+          bun add --dev "prisma@${VERSION}" "@prisma/client@${VERSION}" "@prisma/adapter-pg@${VERSION}"
       - name: Show the resolved versions
         working-directory: packages/auth-prisma
-        run: node -p "'prisma ' + require('prisma/package.json').version + ', @prisma/client ' + require('@prisma/client/package.json').version"
+        run: node -p "'prisma ' + require('./node_modules/prisma/package.json').version + ', @prisma/client ' + require('./node_modules/@prisma/client/package.json').version"
       - run: bun run --filter '@noctcore/auth' build
       - name: Typecheck and test the package
         working-directory: packages/auth-prisma
