@@ -135,6 +135,7 @@ merge until each one passes, and none is `continue-on-error`.
 | Unit, attack and property tests with coverage thresholds | `test`, `test · node 24`, `test · windows` | `bun run test` |
 | Attack suite index (files, rows and numbering agree) | `test`, `test · node 24`, `test · windows` | `bun run test` |
 | Conformance and end to end on Redis and Postgres | `integration · redis + postgres` | `bun run services:up && bun run test:integration` |
+| Each example installs, typechecks and passes its tests as a copy outside the repository, on the packed tarballs (only on PRs that touch a kit, a package or the export) | `examples-standalone`, `examples-standalone · macos`, `examples-standalone · windows` | `bun run build && bun scripts/export-example.ts --pack <tarballs>`, then `bun scripts/export-example.ts <name> <dir> --tarballs <tarballs>` and `npm install && npm run typecheck && npm test` in `<dir>` |
 | A changeset on every package change | `changeset status` | `bun run changeset` |
 | Release plan, release notes format and publish dry run (only on PRs that touch release files) | `release dry run and notes check` | `bun run release:dry-run` |
 | CodeQL (security-extended) | `codeql · javascript-typescript` | CI only |

@@ -1,0 +1,218 @@
+name: examples
+
+# Every folder under examples/ is a kit a user copies out with
+# `npx degit noctcore/auth/examples/<name>`, so it has to install and pass its
+# tests with no monorepo around it. These jobs check that the way a user meets
+# it: scripts/export-example.ts copies exactly the files degit downloads into a
+# folder outside the workspace (no parent package.json, lockfile or tsconfig
+# leaks in), with the @noctcore packages pointed at tarballs packed from this
+# commit (plus an npm `overrides` entry per package, so their dependencies on
+# each other resolve there too), and npm, which is what a user runs, installs,
+# typechecks and tests the copy. The export refuses a kit whose @noctcore range
+# is not ^<current version> or that points outside its folder, and a broken
+# package.json or tsconfig.json fails the install or the typecheck.
+#
+#   - examples-standalone       every kit on Linux with Redis and Postgres:
+#                               typecheck, unit tests and the integration suite.
+#                               Each kit gets a database of its own, so its tables
+#                               land in the default `public` schema, as in a copy.
+#   - examples-standalone (os)  the node:http and Next.js kits on macOS and Windows
+#                               (the native Argon2 module, paths and shells):
+#                               install, typecheck and unit tests. Hosted runners
+#                               have no service containers there.
+#
+# Weekly (and by hand with `latest`), the same jobs install every dependency of
+# every kit at its newest published version, the @noctcore packages from npm
+# instead of tarballs, to catch upstream drift (Next.js, Prisma, NestJS) before a
+# user does. That run is not a required check: a failure is a red scheduled run
+# on main to read and fix.
+#
+# Pull requests run this only when a kit, a package or the export changes; every
+# push to main runs it, including the one that releases.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - 'examples/**'
+      - 'packages/**'
+      - 'scripts/export-example.ts'
+      - 'scripts/package-tarballs.ts'
+      - 'tsconfig.base.json'
+      - '.gitattributes'
+      - '.github/workflows/examples.yml'
+  schedule:
+    - cron: '37 3 * * 1'
+  workflow_dispatch:
+    inputs:
+      latest:
+        description: Install every dependency at its newest published version instead of the tarballs
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# A newer push to the same pull request makes the older run worthless.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # 'true' on the weekly drift run: dependencies at latest, no tarballs, no caches.
+  LATEST: ${{ github.event_name == 'schedule' || inputs.latest == true }}
+
+jobs:
+  examples-standalone:
+    name: examples-standalone
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      redis:
+        # Pinned to a digest because zizmor flags a floating image; bump it by hand.
+        image: redis:7.4-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 2s --health-timeout 2s --health-retries 20
+      postgres:
+        # Pinned to a digest because zizmor flags a floating image; bump it by hand.
+        image: postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+        env:
+          POSTGRES_USER: auth
+          POSTGRES_PASSWORD: auth
+          POSTGRES_DB: auth
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U auth -d auth" --health-interval 2s --health-timeout 2s --health-retries 20
+    env:
+      REDIS_URL: redis://localhost:6379
+      # A suite that skipped for want of a backend would be green while proving nothing.
+      AUTH_REQUIRE_SERVICES: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The kits run on Node (22 is the engines floor); npm comes with it. The npm
+      # download cache is keyed by the kits' manifests and skipped on the drift run,
+      # which installs unlocked upstream code.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: ${{ env.LATEST != 'true' && 'npm' || '' }}
+          cache-dependency-path: examples/*/package.json
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.2
+      - run: bun install --frozen-lockfile
+      - name: Build and pack the packages
+        if: env.LATEST != 'true'
+        run: bun run build && bun scripts/export-example.ts --pack "$RUNNER_TEMP/tarballs"
+      - name: Export every kit outside the workspace
+        run: |
+          for kit in basic nestjs nextjs; do
+            if [ "$LATEST" = true ]; then
+              bun scripts/export-example.ts "$kit" "$RUNNER_TEMP/kits/$kit" --latest
+            else
+              bun scripts/export-example.ts "$kit" "$RUNNER_TEMP/kits/$kit" --tarballs "$RUNNER_TEMP/tarballs"
+            fi
+          done
+      # A database per kit, so each one's tables are in its own `public` schema.
+      - name: Create a database per kit
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          for kit in basic nestjs nextjs; do
+            docker exec "$POSTGRES_CONTAINER" createdb -U auth "kit_$kit"
+          done
+      # The Chromium build the Next.js kit's e2e suite drives (about 150 MB).
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: env.LATEST != 'true'
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('examples/nextjs/package.json') }}
+      - name: basic · install, typecheck, test, integration
+        working-directory: ${{ runner.temp }}/kits/basic
+        env:
+          DATABASE_URL: postgresql://auth:auth@localhost:5432/kit_basic
+        run: |
+          npm install --no-audit --no-fund
+          if [ "$LATEST" != true ]; then bun "$GITHUB_WORKSPACE/scripts/export-example.ts" --check-lock .; fi
+          npm run typecheck
+          npm test
+          npm run test:integration
+      - name: nestjs · install, typecheck, test, integration
+        working-directory: ${{ runner.temp }}/kits/nestjs
+        env:
+          DATABASE_URL: postgresql://auth:auth@localhost:5432/kit_nestjs
+        run: |
+          npm install --no-audit --no-fund
+          if [ "$LATEST" != true ]; then bun "$GITHUB_WORKSPACE/scripts/export-example.ts" --check-lock .; fi
+          npm run typecheck
+          npm test
+          npm run test:integration
+      - name: nextjs · install, typecheck, test, integration
+        working-directory: ${{ runner.temp }}/kits/nextjs
+        env:
+          DATABASE_URL: postgresql://auth:auth@localhost:5432/kit_nextjs
+        run: |
+          npm install --no-audit --no-fund
+          if [ "$LATEST" != true ]; then bun "$GITHUB_WORKSPACE/scripts/export-example.ts" --check-lock .; fi
+          npm run typecheck
+          npm test
+          npm run test:integration
+
+  examples-standalone-os:
+    name: examples-standalone · ${{ matrix.os == 'windows-latest' && 'windows' || 'macos' }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: ${{ env.LATEST != 'true' && 'npm' || '' }}
+          cache-dependency-path: examples/*/package.json
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.2
+      - run: bun install --frozen-lockfile
+      - name: Build and pack the packages
+        if: env.LATEST != 'true'
+        run: bun run build && bun scripts/export-example.ts --pack "$RUNNER_TEMP/tarballs"
+      - name: Export the node:http and Next.js kits outside the workspace
+        run: |
+          for kit in basic nextjs; do
+            if [ "$LATEST" = true ]; then
+              bun scripts/export-example.ts "$kit" "$RUNNER_TEMP/kits/$kit" --latest
+            else
+              bun scripts/export-example.ts "$kit" "$RUNNER_TEMP/kits/$kit" --tarballs "$RUNNER_TEMP/tarballs"
+            fi
+          done
+      - name: basic · install, typecheck, test
+        working-directory: ${{ runner.temp }}/kits/basic
+        run: |
+          npm install --no-audit --no-fund
+          if [ "$LATEST" != true ]; then bun "$GITHUB_WORKSPACE/scripts/export-example.ts" --check-lock .; fi
+          npm run typecheck
+          npm test
+          # No unit test of this kit loads the native Argon2 module: hash once, so a
+          # binary that does not load on this system fails here.
+          node --input-type=module -e "const { hash } = await import('@node-rs/argon2'); await hash('probe');"
+      - name: nextjs · install, typecheck, test
+        working-directory: ${{ runner.temp }}/kits/nextjs
+        run: |
+          npm install --no-audit --no-fund
+          if [ "$LATEST" != true ]; then bun "$GITHUB_WORKSPACE/scripts/export-example.ts" --check-lock .; fi
+          npm run typecheck
+          npm test
