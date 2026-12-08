@@ -19,10 +19,12 @@
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import ts from 'typescript';
+
+import { publishedPackages } from './package-tarballs.js';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const OUT = join(ROOT, 'api');
@@ -290,6 +292,56 @@ async function runtimeNames(
 }
 
 let drift = false;
+
+/**
+ * ENTRIES is written by hand, so a new package or a new subpath export could
+ * skip the snapshot and the CommonJS pin. Compare it with what the manifests
+ * publish: the same packages, the same entry points per package, and `esmOnly`
+ * exactly where an export has no `require` condition.
+ */
+function entryCoverageProblems(): string[] {
+  const problems: string[] = [];
+  const expected = new Map<string, { esmOnly: boolean }>();
+
+  for (const { dir, manifest } of publishedPackages()) {
+    const exportsMap = (manifest.exports ?? {}) as Record<string, unknown>;
+    const keys = Object.keys(exportsMap).filter((key) => key !== './package.json');
+
+    if (keys.length === 0) problems.push(`${manifest.name} publishes no entry point`);
+
+    for (const key of keys) {
+      const target = exportsMap[key];
+
+      expected.set(`${basename(dir)}/${key === '.' ? 'index' : key.slice(2)}`, {
+        esmOnly: !(typeof target === 'object' && target !== null && 'require' in target),
+      });
+    }
+  }
+
+  const listed = new Map(ENTRIES.map((e) => [`${e.pkg}/${e.name}`, e.esmOnly === true]));
+
+  for (const [id, { esmOnly }] of expected) {
+    if (!listed.has(id)) {
+      problems.push(`${id} is published but has no ENTRIES row: add it so it gets a snapshot`);
+    } else if (listed.get(id) !== esmOnly) {
+      problems.push(
+        `${id}: ENTRIES says esmOnly ${String(listed.get(id))}, its exports say ${String(esmOnly)}`,
+      );
+    }
+  }
+
+  for (const id of listed.keys()) {
+    if (!expected.has(id))
+      problems.push(`${id} has an ENTRIES row but is not a published entry point`);
+  }
+
+  return problems;
+}
+
+for (const problem of entryCoverageProblems()) {
+  console.error(problem);
+  drift = true;
+}
 
 mkdirSync(OUT, { recursive: true });
 
