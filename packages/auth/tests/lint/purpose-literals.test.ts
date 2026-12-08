@@ -3,19 +3,26 @@
 // from that registry) sees every one of them.
 //
 // This parses every source file of the core and fails on:
-// - a string or template literal passed as the purpose to a token or key
-//   helper (the first argument, the second for the key derivations): `redeemLink`, `peekLink`, `issueLink`,
-//   `issueLinkToHash`, `voidLinkByHash`, `issueCode`, `redeemCode`,
-//   `findLive`, `putKeyed`, `findKeyed`, `extendLink`, `keyedHash`,
-//   `keyedHashes`, `deriveKey`, `deriveKeys` (called by name, as a method,
-//   or by a string key), and a list literal of strings passed to `revokeAll`;
-// - a string or template literal given to a variable whose name ends in
-//   `purpose` or `purposes` in any case (`const STATE_PURPOSE = 'oauth-state'`,
-//   `const purpose = 'x'`), or to a property or field named like a constant
-//   (`GRANT_PURPOSE`; a stored row's `purpose:` field is data, not a declaration).
+// - a string or template literal that can reach the purpose argument of a
+//   token or key helper (the first argument, the second for the key
+//   derivations): `redeemLink`, `peekLink`, `issueLink`, `issueLinkToHash`,
+//   `voidLinkByHash`, `issueCode`, `redeemCode`, `findLive`, `putKeyed`,
+//   `findKeyed`, `extendLink`, `keyedHash`, `keyedHashes`, `deriveKey`,
+//   `deriveKeys` (called by name, as a method, or by a string key), or the
+//   list passed to `revokeAll`;
+// - one given to a variable whose name ends in `purpose` or `purposes` in any
+//   case (`const STATE_PURPOSE = 'oauth-state'`, `const purpose = 'x'`), or to
+//   a property or field named like a constant (`GRANT_PURPOSE`);
+// - one given as the `purpose` of an object passed to a call that seals or
+//   opens a ciphertext (`seal`, `sealToken`, `encrypt`, `decrypt`).
+// "Can reach" walks both branches of a conditional, the operands of `??`,
+// `||`, `&&` and `+`, parentheses and type assertions, and the elements and
+// values of array and object literals (a purpose list or map). A stored row's
+// `purpose:` field elsewhere is data, not a declaration.
 //
-// The registry itself is the one file allowed both. It reads syntax, not
-// types: a literal laundered through an unrelated variable is not seen.
+// The registry itself is the one file allowed all of these. It reads syntax,
+// not types: a literal laundered through an unrelated variable
+// (`const LINK = 'x'; redeemLink(LINK, t)`) is not seen.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import ts from 'typescript';
@@ -68,6 +75,53 @@ const isLiteral = (node: ts.Node | undefined): boolean =>
     ts.isNoSubstitutionTemplateLiteral(node) ||
     ts.isTemplateExpression(node));
 
+/** The operators whose result is one of their operands: a literal there can reach the call. */
+const PASS_THROUGH = new Set([
+  ts.SyntaxKind.QuestionQuestionToken,
+  ts.SyntaxKind.BarBarToken,
+  ts.SyntaxKind.AmpersandAmpersandToken,
+  ts.SyntaxKind.PlusToken,
+  ts.SyntaxKind.CommaToken,
+]);
+
+/**
+ * The literals an expression can evaluate to or carry: the expression itself,
+ * either branch of a conditional, the operands of `??`, `||`, `&&`, `+` and
+ * `,`, through parentheses, `as`, `satisfies` and `!`, and the elements and
+ * property values of array and object literals (a purpose list or map).
+ */
+function literalsIn(node: ts.Expression | undefined): ts.Expression[] {
+  if (node === undefined) return [];
+  if (isLiteral(node)) return [node];
+
+  if (
+    ts.isParenthesizedExpression(node) ||
+    ts.isAsExpression(node) ||
+    ts.isSatisfiesExpression(node) ||
+    ts.isNonNullExpression(node) ||
+    ts.isTypeAssertionExpression(node)
+  )
+    return literalsIn(node.expression);
+
+  if (ts.isConditionalExpression(node))
+    return [...literalsIn(node.whenTrue), ...literalsIn(node.whenFalse)];
+
+  if (ts.isBinaryExpression(node) && PASS_THROUGH.has(node.operatorToken.kind))
+    return [...literalsIn(node.left), ...literalsIn(node.right)];
+
+  if (ts.isArrayLiteralExpression(node))
+    return node.elements.flatMap((element) =>
+      literalsIn(ts.isSpreadElement(element) ? element.expression : element),
+    );
+
+  if (ts.isObjectLiteralExpression(node))
+    return node.properties.flatMap((property) =>
+      ts.isPropertyAssignment(property) ? literalsIn(property.initializer) : [],
+    );
+
+  return [];
+}
+
 /** The called name: `f(...)`, `a.b.f(...)`, `a?.f(...)`, `a['f'](...)`. */
 function calleeName(callee: ts.Expression): string | null {
   if (ts.isIdentifier(callee)) return callee.text;
@@ -82,68 +136,69 @@ function calleeName(callee: ts.Expression): string | null {
   return null;
 }
 
-/** The declared name of a binding, property or assignment target. */
+/** The text of a property name, when it is one a reader can see. */
+function propertyName(name: ts.PropertyName): string | null {
+  return ts.isIdentifier(name) || ts.isStringLiteral(name) ? name.text : null;
+}
+
+/** The declared name of a binding, property or class field. */
 function declaredName(node: ts.Node): string | null {
   if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) return node.name.text;
-
-  if (ts.isPropertyAssignment(node) || ts.isPropertyDeclaration(node)) {
-    const name = node.name;
-
-    return ts.isIdentifier(name) || ts.isStringLiteral(name) ? name.text : null;
-  }
+  if (ts.isPropertyAssignment(node) || ts.isPropertyDeclaration(node))
+    return propertyName(node.name);
 
   return null;
 }
 
+/** A call that seals or opens a ciphertext: a `purpose` it is given names a sealed purpose. */
+const SEALING = /seal|crypt/iu;
+
 /** Every purpose literal outside the registry in `code`, as `line: text`. */
 function purposeLiterals(code: string, file = 'file.ts'): string[] {
   const source = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true);
-  const found: string[] = [];
+  const found = new Map<number, string>();
 
-  const report = (node: ts.Node) => {
-    const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
+  const report = (nodes: readonly ts.Node[]) => {
+    for (const node of nodes) {
+      const start = node.getStart(source);
+      const { line } = source.getLineAndCharacterOfPosition(start);
 
-    found.push(`${line + 1}: ${node.getText(source)}`);
+      found.set(start, `${line + 1}: ${node.getText(source)}`);
+    }
   };
 
   const visit = (node: ts.Node): void => {
     if (ts.isCallExpression(node)) {
       const name = calleeName(node.expression);
       const index = name === null ? undefined : PURPOSE_ARGUMENT.get(name);
-      const second = node.arguments[1];
 
-      if (index !== undefined && isLiteral(node.arguments[index])) report(node);
+      if (index !== undefined) report(literalsIn(node.arguments[index]));
+      if (name === PURPOSE_LIST) report(literalsIn(node.arguments[1]));
 
-      if (
-        name === PURPOSE_LIST &&
-        second !== undefined &&
-        ts.isArrayLiteralExpression(second) &&
-        second.elements.some((element) => isLiteral(element))
-      )
-        report(node);
+      if (name !== null && SEALING.test(name)) {
+        for (const argument of node.arguments) {
+          if (!ts.isObjectLiteralExpression(argument)) continue;
+
+          for (const property of argument.properties) {
+            if (ts.isPropertyAssignment(property) && propertyName(property.name) === 'purpose')
+              report(literalsIn(property.initializer));
+          }
+        }
+      }
     }
 
     const name = declaredName(node);
-
     const named = ts.isVariableDeclaration(node) ? NAMED_VARIABLE : NAMED_CONSTANT;
 
-    if (name !== null && named.test(name)) {
-      const value = (node as ts.VariableDeclaration | ts.PropertyAssignment).initializer;
-
-      const unwrapped =
-        value && (ts.isAsExpression(value) || ts.isSatisfiesExpression(value))
-          ? value.expression
-          : value;
-
-      if (isLiteral(unwrapped)) report(node);
-    }
+    if (name !== null && named.test(name))
+      report(literalsIn((node as ts.VariableDeclaration | ts.PropertyAssignment).initializer));
 
     ts.forEachChild(node, visit);
   };
 
   visit(source);
 
-  return found;
+  return [...found.entries()].sort(([a], [b]) => a - b).map(([, text]) => text);
 }
 
 describe('the purpose literal guard', () => {
@@ -172,6 +227,13 @@ describe('the purpose literal guard', () => {
     ['another call with a literal', "store.find('device-code', hash);"],
     ["a stored row's purpose field", "store.put({ purpose: 'conformance', userId });"],
     ['an unrelated name', "const DOOR = 'account';"],
+    ['a comparison in a condition', "tokens.peekLink(kind === 'code' ? PURPOSE.a : PURPOSE.b, t);"],
+    ['an unrelated object', "const LIMITS = { reset: 'password-reset' };"],
+    ['a seal with a registry purpose', 'seal({ purpose: SEALED_PURPOSE.oauthToken, token });'],
+    [
+      'the laundered variable this guard does not see',
+      "const LINK = 'x'; tokens.redeemLink(LINK, t);",
+    ],
   ])('allows %s', (_, code) => {
     expect(purposeLiterals(code)).toEqual([]);
   });
@@ -193,7 +255,27 @@ describe('the purpose literal guard', () => {
     ['a purpose property', "const PURPOSE = { DEVICE_PURPOSE: 'device-code' };"],
     ['a local purpose', 'const purpose = `api-key-grant:${id}`;'],
     ['a class field', "class A { static readonly GRANT_PURPOSE = 'api-key-grant'; }"],
+    ['a conditional at the call', "tokens.redeemLink(flag ? 'magic-link' : PURPOSE.x, t);"],
+    ['a fallback at the call', "core.keyedHash(given ?? 'oauth-account', subject);"],
+    ['a parenthesized literal', "deriveKeys(secrets, ('codes' as string));"],
+    ['a conditional purpose constant', "const STATE_PURPOSE = flag ? X : 'oauth-state';"],
+    ['a revoke list behind a conditional', "tokens.revokeAll(id, flag ? ['email-change'] : []);"],
+    ['a seal call', "seal({ purpose: 'new-sealed', token });"],
+    ['an encrypt context', "cipher.encrypt(bytes, { ...binding, purpose: 'oauth-token' });"],
   ])('refuses %s', (_, code) => {
     expect(purposeLiterals(code)).toHaveLength(1);
+  });
+
+  it.each([
+    [
+      'an object purpose map',
+      "export const PURPOSE = { magicLink: 'magic-link', other: 'o' } as const;",
+      2,
+    ],
+    ['a purpose list', "const RESET_PURPOSES = ['password-reset', PURPOSE.x, 'ticket'];", 2],
+    ['a spread in a purpose list', "const PURPOSES = [...OTHER, 'extra'];", 1],
+    ['a nested purpose map', "const PURPOSE = { links: { reset: 'password-reset' } };", 1],
+  ])('refuses every literal in %s', (_, code, count) => {
+    expect(purposeLiterals(code)).toHaveLength(count);
   });
 });
