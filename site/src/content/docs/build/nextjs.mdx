@@ -260,10 +260,10 @@ The verdict and the handout are the core's, the same functions the NestJS and tR
 A script, a CLI or a bot that holds a key from the [API keys plugin](/auth/build/api-keys/) sends it in `Authorization: Bearer ...` and sends no `Origin`, so the `token` and `origin` modes refuse it. Give such a route `apiKey` with the scope it needs:
 
 ```ts title="app/api/repos/route.ts"
-import { auth, nextAuth } from '@/lib/auth';
+import { nextAuth } from '@/lib/auth';
 
 export const GET = nextAuth.route(
-  async (_request, { apiKey, meta }) => {
+  async (_request, { apiKey }) => {
     // apiKey.user is the key's owner, read from the user store on this request.
     return Response.json({ repos: await listRepos(apiKey.user.id) });
   },
@@ -277,7 +277,7 @@ The route checks the key with the plugin's own `verify` and then `requireScope(k
 
 Use it only for routes that take a key and nothing else. A route that serves both a signed-in browser and scripts needs two routes, a session route under the CSRF check and a key route, sharing the handler; never read the session cookie in a key route's body yourself.
 
-Every method needs the key, `GET`, `HEAD` and `OPTIONS` included, and every response is `Cache-Control: private, no-store`, as on the other routes. A refusal is JSON with the code alone, never the reason:
+Every method you export through `route()` needs the key, `GET`, `HEAD` and `OPTIONS` included. A method you do not export is not served by it: Next.js answers `OPTIONS` itself for one, without CORS approval. Every response is `Cache-Control: private, no-store`, as on the other routes. A refusal is JSON with the code alone, never the reason:
 
 | Code            | Status | When                                                                                                                         |
 | --------------- | ------ | ---------------------------------------------------------------------------------------------------------------------------- |
@@ -286,7 +286,7 @@ Every method needs the key, `GET`, `HEAD` and `OPTIONS` included, and every resp
 | `rate_limited`  | `429`  | a failure window is full; sent with `Retry-After`                                                                            |
 | `internal`      | `500`  | a store threw; only the error's name is logged                                                                               |
 
-These throw an `AuthConfigError` where the route is defined: `apiKey` without a non-empty `scope`, `apiKey` beside `session`, `csrf`, `role`, `freshAuth` or `allowEnrollment` (a key route reads no session, so they could only mislead), `apiKey` on an auth whose `createAuth` has no `apiKeys` plugin, and `apiKey` on a Server Action. Without `apiKey`, `route` behaves as before. The compiler refuses the mixed options too.
+These throw an `AuthConfigError` where the route is defined: `apiKey` without a non-empty `scope`, a `scope` the `apiKeys` plugin does not list (it would refuse every request with `403`), `apiKey` beside `session`, `csrf`, `role`, `freshAuth` or `allowEnrollment` (a key route reads no session, so they could only mislead), `apiKey` on an auth whose `createAuth` has no `apiKeys` plugin, and `apiKey` on a Server Action. Without `apiKey`, `route` behaves as before. The compiler refuses the mixed options too.
 
 ## Client IP and trustedHops
 
