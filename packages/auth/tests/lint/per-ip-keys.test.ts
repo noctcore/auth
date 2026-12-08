@@ -72,6 +72,62 @@ const KEY_CALL = /(?<!function\s)\brateLimitIpKey\s*\(/gu;
 /** Blanks everything but line breaks, so every offset and line stays put. */
 const blank = (text: string): string => text.replace(/[^\n]/gu, ' ');
 
+const REGEX_KEYWORDS = new Set([
+  'return',
+  'typeof',
+  'case',
+  'in',
+  'of',
+  'delete',
+  'void',
+  'throw',
+  'new',
+  'else',
+  'do',
+  'instanceof',
+  'yield',
+  'await',
+]);
+
+/** Whether a `/` at `index` opens a regex literal (the usual heuristic: not after a value). */
+function startsRegex(text: string, index: number): boolean {
+  let j = index - 1;
+
+  while (j >= 0 && /\s/u.test(text.charAt(j))) j -= 1;
+
+  if (j < 0) return true;
+
+  const last = text.charAt(j);
+
+  if (last === ')' || last === ']' || last === "'" || last === '"' || last === '`') return false;
+
+  if (!/[\w$]/u.test(last)) return true;
+
+  let start = j;
+
+  while (start > 0 && /[\w$]/u.test(text.charAt(start - 1))) start -= 1;
+
+  return REGEX_KEYWORDS.has(text.slice(start, j + 1));
+}
+
+/** The index just past the closing `/` of the regex literal opened at `open`, or `open + 1` if none on the line. */
+function regexEnd(text: string, open: number): number {
+  let inClass = false;
+
+  for (let i = open + 1; i < text.length; i += 1) {
+    const char = text.charAt(i);
+
+    if (char === '\n') return open + 1;
+
+    if (char === '\\') i += 1;
+    else if (char === '[') inClass = true;
+    else if (char === ']') inClass = false;
+    else if (char === '/' && !inClass) return i + 1;
+  }
+
+  return open + 1;
+}
+
 /**
  * Blanks comments, keeping every offset and line break where it was. String and
  * template literals are skipped, so a `//` inside one does not start a comment;
@@ -104,6 +160,12 @@ function withoutComments(text: string, strings = false): string {
         const stop = end === -1 ? text.length : end + 2;
 
         out.push(blank(text.slice(i, stop)));
+        i = stop;
+      } else if (char === '/' && startsRegex(text, i) && regexEnd(text, i) > i + 1) {
+        const stop = regexEnd(text, i);
+        const body = text.slice(i + 1, stop - 1);
+
+        out.push('/', strings ? blank(body) : body, '/');
         i = stop;
       } else {
         if (char === "'" || char === '"' || char === '`') mode = char;
@@ -185,6 +247,28 @@ function enclosing(code: string, from: number): number {
 /** The text before `index` without trailing spaces. */
 const before = (code: string, index: number): string => code.slice(0, index).trimEnd();
 
+/** The text without the decorators (`@Req()`, `@Inject(X)`, `@Body`) at its end. */
+function withoutDecorators(head: string): string {
+  let rest = head;
+
+  for (;;) {
+    if (rest.endsWith(')')) {
+      const open = enclosing(rest, rest.length - 1);
+      const name = open === -1 ? undefined : /@[\w$.]+$/u.exec(rest.slice(0, open));
+
+      if (!name) return rest;
+
+      rest = rest.slice(0, name.index).trimEnd();
+    } else {
+      const name = /@[\w$.]+$/u.exec(rest);
+
+      if (!name) return rest;
+
+      rest = rest.slice(0, name.index).trimEnd();
+    }
+  }
+}
+
 /**
  * Whether the object between `open` and `close` is a destructuring pattern or a
  * parameter list entry (not a literal): it follows `const`, `let`, `var`, `(` or
@@ -192,7 +276,7 @@ const before = (code: string, index: number): string => code.slice(0, index).tri
  * that ends the parameters of an arrow function or a function.
  */
 function isPattern(code: string, open: number, close: number): boolean {
-  const head = before(code, open);
+  const head = withoutDecorators(before(code, open));
 
   if (!/(?:[(,]|\b(?:const|let|var))$/u.test(head)) return false;
 
@@ -209,7 +293,7 @@ function isPattern(code: string, open: number, close: number): boolean {
 }
 
 /** The offsets of `ip` read through a `meta` key of a destructuring pattern. */
-function nestedMetaReads(code: string): number[] {
+function nestedMetaReads(code: string, raw: string): number[] {
   const offsets: number[] = [];
 
   for (const match of code.matchAll(META_KEY)) {
@@ -218,8 +302,18 @@ function nestedMetaReads(code: string): number[] {
 
     if (innerEnd === -1) continue;
 
-    // Keys of the nested object itself, not of objects inside it.
-    const keys = code.slice(inner + 1, innerEnd).replace(/\{[^{}]*\}/gu, ' ');
+    // Keys of the nested object itself, not of objects inside it. They are read
+    // from the text that still has its strings, so 'ip' and ['ip'] count too.
+    let level = 0;
+    let keys = '';
+
+    for (let i = inner + 1; i < innerEnd; i += 1) {
+      const char = code.charAt(i);
+
+      if (char === '{') level += 1;
+      else if (char === '}') level -= 1;
+      else if (level === 0) keys += raw.charAt(i);
+    }
 
     if (!/\bip\b/u.test(keys)) continue;
 
@@ -279,7 +373,7 @@ export function rawReads(file: string, source: string): Read[] {
     ...[MEMBER, ...DESTRUCTURED].flatMap((pattern) =>
       [...unkeyed.matchAll(pattern)].map((match) => match.index),
     ),
-    ...nestedMetaReads(withoutComments(source, true)),
+    ...nestedMetaReads(withoutComments(source, true), code),
   ];
 
   return [...new Set(offsets)].sort((a, b) => a - b).map(at);
@@ -376,6 +470,18 @@ describe('the per-IP key guard', () => {
     ['a destructure of a non-null meta', 'const { ip } = input.meta!;'],
     ['a read after a string holding two slashes', "const u = 'https://x'; const { ip } = meta;"],
     ['a read after a template holding two slashes', 'const u = `//${a}//`; const { ip } = meta;'],
+    ['a decorated parameter', 'handle(@Req() { meta: { ip } }: Input) {}'],
+    ['a decorated parameter with other keys', 'handle(@Body() { meta: { ip }, body }: Input) {}'],
+    ['a decorated constructor parameter', 'constructor(@Inject(X) { meta: { ip } }: Input) {}'],
+    ['a parameter with two decorators', 'handle(@A() @B.c(1, (2)) { meta: { ip } }: Input) {}'],
+    ['a decorator without a call', 'handle(@Req { meta: { ip } }: Input) {}'],
+    ['a single-quoted key', "const { meta: { 'ip': a } } = input;"],
+    ['a double-quoted key', 'const { meta: { "ip": a } } = input;'],
+    ['a computed key', "const { meta: { ['ip']: a } } = input;"],
+    ['a read after a quote in a regex', "const re = /'/u; const { meta: { ip } } = input;"],
+    ['a read after a backtick in a regex', 'const re = /`/u; const { ip } = meta;'],
+    ['a read after a class holding a slash', 'const re = /[/"]/u; const { meta: { ip } } = input;'],
+    ['a read after a returned regex', "return /'/u.test(x) && ({ meta: { ip } } = input);"],
     ['a read after a quote in a comment', "// don't\nconst { ip } = meta;"],
     ['a destructured parameter', 'function key({ meta: { ip } }: Input) {}'],
     ['a parameter typed RequestMeta', 'function key({ ip }: RequestMeta) {}'],
@@ -397,6 +503,8 @@ describe('the per-IP key guard', () => {
     ['a meta literal in a ternary', 'const m = ok ? { meta: { ip: address } } : Other;'],
     ['a meta literal in a call chain', 'run(a, { meta: { ip } }).then((r) => r);'],
     ['a type literal', 'function key(input: { meta: { ip: string } }) {}'],
+    ['a decorated call argument', 'handle(@Req() other({ meta: { ip: address } }));'],
+    ['a division', 'const half = total / 2; flow({ meta: { ip: address } }, a / b);'],
     ['a pattern in a string', "const text = 'const { meta: { ip } } = input';"],
     ['a braces string before a literal', "const t = '{'; flow({ meta: { ip: address } });"],
   ])('leaves %s alone', (_, source) => {
