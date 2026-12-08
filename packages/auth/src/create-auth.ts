@@ -104,6 +104,11 @@ function assertOptionalPorts<U extends AuthUser, A, P extends readonly AuthPlugi
       'password.breachCheck must be a breach checker, such as pwnedPasswords(), or false',
     );
 
+  assertBoolean('password.breachCheckAtLogin', config.password.breachCheckAtLogin);
+
+  if (config.password.breachCheckAtLogin === true && !breachCheck)
+    throw new AuthConfigError('password.breachCheckAtLogin needs password.breachCheck');
+
   const captcha: unknown = config.captcha;
 
   if (
@@ -269,6 +274,7 @@ export function createAuth<
     hasher: config.password.hasher,
     policy,
     breachCheck: config.password.breachCheck || undefined,
+    breachCheckAtLogin: config.password.breachCheckAtLogin === true,
     captcha: config.captcha,
     mailer: config.mailer,
     audit: config.audit,

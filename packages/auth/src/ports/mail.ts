@@ -17,9 +17,10 @@
  * `meta` says where the request behind a mail came from (for "asked from this
  * IP" in a reset or security mail). It is set on these mails only, each sent
  * to the address an account already holds: `password-reset`,
- * `password-reset-code`, `password-changed`, `lockout`, `email-changed` (to
- * the old address), `email-change-reverted`, `two-factor-enabled`,
- * `two-factor-disabled`, `recovery-code-used` and `account-exists`. On
+ * `password-reset-code`, `password-changed`, `password-breached`, `lockout`,
+ * `email-changed` (to the old address), `email-change-reverted`,
+ * `two-factor-enabled`, `two-factor-disabled`, `recovery-code-used` and
+ * `account-exists`. On
  * `account-exists` it is the IP and user agent of whoever tried to sign up
  * with the holder's address, not the holder's own. A reset mail takes it from
  * the job, so it is there when the job ran on your queue too. It is never set
@@ -99,6 +100,18 @@ export type AuthMailEvent =
       readonly userId: string;
       readonly until: Date;
       readonly permanent?: true;
+      readonly meta?: MailRequestMeta;
+      readonly dedupeKey: string;
+    }
+  /**
+   * A correct password at login is on the breach list
+   * (`password.breachCheckAtLogin`): ask the owner to choose a new one. Sent
+   * once a year at most per stored password hash.
+   */
+  | {
+      readonly type: 'password-breached';
+      readonly to: string;
+      readonly userId: string;
       readonly meta?: MailRequestMeta;
       readonly dedupeKey: string;
     }

@@ -49,8 +49,17 @@ export type AuthEventType =
   | 'password.changed'
   | 'password.change_failed'
   | 'password.rehashed'
-  /** The breached-password check could not answer; the password was accepted unchecked. */
+  /**
+   * The breached-password check could not answer; the password was accepted
+   * unchecked. At login (`data.at: 'login'`) it carries the user id.
+   */
   | 'password.breach_check_unavailable'
+  /**
+   * A correct password at login is on the breach list
+   * (`password.breachCheckAtLogin`); the sign-in went ahead. Carries the user
+   * id, never the password, its hash or its hash prefix.
+   */
+  | 'password.breached_at_login'
   | 'account.locked'
   /** The opt-in permanent tier locked the account; only an admin clears it. */
   | 'account.locked_permanently'

@@ -81,6 +81,9 @@ import {
 import { AuthConfigError } from '../shared/errors';
 import { LOCKOUT_EXPIRES_AT, toMilliseconds } from '../shared/duration';
 
+/** How long the owner's breach mail at login stays sent for one stored password hash: a year. */
+export const BREACH_NOTICE_WINDOW_MS = 365 * 24 * 60 * 60 * 1000;
+
 /**
  * How long before its window ends a rate limit's notice marker lapses: more
  * than the round trip between the hit that read the window's end and the
@@ -212,6 +215,24 @@ export class Throttle {
     const marker = await this.counters.increment(
       keys.rateLimitNotice(scope),
       this.msUntil(resetAt - NOTICE_MARGIN_MS),
+    );
+
+    return marker.count === 1;
+  }
+
+  /**
+   * True for the first caller per `BREACH_NOTICE_WINDOW_MS` for this user and
+   * stored password hash, false for every later one (an atomic increment on
+   * a hashed marker): the owner's breach mail at login goes once a year at
+   * most per password, and a new password (a new hash) is mailed about
+   * again. Throws when the store fails.
+   *
+   * @internal The breach check at login uses it.
+   */
+  async breachNoticeOnce(userId: string, passwordHash: string | null): Promise<boolean> {
+    const marker = await this.counters.increment(
+      keys.breachNotice(userId, passwordHash),
+      BREACH_NOTICE_WINDOW_MS,
     );
 
     return marker.count === 1;
