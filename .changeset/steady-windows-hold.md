@@ -2,6 +2,6 @@
 '@noctcore/auth': patch
 ---
 
-The `CounterStore` conformance case "counts hits and never extends the window" no longer fails on a slow machine.
+The `CounterStore` conformance cases for the window end no longer fail on a slow machine.
 
-The case compared two `resetAt` values within a fixed 150 ms, which a stalled call could exceed on a loaded runner. It now bounds the difference by the measured duration of the calls, so only a store that moves the window end can fail it.
+The "never extends the window" and decrement cases compared two `resetAt` values within a fixed 150 ms, which a stalled call could exceed on a loaded runner. They now measure the call time and compare against it. A store that moves the window end still fails at any call speed, and a run too slow to tell the two apart measures again, then fails instead of passing unchecked.
