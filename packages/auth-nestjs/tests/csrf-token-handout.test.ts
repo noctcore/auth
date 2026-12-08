@@ -95,7 +95,7 @@ describe('SessionCookies.csrfToken', () => {
     const first = await browser.send('GET', '/api/csrf-token');
 
     expect(first.status).toBe(200);
-    expect(first.headers['cache-control']).toBe('no-store');
+    expect(first.headers['cache-control']).toBe('private, no-store');
     expect(setValue(first.setCookies, 'presession')).toBeDefined();
     expect(first.body['csrfToken']).toBe(setValue(first.setCookies, 'csrf'));
 

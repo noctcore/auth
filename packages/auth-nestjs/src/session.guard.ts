@@ -32,6 +32,11 @@
  * microservice handler is refused unless it is `@Public()`, so a transport
  * the module cannot read a session from never gets through by accident.
  *
+ * A request that carries a session token gets a response marked
+ * `Cache-Control: private, no-store` until its headers go out, over any
+ * `Cache-Control` the route, an interceptor or a middleware sets later
+ * (`noStoreForSession`), and every cookie the module writes does the same.
+ *
  * A refusal carries a fixed body naming only the public error code: never the
  * session id, the token or the user's email. A store failure is logged by its
  * error name only and answered with a fixed 500.
@@ -52,7 +57,16 @@ import {
   type ValidatedSession,
 } from '@noctcore/auth';
 import type { ResolvedOptions } from './options';
-import { csrfPassed, rawRequest, sessionState, setPrincipal, type RawRequest } from './request';
+import {
+  csrfPassed,
+  noStoreForSession,
+  rawRequest,
+  rawResponse,
+  sessionState,
+  setPrincipal,
+  type RawRequest,
+  type RawResponse,
+} from './request';
 import {
   AUTH_OPTIONS,
   FRESH_AUTH_KEY,
@@ -88,12 +102,13 @@ export class SessionGuard implements CanActivate {
 
     if (context.getType() !== 'http') return open;
 
-    const req = rawRequest(context.switchToHttp().getRequest());
+    const http = context.switchToHttp();
+    const req = rawRequest(http.getRequest());
 
     if (!isSafeMethod(req.method ?? 'GET') && !csrfPassed(req)) throw refuse(403, 'forbidden');
 
     try {
-      return await this.check(req, targets, open);
+      return await this.check(req, rawResponse(http.getResponse()), targets, open);
     } catch (error) {
       if (error instanceof HttpException) throw error;
 
@@ -106,8 +121,16 @@ export class SessionGuard implements CanActivate {
     }
   }
 
-  private async check(req: RawRequest, targets: readonly Target[], open: boolean) {
+  private async check(
+    req: RawRequest,
+    res: RawResponse,
+    targets: readonly Target[],
+    open: boolean,
+  ) {
     const state = await sessionState(req, this.options);
+
+    // Answered for a session, so never kept by a shared cache, on an exempt path too.
+    noStoreForSession(res, state);
 
     const user = state.session
       ? await this.options.auth.context.users.findById(state.session.userId)

@@ -23,6 +23,7 @@ import { HttpException, Inject, Injectable } from '@nestjs/common';
 import {
   AuthConfigError,
   bindCsrfToSession,
+  enforceNoStore,
   startCsrfPreSession,
   type IssuedSession,
 } from '@noctcore/auth';
@@ -72,14 +73,14 @@ export class SessionCookies {
    * (such as `GET /csrf-token`) and return the result. It is exactly the
    * token `CsrfMiddleware` set or kept as the cookie on this response,
    * minting the pre-session and the cookie when missing, as on any safe
-   * request. The response is marked `Cache-Control: no-store`, which keeps
-   * it out of HTTP caches but not out of a cache inside the app: keep the
-   * route out of Nest's `CacheInterceptor` (no `@CacheKey`/`@CacheTTL` on it,
-   * and skip it in `trackBy` when the interceptor is global through
-   * `APP_INTERCEPTOR`) and any other response cache, or every caller gets
-   * the first caller's token. An interceptor or middleware of yours that
-   * sets `Cache-Control` after the handler replaces the `no-store`: keep it
-   * off this route too. Throws an `AuthConfigError` on a request the
+   * request. The response is marked `Cache-Control: private, no-store` until
+   * its headers go out, over any `Cache-Control` an interceptor or middleware
+   * of yours sets after the handler. That keeps it out of HTTP caches but not
+   * out of a cache inside the app: keep the route out of Nest's
+   * `CacheInterceptor` (no `@CacheKey`/`@CacheTTL` on it, and skip it in
+   * `trackBy` when the interceptor is global through `APP_INTERCEPTOR`) and
+   * any other response cache, or every caller gets the first caller's
+   * token. Throws an `AuthConfigError` on a request the
    * middleware handed no token: an exempt path (which mints nothing) or an
    * unsafe method. A request that passed the unsafe check and was then
    * rewritten to GET by a method override is answered 403, like a refusal, and gets no token.
@@ -93,7 +94,7 @@ export class SessionCookies {
     // as a forgery, but it is no safe request either, and the handout is
     // for those. A refusal like the gate's, not a setup error.
     if (token === undefined && csrfRewrittenToSafe(req)) {
-      rawResponse(response).setHeader('cache-control', 'no-store');
+      enforceNoStore(rawResponse(response));
 
       throw new HttpException({ error: { code: 'forbidden' } }, 403);
     }
@@ -105,7 +106,7 @@ export class SessionCookies {
       );
     }
 
-    rawResponse(response).setHeader('cache-control', 'no-store');
+    enforceNoStore(rawResponse(response));
 
     return { csrfToken: token };
   }
