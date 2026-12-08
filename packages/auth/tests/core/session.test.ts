@@ -67,6 +67,23 @@ describe('SessionManager.mint', () => {
     expect(minted.session.idleTimeoutMs).toBe(7 * 24 * 60 * MIN);
   });
 
+  it('stores no user agent for one that is no string instead of throwing', async () => {
+    const m = manager();
+
+    const minted = await m.mint({
+      userId: 'u1',
+      attributes: { role: 'member' },
+      rememberMe: false,
+      persistentCookie: false,
+      authenticatedAt: clock.now(),
+      meta: { ip: meta.ip, userAgent: 42 as never },
+    });
+
+    if (!minted.ok) throw new Error('mint failed');
+
+    expect(minted.session.userAgent).toBe('');
+  });
+
   it('evicts the oldest sessions beyond the cap and reports them', async () => {
     const m = manager({ maxPerUser: 2 });
     const first = await mintFor(m);
