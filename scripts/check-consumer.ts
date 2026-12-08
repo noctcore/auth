@@ -34,10 +34,19 @@
  *
  *   bun scripts/check-consumer.ts
  */
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { builtinModules } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { build, type Plugin } from 'esbuild';
@@ -154,6 +163,48 @@ function installFixture(fixture: string, tarballs: ReadonlyMap<string, string>):
   return result.status === 0;
 }
 
+/**
+ * Checks that every package that depends on `@noctcore/auth` resolves it to the
+ * copy installed from the packed tarball (the fixture's top-level one), not to a
+ * nested or registry copy: Node resolution from each package's real directory.
+ */
+function checkAuthResolution(fixture: string): void {
+  const top = join(fixture, 'node_modules', '@noctcore', 'auth', 'package.json');
+
+  if (!existsSync(top)) {
+    problems.push('the fixture has no @noctcore/auth installed from its tarball');
+
+    return;
+  }
+
+  const expected = realpathSync(top);
+
+  for (const { manifest } of published) {
+    const needs = { ...manifest.dependencies, ...manifest.peerDependencies };
+
+    if (manifest.name === '@noctcore/auth' || !('@noctcore/auth' in needs)) continue;
+
+    let dir = realpathSync(join(fixture, 'node_modules', manifest.name));
+    let found: string | undefined;
+
+    while (found === undefined) {
+      const candidate = join(dir, 'node_modules', '@noctcore', 'auth', 'package.json');
+
+      if (existsSync(candidate)) found = realpathSync(candidate);
+      else if (dirname(dir) === dir) break;
+      else dir = dirname(dir);
+    }
+
+    if (found !== expected) {
+      problems.push(
+        `${manifest.name} resolves @noctcore/auth to ${found ?? 'nothing'}, not the packed tarball at ${expected}`,
+      );
+    }
+  }
+
+  console.log('@noctcore/auth resolves to the packed tarball for every adapter');
+}
+
 /** Runs tsc for one mode and returns the errors that are in our files. */
 function typecheck(fixture: string, mode: (typeof MODES)[number]): void {
   const config = `tsconfig.${mode.name}.json`;
@@ -194,10 +245,20 @@ function typecheck(fixture: string, mode: (typeof MODES)[number]): void {
     return;
   }
 
-  const errors = output.split('\n').filter((line) => /error TS\d+/u.test(line));
+  const errors = output.split('\n').filter((line) => /error TS\d+:/u.test(line));
 
   if (result.status !== 0 && errors.length === 0) {
     problems.push(`${mode.name}: tsc exited ${result.status} without a diagnostic:\n${output}`);
+
+    return;
+  }
+
+  // tsc exits 1 or 2 when it reports diagnostics (outputs skipped or generated);
+  // any other status with diagnostics printed is a crash after partial output.
+  if (errors.length > 0 && result.status !== 1 && result.status !== 2) {
+    problems.push(
+      `${mode.name}: tsc exited ${result.status} after printing ${errors.length} diagnostic(s), not 1 or 2:\n${output}`,
+    );
 
     return;
   }
@@ -229,7 +290,7 @@ function typecheck(fixture: string, mode: (typeof MODES)[number]): void {
 
   const matches = (entry: (typeof KNOWN_ERRORS)[number], line: string) =>
     line.startsWith(`${entry.file}(`) &&
-    line.includes(`error ${entry.code}`) &&
+    line.includes(`error ${entry.code}:`) &&
     line.includes(entry.message);
 
   // Known errors are findings in our own declarations that wait for a source
@@ -363,6 +424,8 @@ try {
       'installing the packed tarballs and their peers failed: check:consumer installs from the npm registry, so it needs network access (and the peers pinned in bun.lock must be older than the cooldown in bunfig.toml)',
     );
   }
+
+  checkAuthResolution(fixture);
 
   // Read the entry points from what was installed, not from the source tree.
   const specifiers = published.flatMap(({ manifest }) => {
