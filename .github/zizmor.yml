@@ -1,0 +1,9 @@
+# zizmor configuration (https://docs.zizmor.sh/configuration/). Every ignore
+# names the workflow, the line is the reason.
+rules:
+  unpinned-images:
+    ignore:
+      # Test-only service containers (Postgres, Redis) that hold throwaway data and no
+      # secrets. Dependabot cannot bump a digest written in a workflow, so a pinned digest
+      # would rot; the tags are pinned to a major or minor line.
+      - ci.yml

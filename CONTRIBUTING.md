@@ -103,6 +103,8 @@ merge until each one passes, and none is `continue-on-error`.
 | Package shape | `build · lint · typecheck · package shape` | `bun run check:package` (after a build) |
 | Runtime dependency allowlist | `build · lint · typecheck · package shape` | `bun run check:deps` |
 | Actions pinned to SHAs, least-privilege permissions | `build · lint · typecheck · package shape` | `bun run check:workflows` |
+| Workflow security lint (template injection, permissions, persisted credentials; ignores in `.github/zizmor.yml`) | `zizmor` | `zizmor --persona=pedantic .github/workflows` |
+| Workflow syntax, expressions and shell | `actionlint` | `actionlint` |
 | Unit, attack and property tests with coverage thresholds | `test`, `test · windows` | `bun run test` |
 | Attack suite index (files, rows and numbering agree) | `test`, `test · windows` | `bun run test` |
 | Conformance and end to end on Redis and Postgres | `integration · redis + postgres` | `bun run services:up && bun run test:integration` |
