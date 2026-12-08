@@ -21,6 +21,15 @@ export function readDatabaseUrl(databaseUrl: string): {
   // It goes into the connection's search_path below, so only a plain name.
   if (!SCHEMA_NAME.test(schema)) throw new Error('The schema in DATABASE_URL must be a plain name');
 
+  // node-postgres lets the URL's own `options` override that search_path, so
+  // the raw-SQL stores would use one schema and the model queries another.
+  // This file always sets the search_path (to `public` without a schema
+  // parameter), so it refuses `options` in every case.
+  if (url.searchParams.has('options'))
+    throw new Error(
+      'DATABASE_URL: use the schema parameter, not options (this kit sets the search_path from it)',
+    );
+
   return { connectionString: url.toString(), schema };
 }
 
