@@ -1,6 +1,147 @@
 {
   "versions": [
     {
+      "version": "0.15.0",
+      "date": "2026-12-08",
+      "entries": [
+        {
+          "kind": "behaviour",
+          "packages": ["@noctcore/auth"],
+          "bump": "minor",
+          "summary": "Opt-in breach check at login (`password.breachCheckAtLogin`), off the response path, with a per-prefix range cache that only this check uses.",
+          "behaviourChange": "a breach checker that throws now fails open on every path, write time included, like an `unavailable` verdict: the password is accepted, counted and audited, and the log line names the error's class, never its message. Before, the error was thrown out of the sign-up, password change, reset or invitation acceptance.",
+          "actionNeeded": "an exhaustive `switch` over `AuthMailEvent['type']` needs a `password-breached` case, and one over audit event types a `password.breached_at_login` case. The marker is one counter-store key per breached account and stored password hash, kept for a year (on Postgres, swept by `deleteExpiredAuthRows`).",
+          "docs": null,
+          "body": "With `password.breachCheckAtLogin: true` (it needs `password.breachCheck`), a login that answers with a session or a second-factor challenge runs the same checker again as its last step. A wrong password, an unknown address, or an account the lockout or a hook refuses never reaches it. The check is a background task that first waits for the next macrotask, so it never refuses or slows a sign-in, and even an instant verdict starts its work only after the login has answered. Under a full `background.maxPending` cap it is dropped and logged and that sign-in goes unchecked.\n\nA breached password still signs in. Every such login writes the new `password.breached_at_login` audit event. The first one per stored password hash in a year sets a counter-store marker (a SHA-256 of the user id and the hash stored after any rehash at that login), runs the new `onBreachedPassword` hooks (`{ userId, email, meta }`) and sends the owner the new `password-breached` mail (with `meta`); when the store refuses the marker, the hooks still run and no mail is sent. An outage is logged with the user id, counted under the new `auth_login_breach_check` metric (label `verdict` only) and written as `password.breach_check_unavailable` with the user id and `data.at: 'login'`.\n\n`pwnedPasswords()` gains a cache of range answers per five-character prefix (an hour, at most 256 prefixes, the oldest first, keyed on the prefix alone; an unavailable answer is never kept), read and filled only by a check called with `{ cached: true }`, which the core passes only at login. Write-time checks (sign-up, password change, reset, invitation) ask the API as before and never read it, so the cache cannot make their response time say anything about other accounts. A cached answer at login can be up to `cache.ttlMs` old. New options: `cache: { ttlMs, maxEntries }` or `cache: false`, and `clock`. `BreachChecker` takes an optional second argument (`BreachCheckOptions`); an existing checker that ignores it keeps working. A range body over a million characters is read as `unavailable` (`unparsable-body`).\n\n`Throttle` gains `breachNoticeOnce` for the check at login; it is marked internal, like `windowHit`, `noticeOnce` and `refund`.",
+          "pr": 419,
+          "issues": [356],
+          "commit": "412975233c356829d797a3b8ceca4be307a9a0e5"
+        },
+        {
+          "kind": "behaviour",
+          "packages": ["@noctcore/auth"],
+          "bump": "minor",
+          "summary": "Daily per-IP budgets for failed sign-ins (`login-daily`) and sign-ups (`register-daily`), enforced by default, and a log-only `mode` for every door rule.",
+          "behaviourChange": "both daily doors are enforced from this release. Everyone behind one shared address (an office NAT, a school, a mobile carrier's CGNAT, a VPN exit) shares one budget, and once it is spent their sign-ins are answered like a wrong password, correct passwords included, until the window ends. `createAuth` also refuses a key in `throttle.doors` that names no door (a misspelling such as `login_daily` used to be ignored silently, leaving the door at its default), naming the key and listing the doors, and a `login-daily` or `register-daily` window under a minute.",
+          "actionNeeded": "if many of your users sign in or sign up from one address, raise `throttle.doors['login-daily'].limit` (and `register-daily`), name the address in `perAddress`, or set `mode: 'log'` and watch the `rate_limit.logged` events before enforcing.",
+          "docs": null,
+          "body": "Two new doors count one client IP over a day: `login-daily` (failed sign-ins across every account, 100 per 24 h) and `register-daily` (sign-up attempts, 50 per 24 h). They key on the canonical client IP, an IPv6 address by its /64. Only failures spend `login-daily`: each attempt reserves a slot before the password is checked and a correct password hands it back. A spent budget answers `invalid_credentials` after the same reads and verify as a wrong password, and refuses before the account's own budgets.\n\nEvery door rule now takes `mode`: `'enforce'` (the default) refuses, `'log'` refuses nothing and writes a new `rate_limit.logged` audit event instead (counted in the `auth_event` metric). A door's audit row is now written once per window (a refund and a re-cross in the window's final second can write one more). `perAddress` gives a known address its own limit on the two daily doors.\n\nEach client IP (each IPv6 /64) that signs in or signs up keeps one counter per daily door for 24 h, plus a marker once its window fills. A failed sign-in makes one more counter call, a successful one three (the reservation, then a read and a decrement to hand it back), a sign-up one, and the attempt that fills a window one more. On Redis the keys expire on their own (keep `maxmemory-policy noeviction`); on Postgres they are `AuthCounter` (Prisma) or `auth_counter` (Drizzle) rows that stay until `deleteExpiredAuthRows` sweeps them, so schedule it.\n\n`Throttle` gains `windowHit`, `noticeOnce` and `refund`, and the `WindowHit` type, for the core's door limits; they are marked internal, so call `hit` and `peek` from app code.",
+          "pr": 410,
+          "issues": [355],
+          "commit": "582de98b6c25bbf3bb869b23b1585008a84d9a2e"
+        },
+        {
+          "kind": "behaviour",
+          "packages": ["@noctcore/auth-nestjs"],
+          "bump": "minor",
+          "summary": "`@noctcore/auth-nestjs` is now ES module only: the CommonJS build and its `.d.cts` declarations are gone.",
+          "behaviourChange": "the package no longer has a `require` export condition and ships no `.cjs` file. `require('@noctcore/auth-nestjs')` works only on a Node version that can `require` an ES module; otherwise load it with `await import('@noctcore/auth-nestjs')`, or stay on the previous version. The CommonJS declarations imported `@nestjs/common` and `@nestjs/core`, which NestJS 12 ships as ES modules only, and that fails under TypeScript `node16` module resolution. The peer range stays `>=11.0.0 <13`.",
+          "actionNeeded": null,
+          "docs": null,
+          "body": "",
+          "pr": 425,
+          "issues": [394, 395],
+          "commit": "48f4e369f7f3d53dc2a5542043e8c3bfd5f59028"
+        },
+        {
+          "kind": "behaviour",
+          "packages": [
+            "@noctcore/auth",
+            "@noctcore/auth-nestjs",
+            "@noctcore/auth-nextjs",
+            "@noctcore/auth-trpc"
+          ],
+          "bump": "minor",
+          "summary": "Responses that set a library cookie or read a session are now `Cache-Control: private, no-store` in every adapter (tRPC fetch: via `authResponseMeta`), and app cache headers cannot weaken it.",
+          "behaviourChange": "on NestJS and the tRPC Node adapters, a response to a request that carries a session token, or that the adapter writes a cookie to, is `private, no-store` whatever the route, an interceptor, a middleware or tRPC's `responseMeta` sets; on such a response the response's `setHeader` and `appendHeader` ignore `Cache-Control`, `CDN-Cache-Control` (and every `*-CDN-Cache-Control`), `Surrogate-Control`, `X-Accel-Expires`, `Edge-Control` and `Expires`, and `writeHead` drops them. One directive of the app's `Cache-Control` is kept: a `no-transform` (which Nest's `@Sse()` and tRPC's subscription streams send, so a proxy does not buffer the events) makes the value `private, no-store, no-transform`; no other response gets it. The value the Nest token route and `ctx.auth.csrfToken()` set changes from `no-store` to `private, no-store`. A wrapped Next.js Route Handler and the presence proxy now also drop the CDN cache headers a handler set. `authResponseMeta` drops the app's cache headers on every such response, not only on one that handed out a CSRF token, and drops `Expires` too. A response with no session and no cookie keeps the app's rule, so a first visit (which is handed its pre-session and CSRF cookies) is private, and the next one is not.",
+          "actionNeeded": "on the tRPC fetch adapter, pass `responseMeta: authResponseMeta(yours)` (or `authResponseMeta()`) to every handler; tRPC builds that response from the headers as they are, so nothing else keeps the header there.",
+          "docs": "/learn/trust-proxy-and-client-ips/#caches-in-front-of-the-app",
+          "body": "Headers your own Next.js proxy code sets after the presence proxy ran are outside the adapter.\n\nThe core exports the pieces the adapters share: `NO_STORE`, `isCacheHeader`, `markNoStore(headers)` for a fetch `Headers` and `enforceNoStore(res)` for a Node response, which holds the header until the headers go out. `appendSetCookie` now calls `enforceNoStore`, so a Node server of your own that writes cookies with it gets the same guarantee; call `enforceNoStore(res)` yourself on a response answered for a session. `NO_STORE` from `@noctcore/auth-nextjs` is now the core's constant, with the same value. What sits in front of the app (a CDN or reverse proxy that ignores the origin's headers or strips `Set-Cookie`) stays the app's configuration; the Learn page says what to set. Fastify (Nest's Fastify platform) is expected to work through the raw response the same way, but is not tested.",
+          "pr": 409,
+          "issues": [354],
+          "commit": "aad9ac033aa90a4795464fe80d0611e44b8fa99b"
+        },
+        {
+          "kind": "behaviour",
+          "packages": ["@noctcore/auth"],
+          "bump": "patch",
+          "summary": "Text a database cannot hold (a NUL or a lone UTF-16 surrogate) is now refused before a store write, so a device name with a lone surrogate no longer makes device start throw on PostgreSQL.",
+          "behaviourChange": "device start answers `invalid_device_name` for a device name with a lone surrogate; API key create answers `invalid_name` for such a name; invitations answer `invalid_scope` or `invalid_payload`, membership answers `invalid_target` or `invalid_role`, and OAuth unlink answers `not_linked` for such a scope, payload, user id, role or provider id. A custom `email.normalize` whose output holds a lone surrogate, a fullwidth at (U+FF20) or a small commercial at (U+FE6B) is refused like the built-in policies refuse them.",
+          "actionNeeded": null,
+          "docs": null,
+          "body": "PostgreSQL refuses a lone surrogate or a NUL inside `jsonb`, and a NUL in any text, so such a value that reached a write threw instead of being refused: device start did, from a request that needs no session. A user agent is kept as sent, with each NUL or lone surrogate read as U+FFFD, in the session row and in the device login. API key revoke and invitation revoke answer as for an unknown id. A device login's key name and user agent are cut to length without splitting a surrogate pair.",
+          "pr": 420,
+          "issues": [353],
+          "commit": "48f8c9f3a219d0eb4416e51ff72d3a8e554c44ba"
+        },
+        {
+          "kind": "new",
+          "packages": ["@noctcore/auth", "@noctcore/auth-trpc"],
+          "bump": "minor",
+          "summary": "`email.domainPolicy` denies email domains (or allows only yours) at every door that brings an address in, and `@noctcore/auth/disposable-domains` ships a list of throwaway mail domains.",
+          "behaviourChange": null,
+          "actionNeeded": null,
+          "docs": "/build/email-domains/",
+          "body": "The policy is `{ allow?, deny? }` lists or a function of the domain answering `'allow'` or `'deny'`. It reads the domain the `email.normalize` policy produced, and its entries go through the same normaliser when `createAuth` starts, and both sides are then compared in one canonical spelling, lowercase punycode without trailing dots, so case never matters, an entry in Unicode matches an address in punycode and the other way round, and an ideographic, fullwidth or halfwidth full stop counts as a dot (a trailing one changes nothing), whatever the normaliser keeps. A domain with no such spelling (the URL parser refuses it or reads it as more than a host, nothing is left once its dots are removed, or a label is empty) is refused by every policy without asking a function, and such an entry is refused at startup. A function gets the domain in that spelling (`xn--bcher-kva.de`, never `bücher.de`). `example.com` matches that domain only; `*.example.com` matches its subdomains at any depth, never the domain itself, by whole labels. `deny` wins over `allow`. A function that throws or answers anything else denies the address, and the error is logged with its class name only.\n\nIt is asked at sign-up, an email change request and its confirm (again, since a function policy can change in between; the refused code or link is spent), creating an invitation, accepting one (with or without a session) and signing up through one (again, since the rule can change after the invitation is sent; a refused invitation is not spent), and when a first OAuth sign-in would create an account. Sign-in, password reset and an OAuth sign-in to an existing account are not asked: an account whose domain is denied later keeps working. Reverting an email change puts the old address back without asking, so takeover recovery is never blocked. `auth.admitsEmail(email)` gives your own doors (admin create, imports) the same decision.\n\nA refused address is answered with the new public code `email_domain_not_allowed` (reason `email_domain_denied`; `BAD_REQUEST` in the tRPC error map), decided from the domain alone before anything is looked up by the address, so a denied address with an account and one without get the same answer after the same store calls, and sign-up hashes no password for either. The code does reveal which domains are denied. `createAuth` refuses an unknown key, an empty `allow` and an entry the normaliser does not accept as a domain.\n\n`@noctcore/auth/disposable-domains` is a separate entry point, so an app that does not import it carries none of it, and nothing is fetched at runtime. `disposableDomainRules` is each domain and its `*.` rule, ready for `deny`; `disposableDomains` is the plain list and `disposableDomainsSource` its origin: the disposable-email-domains blocklist (CC0 1.0), 10,829 domains at commit `dca9932` of 2026-12-07. The entry adds about 159 KB to each of its ESM and CommonJS builds (about 63 KB gzipped) and ships without source maps. The plugin context gains `admitsDomain` and `parseNewEmail`.",
+          "pr": 417,
+          "issues": [357],
+          "commit": "723eca108ff2af5aa77de6031d1aebd32e3ee298"
+        },
+        {
+          "kind": "new",
+          "packages": ["@noctcore/auth-nextjs"],
+          "bump": "minor",
+          "summary": "API key routes: `route(handler, { apiKey: { scope } })` serves a script, a CLI or a bot that sends an API key in the `Authorization` header and no `Origin`.",
+          "behaviourChange": null,
+          "actionNeeded": null,
+          "docs": null,
+          "body": "Such a route skips the Origin and CSRF check and reads no session: it never calls `readSessionToken`, `readDeviceToken` or `validateRequest`, sets no cookie and hands out no CSRF token, so a cookie gets a request nothing there. The key is checked by the API keys plugin's own `verify` and then `requireScope` for the route's scope, so the plugin's rules hold (the header only, the expiry, the failure windows, `permits` for the owner now). A request with both a session cookie and a key acts for the key's owner. Every method needs the key. The body gets `{ apiKey, meta }`: the verified key (which `auth.apiKeys.requireScope` takes for further scopes) and the request meta, with no session writer.\n\nA refusal carries the plugin's public code alone, never the reason: `401 invalid_token` with `WWW-Authenticate: Bearer`, `403 forbidden`, `429 rate_limited` with `Retry-After`, or `500 internal` when a store throws (logged by the error's name only). Every response is `Cache-Control: private, no-store`, as on the other routes.\n\nDefining one throws an `AuthConfigError` when `scope` is missing or empty, when `session`, `csrf`, `role`, `freshAuth` or `allowEnrollment` sits beside `apiKey`, or when `createAuth` has no `apiKeys` plugin; `apiKey` on a Server Action throws too. Without `apiKey`, `route()` behaves as before.\n\nThe new exported types are `ApiKeyContext`, `ApiKeyRouteOptions`, `ApiKeyRefusalCode` and `NextApiKeyFlows`. `NextAuthCore` gains an optional `apiKeys` (any `createAuth` result fits, with or without the plugin), and `EntryOptions` an `apiKey?: undefined`, so the compiler refuses the mixed options.",
+          "pr": 427,
+          "issues": [330],
+          "commit": "d1b80972b728d783419bcdced6990d15a78fd59f"
+        },
+        {
+          "kind": "fix",
+          "packages": ["@noctcore/auth-nextjs"],
+          "bump": "patch",
+          "summary": "The declarations import `next/server.js`, so they resolve under TypeScript `node16` and `nodenext` module resolution.",
+          "behaviourChange": null,
+          "actionNeeded": null,
+          "docs": null,
+          "body": "Next.js ships no `exports` map, so an ES module consumer under `node16` or `nodenext` cannot resolve `next/server` without the extension, and the adapter's `.d.ts` failed to compile there. The specifier `next/server.js` resolves under `node16`, `nodenext` and `bundler`.",
+          "pr": 425,
+          "issues": [394, 395],
+          "commit": "b052ced6a356d71d6e33ba449f31a15d576c1f82"
+        },
+        {
+          "kind": "fix",
+          "packages": ["@noctcore/auth"],
+          "bump": "patch",
+          "summary": "The `CounterStore` conformance cases for the window end no longer fail on a slow machine.",
+          "behaviourChange": null,
+          "actionNeeded": null,
+          "docs": null,
+          "body": "The \"never extends the window\" and decrement cases compared two `resetAt` values within a fixed 150 ms, which a stalled call could exceed on a loaded runner. They now measure the call time and compare against it. A store that moves the window end on a hit still fails whatever the call speed: a run is judged only when the call time plus the 2 ms of whole-millisecond truncation is below the wait between the calls, otherwise it waits longer and measures again, then fails instead of passing unchecked.",
+          "pr": 407,
+          "issues": [383],
+          "commit": "3b88ce0827b3764d537ca0c518a7643bcef90af2"
+        },
+        {
+          "kind": "fix",
+          "packages": ["@noctcore/auth"],
+          "bump": "patch",
+          "summary": "A membership `invalid_target` audit row and the password reset job's user agent now replace a lone surrogate or NUL with U+FFFD, so a JSON audit sink or job queue does not throw on them.",
+          "behaviourChange": null,
+          "actionNeeded": null,
+          "docs": null,
+          "body": "The membership refusal row for a scope or target id the plugin cannot store carried that text as sent, so an app's jsonb audit sink could throw and lose the row. `requestPasswordReset` handed `meta.userAgent` to `passwordReset.enqueue` unchanged; it now goes through the same replacement as session rows and device logins, and a valid emoji is left as sent. The docs list the `invalid_scope`, `invalid_payload` and `invalid_target` refusals and say a device name with a lone surrogate is refused.\n\nA scope or user id that is not a string is still refused with a typed `invalid_target` failure, never an exception, and its audit row records it as `[non-string]`. A non-string user agent is left out of the reset job.\n\nA non-string user agent in a hand-built request meta is stored as an empty one by sessions and device logins, as it is in the reset job, instead of throwing.",
+          "pr": 424,
+          "issues": [422],
+          "commit": "ec2ed8c1b2ef6a4d08e9bbfda19a6ae6b4d63406"
+        }
+      ]
+    },
+    {
       "version": "0.14.0",
       "date": "2026-12-08",
       "entries": [

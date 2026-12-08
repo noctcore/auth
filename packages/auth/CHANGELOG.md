@@ -1,5 +1,41 @@
 # @noctcore/auth
 
+## 0.15.0
+
+Release notes for every `@noctcore/auth*` package in 0.15.0, with the full text of each entry: [v0.15.0](https://github.com/noctcore/auth/releases/tag/v0.15.0).
+
+### Minor Changes
+
+- Opt-in breach check at login (`password.breachCheckAtLogin`), off the response path, with a per-prefix range cache that only this check uses. ([#419](https://github.com/noctcore/auth/pull/419))
+
+  **Behaviour change:** a breach checker that throws now fails open on every path, write time included, like an `unavailable` verdict: the password is accepted, counted and audited, and the log line names the error's class, never its message. Before, the error was thrown out of the sign-up, password change, reset or invitation acceptance.
+
+  **Action needed:** an exhaustive `switch` over `AuthMailEvent['type']` needs a `password-breached` case, and one over audit event types a `password.breached_at_login` case. The marker is one counter-store key per breached account and stored password hash, kept for a year (on Postgres, swept by `deleteExpiredAuthRows`).
+
+- Daily per-IP budgets for failed sign-ins (`login-daily`) and sign-ups (`register-daily`), enforced by default, and a log-only `mode` for every door rule. ([#410](https://github.com/noctcore/auth/pull/410))
+
+  **Behaviour change:** both daily doors are enforced from this release. Everyone behind one shared address (an office NAT, a school, a mobile carrier's CGNAT, a VPN exit) shares one budget, and once it is spent their sign-ins are answered like a wrong password, correct passwords included, until the window ends. `createAuth` also refuses a key in `throttle.doors` that names no door (a misspelling such as `login_daily` used to be ignored silently, leaving the door at its default), naming the key and listing the doors, and a `login-daily` or `register-daily` window under a minute.
+
+  **Action needed:** if many of your users sign in or sign up from one address, raise `throttle.doors['login-daily'].limit` (and `register-daily`), name the address in `perAddress`, or set `mode: 'log'` and watch the `rate_limit.logged` events before enforcing.
+
+- `email.domainPolicy` denies email domains (or allows only yours) at every door that brings an address in, and `@noctcore/auth/disposable-domains` ships a list of throwaway mail domains. ([#417](https://github.com/noctcore/auth/pull/417), [docs](https://noctcore.github.io/auth/build/email-domains/))
+
+- Responses that set a library cookie or read a session are now `Cache-Control: private, no-store` in every adapter (tRPC fetch: via `authResponseMeta`), and app cache headers cannot weaken it. ([#409](https://github.com/noctcore/auth/pull/409), [docs](https://noctcore.github.io/auth/learn/trust-proxy-and-client-ips/#caches-in-front-of-the-app))
+
+  **Behaviour change:** on NestJS and the tRPC Node adapters, a response to a request that carries a session token, or that the adapter writes a cookie to, is `private, no-store` whatever the route, an interceptor, a middleware or tRPC's `responseMeta` sets; on such a response the response's `setHeader` and `appendHeader` ignore `Cache-Control`, `CDN-Cache-Control` (and every `*-CDN-Cache-Control`), `Surrogate-Control`, `X-Accel-Expires`, `Edge-Control` and `Expires`, and `writeHead` drops them. One directive of the app's `Cache-Control` is kept: a `no-transform` (which Nest's `@Sse()` and tRPC's subscription streams send, so a proxy does not buffer the events) makes the value `private, no-store, no-transform`; no other response gets it. The value the Nest token route and `ctx.auth.csrfToken()` set changes from `no-store` to `private, no-store`. A wrapped Next.js Route Handler and the presence proxy now also drop the CDN cache headers a handler set. `authResponseMeta` drops the app's cache headers on every such response, not only on one that handed out a CSRF token, and drops `Expires` too. A response with no session and no cookie keeps the app's rule, so a first visit (which is handed its pre-session and CSRF cookies) is private, and the next one is not.
+
+  **Action needed:** on the tRPC fetch adapter, pass `responseMeta: authResponseMeta(yours)` (or `authResponseMeta()`) to every handler; tRPC builds that response from the headers as they are, so nothing else keeps the header there.
+
+### Patch Changes
+
+- The `CounterStore` conformance cases for the window end no longer fail on a slow machine. ([#407](https://github.com/noctcore/auth/pull/407))
+
+- A membership `invalid_target` audit row and the password reset job's user agent now replace a lone surrogate or NUL with U+FFFD, so a JSON audit sink or job queue does not throw on them. ([#424](https://github.com/noctcore/auth/pull/424))
+
+- Text a database cannot hold (a NUL or a lone UTF-16 surrogate) is now refused before a store write, so a device name with a lone surrogate no longer makes device start throw on PostgreSQL. ([#420](https://github.com/noctcore/auth/pull/420))
+
+  **Behaviour change:** device start answers `invalid_device_name` for a device name with a lone surrogate; API key create answers `invalid_name` for such a name; invitations answer `invalid_scope` or `invalid_payload`, membership answers `invalid_target` or `invalid_role`, and OAuth unlink answers `not_linked` for such a scope, payload, user id, role or provider id. A custom `email.normalize` whose output holds a lone surrogate, a fullwidth at (U+FF20) or a small commercial at (U+FE6B) is refused like the built-in policies refuse them.
+
 ## 0.14.0
 
 Release notes for every `@noctcore/auth*` package in 0.14.0, with the full text of each entry: [v0.14.0](https://github.com/noctcore/auth/releases/tag/v0.14.0).
