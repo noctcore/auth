@@ -37,6 +37,7 @@ import {
   verifyFetchSite,
   verifyRequestOrigin,
 } from './csrf';
+import { enforceNoStore, type NoStoreTarget } from './no-store';
 
 /** The CSRF options an adapter takes, before the boot checks. */
 export interface CsrfSettingsInput {
@@ -99,10 +100,13 @@ export interface CsrfHandout {
   readonly cookies: readonly CookieSpec[];
 }
 
-/** A Node-style response that can read and replace a header (Node `res`, Express, Fastify's `raw`). */
-export interface SetCookieTarget {
+/**
+ * A Node-style response that can read and replace a header (Node `res`,
+ * Express, Fastify's `raw`), and that `enforceNoStore` keeps out of shared
+ * caches once a cookie is written to it.
+ */
+export interface SetCookieTarget extends NoStoreTarget {
   getHeader(name: string): number | string | string[] | undefined;
-  setHeader(name: string, value: string[]): unknown;
 }
 
 const HEADER = /^[a-z0-9-]+$/u;
@@ -420,7 +424,12 @@ export function startCsrfPreSession(options: CsrfContext, sameSite: SameSite): C
   return { token: next.token, cookies: [fresh.cookie, next.cookie] };
 }
 
-/** Adds a `Set-Cookie` header to a Node-style response, keeping the ones already set. */
+/**
+ * Adds a `Set-Cookie` header to a Node-style response, keeping the ones
+ * already set, and marks the response `Cache-Control: private, no-store`
+ * until its headers go out (`enforceNoStore`): a cached copy of it would
+ * hand the cookie to every visitor.
+ */
 export function appendSetCookie(res: SetCookieTarget, spec: CookieSpec): void {
   const previous = res.getHeader('set-cookie');
 
@@ -428,4 +437,5 @@ export function appendSetCookie(res: SetCookieTarget, spec: CookieSpec): void {
     previous === undefined ? [] : Array.isArray(previous) ? previous : [String(previous)];
 
   res.setHeader('set-cookie', [...list, serializeCookie(spec)]);
+  enforceNoStore(res);
 }

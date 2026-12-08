@@ -5,7 +5,8 @@
 // `bun run test:mutation` (about two minutes); CI runs it weekly and on demand.
 //
 // Scope: crypto, tokens, session, throttle, the two-factor plugin and the email
-// change flow, plus the CSRF and client IP checks the attack suite leans on, and
+// change flow, plus the CSRF and client IP checks the attack suite leans on, the
+// no-store header the adapters share, and
 // the background task runner (its cap and timeout bound memory when a mailer
 // hangs). The rest of http (cookie, turnstile) and
 // password are measured from time to time but not gated yet.
@@ -256,6 +257,7 @@ export default {
     'src/plugins/**/*.ts',
     'src/http/csrf.ts',
     'src/http/ip.ts',
+    'src/http/no-store.ts',
     'src/shared/ip-canonical.ts',
     'src/flows/email-change.ts',
     'src/core/background.ts',

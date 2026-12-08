@@ -1,0 +1,244 @@
+// A700: one visitor's session response served to another by a shared cache,
+// on a plain Node server.
+//
+// A response that sets a session, pre-session or CSRF cookie, or that was
+// answered for a session, is kept by a CDN or a shared proxy because the app
+// marked it cacheable: a `Cache-Control: public, max-age=600` set on the
+// route, by a middleware that runs after the auth code, in the headers handed
+// to `writeHead`, or a `CDN-Cache-Control` the CDN reads first. The next
+// visitor gets the first one's answer and their `Set-Cookie`, and with it
+// their session.
+//
+// Stopped by: http/no-store.ts (`enforceNoStore` marks a Node response
+//   `Cache-Control: private, no-store` and marks it again as the headers go
+//   out, dropping every cache header set by then or handed to `writeHead`;
+//   `markNoStore` does the same to a fetch `Headers`), http/csrf-adapter.ts
+//   (`appendSetCookie` calls `enforceNoStore`, so every cookie written to a
+//   Node response carries the mark).
+// Learn: Trust proxy and client IPs, "Caches in front of the app" (/auth/learn/trust-proxy-and-client-ips/)
+import { once } from 'node:events';
+import {
+  createServer,
+  get,
+  type IncomingHttpHeaders,
+  type IncomingMessage,
+  type ServerResponse,
+} from 'node:http';
+import type { AddressInfo } from 'node:net';
+
+import { describe, expect, it } from 'vitest';
+
+import { appendSetCookie } from '../../src/http/csrf-adapter';
+import { enforceNoStore, markNoStore, NO_STORE } from '../../src/http/no-store';
+import { hasLocalFilesAndSockets } from '../runtimes/runtime';
+
+const PUBLIC = 'public, max-age=600';
+
+const session = {
+  name: '__Host-session',
+  value: 'token',
+  attributes: { httpOnly: true, secure: true, sameSite: 'lax' as const, path: '/' },
+};
+
+/** Serves one request with `handle` on a real Node server and returns the response headers. */
+async function serve(handle: (res: ServerResponse) => void): Promise<IncomingHttpHeaders> {
+  const server = createServer((_req, res) => handle(res));
+
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+
+  try {
+    const { port } = server.address() as AddressInfo;
+    const request = get({ host: '127.0.0.1', port, path: '/', timeout: 5000 });
+    const [response] = (await once(request, 'response')) as [IncomingMessage];
+
+    response.resume();
+    await once(response, 'end');
+
+    return response.headers;
+  } finally {
+    server.close();
+  }
+}
+
+/** A response object that records what `writeHead` received, for runtimes without a local server. */
+function fakeResponse() {
+  const set = new Map<string, string | string[]>();
+  const written: unknown[][] = [];
+
+  return {
+    set,
+    written,
+    getHeader: (name: string) => set.get(name),
+    getHeaderNames: () => [...set.keys()],
+    setHeader: (name: string, value: string | string[]) => set.set(name.toLowerCase(), value),
+    removeHeader: (name: string) => set.delete(name.toLowerCase()),
+    writeHead(statusCode: number, ...rest: unknown[]) {
+      written.push([statusCode, ...rest]);
+
+      return this;
+    },
+  };
+}
+
+describe('A700: a session response kept by a shared cache, on a plain Node server', () => {
+  it.skipIf(!hasLocalFilesAndSockets)(
+    'keeps a response that sets a cookie private, no-store over a later setHeader',
+    async () => {
+      const headers = await serve((res) => {
+        appendSetCookie(res, session);
+        // The app's own cache rule, set after the auth code ran.
+        res.setHeader('Cache-Control', PUBLIC);
+        res.setHeader('CDN-Cache-Control', PUBLIC);
+        res.setHeader('Surrogate-Control', 'max-age=600');
+        res.end('{}');
+      });
+
+      expect(headers['cache-control']).toBe(NO_STORE);
+      expect(headers['cdn-cache-control']).toBeUndefined();
+      expect(headers['surrogate-control']).toBeUndefined();
+      expect(headers['set-cookie']).toHaveLength(1);
+    },
+  );
+
+  it.skipIf(!hasLocalFilesAndSockets)(
+    'keeps it over the headers handed to writeHead, as an object or a flat list',
+    async () => {
+      const object = await serve((res) => {
+        appendSetCookie(res, session);
+        res.writeHead(200, { 'Cache-Control': PUBLIC, 'X-Accel-Expires': '600', 'x-app': '1' });
+        res.end();
+      });
+
+      expect(object['cache-control']).toBe(NO_STORE);
+      expect(object['x-accel-expires']).toBeUndefined();
+      expect(object['x-app']).toBe('1');
+
+      const list = await serve((res) => {
+        appendSetCookie(res, session);
+        res.writeHead(200, 'OK', ['cache-control', PUBLIC, 'x-app', '1']);
+        res.end();
+      });
+
+      expect(list['cache-control']).toBe(NO_STORE);
+      expect(list['x-app']).toBe('1');
+    },
+  );
+
+  it.skipIf(!hasLocalFilesAndSockets)(
+    'keeps it over a hook of the app that sets Cache-Control as the headers go out',
+    async () => {
+      const headers = await serve((res) => {
+        // A middleware that ran first and hooks the flush (the on-headers pattern).
+        const writeHead = res.writeHead.bind(res) as (...args: unknown[]) => ServerResponse;
+
+        res.writeHead = ((...args: unknown[]) => {
+          res.setHeader('Cache-Control', PUBLIC);
+          res.appendHeader('CDN-Cache-Control', PUBLIC);
+
+          return writeHead(...args);
+        }) as typeof res.writeHead;
+
+        appendSetCookie(res, session);
+        res.end();
+      });
+
+      expect(headers['cache-control']).toBe(NO_STORE);
+      expect(headers['cdn-cache-control']).toBeUndefined();
+    },
+  );
+
+  it.skipIf(!hasLocalFilesAndSockets)(
+    'keeps a response answered for a session private, with no cookie written',
+    async () => {
+      const marked = await serve((res) => {
+        enforceNoStore(res);
+        res.setHeader('cache-control', PUBLIC);
+        res.end();
+      });
+
+      expect(marked['cache-control']).toBe(NO_STORE);
+
+      // A response the library did not mark keeps the app's rule.
+      const open = await serve((res) => {
+        res.setHeader('cache-control', PUBLIC);
+        res.end();
+      });
+
+      expect(open['cache-control']).toBe(PUBLIC);
+    },
+  );
+
+  it('drops cache headers from every writeHead form and keeps the rest', () => {
+    const res = fakeResponse();
+
+    appendSetCookie(res, session);
+    res.setHeader('cache-control', PUBLIC);
+    res.setHeader('Cloudflare-CDN-Cache-Control', PUBLIC);
+    res.setHeader('x-app', '1');
+
+    res.writeHead(200, { 'Edge-Control': 'cache-maxage=600', Expires: 'never', 'x-a': '1' });
+
+    res.writeHead(200, 'OK', [
+      ['cache-control', PUBLIC],
+      ['x-b', '2'],
+    ]);
+
+    res.writeHead(200, ['Surrogate-Control', 'max-age=600', 'x-c', '3']);
+    res.writeHead(204);
+
+    expect(res.written).toEqual([
+      [200, { 'x-a': '1' }],
+      [200, 'OK', [['x-b', '2']]],
+      [200, ['x-c', '3']],
+      [204],
+    ]);
+
+    expect([...res.set.keys()].sort()).toEqual(['cache-control', 'set-cookie', 'x-app']);
+    expect(res.set.get('cache-control')).toBe(NO_STORE);
+  });
+
+  it('wraps writeHead once however many cookies are written', () => {
+    const res = fakeResponse();
+
+    appendSetCookie(res, session);
+    const wrapped = res.writeHead;
+
+    appendSetCookie(res, { ...session, name: 'csrf' });
+    enforceNoStore(res);
+
+    expect(res.writeHead).toBe(wrapped);
+    expect(res.getHeader('set-cookie')).toHaveLength(2);
+
+    res.writeHead(200, { 'cache-control': PUBLIC });
+    expect(res.written).toEqual([[200, {}]]);
+  });
+
+  it('sets the mark once on a response with no writeHead, and none of the optional methods', () => {
+    const set = new Map<string, unknown>();
+
+    enforceNoStore({ setHeader: (name, value) => set.set(name, value) });
+
+    expect(set.get('cache-control')).toBe(NO_STORE);
+  });
+
+  it('marks a fetch Headers over the cache headers the handler set', () => {
+    const headers = new Headers({
+      'cache-control': PUBLIC,
+      'CDN-Cache-Control': PUBLIC,
+      'Fastly-CDN-Cache-Control': PUBLIC,
+      'surrogate-control': 'max-age=600',
+      'set-cookie': '__Host-session=token',
+      'x-app': '1',
+    });
+
+    markNoStore(headers);
+
+    const names: string[] = [];
+
+    headers.forEach((_value, name) => names.push(name));
+
+    expect(names.sort()).toEqual(['cache-control', 'set-cookie', 'x-app']);
+    expect(headers.get('cache-control')).toBe(NO_STORE);
+  });
+});

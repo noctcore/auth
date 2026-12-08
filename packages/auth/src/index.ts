@@ -91,6 +91,13 @@ export {
   type CsrfSettingsInput,
   type SetCookieTarget,
 } from './http/csrf-adapter';
+export {
+  enforceNoStore,
+  isCacheHeader,
+  markNoStore,
+  NO_STORE,
+  type NoStoreTarget,
+} from './http/no-store';
 export type { CaptchaDoor, CaptchaVerdict, CaptchaVerifier } from './ports/captcha';
 export type { OutcomeHook, UnavailableOutcome, UnavailableReason } from './ports/provider-outcome';
 export {
