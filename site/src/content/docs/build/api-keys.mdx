@@ -76,14 +76,14 @@ One `apiKeys` plugin per `createAuth`: a second instance is refused at startup.
 
 ### Key routes and the CSRF check
 
-The NestJS and tRPC adapters check CSRF on every unsafe request and refuse one with no `Origin`, which is what a script sends. So a key route has to skip that check: in NestJS, list it in `csrf.exempt` and mark it `@Public()` so the session guard does not run either; in tRPC, build key procedures on a bare procedure that runs `verify`, not on `publicProcedure`, `authed` or another builder that runs the session and CSRF steps.
+The NestJS, tRPC and Next.js adapters check CSRF on every unsafe request and refuse one with no `Origin`, which is what a script sends. So a key route has to skip that check: in NestJS, list it in `csrf.exempt` and mark it `@Public()` so the session guard does not run either; in tRPC, build key procedures on a bare procedure that runs `verify`, not on `publicProcedure`, `authed` or another builder that runs the session and CSRF steps; in Next.js, wrap the Route Handler with `nextAuth.route(handler, { apiKey: { scope } })`, which skips the CSRF check, never reads the session cookie, and runs `verify` and `requireScope` for you ([API key routes](/auth/build/nextjs/#api-key-routes)).
 
 Exempt only routes that take a key and nothing else. Never fall back to the session cookie on an exempt route: with the CSRF check off, any page could make a signed-in browser send that cookie, and the route would act for the user. A route that serves both a browser and scripts needs two paths, a session route under the CSRF check and a key route that is exempt, sharing the handler.
 
 `verify` does not refuse a request that also carries the session cookie: a developer signed in to your app who calls the API with a key from the same browser carries one legitimately, and the key route never reads it.
 
 <Aside type="caution" title="Every key route calls requireScope">
-`verify` proves who sent the key, not what they may do. Call `requireScope` with the scope the route needs on every route a key can reach, as `withKey` does above.
+`verify` proves who sent the key, not what they may do. Call `requireScope` with the scope the route needs on every route a key can reach, as `withKey` does above. A Next.js key route cannot be defined without its scope.
 </Aside>
 
 Every outcome writes an audit row: `api_key.created` (`data.key`, `scopes`, `expiresAt`), `api_key.revoked` (`data.key` for one key, `data.count`; `reason` is `leaked` for `revokeLeaked`, `sessions_<reason>` for `revokeWithSessions`), `api_key.verify_failed` (`data.cause`), `api_key.refused` (the reason names the check; `key_in_query`, `key_in_path` and `key_in_cookie` carry `data.key` with `verified: true` only when the whole key matched a stored one, which you should revoke; otherwise `data.claimedKey`, an id anyone could have typed, which is no reason to revoke; `refused_key_not_deleted` names in `data.key` a key the check after its write refused but the store could not delete twice, which you should revoke, and the create throws), `api_key.grant_issued`, and `rate_limit.exceeded` when a window fills. None carries the secret.

@@ -183,13 +183,15 @@ Unlinking sets no cookie, so it is a Server Action. It answers `last_sign_in_met
 
 ### Device codes
 
-The CLI's two routes read no cookie and send no `Origin`, so `nextAuth.route` would refuse them on its CSRF check, and there is no session to protect. Leave them unwrapped, compute the request metadata yourself with the core's `clientIp` and the same trusted hops (Next.js writes the peer address into `X-Forwarded-For` when no proxy did, so it counts as one hop), and rely on what protects them instead: the start throttle, the device code's binding to its client, the poll interval and the lifetime of the code. Never read a cookie or a session in them.
+The CLI's two routes read no cookie and send no `Origin`, so `nextAuth.route` would refuse them on its CSRF check, and there is no session to protect. They take no API key either (the CLI is still waiting for one), so the `apiKey` mode does not fit them. Leave them unwrapped, compute the request metadata yourself with the core's `clientIp` and the same trusted hops (Next.js writes the peer address into `X-Forwarded-For` when no proxy did, so it counts as one hop), and rely on what protects them instead: the start throttle, the device code's binding to its client, the poll interval and the lifetime of the code. Never read a cookie or a session in them.
 
 <Code code={deviceLibAuthTs} lang="ts" title="lib/auth.ts" />
 
 <Code code={deviceStartTs} lang="ts" title="app/api/device/code/route.ts" />
 
 <Code code={deviceTokenTs} lang="ts" title="app/api/device/token/route.ts" />
+
+With the API key credential, the CLI's calls after the poll carry the key, and the routes they reach are [API key routes](#api-key-routes).
 
 The approval page is the opposite: the user is signed in and sends a cookie, so lookup, approve and deny are wrapped Server Actions behind the session and CSRF checks, and approve asks for fresh authentication. The checkbox that says the login started on the user's own device is its own, unchecked field.
 
@@ -223,7 +225,7 @@ The CSRF, pre-session and blank session cookies are `Secure` exactly when the se
 | `freshAuth`       | the password proof is fresh: `true` uses the core's window, a duration narrows it |
 | `allowEnrollment` | `true` lets an enrollment-only session through, for the pages that enroll a factor |
 
-`action` and `route` also take `session` (`'required'`, the default, or `'optional'`) and `csrf` (`'token'`, the default, or `'origin'`). A `role` or `freshAuth` on an `optional` session throws an `AuthConfigError` where the action or route is defined: an anonymous caller would get through while a signed-in one without the role was refused. Only these codes ever reach the caller:
+`action` and `route` also take `session` (`'required'`, the default, or `'optional'`) and `csrf` (`'token'`, the default, or `'origin'`). A `role` or `freshAuth` on an `optional` session throws an `AuthConfigError` where the action or route is defined: an anonymous caller would get through while a signed-in one without the role was refused. `route` takes `apiKey` instead of all of these for a route that serves API keys ([API key routes](#api-key-routes), with its own codes). Only these codes ever reach the caller:
 
 | Code                             | Server Action result               | Route Handler status |
 | -------------------------------- | ---------------------------------- | -------------------- |
@@ -243,8 +245,42 @@ The CSRF, pre-session and blank session cookies are `Secure` exactly when the se
 | ----------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------- |
 | `token` (default) | the `Origin` allowlist, `Sec-Fetch-Site`, and the double-submit token   | a form posting to an action; a route the page calls with the header |
 | `origin`          | the `Origin` allowlist and `Sec-Fetch-Site` only                        | an action called with plain arguments; a JSON route a native client calls |
+| `apiKey: { scope }` on `route` | none: no session cookie is read, so there is nothing to forge   | a route a script, a CLI or a bot calls with an API key ([below](#api-key-routes)) |
 
 The verdict and the handout are the core's, the same functions the NestJS and tRPC adapters call, so an app that mounts several adapters applies one rule to one cookie. See [CSRF](/auth/learn/csrf/) for the three layers.
+
+### API key routes
+
+A script, a CLI or a bot that holds a key from the [API keys plugin](/auth/build/api-keys/) sends it in `Authorization: Bearer ...` and sends no `Origin`, so the `token` and `origin` modes refuse it. Give such a route `apiKey` with the scope it needs:
+
+```ts title="app/api/repos/route.ts"
+import { auth, nextAuth } from '@/lib/auth';
+
+export const GET = nextAuth.route(
+  async (_request, { apiKey, meta }) => {
+    // apiKey.user is the key's owner, read from the user store on this request.
+    return Response.json({ repos: await listRepos(apiKey.user.id) });
+  },
+  { apiKey: { scope: 'repo:read' } },
+);
+```
+
+The route checks the key with the plugin's own `verify` and then `requireScope(key, scope)`, so the plugin's rules hold: the key from the `Authorization` header only (a key in the URL or in a cookie, or the header sent twice, refuses the request), its expiry, the failure windows, and `permits` asked for the owner as the store has them now. The body gets `apiKey` (the verified key, which `auth.apiKeys.requireScope` takes for any further scope) and `meta`; there is no `signedIn`, no `setSession` or `signOut`, and no `readDeviceToken`.
+
+**Why skipping the CSRF check is safe here.** CSRF works because a browser attaches cookies to a request any page makes. A key route never reads the session cookie or the trusted-device cookie (it never calls `readSessionToken`, `readDeviceToken` or `validateRequest`), sets no cookie and hands out no CSRF token, so a cookie gets a request nothing. Its one credential is the `Authorization` header, which a browser never attaches on its own: a page on another site can only send a key it already holds. A request that carries both a session cookie and a key acts for the key's owner, and the cookie is not looked at. The cookie header is still handed to `verify`, which refuses a request that carries a key in a cookie.
+
+Use it only for routes that take a key and nothing else. A route that serves both a signed-in browser and scripts needs two routes, a session route under the CSRF check and a key route, sharing the handler; never read the session cookie in a key route's body yourself.
+
+Every method needs the key, `GET`, `HEAD` and `OPTIONS` included, and every response is `Cache-Control: private, no-store`, as on the other routes. A refusal is JSON with the code alone, never the reason:
+
+| Code            | Status | When                                                                                                                         |
+| --------------- | ------ | ---------------------------------------------------------------------------------------------------------------------------- |
+| `invalid_token` | `401`  | no key, a malformed, unknown, wrong, expired or revoked key, a deleted or disabled owner, a key outside the header; sent with `WWW-Authenticate: Bearer` |
+| `forbidden`     | `403`  | the key lacks the scope, or `permits` refuses it for the owner now                                                           |
+| `rate_limited`  | `429`  | a failure window is full; sent with `Retry-After`                                                                            |
+| `internal`      | `500`  | a store threw; only the error's name is logged                                                                               |
+
+These throw an `AuthConfigError` where the route is defined: `apiKey` without a non-empty `scope`, `apiKey` beside `session`, `csrf`, `role`, `freshAuth` or `allowEnrollment` (a key route reads no session, so they could only mislead), `apiKey` on an auth whose `createAuth` has no `apiKeys` plugin, and `apiKey` on a Server Action. Without `apiKey`, `route` behaves as before. The compiler refuses the mixed options too.
 
 ## Client IP and trustedHops
 
