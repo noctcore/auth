@@ -214,7 +214,7 @@ It also agrees with the guide's warning on strict IP limits: the per-IP door lim
 | [A110](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A110-winning-back-the-lockout-budget-without-a-completed-sign-in.test.ts) | Winning back the lockout budget without a completed sign-in, with successes not counted | `throttle/throttle.ts`, `core/auth-core.ts` |
 | [A120](https://github.com/noctcore/auth/blob/main/packages/auth-prisma/tests/attacks/A120-a-counter-without-an-expiry-on-postgres.test.ts) | A throttle counter on the Postgres store that never expires, or lets a burst share one count | `auth-prisma/counter-store.ts` |
 | [A122](https://github.com/noctcore/auth/blob/main/packages/auth-prisma/tests/attacks/A122-guessing-while-the-counter-database-is-down.test.ts) | Guessing passwords while the database behind the Postgres counter store is down | `auth-prisma/counter-store.ts`, `throttle/throttle.ts` |
-| [A184](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A184-stuffing-many-accounts-from-one-address-over-a-day.test.ts) | Stuffing credentials into many accounts from one address over a day | `flows/login.ts`, `throttle/door-rules.ts`, `core/auth-core.ts` |
+| [A188](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A188-stuffing-many-accounts-from-one-address-over-a-day.test.ts) | Stuffing credentials into many accounts from one address over a day | `flows/login.ts`, `throttle/door-rules.ts`, `core/auth-core.ts` |
 
 </div>
 
