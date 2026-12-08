@@ -22,7 +22,7 @@
  * sets on it afterwards is yours, and the adapter cannot take it back, so do
  * not set one on a response that carries `Set-Cookie`.
  */
-import { NextResponse, type NextRequest } from 'next/server';
+import { NextResponse, type NextRequest } from 'next/server.js';
 import {
   AuthConfigError,
   isSafeMethod,

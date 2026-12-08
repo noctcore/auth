@@ -14,13 +14,5 @@
     "message": "@nestjs/core",
     "count": 1,
     "reason": "#395: the same finding for @nestjs/core."
-  },
-  {
-    "modes": ["node16", "nodenext"],
-    "file": "node_modules/@noctcore/auth-nextjs/dist/index.d.ts",
-    "code": "TS2307",
-    "message": "'next/server'",
-    "count": 1,
-    "reason": "#394: the declarations import 'next/server', and Next.js ships no exports map, so an ES module consumer under node16 or nodenext has to write 'next/server.js'. Needs a source change in auth-nextjs."
   }
 ]

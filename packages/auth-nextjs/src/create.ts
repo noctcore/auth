@@ -11,7 +11,7 @@
  * however many components ask.
  */
 import { cache } from 'react';
-import { connection } from 'next/server';
+import { connection } from 'next/server.js';
 import type { AuthUser } from '@noctcore/auth';
 import { createAction } from './action';
 import { handOut } from './csrf';
