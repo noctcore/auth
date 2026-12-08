@@ -7,9 +7,12 @@
 // `ipKey(...)` and is not one of the reads listed below, which keep the full
 // address on purpose (a record shown to people, the captcha check) or hand
 // it to the throttle, which keys it itself. It catches `meta.ip`, `meta?.ip`,
-// `meta['ip']` and `meta["ip"]` behind any receiver (`input.meta.ip`), and
-// `ip` destructured from a meta object (`const { ip } = meta`,
-// `{ meta: { ip } } = input`, a parameter typed `RequestMeta`).
+// `meta!.ip`, `meta['ip']` and `meta["ip"]` behind any receiver
+// (`input.meta.ip`), and `ip` destructured from a meta object
+// (`const { ip } = meta`), from a `meta` key of any destructuring pattern
+// (`{ meta: { ip }, body } = input`, with a default, as a function or callback
+// parameter, typed or not), or from a parameter typed `RequestMeta` (also as
+// `Readonly<RequestMeta>`, `Pick<RequestMeta, 'ip'>` and the like).
 // `rateLimitIpKey(...)`, which ignores the app's `throttle.ipv6Prefix`, is
 // allowed only as the auth-trpc stand-in fallback; in the core a call to it
 // outside the throttle fails. It reads text, not types: the IP read through
@@ -47,34 +50,208 @@ const KEPT: readonly (readonly [string, RegExp])[] = [
   ],
 ];
 
-/** `meta.ip`, `meta?.ip`, `meta['ip']`, `meta?.["ip"]`, behind any receiver. */
-const MEMBER = /\bmeta\s*(?:\?\.|\.)\s*ip\b|\bmeta\s*(?:\?\.)?\s*\[\s*(['"`])ip\1\s*\]/gu;
+/** `meta.ip`, `meta?.ip`, `meta!.ip`, `meta['ip']`, `meta?.["ip"]`, behind any receiver. */
+const MEMBER = /\bmeta\s*!?\s*(?:\?\.|\.)\s*ip\b|\bmeta\s*!?\s*(?:\?\.)?\s*\[\s*(['"`])ip\1\s*\]/gu;
 
 /**
- * `ip` destructured from a meta object, from a `meta` key of a destructuring
- * pattern (one that ends in `= value` or a type annotation, not an object
- * literal), or from a `RequestMeta` parameter.
+ * `ip` destructured from a meta object, or from a parameter typed
+ * `RequestMeta` (alone or inside a generic such as `Readonly<RequestMeta>`).
+ * A `meta` key of a larger pattern is found by `nestedMetaReads`.
  */
 const DESTRUCTURED = [
-  /\{[^{}]*\bip\b[^{}]*\}\s*=\s*[\w.?]*\bmeta\b/gu,
-  /\bmeta\s*:\s*\{[^{}]*\bip\b[^{}]*\}[^{}=;]*\}\s*(?:=(?![=>])|:\s*[A-Z])/gu,
-  /\{[^{}]*\bip\b[^{}]*\}\s*:\s*RequestMeta\b/gu,
+  /\{[^{}]*\bip\b[^{}]*\}\s*=\s*[\w.?!]*\bmeta\b/gu,
+  /\{[^{}]*\bip\b[^{}]*\}\s*:\s*(?:[A-Za-z]+<\s*)*RequestMeta\b/gu,
 ];
+
+/** A `meta` key whose value is an object (a nested pattern, or a literal). */
+const META_KEY = /\bmeta\s*:\s*\{/gu;
 
 /** A call of `rateLimitIpKey`, not its declaration. */
 const KEY_CALL = /(?<!function\s)\brateLimitIpKey\s*\(/gu;
 
-/** Blanks comments, keeping every offset and line break where it was. */
-function withoutComments(text: string): string {
-  return text.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/gu, (comment) =>
-    comment.replace(/[^\n]/gu, ' '),
-  );
+/** Blanks everything but line breaks, so every offset and line stays put. */
+const blank = (text: string): string => text.replace(/[^\n]/gu, ' ');
+
+/**
+ * Blanks comments, keeping every offset and line break where it was. String and
+ * template literals are skipped, so a `//` inside one does not start a comment;
+ * with `strings` their contents are blanked too (the quotes stay), which keeps
+ * a brace or a `meta.ip` inside a string from being read as code.
+ */
+function withoutComments(text: string, strings = false): string {
+  const out: string[] = [];
+  const templates: number[] = [];
+  let mode: 'code' | "'" | '"' | '`' = 'code';
+  let depth = 0;
+  let i = 0;
+
+  const put = (chunk: string, inString: boolean): void => {
+    out.push(strings && inString ? blank(chunk) : chunk);
+  };
+
+  while (i < text.length) {
+    const char = text.charAt(i);
+
+    if (mode === 'code') {
+      if (text.startsWith('//', i)) {
+        const end = text.indexOf('\n', i);
+        const stop = end === -1 ? text.length : end;
+
+        out.push(blank(text.slice(i, stop)));
+        i = stop;
+      } else if (text.startsWith('/*', i)) {
+        const end = text.indexOf('*/', i + 2);
+        const stop = end === -1 ? text.length : end + 2;
+
+        out.push(blank(text.slice(i, stop)));
+        i = stop;
+      } else {
+        if (char === "'" || char === '"' || char === '`') mode = char;
+        else if (char === '{') depth += 1;
+        else if (char === '}') {
+          if (templates.at(-1) === depth) {
+            templates.pop();
+            mode = '`';
+          } else depth -= 1;
+        }
+
+        out.push(char);
+        i += 1;
+      }
+    } else if (char === '\\') {
+      put(text.slice(i, i + 2), true);
+      i += 2;
+    } else if (char === mode) {
+      out.push(char);
+      mode = 'code';
+      i += 1;
+    } else if (mode === '`' && text.startsWith('${', i)) {
+      templates.push(depth);
+      out.push('${');
+      mode = 'code';
+      i += 2;
+    } else if (char === '\n' && mode !== '`') {
+      out.push(char);
+      mode = 'code';
+      i += 1;
+    } else {
+      put(char, true);
+      i += 1;
+    }
+  }
+
+  return out.join('');
+}
+
+const OPENERS = '({[';
+const CLOSERS = ')}]';
+
+/** The index of the bracket that closes the one at `open`, or -1. */
+function closing(code: string, open: number): number {
+  let depth = 0;
+
+  for (let i = open; i < code.length; i += 1) {
+    const char = code.charAt(i);
+
+    if (OPENERS.includes(char)) depth += 1;
+    else if (CLOSERS.includes(char)) {
+      depth -= 1;
+
+      if (depth === 0) return i;
+    }
+  }
+
+  return -1;
+}
+
+/** The index of the nearest bracket before `from` that is still open there, or -1. */
+function enclosing(code: string, from: number): number {
+  let depth = 0;
+
+  for (let i = from - 1; i >= 0; i -= 1) {
+    const char = code.charAt(i);
+
+    if (CLOSERS.includes(char)) depth += 1;
+    else if (OPENERS.includes(char)) {
+      if (depth === 0) return i;
+
+      depth -= 1;
+    }
+  }
+
+  return -1;
+}
+
+/** The text before `index` without trailing spaces. */
+const before = (code: string, index: number): string => code.slice(0, index).trimEnd();
+
+/**
+ * Whether the object between `open` and `close` is a destructuring pattern or a
+ * parameter list entry (not a literal): it follows `const`, `let`, `var`, `(` or
+ * `,`, and is followed by `=`, `of`/`in`, a type annotation, or a `)` or `,`
+ * that ends the parameters of an arrow function or a function.
+ */
+function isPattern(code: string, open: number, close: number): boolean {
+  const head = before(code, open);
+
+  if (!/(?:[(,]|\b(?:const|let|var))$/u.test(head)) return false;
+
+  const tail = code.slice(close + 1);
+
+  if (/^\s*=(?![=>])/u.test(tail) || /^\s*(?:of|in)\b/u.test(tail)) return true;
+  if (/^\s*:\s*(?:[A-Z{]|readonly\b)/u.test(tail)) return true;
+  if (!/^\s*[),]/u.test(tail)) return false;
+
+  const paren = enclosing(code, close + 1);
+  const end = paren === -1 ? -1 : closing(code, paren);
+
+  return end !== -1 && /^\s*(?::[^;{}=]*)?(?:=>|\{)/u.test(code.slice(end + 1));
+}
+
+/** The offsets of `ip` read through a `meta` key of a destructuring pattern. */
+function nestedMetaReads(code: string): number[] {
+  const offsets: number[] = [];
+
+  for (const match of code.matchAll(META_KEY)) {
+    const inner = match.index + match[0].length - 1;
+    const innerEnd = closing(code, inner);
+
+    if (innerEnd === -1) continue;
+
+    // Keys of the nested object itself, not of objects inside it.
+    const keys = code.slice(inner + 1, innerEnd).replace(/\{[^{}]*\}/gu, ' ');
+
+    if (!/\bip\b/u.test(keys)) continue;
+
+    let open = enclosing(code, match.index);
+
+    while (open !== -1 && code.charAt(open) === '{') {
+      const parent = enclosing(code, open);
+
+      // A pattern nested in a property value of a wider pattern: judge the whole.
+      if (!before(code, open).endsWith(':') || code.charAt(parent) !== '{') break;
+
+      open = parent;
+    }
+
+    if (open === -1 || code.charAt(open) !== '{') continue;
+
+    const close = closing(code, open);
+
+    if (close !== -1 && isPattern(code, open, close)) offsets.push(match.index);
+  }
+
+  return offsets;
 }
 
 /** Blanks every read passed straight to a key function, so it is not counted as a raw read. */
 function withoutKeyed(text: string, file: string): string {
   const keyers = file === FALLBACK ? '(?:ipKey|rateLimitIpKey)' : 'ipKey';
-  const keyed = new RegExp(`\\b${keyers}\\(\\s*[\\w.?]*meta\\s*(?:\\?\\.|\\.)\\s*ip\\s*\\)`, 'gu');
+
+  const keyed = new RegExp(
+    `\\b${keyers}\\(\\s*[\\w.?!]*meta\\s*!?\\s*(?:\\?\\.|\\.)\\s*ip\\s*\\)`,
+    'gu',
+  );
 
   return text.replace(keyed, (call) => ' '.repeat(call.length));
 }
@@ -98,9 +275,12 @@ export function rawReads(file: string, source: string): Read[] {
 
   const unkeyed = withoutKeyed(code, file);
 
-  const offsets = [MEMBER, ...DESTRUCTURED].flatMap((pattern) =>
-    [...unkeyed.matchAll(pattern)].map((match) => match.index),
-  );
+  const offsets = [
+    ...[MEMBER, ...DESTRUCTURED].flatMap((pattern) =>
+      [...unkeyed.matchAll(pattern)].map((match) => match.index),
+    ),
+    ...nestedMetaReads(withoutComments(source, true)),
+  ];
 
   return [...new Set(offsets)].sort((a, b) => a - b).map(at);
 }
@@ -173,6 +353,30 @@ describe('the per-IP key guard', () => {
     ['a renaming destructure', 'const { ip: address } = meta;'],
     ['a multi-line destructure', 'const {\n  userAgent,\n  ip,\n} = meta;'],
     ['a nested destructure', 'const { meta: { ip } } = input;'],
+    ['a non-null member read', "await core.rateLimit('d', ctx.meta!.ip, meta);"],
+    ['a non-null optional read', "await core.rateLimit('d', ctx.meta!?.ip, meta);"],
+    ['a non-null bracket read', "await core.rateLimit('d', meta!['ip'], meta);"],
+    ['a nested destructure that is not the last key', 'const { meta: { ip }, body } = input;'],
+    ['a nested destructure after other keys', 'const { body, meta: { ip, userAgent } } = input;'],
+    ['a renaming nested destructure', 'const { meta: { ip: address }, body } = input;'],
+    ['a nested destructure two levels down', 'const { input: { meta: { ip } } } = ctx;'],
+    ['a nested destructure with a default', 'const { meta: { ip } = fallback, body } = input;'],
+    ['an untyped arrow parameter', 'const key = ({ meta: { ip } }) => ip;'],
+    ['an untyped async callback parameter', 'run(async ({ meta: { ip } }) => ip);'],
+    ['an untyped callback parameter before others', 'run(({ meta: { ip } }, ctx) => ip);'],
+    [
+      'an inline-typed arrow parameter',
+      'const key = ({ meta: { ip } }: { meta: RequestMeta }) => ip;',
+    ],
+    ['a parameter with a default', 'function key({ meta: { ip } = fallback }: Input) {}'],
+    ['a function parameter with a return type', 'function key({ meta: { ip } }): string {}'],
+    ['a for-of destructure', 'for (const { meta: { ip } } of requests) {}'],
+    ['a parameter typed Readonly<RequestMeta>', 'function key({ ip }: Readonly<RequestMeta>) {}'],
+    ['a parameter typed Pick<RequestMeta>', "function key({ ip }: Pick<RequestMeta, 'ip'>) {}"],
+    ['a destructure of a non-null meta', 'const { ip } = input.meta!;'],
+    ['a read after a string holding two slashes', "const u = 'https://x'; const { ip } = meta;"],
+    ['a read after a template holding two slashes', 'const u = `//${a}//`; const { ip } = meta;'],
+    ['a read after a quote in a comment', "// don't\nconst { ip } = meta;"],
     ['a destructured parameter', 'function key({ meta: { ip } }: Input) {}'],
     ['a parameter typed RequestMeta', 'function key({ ip }: RequestMeta) {}'],
     ['rateLimitIpKey in the core', "await core.rateLimit('d', rateLimitIpKey(meta.ip), meta);"],
@@ -188,6 +392,13 @@ describe('the per-IP key guard', () => {
     ['a block comment', '/* const { ip } = meta; */'],
     ['an object literal that builds a meta', "await flow({ meta: { ip: '203.0.113.7' } });"],
     ['a meta literal assigned', 'const input = { meta: { ip: address }, rememberMe };'],
+    ['a meta literal returned', 'return { meta: { ip: address }, body };'],
+    ['a meta literal in a call with more arguments', 'flow({ meta: { ip: address }, body }, ctx);'],
+    ['a meta literal in a ternary', 'const m = ok ? { meta: { ip: address } } : Other;'],
+    ['a meta literal in a call chain', 'run(a, { meta: { ip } }).then((r) => r);'],
+    ['a type literal', 'function key(input: { meta: { ip: string } }) {}'],
+    ['a pattern in a string', "const text = 'const { meta: { ip } } = input';"],
+    ['a braces string before a literal', "const t = '{'; flow({ meta: { ip: address } });"],
   ])('leaves %s alone', (_, source) => {
     expect(caught(source)).toBe(0);
   });
