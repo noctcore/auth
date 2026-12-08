@@ -170,6 +170,7 @@ describe('email change', () => {
       ok: false,
       code: 'invalid_token',
     });
+
     expect((await t.stores.users.findById(session.userId))?.email).toBe('ada@example.com');
   });
 
