@@ -146,12 +146,12 @@ jobs:
           for kit in basic nestjs-drizzle nextjs trpc-prisma; do
             docker exec "$POSTGRES_CONTAINER" createdb -U auth "kit_$kit"
           done
-      # The Chromium build the Next.js and tRPC kits' e2e suites drive (about 150 MB).
+      # The Chromium build the basic, Next.js and tRPC kits' browser suites drive (about 150 MB).
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: env.LATEST != 'true'
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('examples/nextjs/package.json', 'examples/trpc-prisma/package.json') }}
+          key: playwright-${{ runner.os }}-${{ hashFiles('examples/basic/package.json', 'examples/nextjs/package.json', 'examples/trpc-prisma/package.json') }}
       - name: basic · install, typecheck, test, integration
         working-directory: ${{ runner.temp }}/kits/basic
         env:
