@@ -24,6 +24,8 @@ bun add @noctcore/auth-nestjs @noctcore/auth @nestjs/common @nestjs/core @nestjs
 
 NestJS 11 and 12 are supported, on the Express platform, for HTTP controllers. GraphQL resolvers, WebSocket gateways and microservice handlers are not supported yet: the guard refuses them unless they are `@Public()`, so they never get through without a session check by accident. The package uses Nest's legacy decorators, so set `experimentalDecorators` in your `tsconfig.json`, as every Nest project already does.
 
+The package is ES module only, like NestJS 12, and has no `require` entry. An ES module project, or a CommonJS project on a Node version that can `require` an ES module, imports it as usual. Under older Node, a CommonJS app loads it with `await import('@noctcore/auth-nestjs')`, or stays on the version before this change, which still ships a CommonJS build.
+
 ## The module
 
 <Code code={appModuleTs} lang="ts" title="src/app.module.ts" />

@@ -33,6 +33,8 @@ interface Entry {
   readonly pkg: string;
   readonly name: string;
   readonly base: string;
+  /** No CommonJS build: only the ESM runtime and `.d.ts` are compared. */
+  readonly esmOnly?: boolean;
 }
 
 const ENTRIES: readonly Entry[] = [
@@ -49,7 +51,7 @@ const ENTRIES: readonly Entry[] = [
   { pkg: 'auth-redis', name: 'index', base: 'packages/auth-redis/dist/index' },
   { pkg: 'auth-prisma', name: 'index', base: 'packages/auth-prisma/dist/index' },
   { pkg: 'auth-drizzle', name: 'index', base: 'packages/auth-drizzle/dist/index' },
-  { pkg: 'auth-nestjs', name: 'index', base: 'packages/auth-nestjs/dist/index' },
+  { pkg: 'auth-nestjs', name: 'index', base: 'packages/auth-nestjs/dist/index', esmOnly: true },
   { pkg: 'auth-trpc', name: 'index', base: 'packages/auth-trpc/dist/index' },
   { pkg: 'auth-nextjs', name: 'index', base: 'packages/auth-nextjs/dist/index' },
 ];
@@ -271,9 +273,14 @@ function declarationReport(path: string): string[] {
   ];
 }
 
-async function runtimeNames(base: string): Promise<{ esm: string[]; cjs: string[] }> {
+async function runtimeNames(
+  base: string,
+  esmOnly: boolean,
+): Promise<{ esm: string[]; cjs: string[] }> {
   const esmModule = (await import(pathToFileURL(join(ROOT, `${base}.js`)).href)) as object;
   const esm = Object.keys(esmModule).sort();
+
+  if (esmOnly) return { esm, cjs: esm };
 
   const cjs = Object.keys(require(join(ROOT, `${base}.cjs`)) as object)
     .filter((k) => k !== '__esModule')
@@ -287,9 +294,9 @@ let drift = false;
 mkdirSync(OUT, { recursive: true });
 
 for (const entry of ENTRIES) {
-  const { esm, cjs } = await runtimeNames(entry.base);
+  const { esm, cjs } = await runtimeNames(entry.base, entry.esmOnly === true);
   const dts = declarationReport(join(ROOT, `${entry.base}.d.ts`));
-  const dcts = declarationReport(join(ROOT, `${entry.base}.d.cts`));
+  const dcts = entry.esmOnly === true ? dts : declarationReport(join(ROOT, `${entry.base}.d.cts`));
 
   if (dts.join('\n') !== dcts.join('\n')) {
     console.error(`${entry.pkg}/${entry.name}: .d.ts and .d.cts declare different APIs`);

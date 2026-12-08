@@ -91,6 +91,16 @@ function entrySpecifiers(manifest: PackageManifest): string[] {
     .map((key) => (key === '.' ? manifest.name : `${manifest.name}${key.slice(1)}`));
 }
 
+/** The entry specifiers a CommonJS file can `require`: those whose export has a `require` condition. */
+function requirableSpecifiers(manifest: PackageManifest): string[] {
+  return entrySpecifiers(manifest).filter((spec) => {
+    const key = spec === manifest.name ? '.' : `.${spec.slice(manifest.name.length)}`;
+    const target = manifest.exports?.[key];
+
+    return typeof target === 'object' && target !== null && 'require' in target;
+  });
+}
+
 /** The exact version `bun.lock` records for a package at the top of the tree. */
 function lockedVersion(lock: string, name: string): string {
   const key = `    "${name}": ["${name}@`;
@@ -480,16 +490,20 @@ try {
   checkAuthResolution(fixture, tarballs, join(scratch, 'unpacked'));
 
   // Read the entry points from what was installed, not from the source tree.
-  const specifiers = published.flatMap(({ manifest }) => {
-    const installed = JSON.parse(
-      readFileSync(join(fixture, 'node_modules', manifest.name, 'package.json'), 'utf8'),
-    ) as PackageManifest;
+  const installedManifests = published.map(
+    ({ manifest }) =>
+      JSON.parse(
+        readFileSync(join(fixture, 'node_modules', manifest.name, 'package.json'), 'utf8'),
+      ) as PackageManifest,
+  );
 
-    return entrySpecifiers(installed);
-  });
+  const specifiers = installedManifests.flatMap(entrySpecifiers);
+
+  // An ES module only package (no `require` condition) has no `.cts` import to check.
+  const requirable = installedManifests.flatMap(requirableSpecifiers);
 
   writeFileSync(join(fixture, 'src', 'consumer.mts'), importLines(specifiers, 'esm'));
-  writeFileSync(join(fixture, 'src', 'consumer.cts'), importLines(specifiers, 'cjs'));
+  writeFileSync(join(fixture, 'src', 'consumer.cts'), importLines(requirable, 'cjs'));
 
   console.log(`\n=== type check of ${specifiers.length} entry point(s), skipLibCheck false`);
 
