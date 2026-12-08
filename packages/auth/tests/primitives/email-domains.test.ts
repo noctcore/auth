@@ -194,6 +194,81 @@ describe('a custom normaliser', () => {
   });
 });
 
+describe('a custom normaliser that keeps case and accepts both IDN spellings', () => {
+  // Trims only: the domain keeps whatever case and IDN form was typed.
+  const keeping: EmailNormalizer = (email) => {
+    const value = email.trim();
+
+    return /^[^\s@,;:<>()"\\[\]]+@[^\s@,;:<>()"\\[\]]+$/u.test(value) ? value : null;
+  };
+
+  it('a deny rule matches every case of the domain', () => {
+    const admits = policy({ deny: ['evil.com', '*.evil.com'] }, keeping);
+
+    expect(admits('u@EVIL.com')).toBe(false);
+    expect(admits('u@Evil.Com')).toBe(false);
+    expect(admits('u@MAIL.EVIL.COM')).toBe(false);
+    expect(admits('u@good.com')).toBe(true);
+  });
+
+  it('a deny rule written in upper case matches too', () => {
+    expect(policy({ deny: ['EVIL.COM'] }, keeping)('u@evil.com')).toBe(false);
+  });
+
+  it('a deny rule matches both IDN spellings, whichever one it was written in', () => {
+    for (const rule of [BUCHER_UNICODE, BUCHER_ASCII, 'BÜCHER.DE']) {
+      const admits = policy({ deny: [rule, `*.${rule}`] }, keeping);
+
+      expect(admits(`u@${BUCHER_ASCII}`)).toBe(false);
+      expect(admits(`u@${BUCHER_UNICODE}`)).toBe(false);
+      expect(admits('u@BÜCHER.DE')).toBe(false);
+      expect(admits('u@XN--BCHER-KVA.DE')).toBe(false);
+      expect(admits(`u@mail.${BUCHER_UNICODE}`)).toBe(false);
+      expect(admits('u@bucher.de')).toBe(true);
+    }
+  });
+
+  it('an allow rule lets in every spelling of its domain and nothing else', () => {
+    const admits = policy({ allow: ['acme.com', BUCHER_UNICODE] }, keeping);
+
+    expect(admits('u@ACME.com')).toBe(true);
+    expect(admits(`u@${BUCHER_ASCII}`)).toBe(true);
+    expect(admits('u@BÜCHER.de')).toBe(true);
+    expect(admits('u@acme.co')).toBe(false);
+  });
+
+  it('folds A to Z even in a name the URL parser refuses', () => {
+    const admits = policy({ deny: ['xn--zzzzzzzzzzzzzz.de'] }, keeping);
+
+    expect(admits('u@XN--ZZZZZZZZZZZZZZ.DE')).toBe(false);
+  });
+
+  it('a policy function gets one canonical spelling: lowercase punycode', () => {
+    const decide = vi.fn(() => 'allow' as const);
+    const admits = policy(decide, keeping);
+
+    admits('u@BÜCHER.DE');
+    admits(`u@${BUCHER_UNICODE}`);
+    admits('u@XN--BCHER-KVA.DE');
+    admits('u@EVIL.com');
+
+    expect(decide.mock.calls).toEqual([
+      [BUCHER_ASCII],
+      [BUCHER_ASCII],
+      [BUCHER_ASCII],
+      ['evil.com'],
+    ]);
+  });
+
+  it('a policy function gets punycode under the unicode policy too', () => {
+    const decide = vi.fn(() => 'allow' as const);
+
+    policy(decide, 'unicode')(`u@${BUCHER_UNICODE}`);
+
+    expect(decide).toHaveBeenCalledWith(BUCHER_ASCII);
+  });
+});
+
 describe('startup refusals', () => {
   it.each([
     ['a string', 'example.com'],
