@@ -98,6 +98,16 @@
         "default": "./dist/device-code.cjs"
       }
     },
+    "./disposable-domains": {
+      "import": {
+        "types": "./dist/disposable-domains.d.ts",
+        "default": "./dist/disposable-domains.js"
+      },
+      "require": {
+        "types": "./dist/disposable-domains.d.cts",
+        "default": "./dist/disposable-domains.cjs"
+      }
+    },
     "./package.json": "./package.json"
   },
   "files": [
