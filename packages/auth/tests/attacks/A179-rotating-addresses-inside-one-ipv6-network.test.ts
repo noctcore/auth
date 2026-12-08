@@ -11,8 +11,10 @@
 // Stopped by: throttle/ip-key.ts (`rateLimitIpKey`: the canonical address, an
 //   IPv6 address cut to its /64 or `throttle.ipv6Prefix`), used by every
 //   per-IP key through `Throttle.ipKey`; tests/lint/per-ip-keys.test.ts fails
-//   on a door that reads the request IP without it. Audit rows, session
-//   records and the session list keep the full address.
+//   on a read of the request IP from a `meta` object (a member, a bracket or
+//   a destructure) that does not go through it, though not on a read through
+//   a renamed copy of `meta`. Audit rows, session records and the session
+//   list keep the full address.
 // Learn: Trust proxy and client IPs (/auth/learn/trust-proxy-and-client-ips/); core attacks A011, A105
 import { describe, expect, it } from 'vitest';
 
