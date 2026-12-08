@@ -52,7 +52,7 @@ npm run dev                   # http://localhost:3100
 
 Bun works the same way (`bun install`, `bun run db:push`, `bun run dev`). The `.devcontainer` folder opens the kit in a dev container with the services next to it.
 
-`SECURE_COOKIES=false` (set in `.env.example`) is for plain HTTP on localhost only: in production the cookies are `__Host-` prefixed and need HTTPS. `next build` needs the two secrets too, since the actions are wrapped when their modules load. Mail is printed to stdout. `TRUST_PROXY` is the number of reverse proxies in front of Next.js that append to `X-Forwarded-For`; with `NODE_ENV=production` the app refuses to start without it. `APP_ORIGIN` (default `http://localhost:3100`) is the one origin allowed to post.
+`SECURE_COOKIES=false` (set in `.env.example`) is for plain HTTP on localhost only: in production the cookies are `__Host-` prefixed and need HTTPS. `next build` needs the two secrets too, since the actions are wrapped when their modules load. Mail is printed to stdout. `TRUST_PROXY` is the number of reverse proxies in front of Next.js that append to `X-Forwarded-For`; with `NODE_ENV=production` the app refuses to start without it (unless `APP_ENV=test`, which the end-to-end suite sets). `APP_ORIGIN` (default `http://localhost:3100`) is the one origin allowed to post.
 
 ## What it shows
 
@@ -76,7 +76,7 @@ Bun works the same way (`bun install`, `bun run db:push`, `bun run dev`). The `.
 6. `src/app/account/actions.ts`: revokes another device by its public handle and returns only a message, so the store key stays on the server. Stops: a session token or store key leaking out of what a Server Action returns ([Learn: Why tokens are hashed](https://noctcore.github.io/auth/learn/why-tokens-are-hashed/)).
 7. `src/app/reset/actions.ts`: answers a reset request the same way for an unknown address. Stops: a reset form telling the attacker who has an account ([Learn: Enumeration](https://noctcore.github.io/auth/learn/enumeration/)).
 8. `src/lib/auth.ts`: builds the reset link with the token in the URL fragment (`urls.resetPassword`), which the browser never sends to a server or a log; `src/app/reset-password/token-from-fragment.tsx` reads it in the browser. Stops: a reset token leaking through an access log or a `Referer` header ([Learn: Password reset](https://noctcore.github.io/auth/learn/password-reset/)).
-9. `src/lib/config.ts`: requires `TRUST_PROXY` in production and rejects a value that is not a whole number. Stops: a client choosing its own IP through `X-Forwarded-For` to dodge the per-IP limits ([Learn: Trust proxy and client IPs](https://noctcore.github.io/auth/learn/trust-proxy-and-client-ips/)).
+9. `src/lib/config.ts`: requires `TRUST_PROXY` in production (except when `APP_ENV` is `test`, which the end-to-end suite sets) and rejects a value that is not a whole number. Stops: a client choosing its own IP through `X-Forwarded-For` to dodge the per-IP limits ([Learn: Trust proxy and client IPs](https://noctcore.github.io/auth/learn/trust-proxy-and-client-ips/)).
 
 ## Make it yours
 

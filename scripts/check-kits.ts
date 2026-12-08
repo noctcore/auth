@@ -83,7 +83,6 @@ export interface KitContext {
   readonly version: string;
   /** Files of the kit as a copy gets them, relative to the kit's folder. */
   readonly files: readonly string[];
-  /** Whether a site page exists, as `learn/csrf`. */
   /** The source of a site page, as `learn/csrf`, or undefined when the site has none. */
   readonly pageText: (page: string) => string | undefined;
   /** Whether the stack table's versions must match package.json (default true). */
@@ -257,6 +256,13 @@ function brokenLinks(text: string, context: KitContext, where: string): string[]
   return problems;
 }
 
+/** The package names in a stack table, in order. */
+function stackNames(table: string): string[] {
+  return tableRows(table)
+    .slice(1)
+    .map((cells) => cells[0] ?? '');
+}
+
 /** Table rows (cells trimmed) of the first table in a section, header row first, separator dropped. */
 function tableRows(body: string): string[][] {
   return body
@@ -346,6 +352,8 @@ export function readmeProblems(readme: string, context: KitContext): string[] {
         `"## ${heading}" is not in the template: make it a "###" under the section it belongs to`,
       );
 
+  problems.push(...brokenLinks(readme, context, 'README.md'));
+
   // Stack ------------------------------------------------------------------
   const stack = bodies.get('Stack');
 
@@ -357,11 +365,26 @@ export function readmeProblems(readme: string, context: KitContext): string[] {
       add(
         `"## Stack" needs ${STACK_START} and ${STACK_END} around the table: run \`bun scripts/check-kits.ts --write\` after adding them`,
       );
-    else if (
-      context.stackVersions !== false &&
-      stack.slice(start + STACK_START.length, end).trim() !== stackTable(manifest)
-    )
-      add('the stack table does not match package.json: run `bun scripts/check-kits.ts --write`');
+    else {
+      const table = stack.slice(start + STACK_START.length, end).trim();
+
+      if (context.stackVersions !== false) {
+        if (table !== stackTable(manifest))
+          add(
+            'the stack table does not match package.json: run `bun scripts/check-kits.ts --write`',
+          );
+      } else {
+        const have = stackNames(table);
+        const want = stackNames(stackTable(manifest));
+        const missing = want.filter((name) => !have.includes(name));
+        const invented = have.filter((name) => !want.includes(name));
+
+        if (missing.length > 0 || invented.length > 0)
+          add(
+            `the stack table's packages do not match package.json (missing: ${missing.join(', ') || 'none'}; not in package.json: ${invented.join(', ') || 'none'}): run \`bun scripts/check-kits.ts --write\``,
+          );
+      }
+    }
   }
 
   // Get it -----------------------------------------------------------------
@@ -408,8 +431,6 @@ export function readmeProblems(readme: string, context: KitContext): string[] {
           `"What it shows" row "${row[0] ?? ''}": the Docs page cell needs a link to ${SITE_ORIGIN}/...`,
         );
     }
-
-    problems.push(...brokenLinks(shows, context, 'README.md "What it shows"'));
   }
 
   // Walkthrough ------------------------------------------------------------
@@ -435,8 +456,6 @@ export function readmeProblems(readme: string, context: KitContext): string[] {
       if (!docLinks(item).some((page) => page.startsWith('learn/')))
         add(`${label}: link the Learn page, as [Learn: CSRF](${SITE_ORIGIN}/learn/csrf/)`);
     });
-
-    problems.push(...brokenLinks(walkthrough, context, 'README.md "Walkthrough"'));
   }
 
   // The last two -----------------------------------------------------------
