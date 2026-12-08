@@ -5,6 +5,7 @@ import {
   AuthConfigError,
   createAuth,
   generateToken,
+  rateLimitIpKey,
   resolveSameSite,
   sha256Hex,
   type Duration,
@@ -619,7 +620,7 @@ describe('the middleware bodies', () => {
     }
 
     // No address resolved: the caller is keyed on the core's key for `unknown`.
-    const unknown = env.auth.context.throttle.ipKey('unknown');
+    const unknown = rateLimitIpKey('unknown');
 
     // The counter store sees the window and limit only, never `keyBy`.
     expect(hit.mock.calls).toEqual([
@@ -649,6 +650,26 @@ describe('the middleware bodies', () => {
       'trpc:q:203.0.113.9',
       'trpc:q:203.0.113.9',
     ]);
+  });
+
+  it('keys an anonymous caller with the default /64 when a stand-in throttle has no ipKey', async () => {
+    const real = options({ trustedHops: 1 });
+
+    const hit = vi.fn(async (_scope: string) => ({
+      allowed: true,
+      count: 1,
+      retryAfterSeconds: 0,
+      firstRefusal: false,
+    }));
+
+    const auth = { ...real.auth, context: { ...real.auth.context, throttle: { hit } } };
+    const env = { ...real, auth } as AuthContextOptions;
+    const router = t.router({ q: t.procedure.use(rateLimited('q')).query(() => 1) });
+    const ctx = await contextFor(env, 'GET', { 'x-forwarded-for': '2001:db8:1:2::a' });
+
+    await t.createCallerFactory(router)(ctx).q();
+
+    expect(hit.mock.calls.map(([key]) => key)).toEqual(['trpc:q:2001:db8:1:2::/64']);
   });
 
   it('skips an exempt procedure in the nestjs-trpc class too, and counts the rest', async () => {

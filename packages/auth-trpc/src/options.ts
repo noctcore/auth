@@ -51,7 +51,14 @@ export interface TrpcAuth<U extends AuthUser = AuthUser, A = unknown> {
   readonly context: {
     readonly users: { findById(id: string): Promise<U | null> };
     readonly clock: Clock;
-    readonly throttle: { hit(scope: string, rule: RateLimitRule): Promise<Hit> };
+    readonly throttle: {
+      hit(scope: string, rule: RateLimitRule): Promise<Hit>;
+      /**
+       * The per-IP key of a client address under the app's `throttle.ipv6Prefix`.
+       * Missing (a hand-made stand-in): `rateLimitIpKey` with the default /64.
+       */
+      ipKey?(ip: string): string;
+    };
     /**
      * An HMAC of `message` under a key derived from the server secret for
      * `purpose`. Names the user in a `keyBy: 'user'` rate limit key.
