@@ -73,7 +73,7 @@ The secret must be at least 32 bytes, should be used for CSRF only (not the auth
 
 Signed in, bind to the session. Signed out, do not bind every visitor to one shared value, or a token pair minted in the attacker's browser works in the victim's. Give each logged-out browser its own random pre-session id in an HttpOnly cookie and bind to that; the example app issues it with the first token and renews it on logout.
 
-The example app combines all three; see `examples/basic` in the repository.
+The example app combines all three; see [`examples/basic`](https://github.com/noctcore/auth/tree/main/examples/basic).
 
 ### Refuse before reading the body
 

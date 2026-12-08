@@ -105,7 +105,7 @@ The flows return results instead of throwing, and never touch HTTP: your server 
 The session cookie is `__Host-session`: HttpOnly, Secure and `SameSite=Lax`. The `__Host-` prefix means the browser accepts it only over HTTPS, so for plain-HTTP local development pass `session: { cookie: { secure: false } }` to `createAuth`.
 
 :::caution[What this sample leaves out]
-CSRF protection here is the Origin allowlist and the `Sec-Fetch-Site` check only. It leaves out the signed double-submit token, which the full example adds on top for older browsers and for apps whose sibling subdomains can set cookies. Read [CSRF](/auth/learn/csrf/) before you ship, then take the token layer from [the Node server guide](/auth/build/node-server/) or from `examples/basic` in the repository.
+CSRF protection here is the Origin allowlist and the `Sec-Fetch-Site` check only. It leaves out the signed double-submit token, which the full example adds on top for older browsers and for apps whose sibling subdomains can set cookies. Read [CSRF](/auth/learn/csrf/) before you ship, then take the token layer from [the Node server guide](/auth/build/node-server/) or from [`examples/basic`](https://github.com/noctcore/auth/tree/main/examples/basic), which you can copy out with `npx degit noctcore/auth/examples/basic my-app`.
 
 The sample also has no email verification or password reset routes; the guide adds both.
 :::

@@ -35,7 +35,7 @@ import proxyTs from '../../../../snippets/build/nextjs/proxy.ts?raw';
     `config.ts` are used as they are, and Next.js 16 with React 19.
   </Fragment>
   <Fragment slot="check">
-    The Playwright suite of `examples/nextjs` passes against a production build: a request around
+    The Playwright suite of [`examples/nextjs`](https://github.com/noctcore/auth/tree/main/examples/nextjs) passes against a production build: a request around
     the proxy gets `401`, a form on another origin changes nothing, and no page carries a secret or
     another user's data.
   </Fragment>
@@ -43,7 +43,11 @@ import proxyTs from '../../../../snippets/build/nextjs/proxy.ts?raw';
 
 `@noctcore/auth-nextjs` puts the core behind the App Router. The core stays the same: the flows return `AuthResult` values and never throw, and the adapter reads the session on the server, decides who gets through, writes the cookies with the core's attributes and answers a refusal with its public code. It never calls `redirect()` for you: the page decides what a refusal means.
 
-This guide builds on [A Node server with Redis and Prisma](/auth/build/node-server/): `auth.ts` and `config.ts` there are used as they are. A full app with its end-to-end tests is in `examples/nextjs` in the repository.
+This guide builds on [A Node server with Redis and Prisma](/auth/build/node-server/): `auth.ts` and `config.ts` there are used as they are. A full app with its end-to-end tests is in [`examples/nextjs`](https://github.com/noctcore/auth/tree/main/examples/nextjs), a kit you can copy out and run on its own (its README has the steps):
+
+```sh
+npx degit noctcore/auth/examples/nextjs my-app
+```
 
 ```sh
 bun add @noctcore/auth-nextjs @noctcore/auth next react
@@ -322,7 +326,7 @@ The package imports `server-only`, which throws outside the `react-server` condi
 
 ## Check it works
 
-The example app runs a Playwright suite against Postgres and Redis: it builds the app with `next build` and serves it with `next start`, so the checks run against a production build. In `examples/nextjs`, with `DATABASE_URL` and `REDIS_URL` set (`bun run services:up` at the root starts both, on the ports the example defaults to): `bun run test:integration` the first time (it also creates the tables and downloads Chromium), `bun run test:e2e` after that.
+The example app runs a Playwright suite against Postgres and Redis: it builds the app with `next build` and serves it with `next start`, so the checks run against a production build. In a copy of [`examples/nextjs`](https://github.com/noctcore/auth/tree/main/examples/nextjs), with `DATABASE_URL` and `REDIS_URL` set (`docker compose up -d --wait` in the kit starts both, on the ports it defaults to): `npm run test:integration` the first time (it also creates the tables and downloads Chromium), `npm run test:e2e` after that.
 
 | Test                 | Passes when                                                                                                                                                         |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

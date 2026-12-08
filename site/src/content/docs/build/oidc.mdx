@@ -7,7 +7,7 @@ import { Code } from '@astrojs/starlight/components';
 import authTs from '../../../../snippets/build/oidc/auth.ts?raw';
 import routesTs from '../../../../snippets/build/oidc/routes.ts?raw';
 
-The OAuth plugin, `@noctcore/auth/oauth`, signs users in through identity providers and links providers to existing accounts. `oidc()` connects any OpenID Connect provider from its issuer URL. `google()`, `github()` and `discord()` are named providers on the same `OAuthProvider` interface ([Named providers](#named-providers), [Writing a provider](#writing-a-provider)). Like the core, the plugin has no HTTP endpoints: its flows live under `auth.oauth`, and your routes call them. Why each rule is there: [Account linking](/auth/learn/account-linking/) in Learn. This guide builds on [A Node server with Redis and Prisma](/auth/build/node-server/); `examples/basic` in the repository runs the whole flow against a local provider.
+The OAuth plugin, `@noctcore/auth/oauth`, signs users in through identity providers and links providers to existing accounts. `oidc()` connects any OpenID Connect provider from its issuer URL. `google()`, `github()` and `discord()` are named providers on the same `OAuthProvider` interface ([Named providers](#named-providers), [Writing a provider](#writing-a-provider)). Like the core, the plugin has no HTTP endpoints: its flows live under `auth.oauth`, and your routes call them. Why each rule is there: [Account linking](/auth/learn/account-linking/) in Learn. This guide builds on [A Node server with Redis and Prisma](/auth/build/node-server/); [`examples/basic`](https://github.com/noctcore/auth/tree/main/examples/basic) runs the whole flow against a local provider.
 
 ## What it guarantees
 
