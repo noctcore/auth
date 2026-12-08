@@ -60,7 +60,7 @@ Whoever holds the store holds hashes, and to use one they would need a token tha
 
 **A token is never compared at all**: its hash is the key it is looked up by. A code's HMAC is compared with the stored one in constant time ([A078](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A078-secret-comparison-timing.test.ts)).
 
-**The same answer on every runtime.** On Node, Bun and Deno the comparison runs on `crypto.timingSafeEqual`, found at runtime so that bundles for other runtimes never import `node:crypto`; everywhere else it runs on a JavaScript loop that never stops early. Both answer the same.
+**The same answer on every runtime.** Where `process.getBuiltinModule` finds it (Node, Bun, Deno and Cloudflare Workers with `nodejs_compat`) the comparison runs on `crypto.timingSafeEqual`, found at runtime so that bundles for other runtimes never import `node:crypto`; everywhere else it runs on a JavaScript loop that never stops early. Both answer the same, and CI runs the attack tests on all four runtimes ([Runtime support](/auth/start/runtime-support/)).
 
 **Only lengths can differ.** Two values of different lengths are unequal straight away, which reveals only that the lengths differ, and every comparison is between digests of a fixed length (secrets of any length, such as CSRF tokens, are hashed first).
 

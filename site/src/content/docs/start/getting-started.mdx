@@ -13,7 +13,7 @@ import serverTs from '../../../../snippets/start/server.ts?raw';
 The packages are on npm, but they are not ready for production yet, and the API may change until 1.0.
 :::
 
-This page builds the smallest app that signs people in: users and one-time tokens in PostgreSQL through Prisma 7, sessions and rate-limit counters in Redis, passwords hashed with Argon2id. It needs Node 22 or newer, Redis 6.2 or newer and PostgreSQL (no Redis? [Running without Redis](/auth/build/without-redis/) swaps the two Redis stores for PostgreSQL ones). On Drizzle instead of Prisma? [Drizzle stores](/auth/build/drizzle/) swaps the user, token, session and counter stores for `@noctcore/auth-drizzle`. Not sure which stores, adapters and plugin stores you need? [Pick your stack](/auth/start/choose-a-stack/) lays out the choices. Every code sample on this page is compiled with the site, so it matches the current API.
+This page builds the smallest app that signs people in: users and one-time tokens in PostgreSQL through Prisma 7, sessions and rate-limit counters in Redis, passwords hashed with Argon2id. It needs Node 22 or newer (the core is also tested on Bun, Deno and Cloudflare Workers: [Runtime support](/auth/start/runtime-support/)), Redis 6.2 or newer and PostgreSQL (no Redis? [Running without Redis](/auth/build/without-redis/) swaps the two Redis stores for PostgreSQL ones). On Drizzle instead of Prisma? [Drizzle stores](/auth/build/drizzle/) swaps the user, token, session and counter stores for `@noctcore/auth-drizzle`. Not sure which stores, adapters and plugin stores you need? [Pick your stack](/auth/start/choose-a-stack/) lays out the choices. Every code sample on this page is compiled with the site, so it matches the current API.
 
 ## Install
 

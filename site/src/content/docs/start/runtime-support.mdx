@@ -1,0 +1,48 @@
+---
+title: Runtime support
+description: Which JavaScript runtimes each package runs on, which of them CI tests, and the limits, including the native Argon2 hasher and the OAuth plugin on Cloudflare Workers.
+---
+
+:::caution[Pre-1.0]
+The packages are on npm, but they are not ready for production yet, and the API may change until 1.0.
+:::
+
+The packages need Node 22 or newer, and the core also runs on Bun, Deno and Cloudflare Workers. This page says what is tested and what is not. "Tested" means a CI job runs the package's suites on that runtime; everything else is untested, whatever it may do.
+
+## What CI runs
+
+| Runtime | Version in CI | What runs | Job |
+| --- | --- | --- | --- |
+| Node | 22 (the floor) and 24 (current LTS) | every suite of every package | `test`, `test · node 24`, `test · windows` |
+| Bun | 1.4.2 | `packages/auth`: unit, attack and property tests on the in-memory stores | `runtimes · bun` |
+| Deno | 2.9.8 | the same suite | `runtimes · deno` |
+| Cloudflare workerd | the one in `@cloudflare/vitest-plugin`, with `nodejs_compat` and `fetch_redirect_error` | the same suite, minus the files that need a native module, ESLint or the repository on disk | `runtimes · workerd` |
+
+The runtimes job runs when `packages/auth` changes and every Monday, and the Monday run takes the newest Bun and Deno, so a release that breaks the core shows up as a failed run on `main`. It is not a required check: a path-filtered workflow that does not run would leave a required check waiting forever. A test file that cannot run on a runtime is listed, with the reason, in `packages/auth/vitest.workerd.config.ts`; on Bun and Deno nothing is excluded.
+
+## Per package
+
+| Package | Node 22+ | Bun | Deno | Cloudflare Workers |
+| --- | --- | --- | --- | --- |
+| `@noctcore/auth` (core, plugins, in-memory stores) | Tested | Tested | Tested | Tested, with the limits below |
+| `@noctcore/auth/argon2` | Tested | Tested | Tested | Not supported: a native module |
+| `@noctcore/auth-redis` | Tested | Not tested | Not tested | Not supported: ioredis needs TCP |
+| `@noctcore/auth-prisma` | Tested | Not tested | Not tested | Not tested |
+| `@noctcore/auth-drizzle` | Tested | Not tested | Not tested | Not tested |
+| `@noctcore/auth-nestjs` | Tested | Not tested | Not tested | Not supported: NestJS on Express |
+| `@noctcore/auth-nextjs` | Tested on the Node runtime | Not tested | Not tested | Not tested (Next's edge runtime included) |
+| `@noctcore/auth-trpc` | Tested | Not tested | Not tested | Not tested |
+
+The stores and adapters are tested against real Redis and PostgreSQL on Node only.
+
+## Limits on Cloudflare Workers
+
+- **Turn on `nodejs_compat`.** The core's source imports nothing from `node:`, but the `@noctcore/auth/testing` stores import `node:assert`, and the suite that runs in CI runs with the flag. A Worker without it is not tested.
+- **The OAuth plugin needs `fetch_redirect_error`.** Its HTTP client calls `fetch` with `redirect: 'error'`, so a provider that answers with a redirect is refused. Workers rejects that option unless the `fetch_redirect_error` compatibility flag is on: without it every call throws, the plugin reports `unreachable`, and no provider sign-in works. Set the flag in your `wrangler.toml` (`compatibility_flags = ["nodejs_compat", "fetch_redirect_error"]`); CI runs with both.
+- **There is no password hasher for Workers.** `@noctcore/auth/argon2` loads a native module (`@node-rs/argon2`), which Workers cannot. The core does not ship a pure JavaScript or Web Crypto hasher, so on Workers you pass your own `PasswordHasher`; you must pick its cost settings. The suite on workerd uses the plain test hasher from the testing entry, which is not a hasher to ship.
+- **No stores for Workers yet.** `@noctcore/auth-redis` takes an ioredis client, which needs TCP. Bring a store of your own (see [Writing a store adapter](/auth/build/store-adapter/)), and run the conformance suite against it. Whether the Prisma and Drizzle stores work over a serverless driver is not tested.
+- **Background work.** A Worker is frozen once it has answered, and the mail and lockout notices run off the response path. Hand `createAuth({ background: { waitUntil } })` the platform's `ctx.waitUntil` so each task is kept alive. CI does not run a Worker through a real response cycle, so that wiring is untested.
+
+## Same answers on every runtime
+
+The comparison of secrets runs on `crypto.timingSafeEqual` where `process.getBuiltinModule` finds it (Node, Bun, Deno, and Workers with `nodejs_compat`), and on a JavaScript loop that never stops early otherwise. The attack tests, the secret-comparison one included ([A078](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A078-secret-comparison-timing.test.ts)), run on every runtime in the table.

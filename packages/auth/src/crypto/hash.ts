@@ -47,8 +47,8 @@ type BuiltinHost = {
  * It is found through `process.getBuiltinModule` instead of an import, so a
  * bundler for an edge or browser runtime never sees `node:crypto`, and a
  * runtime without `process`, without `getBuiltinModule` (Node before 22.3) or
- * without the function gets undefined instead of a throw. Bun and Deno answer
- * like Node.
+ * without the function gets undefined instead of a throw. Bun, Deno and Cloudflare
+ * Workers (with `nodejs_compat`) answer like Node; the suite runs on all four.
  */
 export function findNativeTimingSafeEqual(host: unknown = globalThis): BytesEqual | undefined {
   try {
