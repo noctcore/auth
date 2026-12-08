@@ -5,7 +5,7 @@
 
 Per-IP rate limits now count one canonical address, and group IPv6 by a /64 (`throttle.ipv6Prefix`), so respelling an address or rotating inside one network no longer gives a fresh budget.
 
-Behaviour change: per-IP counter keys change spelling, so every per-IP counter (the door limits keyed by IP, the lockout's `perAccountIp`, the plugins' per-IP windows and the tRPC adapter's `rateLimited` for an anonymous caller) starts from zero once on upgrade. Account locks, the permanent tier and every per-account, per-user and per-address counter are keyed as before and carry over unchanged. IPv6 callers inside one /64 now share one per-IP budget.
+Behaviour change: per-IP counter keys change spelling, so every per-IP counter (the door limits keyed by IP, the lockout's `perAccountIp`, the plugins' per-IP windows and the tRPC adapter's `rateLimited` for an anonymous caller) starts from zero once on upgrade. Account locks, the permanent tier and every per-account, per-user and per-address counter are keyed as before and carry over unchanged. IPv6 callers inside one /64 now share one per-IP budget, the lockout's `perAccountIp` included: a correct password from one address in a /64 clears that budget for every address in it, so another caller in the same /64 guessing at that account gets its `perAccountIp` slots back; the account-wide `perAccount` budget still bounds that guessing.
 
 Docs: /reference/configuration/#per-ip-keys
 
