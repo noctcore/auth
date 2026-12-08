@@ -8,10 +8,11 @@
  *
  * The decision reads the domain of the address AFTER the configured
  * `email.normalize` policy, then compares it in one canonical spelling
- * (lowercase ASCII, punycode for a Unicode label; `canonicalDomain`), so
- * `Example.COM` and `example.com`, and a Unicode spelling and its punycode,
- * are one domain even under a custom normaliser that keeps case or accepts
- * both IDN forms. The rule entries go through the same normaliser at startup,
+ * (lowercase ASCII, punycode for a Unicode label, no trailing dots, including
+ * the ideographic and fullwidth full stops the conversion maps to a dot;
+ * `canonicalDomain`), so `Example.COM` and `example.com`, a Unicode spelling
+ * and its punycode, and `example.com。` are one domain even under a custom
+ * normaliser that keeps case or accepts both IDN forms. The rule entries go through the same normaliser at startup,
  * then the same canonical spelling.
  *
  * Rule syntax (`allow` and `deny` entries):
@@ -39,8 +40,11 @@ export type EmailDomainDecision = 'allow' | 'deny';
  * canonical spelling, whatever `email.normalize` kept: lowercase, without
  * trailing dots, and in its ASCII (punycode) form, so a Unicode domain arrives
  * as `xn--bcher-kva.de`, never `bücher.de` (decode it yourself if you
- * need the Unicode form). It must answer `'allow'` or `'deny'` synchronously. A throw or any other answer (a Promise included) denies the
- * address and is logged with a fixed message, never the domain.
+ * need the Unicode form). Trailing dots are removed after the conversion, so
+ * `evil.com。` arrives as `evil.com`; a domain with nothing left is denied
+ * without asking. It must answer `'allow'` or `'deny'` synchronously. A throw
+ * or any other answer (a Promise included) denies the address and is logged
+ * with a fixed message, never the domain.
  */
 export type EmailDomainDecider = (domain: string) => EmailDomainDecision;
 
@@ -89,14 +93,22 @@ function domainOf(email: string): string {
  * The one spelling a domain is compared and decided in, whatever the
  * normaliser kept: A to Z lowercased, then the URL parser's ASCII (punycode)
  * form, which also folds Unicode case and maps a Unicode label to its `xn--`
- * label. A custom `email.normalize` may keep a domain's case or accept both
- * IDN spellings; both sides (rule entries and addresses) go through this, so
- * `EVIL.com`, `evil.com`, `BÜCHER.de`, `bücher.de` and
- * `xn--bcher-kva.de` each match one rule. A name the URL parser refuses is
- * compared lowercased as it is.
+ * label, then without trailing dots. A custom `email.normalize` may keep a
+ * domain's case or accept both IDN spellings; both sides (rule entries and
+ * addresses) go through this, so `EVIL.com`, `evil.com`, `BÜCHER.de`,
+ * `bücher.de` and `xn--bcher-kva.de` each match one rule.
+ *
+ * The dots are stripped again after the conversion because the parser maps
+ * the ideographic and fullwidth full stops (`。`, `．`, `｡`) to `.` and drops
+ * ignorable characters such as a soft hyphen, so `evil.com。` and `evil.com.`
+ * followed by U+00AD only end in a dot once converted. A name the URL parser
+ * refuses is fully lowercased as it is. An empty answer (a domain of nothing
+ * but dots) matches no rule and is refused by every policy.
  */
 function canonicalDomain(domain: string): string {
-  return asciiForm(domain.replace(/[A-Z]/gu, (c) => c.toLowerCase()));
+  return asciiForm(domain.replace(/[A-Z]/gu, (c) => c.toLowerCase()))
+    .toLowerCase()
+    .replace(/\.+$/u, '');
 }
 
 /** Exact domains, and the parents whose every subdomain matches. */
@@ -185,7 +197,14 @@ function ruleSet(emails: ResolvedEmailNormalizer, key: string, entries: unknown)
   for (const entry of entries as readonly unknown[]) {
     const rule = resolveEntry(emails, key, entry);
 
-    (rule.below ? below : exact).add(canonicalDomain(rule.domain));
+    const domain = canonicalDomain(rule.domain);
+
+    if (domain === '')
+      throw new AuthConfigError(
+        `email.domainPolicy.${key} has an entry with no domain left once its trailing dots are removed: ${JSON.stringify(entry)}`,
+      );
+
+    (rule.below ? below : exact).add(domain);
   }
 
   return { exact, below };
@@ -197,7 +216,11 @@ function deciderPolicy(
 ): ResolvedEmailDomainPolicy {
   return (email) => {
     try {
-      const decision: unknown = decide(canonicalDomain(domainOf(email)));
+      const domain = canonicalDomain(domainOf(email));
+
+      if (domain === '') return false;
+
+      const decision: unknown = decide(domain);
 
       if (decision === 'allow') return true;
 
@@ -256,7 +279,7 @@ export function resolveEmailDomainPolicy(
   return (email) => {
     const domain = canonicalDomain(domainOf(email));
 
-    if (deny && matches(deny, domain)) return false;
+    if (domain === '' || (deny && matches(deny, domain))) return false;
 
     return allow ? matches(allow, domain) : true;
   };
