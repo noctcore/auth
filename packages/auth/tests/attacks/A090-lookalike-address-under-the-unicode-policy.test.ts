@@ -9,6 +9,15 @@
 // above), to pass as the victim to support, to an inviter or in
 // an admin list, or to receive mail meant for them.
 //
+// The at sign has lookalikes of its own: the fullwidth commercial at (U+FF20)
+// and the small commercial at (U+FE6B), whose NFKC form is the plain `@`. An
+// address written with one renders as the victim's under any policy, so the
+// cases below pin it under `standard`, `ascii` and `unicode`, and through a
+// custom `email.normalize`: the custom normaliser gets the raw input first and
+// the shared output checks run on what it returns, so one that folds NFKC
+// lands the address on the victim's own spelling (one account, not a second),
+// and one that does not is refused for having no `@`.
+//
 // Stopped by: shared/email.ts: the unicode policy refuses control, format, separator,
 //   private-use, unassigned and default-ignorable code points, anything NFKC would change,
 //   punycode labels, any part (local part or domain label) that mixes scripts beyond the
@@ -16,9 +25,13 @@
 //   combining dot above on i or j (also what a capital dotted I lowercases to). There is no
 //   UTS 39 confusables (skeleton) check: other same-script lookalikes are accepted. A part written wholly in another script is a different address
 //   by design: the verification mail is the check, and THREAT_MODEL.md names the residual risk.
+//   A fullwidth or small commercial at: `standard` refuses any non-ASCII character
+//   (`invalid_email`), `ascii` answers `email_not_ascii`, `unicode` refuses what NFKC would
+//   change; a custom normaliser's output must hold exactly one ASCII `@` (`isUsableOutput`).
 // Learn: Security defaults (/auth/security/)
 import { describe, expect, it } from 'vitest';
 
+import type { EmailNormalizer, EmailPolicy } from '../../src';
 import { meta, PASSWORD, settled, setup } from './support';
 
 const VICTIM = 'paypal@example.com';
@@ -87,5 +100,84 @@ describe('A090: a lookalike address under the unicode email policy', () => {
       ['verify-email', VICTIM],
       ['verify-email', other],
     ]);
+  });
+
+  describe('a fullwidth or small commercial at', () => {
+    const AT_LOOKALIKES = [
+      ['a fullwidth at', 'ada\uFF20example.com'],
+      ['a small commercial at', 'ada\uFE6Bexample.com'],
+      ['a fullwidth at after a real one', 'ada@evil.example\uFF20example.com'],
+      ['a small commercial at before a real one', 'ada\uFE6B@example.com'],
+    ] as const;
+
+    const POLICIES: readonly (readonly [EmailPolicy, string])[] = [
+      ['standard', 'invalid_email'],
+      ['ascii', 'email_not_ascii'],
+      ['unicode', 'invalid_email'],
+    ];
+
+    it('has the plain at as its NFKC form', () => {
+      expect('\uFF20'.normalize('NFKC')).toBe('@');
+      expect('\uFE6B'.normalize('NFKC')).toBe('@');
+    });
+
+    it.each(POLICIES)('is refused under the %s policy with %s', async (policy, code) => {
+      const t = setup({ email: { normalize: policy } });
+
+      await t.auth.register({ email: 'ada@example.com', password: PASSWORD, meta: meta() });
+
+      for (const [, email] of AT_LOOKALIKES) {
+        expect(t.auth.normalizeEmail(email)).toBeNull();
+        expect(await t.auth.register({ email, password: PASSWORD, meta: meta() })).toMatchObject({
+          ok: false,
+          code,
+        });
+      }
+    });
+
+    /** A custom normaliser that keeps its output to one plain mailbox, as the startup checks ask. */
+    const mailbox =
+      (fold: (email: string) => string): EmailNormalizer =>
+      (email) => {
+        const value = fold(email).trim().toLowerCase();
+
+        return /^[^\s@,;:<>()"\\[\]]+@[^\s@,;:<>()"\\[\]]+$/u.test(value) ? value : null;
+      };
+
+    it('is refused through a custom normaliser that does not fold it: the output has no @', async () => {
+      const t = setup({ email: { normalize: mailbox((email) => email) } });
+
+      for (const [, email] of AT_LOOKALIKES.slice(0, 2)) {
+        expect(t.auth.normalizeEmail(email)).toBeNull();
+        expect(await t.auth.register({ email, password: PASSWORD, meta: meta() })).toMatchObject({
+          ok: false,
+          code: 'invalid_email',
+        });
+      }
+    });
+
+    it("lands on the victim's own account through a custom NFKC normaliser: normalised, then checked", async () => {
+      const t = setup({ email: { normalize: mailbox((email) => email.normalize('NFKC')) } });
+      const { session } = await t.signedInUser('ada@example.com');
+
+      for (const [, email] of AT_LOOKALIKES.slice(0, 2)) {
+        // The raw input has no ASCII @: only a check run after the normaliser accepts it.
+        expect(email.includes('@')).toBe(false);
+        expect(t.auth.normalizeEmail(email)).toBe('ada@example.com');
+
+        const login = await t.auth.login({ email, password: PASSWORD, meta: meta() });
+
+        if (!login.ok || login.value.kind !== 'session') throw new Error('no session');
+
+        expect(login.value.session.session.userId).toBe(session.userId);
+      }
+
+      // A sign-up with it is the existing account, never a second one.
+      await t.auth.register({ email: AT_LOOKALIKES[0][1], password: PASSWORD, meta: meta() });
+      await settled();
+
+      expect(t.mailer.sent.map((m) => m.to)).not.toContain(AT_LOOKALIKES[0][1]);
+      expect(t.audit.events.filter((e) => e.type === 'register.created')).toHaveLength(1);
+    });
   });
 });
