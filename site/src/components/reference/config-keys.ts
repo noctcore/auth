@@ -153,6 +153,12 @@ export const password: readonly ConfigRow[] = [
     default: 'none',
     does: 'Pass `pwnedPasswords()` to refuse passwords from known breaches (recommended). Fails open.',
   },
+  {
+    key: 'password.breachCheckAtLogin',
+    type: 'boolean',
+    default: '`false`',
+    does: 'Also check a password that proved correct at login, off the response path: a breached one still signs in, writes `password.breached_at_login`, runs the `onBreachedPassword` hooks and mails the owner once a year at most per stored password hash. Needs `breachCheck`.',
+  },
 ];
 
 export const pwnedPasswordsOptions: readonly ConfigRow[] = [
@@ -182,6 +188,25 @@ export const pwnedPasswordsOptions: readonly ConfigRow[] = [
     does: 'Called with every outcome, to log or count it. Not awaited.',
   },
   { key: 'logger', type: 'Logger', default: 'silent', does: 'Where a throw from `onResult` is reported.' },
+  {
+    key: 'cache',
+    type: '{ ttlMs?, maxEntries? } | false',
+    default: 'on',
+    does: 'Range answers kept per hash prefix, so repeated checks skip the API. Keyed on the prefix alone; an unavailable answer is never kept. `false` keeps none.',
+  },
+  {
+    key: 'cache.ttlMs',
+    type: 'number',
+    default: '`3600000`',
+    does: 'How long an answer is kept, in milliseconds.',
+  },
+  {
+    key: 'cache.maxEntries',
+    type: 'number',
+    default: '`256`',
+    does: "The most prefixes kept; the oldest goes first. Each holds that prefix's listed suffixes.",
+  },
+  { key: 'clock', type: 'Clock', default: 'the system clock', does: 'What the cache reads the time from.' },
 ];
 
 export const session: readonly ConfigRow[] = [
