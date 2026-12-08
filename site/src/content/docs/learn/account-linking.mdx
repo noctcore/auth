@@ -80,7 +80,7 @@ Every flow carries a state of 256 random bits, a PKCE verifier and a nonce, all 
 
 **Used once.** The state is also a one-time token in the token store, spent atomically before anything else, so a replayed, forged or expired callback ends nowhere ([A127](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A127-forged-or-replayed-oauth-state.test.ts)).
 
-**Finished where it started.** The flow records its provider, and once its state is spent the callback must be that provider's route, so a flow started at one provider and sent to another's callback is refused before any exchange, and the second provider never sees the first one's code or PKCE verifier ([A194](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A194-finishing-an-oauth-flow-at-another-provider.test.ts)).
+**Finished where it started.** The flow records its provider, and once its state is spent the callback must be that provider's route, so a flow started at one provider and sent to another's callback is refused before any exchange, and the second provider never sees the first one's code or PKCE verifier ([A197](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A197-finishing-an-oauth-flow-at-another-provider.test.ts)).
 
 **A stolen code is useless.** The code is exchanged with the flow's PKCE verifier, so a code redeemed in another flow is refused by the provider ([A129](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A129-stolen-authorization-code-without-the-pkce-verifier.test.ts)).
 
@@ -155,7 +155,7 @@ The plugin's defaults written out. How to wire it, routes included: [Generic OID
 | [A143](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A143-moving-into-an-account-by-changing-the-address-at-a-named-provider.test.ts) | Moving into an account by changing the address at Google, GitHub or Discord | `plugins/oauth/github.ts`, `plugins/oauth/discord.ts`, `plugins/oauth/google.ts` |
 | [A144](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A144-a-named-provider-identity-keyed-on-the-address.test.ts) | A named provider's identity keyed on the address or the login | `plugins/oauth/github.ts`, `plugins/oauth/discord.ts`, `plugins/oauth/linking.ts` |
 | [A158](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A158-a-way-in-outliving-a-retried-email-revert.test.ts) | A way in outliving a retried email revert | `flows/email-change.ts`, `plugins/oauth/index.ts` |
-| [A194](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A194-finishing-an-oauth-flow-at-another-provider.test.ts) | Finishing a flow at another provider's callback | `plugins/oauth/callback.ts`, `plugins/oauth/authorize.ts` |
+| [A197](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A197-finishing-an-oauth-flow-at-another-provider.test.ts) | Finishing a flow at another provider's callback | `plugins/oauth/callback.ts`, `plugins/oauth/authorize.ts` |
 
 </div>
 

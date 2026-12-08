@@ -1,4 +1,4 @@
-// A195: malformed request input that crashes a public function instead of
+// A198: malformed request input that crashes a public function instead of
 // being refused.
 //
 // A request is attacker text end to end: a `Cookie` header, a query string, an
@@ -250,7 +250,7 @@ const csrf = resolveCsrfSettings(
 
 // Under coverage the megabyte values hash slowly (a second or two a test);
 // without it the whole file runs in about a second.
-describe('A195: malformed request input refuses, it does not crash', { timeout: 30_000 }, () => {
+describe('A198: malformed request input refuses, it does not crash', { timeout: 30_000 }, () => {
   it('the primitives that read a header or a cookie answer a refusal value', async () => {
     await sweep(async (value, [a, b]) => {
       const header = `__Host-session=${value}; ${value}=${value}; __Host-csrf=${a}; __Host-presession=${b}`;

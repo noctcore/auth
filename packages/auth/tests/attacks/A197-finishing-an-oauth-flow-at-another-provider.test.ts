@@ -1,4 +1,4 @@
-// A194: finishing an OAuth flow at another provider than the one it started at.
+// A197: finishing an OAuth flow at another provider than the one it started at.
 //
 // An app with two providers has one callback route per provider, and one
 // state cookie per browser. An attacker who gets the browser's flow for
@@ -75,7 +75,7 @@ async function expectSpent(app: OAuthApp, params: URLSearchParams, cookie: strin
   expect(['state_consumed', 'state_unknown']).toContain(!replayed.ok && replayed.reason);
 }
 
-describe('A194: finishing an OAuth flow at another provider', () => {
+describe('A197: finishing an OAuth flow at another provider', () => {
   it("refuses A's state and code at B's callback, never hands B the verifier, and spends the flow", async () => {
     const { app, b } = await twoProviders();
     const request = await app.start();
