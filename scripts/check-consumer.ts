@@ -17,7 +17,13 @@
  *    only package is type checked too. Errors inside third
  *    party declaration files are not ours: they are listed as a count and do not
  *    fail the check.
- * 2. Edge bundle. Every entry point is bundled for a worker or browser target
+ * 2. Plain Node load. Every entry point is imported under plain Node ESM (and
+ *    required from CommonJS where it has a `require` condition), outside any
+ *    bundler, with the peers installed. A deep import into a package without an
+ *    `exports` map (`next/headers` with no extension) type checks and bundles
+ *    but throws ERR_MODULE_NOT_FOUND here, which is how Vitest and plain scripts
+ *    meet the adapter.
+ * 3. Edge bundle. Every entry point is bundled for a worker or browser target
  *    and must not import a Node built-in (`node:*`) or a native module, except
  *    the entries named in `node-only-entries.json`, each with a reason. A stale
  *    allowlist entry (one that no longer imports Node) fails too, so the list
@@ -165,6 +171,58 @@ function requireEsmOnlyEntries(fixture: string, esmOnly: readonly string[]): voi
     } else {
       problems.push(
         `require('${spec}') from CommonJS failed (node exit ${result.status}): ${`${result.stdout}${result.stderr}`.trim()}`,
+      );
+    }
+  }
+}
+
+/**
+ * `server-only` (a dependency of the Next.js adapter) throws unless the
+ * `react-server` condition is set, which is what Next.js and Vitest's server
+ * projects set; without it the load fails for a reason this check is not about.
+ */
+const SERVER_CONDITION = ['--conditions=react-server'];
+
+/**
+ * Loads every entry point under plain Node: `import()` from an ES module, and
+ * `require()` for the entries that have a `require` condition. Nothing bundles
+ * or rewrites a specifier here, so an extensionless deep import into a package
+ * without an `exports` map fails the way it does in a Vitest run or a script.
+ */
+function loadEntriesUnderNode(
+  fixture: string,
+  specifiers: readonly string[],
+  requirable: readonly string[],
+): void {
+  const attempts = [
+    ...specifiers.map((spec) => ({
+      label: `import ${spec}`,
+      args: [
+        ...SERVER_CONDITION,
+        '--input-type=module',
+        '-e',
+        `await import(${JSON.stringify(spec)}); console.log(process.version);`,
+      ],
+    })),
+    ...requirable.map((spec) => ({
+      label: `require ${spec}`,
+      args: [
+        ...SERVER_CONDITION,
+        '-e',
+        `require(${JSON.stringify(spec)}); console.log(process.version);`,
+      ],
+    })),
+  ];
+
+  for (const { label, args } of attempts) {
+    // The running process is bun; the claim is about Node, so spawn node itself.
+    const result = spawnSync('node', args, { cwd: fixture, encoding: 'utf8' });
+
+    if (result.status === 0) {
+      console.log(`${label}: loads on node ${result.stdout.trim()}`);
+    } else {
+      problems.push(
+        `${label} failed under plain Node (exit ${result.status}): ${`${result.stdout}${result.stderr}`.trim()}`,
       );
     }
   }
@@ -559,6 +617,9 @@ try {
   if (esmOnly.length === 0) console.log('no ES module only entry point to require');
 
   requireEsmOnlyEntries(fixture, esmOnly);
+
+  console.log('\n=== plain Node load of every entry point');
+  loadEntriesUnderNode(fixture, specifiers, requirable);
 
   console.log(`\n=== edge bundle of ${specifiers.length} entry point(s)`);
   await checkEdge(fixture, specifiers);
