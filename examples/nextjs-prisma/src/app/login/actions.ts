@@ -32,6 +32,7 @@ export const login = nextAuth.action(
     // The same code for an unknown email and a wrong password.
     if (!result.ok) return refused(result.code, null);
 
+    // #region challenge
     if (result.value.kind === 'challenge') {
       const { challenge } = result.value;
 
@@ -47,6 +48,7 @@ export const login = nextAuth.action(
       setSession(remembered.session);
       redirect('/account');
     }
+    // #endregion challenge
 
     // The session cookie, the new-device cookie and a CSRF cookie bound to
     // the new session, written as the core specifies them.
@@ -56,6 +58,7 @@ export const login = nextAuth.action(
   { session: 'optional' },
 );
 
+// #region second-factor
 // The step after a password, or after GitHub, for a user with two-step
 // sign-in: a code from the authenticator app or a recovery code, and
 // "remember this device" for the next 30 days.
@@ -81,3 +84,4 @@ export const secondFactor = nextAuth.action(
   },
   { session: 'optional' },
 );
+// #endregion second-factor
