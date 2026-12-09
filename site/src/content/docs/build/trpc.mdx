@@ -159,6 +159,8 @@ This guide builds on [A Node server with Redis and Prisma](/auth/build/node-serv
 
    So route mutations to `httpLink` or `httpBatchLink`, with `splitLink` as above. Queries can keep streaming: the pre-session and CSRF cookies are written when the context is built, before the stream starts.
 
+   The rest of the kit's browser app (the CSRF cookie, mailed tokens, sessions across tabs, messages per code, the second-factor screen and the headers) is in [A browser app on tRPC](/auth/build/trpc-spa/).
+
 </Steps>
 
 ## Cookies on sign-in and rotation
