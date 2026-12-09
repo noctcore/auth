@@ -1,0 +1,93 @@
+---
+title: The request lifecycle
+description: The order of events in a request, from the adapter to the response, where each store, the throttle, the hooks and the audit sink sit, and what the library never does.
+---
+
+import { Aside } from '@astrojs/starlight/components';
+import InShort from '../../../components/docs/InShort.astro';
+import RequestLifecycle from '../../../components/docs/diagrams/RequestLifecycle.astro';
+
+<InShort first="The problem">
+  <Fragment slot="threat">
+    The order of a request is not written down, so a reader guesses where a check runs, which store
+    is read first and which step is theirs.
+  </Fragment>
+  <Fragment slot="rule">
+    The adapter reads the request, the core decides, your router routes: the session is read, then
+    CSRF is checked, then a flow runs the throttle, the stores and the hooks and writes the audit row.
+  </Fragment>
+  <Fragment slot="where">`flows/session-validation.ts` and `core/auth-core.ts`, called by an adapter.</Fragment>
+</InShort>
+
+## The problem
+
+The library is a set of checks, stores and flows, and the hooks, the throttle and the stores are documented one by one. Which of them runs when, and which parts of a request belong to the library at all, is not in one place. This page puts the order in one picture and lists what the library never does.
+
+### From the adapter to the response
+
+An adapter (the [Node server guide](/auth/build/node-server/), the tRPC, NestJS and Next.js adapters) turns a framework request into a few plain values, asks the core about the session and the CSRF token, and hands the rest to your route. Your route calls a flow. The adapter then writes the cookies the flow returned.
+
+<RequestLifecycle panel="request" />
+
+The order is the one the Node server guide ([`server.ts`](/auth/build/node-server/#routes)), the tRPC context and the NestJS CSRF middleware use: the session is read first, because the CSRF token is bound to the session (or, before sign-in, to a pre-session id).
+
+| Step | What happens | Source |
+| --- | --- | --- |
+| Client IP and meta | `clientIp` counts `trustedHops` from the right of `X-Forwarded-For`; the adapter builds `{ ip, userAgent, origin }`. Every per-IP counter and audit row reads it. See [Trust proxy and client IPs](/auth/learn/trust-proxy-and-client-ips/). | `http/ip.ts` |
+| `validateRequest` | Reads the session from the session store (`get`, the user's epoch, and a `touch` when one is due), then runs the `onSessionValidate` hooks and the `sessionStanding` hooks. A refusal by a hook revokes the session. With no such hook, it makes no copy of the session. | `flows/session-validation.ts`, `session/session-manager.ts` |
+| CSRF check | On an unsafe method: the `Origin` allowlist, `Sec-Fetch-Site` and the signed double-submit token. A failing request is refused before any flow runs. See [CSRF](/auth/learn/csrf/). | `http/csrf-adapter.ts` |
+| The flow | `auth.login`, `auth.register`, `auth.resetPassword` and the rest. Each one is a function of the auth instance that returns an `AuthResult`. | `flows/` |
+| Cookies | The flow returns cookie specs (name, value, attributes); the adapter writes them and keeps the response out of shared caches. | `http/cookie.ts`, `http/no-store.ts` |
+
+<Aside type="caution" title="Next.js Server Actions check CSRF first">
+  On an unsafe call, the Server Action wrapper judges the CSRF token before it reads the session
+  through the core: the token's binding is taken from the value of the session cookie, not from a
+  validated session, and `validateRequest` runs after the check passed (`auth-nextjs/action.ts`). A
+  request refused by the check never reaches the session store there.
+</Aside>
+
+## Inside a flow
+
+A flow is where the stores, the throttle and the hooks sit. The drawing follows a login, the longest of the doors; the others (register, reset, change, the plugins) use the same ports in a shorter order.
+
+<RequestLifecycle panel="login" />
+
+Three things in it decide most questions about order:
+
+- **The throttle comes before the password check, and a refusal costs the same.** `gateLogin` checks the budgets and locks on the counter store, then the password is checked at the same cost for every address, so a locked or unknown account is not told apart by time. See [Brute force and lockout](/auth/learn/brute-force-and-lockout/) and [Enumeration](/auth/learn/enumeration/).
+- **The hooks run after a correct password and before any session.** `beforeSessionCreate` and `sessionAttributes` run on every issue; with a second-factor plugin they run before the challenge too. A refusal on the password path counts as a wrong password. See [Hooks](/auth/reference/hooks/).
+- **The audit row of a grant is awaited before the flow returns, and a failing sink never fails the flow.** Mail, the lock notice and the breach check run off the response path, as background tasks.
+
+### Where each port is called
+
+| Port | Reached through | Called by |
+| --- | --- | --- |
+| Session store | `session/session-manager.ts` | `validateRequest` on every request, sign-in (`create`), sign-out, every revoke-all, the per-user cap. |
+| Counter store | `throttle/throttle.ts` | The login lockout and budgets, every rate-limited door (register, the reset request, email change, the plugins), API key failures, second-factor attempts. |
+| User store | `core.users` | Login, register, reset, password change, email change, and the adapters' per-request user lookup. `validateRequest` itself does not read it, except through the two-factor plugin's `sessionStanding` hook for a user with no confirmed factor. |
+| Token store | `tokens/one-time-tokens.ts` | Email verification, password reset, email change, the second-factor challenge and OAuth state. The device code plugin keeps its rows in a token store of its own choosing. |
+| Audit sink | `core.emit` | Every flow, after the outcome. |
+| Mailer | `core.mail`, `core.deliver` | Background tasks: every mail is handed to `mailer.send` off the response path. |
+
+What each does when it cannot answer is in [When a store is down](/auth/learn/when-a-store-is-down/).
+
+## What the library never does
+
+Each item has the command that shows it. The commands run in the repository root.
+
+- **It has no routes of its own.** A plugin adds flows, never endpoints (`core/config.ts`, the comment on `AuthPlugin`; the header of `core/hooks.ts`), and the app's router calls `auth.<plugin>.<flow>(...)`. `grep -rnE "createServer|@Controller|@(Get|Post)\(|\.listen\(" packages/*/src` finds nothing.
+- **It never reads the `Host` header.** The CSRF check compares the `Origin` header with an allowlist (`http/csrf.ts`), a link in a mail comes from your `urls` functions, and an OAuth `redirectUri` is one configured absolute URL per provider ([A130](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A130-redirect-uri-from-a-forged-host-header.test.ts)). `grep -rniE "x-forwarded-host|headers?\.host|['\"]host['\"]" packages/*/src` finds one line outside a list of domain names: `host` in the list of request headers that `auth-nextjs/src/proxy.ts` does not let a caller set.
+- **It starts no background work outside the `background` option.** Every task goes through `core.background` (`core/background.ts`): mail, the lock notice, the breach check, the `onPermanentLock` and `onBreachedPassword` hooks and a reset job without `enqueue`. They go to `background.waitUntil`, are bounded by `timeout` and `maxPending`, and `auth.flush()` waits for them. `grep -rn setInterval packages/*/src` finds nothing: there is no timer that runs when no request does.
+- **It never connects to a database.** It reaches data only through the stores you pass. `packages/auth/package.json` has no `dependencies`, only an optional peer `@node-rs/argon2`.
+- **It calls out only when you turn a feature on.** The breach check (`pwnedPasswords`), Turnstile and the OAuth plugin are the only code that calls `fetch`, and each takes your own `fetch` (`grep -rnE "\bfetch\(|globalThis\.fetch" packages/auth/src`).
+- **It never sends a mail itself.** Every mail goes to your `mailer.send`; the flows build the event and the link, not the message.
+- **It reads no environment variable.** The only `process.env` in `packages/*/src` are in comments (`grep -rn "process\.env" packages/*/src`). The adapters take the values you pass them.
+- **It does not write your response.** A flow returns an `AuthResult` and cookie specs; the adapter, or your code, writes them.
+
+What the library does not do for you in a request is the other half: it has no login page, no route table and no user model (the user store is yours), and the CSRF token, the trusted proxy count and the allowed origins are values you set. [Design choices](/auth/learn/design-choices/) lists the places where the package decides differently from the guide it follows.
+
+## Further reading
+
+- [Hooks](/auth/reference/hooks/): every hook, when it runs and what it may change.
+- [Sessions and expiry](/auth/learn/sessions-and-expiry/): what `validateRequest` checks.
+- [Configuration](/auth/reference/configuration/): the options of `createAuth`.
