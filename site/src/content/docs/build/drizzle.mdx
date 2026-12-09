@@ -33,9 +33,9 @@ During an outage every store call rejects and the core does not catch it, so `va
 
 ### Tables in a schema of your own
 
-The stores name their tables unqualified, so a schema other than `public` must be on every connection's `search_path`. A `?schema=app` query parameter on `DATABASE_URL` is a Prisma convention (read by the Prisma CLI and `PrismaPg`); `node-postgres` and `postgres.js` ignore it, so passing that URL straight to either driver silently puts the tables in `public`.
+The stores name their tables unqualified, so a schema other than `public` must be on every connection's `search_path`. A `?schema=app` query parameter on `DATABASE_URL` is a Prisma convention (read by the Prisma CLI and `PrismaPg`): `node-postgres` ignores it (silently putting the tables in `public`), and `postgres.js` copies unknown URL query parameters into the Postgres startup packet so PostgreSQL refuses the connection with an unrecognized parameter.
 
-Set `search_path` on the driver instead, and pass `migrationsSchema` to Drizzle's migrator so it creates the schema if missing and stores its own journal table there instead of in the default `drizzle` schema:
+Set `search_path` on the driver instead, and pass `migrationsSchema` to Drizzle's migrator so it creates the schema if missing and stores its own journal table there instead of in the default `drizzle` schema. Setting `search_path` to `app` alone drops `public`: the library's tables work, but an app's own unqualified objects in `public`, or `drizzle-kit` migrations that emit `REFERENCES "public"."users"`, need `app,public` or schema-qualified names.
 
 ```ts
 // node-postgres
@@ -66,7 +66,7 @@ const db = drizzle({ client });
 await migrate(db, { migrationsFolder: 'drizzle', migrationsSchema: 'app' });
 ```
 
-If your deployment passes the schema name in `DATABASE_URL` as `?schema=...` (as `scripts/run-example.ts` does in this repository), strip `schema` from the URL, check that it is a plain identifier (`/^[a-z_][a-z0-9_]{0,62}$/u`) before placing it in a connection setting, and refuse a URL that also carries an `options` parameter (in `node-postgres`, a URL `options` parameter overrides the pool's `options`). `examples/nestjs-drizzle/src/db.ts` and `examples/nextjs-drizzle/src/lib/db.ts` show the full helper.
+Whenever a schema name comes from the environment or configuration (whether from `?schema=...` on `DATABASE_URL` or from a separate variable), validate it against a plain identifier pattern (`/^[a-z_][a-z0-9_]{0,62}$/u`) before placing it in `options: '-c search_path=' + value`, since whitespace in `options` injects additional `-c` startup settings. If you read `?schema=...` from `DATABASE_URL` (as `scripts/run-example.ts` does in this repository), strip `schema` from the URL and refuse a URL that also carries `options` (or `search_path` on `postgres.js`), because in `node-postgres` a URL `options` parameter overrides the pool's `options` and in `postgres.js` URL query parameters override `connection`. `examples/nestjs-drizzle/src/db.ts` and `examples/nextjs-drizzle/src/lib/db.ts` show the full helper.
 
 ## Your user table
 
