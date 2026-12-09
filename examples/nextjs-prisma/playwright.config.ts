@@ -23,7 +23,7 @@ const appEnv = {
   // One proxy that sets X-Forwarded-For: the suite plays it (e2e/fixtures.ts).
   TRUST_PROXY: '1',
   SECURE_COOKIES: 'false',
-  REDIS_PREFIX: `example-nextjs-e2e:${randomUUID()}:`,
+  REDIS_PREFIX: `example-nextjs-prisma-e2e:${randomUUID()}:`,
   MAIL_OUTBOX: OUTBOX,
   E2E_FOREIGN_ORIGIN: FOREIGN_ORIGIN,
   DATABASE_URL: process.env['DATABASE_URL'] ?? 'postgresql://auth:auth@localhost:5440/auth',

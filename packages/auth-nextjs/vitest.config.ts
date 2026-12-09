@@ -6,7 +6,7 @@ import { defineConfig } from 'vitest/config';
 // Next.js request, so `tests/next-request.ts` stands in for the request a
 // Server Component or a Server Action sees; Route Handlers and the proxy run
 // on real `Request`, `NextRequest` and `NextResponse` objects. The example
-// app (`examples/nextjs`) runs the same checks end to end in a real Next.js
+// app (`examples/nextjs-prisma`) runs the same checks end to end in a real Next.js
 // server and a real browser.
 //
 // `server-only` throws outside the react-server condition Next.js builds

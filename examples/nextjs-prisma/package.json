@@ -1,5 +1,5 @@
 {
-  "name": "@noctcore/example-nextjs",
+  "name": "@noctcore/example-nextjs-prisma",
   "version": "0.0.0",
   "private": true,
   "description": "A Next.js App Router app on @noctcore/auth-nextjs with Prisma and Redis, and its Playwright end-to-end suite.",

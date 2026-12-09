@@ -28,7 +28,7 @@
 'pkg: auth-nextjs':
   - changed-files:
       - any-glob-to-any-file:
-          ['packages/auth-nextjs/**', 'examples/nextjs/**', 'examples/nextjs-drizzle/**']
+          ['packages/auth-nextjs/**', 'examples/nextjs-prisma/**', 'examples/nextjs-drizzle/**']
 
 'area: integrations':
   - changed-files:
@@ -38,7 +38,7 @@
             'examples/nestjs-drizzle/**',
             'packages/auth-trpc/**',
             'packages/auth-nextjs/**',
-            'examples/nextjs/**',
+            'examples/nextjs-prisma/**',
             'examples/nextjs-drizzle/**',
           ]
 

@@ -15,8 +15,8 @@
       "docsPage": "build/nestjs"
     },
     {
-      "name": "Next.js",
-      "directory": "nextjs",
+      "name": "Next.js with Prisma",
+      "directory": "nextjs-prisma",
       "adapter": "@noctcore/auth-nextjs",
       "stores": ["@noctcore/auth-prisma", "@noctcore/auth-redis"],
       "docsPage": "build/nextjs"
