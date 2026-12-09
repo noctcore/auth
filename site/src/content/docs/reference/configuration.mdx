@@ -503,7 +503,11 @@ Builds a `captcha` for Cloudflare Turnstile.
 
 ## Adapter options
 
-The adapters take their own options beside the `createAuth` result; the guides cover them ([NestJS](/auth/build/nestjs/), [tRPC](/auth/build/trpc/), [Next.js](/auth/build/nextjs/#options)). The ones below tie in with keys on this page. Source: `auth-nestjs/src/options.ts`, `auth-trpc/src/options.ts`, `session/session-manager.ts`.
+The adapters take their own options beside the `createAuth` result; the guides cover them ([NestJS](/auth/build/nestjs/), [tRPC](/auth/build/trpc/), [Next.js](/auth/build/nextjs/#options)). The ones below tie in with keys on this page. Source: `auth/src/http/ip.ts`, `auth-nestjs/src/options.ts`, `auth-trpc/src/options.ts`, `session/session-manager.ts`.
+
+### Client IP: `trustedHops`
+
+Every adapter takes `trustedHops` for the core's `clientIp`: a hop count (from `0` to `16`, the only form `createNextAuth` accepts) or, on adapters with a socket address, a list of proxy addresses and CIDR ranges. With a hop count, `clientIp` picks `header[Math.max(0, header.length - trustedHops)]` from `X-Forwarded-For`, falling back to the socket address only when the header is empty or the picked entry is not a valid IP. Setting `trustedHops` larger than the real number of proxies that append to `X-Forwarded-For` therefore steps into entries the client wrote (or clamps to the leftmost entry when the header is shorter) and lets a client choose its own IP. No fallback can fix an oversized hop count because a client controls how many entries it sends: set `trustedHops` to the exact number of proxies that append to `X-Forwarded-For`, or pass a proxy address list where the adapter has a socket address. See [Trust proxy and client IPs](/auth/learn/trust-proxy-and-client-ips/) and [Client IP and trustedHops](/auth/build/nextjs/#client-ip-and-trustedhops).
 
 ### Counting activity: `touch`
 
@@ -523,7 +527,7 @@ The predicate and the meta are read from the calls tRPC parsed before it built t
 
 ### Next.js API key routes: `route(handler, { apiKey })`
 
-`createNextAuth` takes no option for API keys: a Route Handler opts in where it is defined, with `apiKey: { scope }`, and the keys are checked by the `apiKeys` plugin installed in `createAuth` ([below](#apikeysoptions)). Such a route skips the CSRF check, never reads the session cookie, and needs the key on every method it is exported for. Defining one throws an `AuthConfigError` when `scope` is missing or empty, when `scope` is not one the plugin lists, when `session`, `csrf`, `role`, `freshAuth` or `allowEnrollment` sits beside it, or when `createAuth` has no `apiKeys` plugin. Source: `auth-nextjs/src/api-key.ts`. Guide: [API key routes](/auth/build/nextjs/#api-key-routes).
+`createNextAuth` takes no option for API keys: a Route Handler opts in where it is defined, with `apiKey: { scope }`, and the keys are checked by the `apiKeys` plugin installed in `createAuth` ([below](#apikeysoptions)). Such a route skips the CSRF check, never reads the session cookie, and needs the key on every method it is exported for. Defining one throws an `AuthConfigError` when `scope` is missing or empty, when `scope` is not one the plugin lists (an auth that does not expose `allowedScopes`, such as one built from an older core copy, is not checked at definition; `requireScope` still refuses at request time), when `apiKey` is inherited rather than an own property, when `session`, `csrf`, `role`, `freshAuth` or `allowEnrollment` sits beside it, or when `createAuth` has no `apiKeys` plugin. Source: `auth-nextjs/src/api-key.ts`. Guide: [API key routes](/auth/build/nextjs/#api-key-routes).
 
 ### Handing out the CSRF token
 
