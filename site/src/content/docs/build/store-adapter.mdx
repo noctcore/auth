@@ -115,3 +115,8 @@ Old sessions are not listed in `auth.sessions.list` until they are first used, a
 ## In-memory stores
 
 `memoryStores()` from `@noctcore/auth/testing` returns all four stores in memory. They pass the same suite and are meant for unit tests and prototypes: nothing survives a restart and nothing is shared between processes. The fakes beside them (`manualClock`, `plainHasher`, `recordingMailer`, `recordingAudit`) let a unit test drive `createAuth` without Redis, a database or Argon2.
+
+## Go live and fix problems
+
+- [Going to production](/auth/start/going-to-production/): one checklist to walk through before real users sign in.
+- [Troubleshooting](/auth/start/troubleshooting/): the symptom you see, its cause and its fix.

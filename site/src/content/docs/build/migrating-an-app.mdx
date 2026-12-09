@@ -227,3 +227,8 @@ The snippet's test signs a real user in over in-memory stores. It needs no Redis
 | a corrupt old row (zero iterations, a short salt, upper case hex) | `verify` is false and never throws, and `needsRehash` is true                   |
 
 <Code code={hasherTestTs} lang="ts" title="src/migrating-hasher.test.ts" />
+
+## Go live and fix problems
+
+- [Going to production](/auth/start/going-to-production/): one checklist to walk through before real users sign in.
+- [Troubleshooting](/auth/start/troubleshooting/): the symptom you see, its cause and its fix.

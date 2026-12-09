@@ -151,6 +151,11 @@ curl -si -b jar -X POST http://localhost:3000/api/register \
 
 For the whole flow, run the end-to-end test of [`examples/basic`](https://github.com/noctcore/auth/tree/main/examples/basic) against your Postgres and Redis: `DATABASE_URL=... REDIS_URL=... npm run test:integration` in a copy of the kit (`docker compose up -d --wait` there starts both on the ports it defaults to). It registers, signs in, verifies the address, reads the account and signs out; answers a wrong password and an unknown address with the same body; refuses cross-site and token-less writes, and a CSRF token minted for another session; binds signed-out tokens to the pre-session id; and checks the trusted-device cookie on sign-in.
 
+## Go live and fix problems
+
+- [Going to production](/auth/start/going-to-production/): one checklist to walk through before real users sign in.
+- [Troubleshooting](/auth/start/troubleshooting/): the symptom you see, its cause and its fix.
+
 ## Starter kit
 
 <StarterKit kit="basic" />

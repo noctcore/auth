@@ -63,3 +63,8 @@ The guards never need revocation: every call reads the acting user's role from t
 It has a cost. The epoch fence is per user, so a revocation signs the member out on every device and in every organisation, and with the two-factor plugin on it also voids their trusted devices, so their next sign-in asks for a code. An admin of any organisation a user belongs to can therefore sign that user out everywhere, by a role change or a removal, and even by one the store refuses. The revocation reason your `onSessionsRevoked` hook sees is `membership-changed`, twice per change (before and after the write).
 
 If the session store fails before the write, the call throws and nothing changed. If it fails after the write, the call throws and the change stands: every session the member held before the change was already revoked by the first bump, and only a login that ran between the two bumps can still be live. Finish with `auth.context.revokeAllSessions(userId, 'membership-changed')`; retrying the same `changeRole` does nothing, because the member already holds the role.
+
+## Go live and fix problems
+
+- [Going to production](/auth/start/going-to-production/): one checklist to walk through before real users sign in.
+- [Troubleshooting](/auth/start/troubleshooting/): the symptom you see, its cause and its fix.

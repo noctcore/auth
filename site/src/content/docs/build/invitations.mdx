@@ -81,3 +81,8 @@ Nothing in the plugin ties an account to one organisation: accepting into an acc
 ## When the inviter changes
 
 Revoking all of a user's sessions deletes the invitations that user sent, and where it reaches depends on the reason. A role change or removal by the membership plugin (only with `revokeSessionsOnChange` on) names its organisation, so only the invitations to that organisation go. Sign out everywhere, a password reset or change, and any reason your app adds name none, so the inviter's invitations to every organisation go. A sign-out, ending one session, "sign out other sessions", turning on two-factor (which signs out the other devices), an eviction and an email verification keep them all: the user still controls their account, and nothing about their right to invite changed. On accept, the inviter is read from the user store and asked `authorize` again with the invitation's scope, address and payload; a deleted inviter or a refusal withdraws the invitation and answers `invalid_token`.
+
+## Go live and fix problems
+
+- [Going to production](/auth/start/going-to-production/): one checklist to walk through before real users sign in.
+- [Troubleshooting](/auth/start/troubleshooting/): the symptom you see, its cause and its fix.

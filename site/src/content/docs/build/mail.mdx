@@ -99,3 +99,8 @@ Spread `mailConfig(queues)` into your `createAuth` config, and register `handleP
 - `processPasswordReset` writes `password.reset_request_ignored` to the audit trail when it sends nothing (unknown address, a hook refused, the per-account limit of 3 mails an hour), so the reason is recorded even though the client was answered long before. When it sends a link or code it writes `password.reset_issued` with the user and `data.kind` (`link` or `code`), after the token is stored and before the mail is handed over. Both rows carry the request's IP and user agent from the job.
 - A job queued by an older version has no `userAgent`; it runs the same, and its mail's `meta` holds only the IP.
 - The job carries the address in plain text. Treat the reset queue's storage like the mail queue's.
+
+## Go live and fix problems
+
+- [Going to production](/auth/start/going-to-production/): one checklist to walk through before real users sign in.
+- [Troubleshooting](/auth/start/troubleshooting/): the symptom you see, its cause and its fix.

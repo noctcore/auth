@@ -79,3 +79,8 @@ Your own `beforeEmailChange` hook runs after the fresh-auth check and before any
 - **Deleting and restoring an account.** `auth.isAddressHeld` answers `false` once the holding account is gone, matching the revert, which refuses a missing account. An app that soft deletes an account and restores it while its revert link is still live may find the old address registered by someone else in the meantime, and the revert then answers `email_in_use` with reason `email_revert_address_taken`.
 - **A revert keeps every second factor, the intruder's too.** If the intruder enrolled a factor while they held the account, the owner's reset after the revert asks for it and the owner cannot pass it. For that case support verifies the owner outside the account (the old mailbox alone proves nothing: the intruder may read it too), then resets the factor with `auth.twoFactor.reset({ userId, actor, meta })` (factor, recovery codes and trusted devices, audited and mailed) and has the owner reset the password. The `email.change_reverted` row (`review: true`) is where to start.
 - **A new address's request limit can be spent by others.** `email-change-address` (3 an hour) counts requests to an address from every account, so anyone signed in who knows it can stall changes to it for an hour.
+
+## Go live and fix problems
+
+- [Going to production](/auth/start/going-to-production/): one checklist to walk through before real users sign in.
+- [Troubleshooting](/auth/start/troubleshooting/): the symptom you see, its cause and its fix.

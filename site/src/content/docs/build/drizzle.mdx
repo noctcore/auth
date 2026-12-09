@@ -172,3 +172,8 @@ In a folder with drizzle-kit's `meta/_journal.json`, the command checks exactly 
 <Aside type="note" title="Attack tests">
 Tested against a real PostgreSQL: spending one token twice at once (A159), a rehash racing a password change (A160), registering one address twice at once (A161) and a soft-deleted user signing in or asking for a reset (A162). The session and counter races of [Running without Redis](/auth/build/without-redis/) (A116 to A122) run against these stores too, on both drivers.
 </Aside>
+
+## Go live and fix problems
+
+- [Going to production](/auth/start/going-to-production/): one checklist to walk through before real users sign in.
+- [Troubleshooting](/auth/start/troubleshooting/): the symptom you see, its cause and its fix.
