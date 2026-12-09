@@ -6,6 +6,7 @@ import { ActionForm, type Csrf } from '../../ui/action-form';
 import { Block } from '../../ui/block';
 import { CopyButton } from '../../ui/copy-button';
 import { CheckField, Field } from '../../ui/field';
+import { focusOnMount } from '../../ui/focus';
 import type { MintedKey } from './actions';
 
 type Action<T = undefined> = (previous: ActionState<T>, form: FormData) => Promise<ActionState<T>>;
@@ -49,11 +50,11 @@ export function KeysBlock({ keys, scopes, csrf, createKey, revokeKey }: KeysBloc
             <strong>{minted.name}</strong>: copy the key now. Only its hash is stored, so it is
             shown only once.
           </p>
-          <code className="secret" data-testid="api-key">
+          <code ref={focusOnMount} tabIndex={-1} className="secret" data-testid="api-key">
             {minted.token}
           </code>
           <p className="hint">
-            Try it: <code>API_KEY=… bun run whoami</code> in the kit folder.
+            Try it from the kit folder: <code>API_KEY=… npm run whoami</code>
           </p>
           <div className="row">
             <CopyButton label="Copy the key" text={minted.token} />

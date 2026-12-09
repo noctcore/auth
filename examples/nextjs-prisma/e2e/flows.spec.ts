@@ -58,7 +58,7 @@ test('lists the sessions and signs another device out', async ({ browser, page }
   const sessions = page.getByRole('list', { name: 'Sessions' }).getByRole('listitem');
 
   await expect(sessions).toHaveCount(2);
-  await expect(sessions.filter({ hasText: '(this browser)' })).toHaveCount(1);
+  await expect(sessions.filter({ hasText: 'This browser' })).toHaveCount(1);
 
   await page.getByRole('form', { name: 'Sign out that device' }).getByRole('button').click();
   // The action revalidates the page: the other device leaves the list.
