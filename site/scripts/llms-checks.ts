@@ -48,14 +48,29 @@ export function contentTextLength(html: string): number {
   const footer = html.indexOf('<footer', start);
   const end = footer === -1 ? html.indexOf('</main>', start) : footer;
 
-  return html
+  const content = html
     .slice(html.indexOf('>', start) + 1, end === -1 ? undefined : end)
     .replace(/<svg[\s\S]*?<\/svg>/gu, '')
-    .replace(/<a class="sl-anchor-link"[\s\S]*?<\/a>/gu, '')
-    .replace(/<[^>]+>/gu, '')
-    .replace(/\s+/gu, ' ')
-    .trim().length;
+    .replace(/<a class="sl-anchor-link"[\s\S]*?<\/a>/gu, '');
+
+  return collapse(textOutsideTags(content)).length;
 }
+
+/** Walks the markup once and keeps what is outside `<...>`. A count, never output. */
+function textOutsideTags(html: string): string {
+  let inTag = false;
+  let text = '';
+
+  for (const char of html) {
+    if (char === '<') inTag = true;
+    else if (char === '>' && inTag) inTag = false;
+    else if (!inTag) text += char;
+  }
+
+  return text;
+}
+
+const collapse = (text: string): string => text.replace(/\s+/gu, ' ').trim();
 
 /** What follows the heading and the description line that every copy starts with. */
 export function markdownBody(text: string): string {
