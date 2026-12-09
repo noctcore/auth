@@ -33,6 +33,8 @@ Copy this, replace what is in angle brackets, and keep every heading, in this or
 
 > Tested against @noctcore/auth 0.0.0 in CI. [Report a problem](https://github.com/noctcore/auth/issues/new?labels=area%3A+example)
 
+<The rules block: copy it, markers included, from skills/noctcore-auth/SKILL.md (between the noctcore-auth-rules comments). A test in site/scripts fails when a kit README's copy differs.>
+
 ## Stack
 
 <!-- kit-stack:start -->
