@@ -84,11 +84,23 @@ const SESSION_OPTIONS = ['session', 'csrf', 'role', 'freshAuth', 'allowEnrollmen
 
 /**
  * True when the route asked for the API key mode. Only an own property counts:
- * an `apiKey` on a polluted `Object.prototype` must not turn every plain route
- * into a key route.
+ * an inherited `apiKey` (on a prototype, a prototype getter or a polluted
+ * `Object.prototype`) throws `AuthConfigError` at definition instead of
+ * turning the route into a key route or silently falling back to a session
+ * route.
  */
 export function isApiKeyEntry(entry: object): entry is ApiKeyRouteOptions {
-  return Object.hasOwn(entry, 'apiKey') && (entry as { apiKey?: unknown }).apiKey !== undefined;
+  if (!Object.hasOwn(entry, 'apiKey')) {
+    if ('apiKey' in entry) {
+      throw new AuthConfigError(
+        'apiKey must be an own property of the route options, not inherited from a prototype',
+      );
+    }
+
+    return false;
+  }
+
+  return (entry as { apiKey?: unknown }).apiKey !== undefined;
 }
 
 /**
