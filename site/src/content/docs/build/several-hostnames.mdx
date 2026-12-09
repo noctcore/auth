@@ -63,7 +63,7 @@ When the hosts serve the same people, give every instance the same user, session
 <Aside type="caution" title="Do not split the stores under one user base">
   A user store shared between hosts with session, counter or token stores per host breaks the rules that cross hosts:
 
-  - **Revocation.** Sign-out everywhere, a password reset or change, an email revert and a permanent lock bump the user's epoch in the session store (`SessionManager.revokeAll`). With a store per host, the epoch of the other host never moves, so its sessions stay alive.
+  - **Revocation.** Sign-out everywhere, a password reset or change and an email revert bump the user's epoch in the session store (`SessionManager.revokeAll`). A permanent lock deletes the user's sessions in the session store, and also bumps the epoch when `trustedDevices` is off. Either way the change happens in one session store, so with a store per host the other host's sessions stay alive.
   - **Lockout and mail budgets.** Counters are per store, so the sign-in lockout and the mail budgets are multiplied by the number of hosts.
   - **Tokens.** The reset-link sweep and the email-revert lockout look in one token store; a link issued on the other host is not found.
 
