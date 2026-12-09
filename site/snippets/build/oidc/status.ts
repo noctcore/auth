@@ -7,6 +7,7 @@ const STATUS: Record<string, number> = {
   second_factor_required: 403,
   two_factor_enrollment_required: 403,
   forbidden: 403,
+  email_unverified: 403,
   rate_limited: 429,
   oauth_link_required: 409,
   oauth_account_in_use: 409,

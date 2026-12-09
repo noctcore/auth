@@ -5,6 +5,7 @@ description: Sign-in and account linking through any OpenID Connect provider, wi
 
 import { Code } from '@astrojs/starlight/components';
 import authTs from '../../../../snippets/build/oidc/auth.ts?raw';
+import optionalTs from '../../../../snippets/build/oidc/optional.ts?raw';
 import routesTs from '../../../../snippets/build/oidc/routes.ts?raw';
 
 The OAuth plugin, `@noctcore/auth/oauth`, signs users in through identity providers and links providers to existing accounts. `oidc()` connects any OpenID Connect provider from its issuer URL. `google()`, `github()` and `discord()` are named providers on the same `OAuthProvider` interface ([Named providers](#named-providers), [Writing a provider](#writing-a-provider)). Like the core, the plugin has no HTTP endpoints: its flows live under `auth.oauth`, and your routes call them. Why each rule is there: [Account linking](/auth/learn/account-linking/) in Learn. This guide builds on [A Node server with Redis and Prisma](/auth/build/node-server/); [`examples/basic`](https://github.com/noctcore/auth/tree/main/examples/basic) runs the whole flow against a local provider.
@@ -82,13 +83,9 @@ Every `authorize` writes the flow's state to the token store, also for visitors 
 | `algorithms` | `['RS256']` | Add `ES256`, `PS256` or `EdDSA` only when your provider signs with them. |
 | `cacheTtl` | `'1h'` | How long the discovery document and key set are kept, at most a day. |
 
-When a provider is optional at startup (for example credentials are only set in some environments, so `oauth()` is added to `plugins` conditionally), use `oauthFlows(auth)` from `@noctcore/auth/oauth` to read the flows as `OAuthFlows | null` without a type cast:
+When a provider is optional at startup (for example credentials are only set in some environments, so `oauth()` is added to `plugins` conditionally), call `oauthFlows(auth)` from `@noctcore/auth/oauth` so TypeScript infers `OAuthFlows<A> | null` (preserving any custom session attributes `A`) without a type cast:
 
-```ts
-import { oauthFlows, type OAuthFlows } from '@noctcore/auth/oauth';
-
-const flows: OAuthFlows | null = oauthFlows(auth);
-```
+<Code code={optionalTs} lang="ts" title="src/oauth-flows.ts" />
 
 ## Named providers
 
