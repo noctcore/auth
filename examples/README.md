@@ -10,12 +10,14 @@ Each folder here is a kit: a whole app on `@noctcore/auth` that a user copies ou
    - `directory`: the folder name;
    - `adapter`: the adapter package it uses (`@noctcore/auth` for a plain Node server);
    - `stores`: the store packages it uses;
-   - `docsPage`: the guide it belongs to, as a path under `site/src/content/docs` without the extension, such as `build/nextjs`.
+   - `docsPage`: the guide it belongs to, as a path under `site/src/content/docs` without the extension, such as `build/nextjs`; the guide ends with the kit's "Starter kit" callout.
 3. Put the kit in the "Pick your stack" page (`site/src/content/docs/start/choose-a-stack.mdx`): link `https://github.com/noctcore/auth/tree/main/examples/<directory>` in the Kit column of the row of its guide.
 4. Give the kit a `.env.example` and a `package.json` whose `@noctcore/*` ranges are `^<current version>` (no `workspace:`), and keep every import inside the kit's folder: a copy gets nothing else.
 5. Write the README from the template below, then run `bun scripts/check-kits.ts --write` to fill the stack table and the header line, and `bun scripts/check-kits.ts` to see what is left.
 
 The version-packages script runs `bun scripts/check-kits.ts --write` after the versions change, so the Version Packages PR carries the new "Tested against" line and stack tables.
+
+The docs show kit code by region, never by copy: a `// #region name` and `// #endregion name` pair (in the file's own comment syntax) marks the lines a guide embeds with `<KitCode>`. Renaming or deleting a marker breaks that guide's build, so search `site/src/content/docs` for the file first. How to add a region and embed it: "Kit code in a guide" in [`site/src/components/docs/README.md`](../site/src/components/docs/README.md).
 
 ## The template
 
