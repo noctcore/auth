@@ -1,0 +1,11 @@
+# The dev container's own service, added to ../docker-compose.yml. Inside it
+# Postgres is reached by service name on its default port.
+services:
+  app:
+    image: mcr.microsoft.com/devcontainers/javascript-node:22
+    command: sleep infinity
+    volumes: ['..:/workspace:cached']
+    environment:
+      DATABASE_URL: postgresql://auth:auth@postgres:5432/auth
+    depends_on:
+      postgres: { condition: service_healthy }

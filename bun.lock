@@ -107,6 +107,33 @@
         "vitest": "5.1.2",
       },
     },
+    "examples/nextjs-drizzle": {
+      "name": "@noctcore/example-nextjs-drizzle",
+      "version": "0.0.0",
+      "dependencies": {
+        "@fontsource-variable/manrope": "5.3.0",
+        "@fontsource/dm-mono": "5.3.0",
+        "@noctcore/auth": "^0.15.1",
+        "@noctcore/auth-drizzle": "^0.15.1",
+        "@noctcore/auth-nextjs": "^0.15.1",
+        "@node-rs/argon2": "2.2.2",
+        "drizzle-orm": "0.45.4",
+        "next": "16.5.0",
+        "pg": "8.23.1",
+        "react": "19.3.1",
+        "react-dom": "19.3.1",
+      },
+      "devDependencies": {
+        "@playwright/test": "1.65.2",
+        "@types/node": "22.20.7",
+        "@types/pg": "8.23.1",
+        "@types/react": "19.3.3",
+        "@types/react-dom": "19.3.0",
+        "tsx": "4.23.15",
+        "typescript": "5.9.3",
+        "vitest": "5.1.2",
+      },
+    },
     "examples/trpc-prisma": {
       "name": "@noctcore/example-trpc-prisma",
       "version": "0.0.0",
@@ -884,6 +911,8 @@
     "@noctcore/example-nestjs-drizzle": ["@noctcore/example-nestjs-drizzle@workspace:examples/nestjs-drizzle"],
 
     "@noctcore/example-nextjs": ["@noctcore/example-nextjs@workspace:examples/nextjs"],
+
+    "@noctcore/example-nextjs-drizzle": ["@noctcore/example-nextjs-drizzle@workspace:examples/nextjs-drizzle"],
 
     "@noctcore/example-trpc-prisma": ["@noctcore/example-trpc-prisma@workspace:examples/trpc-prisma"],
 
