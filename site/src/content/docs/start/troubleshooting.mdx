@@ -44,7 +44,7 @@ Each entry gives what you see (a message, a result code or a behaviour), what ca
 
 **Cause.** The session cookie is `Secure` by default, and with `Secure` its name is `__Host-session`. A browser accepts a `__Host-` cookie only if it is `Secure`, has `Path=/` and has no `Domain`, so over plain HTTP (on any host that is not a local development host) the browser drops it. A `Domain` attribute added by a proxy or by your own code has the same effect.
 
-**Fix.** Serve the app over HTTPS and leave `session.cookie.secure` on. For plain-HTTP local development only, set `session: { cookie: { secure: false } }` (the [Getting started](/auth/start/getting-started/) sample does it whenever `NODE_ENV` is not `production`); that also drops the `__Host-` prefix, so never ship it. Do not set a `Domain` on the session cookie.
+**Fix.** Serve the app over HTTPS and leave `session.cookie.secure` on: a cookie without `Secure` crosses the network in clear, and without the `__Host-` prefix a sibling subdomain can set or overwrite it, so the setting stays on everywhere except a local development host. For plain-HTTP local development only, set `session: { cookie: { secure: false } }` (the [Getting started](/auth/start/getting-started/) sample does it only when `SECURE_COOKIES` is exactly `false`); that also drops the `__Host-` prefix, so never ship it. Do not set a `Domain` on the session cookie.
 
 **Why.** [Cookies and desktop shells](/auth/learn/cookies-and-desktop-shells/#__host--whenever-the-cookie-is-secure).
 
@@ -120,7 +120,7 @@ Each entry gives what you see (a message, a result code or a behaviour), what ca
 
 **You see.** A user who was signed in gets `{"error":{"code":"session_expired"}}` with no sign-out of their own.
 
-**Cause.** A session ends when it passes its absolute lifetime (24 hours by default, 30 days with remember me), when it is idle too long (30 minutes by default, 7 days with remember me), or when it is revoked: sign out everywhere, a password reset or change, an email change, a lock, a removed member. It also ends if the store forgets it. A Redis that evicts keys can drop a revocation epoch or a session to make room, and a Redis restarted without persistence loses what it held.
+**Cause.** A session ends when it passes its absolute lifetime (24 hours by default, 30 days with remember me), when it is idle too long (30 minutes by default, 7 days with remember me), or when it is revoked: sign out everywhere, a password reset or change, an email change, a removed member, or the permanent lock tier if the app turned it on (a temporary lockout does not end sessions). It is also evicted when the user already has `session.maxPerUser` sessions (10 by default) and signs in again: the oldest goes. It also ends if the store forgets it. A Redis that evicts keys can drop a revocation epoch or a session to make room, and a Redis restarted without persistence loses what it held.
 
 **Fix.** Find which one it was before changing a lifetime: look at the audit trail for a revocation and at the user's last activity. Run Redis with `maxmemory-policy noeviction` and give it enough memory. If sessions end too early for your users, change `absoluteTtl` or `idleTimeout` on purpose, with the cost in mind (a longer lifetime makes a stolen cookie worth more).
 
