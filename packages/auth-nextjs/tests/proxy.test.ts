@@ -1,8 +1,116 @@
 // The presence-only proxy, on real NextRequest and NextResponse objects.
+import { readdirSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
 import { AuthConfigError } from '@noctcore/auth';
 import { NextRequest } from 'next/server';
 import { describe, expect, it } from 'vitest';
+import { NEXT_INTERNAL_HEADERS } from '../src/proxy';
 import { Browser, CSRF_SECRET, issue, ORIGIN, setup } from './support';
+
+const requireFromTest = createRequire(import.meta.url);
+
+function isNonEmptyStringList(value: unknown): value is readonly string[] {
+  return (
+    Array.isArray(value) && value.length > 0 && value.every((entry) => typeof entry === 'string')
+  );
+}
+
+/**
+ * Strictly parses a literal `INTERNAL_HEADERS = ['a', 'b']` declaration when a
+ * Next.js 16.x release (such as the 16.4.5 peer floor) keeps it module-local
+ * rather than exporting it. Returns null if the array contains anything other
+ * than plain string literals, so an unexpected expression fails closed.
+ */
+function parseInternalHeadersSource(source: string): readonly string[] | null {
+  const match = /\b(?:const|let|var)\s+INTERNAL_HEADERS\s*=\s*\[([\s\S]*?)\]/u.exec(source);
+
+  if (match === null) return null;
+
+  const stripped = (match[1] ?? '').replace(/\/\*[\s\S]*?\*\//gu, '').replace(/\/\/[^\n]*/gu, '');
+
+  const parts = stripped
+    .split(',')
+    .map((part) => part.trim())
+    .filter((part) => part !== '');
+
+  if (parts.length === 0) return null;
+
+  const values: string[] = [];
+
+  for (const part of parts) {
+    const literal = /^(['"])([^'"]+)\1$/u.exec(part);
+
+    if (literal?.[2] === undefined) return null;
+
+    values.push(literal[2]);
+  }
+
+  return values;
+}
+
+function readInternalHeadersFromModule(filePath: string): readonly string[] | null {
+  try {
+    const mod = requireFromTest(filePath) as { INTERNAL_HEADERS?: unknown };
+
+    if (isNonEmptyStringList(mod.INTERNAL_HEADERS)) return mod.INTERNAL_HEADERS;
+  } catch {
+    // Module may not load standalone; fall through to literal source parsing below.
+  }
+
+  return parseInternalHeadersSource(readFileSync(filePath, 'utf8'));
+}
+
+/**
+ * Loads `INTERNAL_HEADERS` from the installed `next` devDependency so a Next.js
+ * bump that adds an internal header fails the suite loudly. Tries the known
+ * 16.x path first (reading the export on 16.5+ or the module-local literal on
+ * 16.4.5), then scans `next/dist/server` if Next relocates the module. Fails
+ * closed when the list cannot be resolved.
+ */
+function loadNextInternalHeaders(): { version: string; headers: readonly string[] } {
+  const pkgPath = requireFromTest.resolve('next/package.json');
+  const pkg = requireFromTest(pkgPath) as { version?: unknown };
+  const version = typeof pkg.version === 'string' ? pkg.version : 'unknown';
+
+  try {
+    const primaryPath = requireFromTest.resolve('next/dist/server/lib/server-ipc/utils.js');
+    const primaryHeaders = readInternalHeadersFromModule(primaryPath);
+
+    if (primaryHeaders !== null) return { version, headers: primaryHeaders };
+  } catch {
+    // Next may move this internal module within 16.x; fall through to the scan below.
+  }
+
+  const stack = [join(dirname(pkgPath), 'dist', 'server')];
+
+  while (stack.length > 0) {
+    const dir = stack.pop();
+
+    if (dir === undefined) continue;
+
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const fullPath = join(dir, entry.name);
+
+      if (entry.isDirectory()) {
+        stack.push(fullPath);
+        continue;
+      }
+
+      if (!entry.name.endsWith('.js')) continue;
+
+      if (!readFileSync(fullPath, 'utf8').includes('INTERNAL_HEADERS')) continue;
+
+      const found = readInternalHeadersFromModule(fullPath);
+
+      if (found !== null) return { version, headers: found };
+    }
+  }
+
+  throw new Error(
+    `Could not load INTERNAL_HEADERS from next@${version}; update loadNextInternalHeaders() in packages/auth-nextjs/tests/proxy.test.ts`,
+  );
+}
 
 const request = (path: string, init: { method?: string; cookie?: string } = {}) =>
   new NextRequest(`${ORIGIN}${path}`, {
@@ -271,6 +379,8 @@ describe('presenceProxy', () => {
       'RSC',
       'next-url',
       'Next-Url',
+      'next-hmr-refresh',
+      'Next-Hmr-Refresh',
       'next-router-state-tree',
       'Next-Router-Prefetch',
       // HTTP framing and content-* headers (except CSP)
@@ -326,5 +436,22 @@ describe('presenceProxy', () => {
       { 'x-nonce': 'abc\0foo' },
     ])
       expect(() => proxy.forward(request('/login'), bad as never)).toThrow(AuthConfigError);
+  });
+
+  it('keeps NEXT_INTERNAL_HEADERS in sync with the installed Next.js INTERNAL_HEADERS', () => {
+    const { next } = setup();
+    const proxy = next.presenceProxy(config);
+    const { version, headers } = loadNextInternalHeaders();
+    const copy = new Set(NEXT_INTERNAL_HEADERS.map((name) => name.toLowerCase()));
+    const missing = headers.filter((name) => !copy.has(name.toLowerCase()));
+
+    expect(
+      missing,
+      `next@${version} INTERNAL_HEADERS added ${missing.join(', ')}; add them to NEXT_INTERNAL_HEADERS in packages/auth-nextjs/src/proxy.ts and update the JSDoc, README and Next.js guide`,
+    ).toEqual([]);
+
+    for (const name of headers) {
+      expect(() => proxy.forward(request('/login'), { [name]: 'forged' })).toThrow(AuthConfigError);
+    }
   });
 });
