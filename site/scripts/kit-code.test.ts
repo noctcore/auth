@@ -168,6 +168,35 @@ describe('the View in kit link', () => {
     }
   });
 
+  it('refuses a kit folder that is a symbolic link out of examples', () => {
+    const root = mkdtempSync(join(tmpdir(), 'kit-code-'));
+
+    try {
+      mkdirSync(join(root, 'examples'), { recursive: true });
+      mkdirSync(join(root, 'outside'), { recursive: true });
+      mkdirSync(join(root, 'packages', 'auth'), { recursive: true });
+      writeFileSync(
+        join(root, 'examples', 'kits.json'),
+        JSON.stringify({ kits: [{ name: 'Escape', directory: 'esc', docsPage: 'build/esc' }] }),
+      );
+      writeFileSync(join(root, 'packages', 'auth', 'package.json'), '{"version":"1.2.0"}');
+      writeFileSync(join(root, 'outside', 'secret.ts'), 'export const secret = 1;');
+
+      try {
+        symlinkSync(join(root, 'outside'), join(root, 'examples', 'esc'), 'dir');
+      } catch {
+        // Windows without the symlink privilege: nothing to test here.
+        return;
+      }
+
+      expect(() => kitExcerpt({ kit: 'esc', file: 'secret.ts' }, root, tagWith())).toThrow(
+        /examples\/esc resolves outside examples/u,
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it('refuses an unknown kit, a missing file and a path out of the kit', () => {
     expect(() => kitExcerpt({ kit: 'nope', file: 'a.ts' })).toThrow(/not in examples\/kits\.json/u);
     expect(() => kitExcerpt({ kit: 'basic', file: 'src/none.ts' })).toThrow(/does not exist/u);

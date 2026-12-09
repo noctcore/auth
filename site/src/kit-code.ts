@@ -321,9 +321,13 @@ export function kitExcerpt(
   if (!existsSync(absolute)) throw new KitCodeError(`${path} does not exist`);
 
   // A symbolic link may point anywhere: read only a file whose real path is
-  // inside the kit's real folder.
+  // inside the kit's real folder, itself inside the real examples folder.
   const real = realpathSync(absolute);
+  const examples = realpathSync(join(root, 'examples'));
   const kitFolder = realpathSync(join(root, 'examples', kit.directory));
+
+  if (!kitFolder.startsWith(examples + sep))
+    throw new KitCodeError(`examples/${kit.directory} resolves outside examples`);
 
   if (!real.startsWith(kitFolder + sep))
     throw new KitCodeError(`${path} resolves outside examples/${kit.directory}`);
