@@ -258,7 +258,10 @@ jobs:
               # build evaluates route modules; no service is contacted here.
               AUTH_SECRET="$(node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))")" || return 1
               CSRF_SECRET="$(node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))")" || return 1
-              TOTP_KEY="$(node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))")" || return 1
+              # base64url, not base64: a base64 value starts with a slash about 1 time in 64, and Git
+              # Bash on Windows rewrites a value that looks like a POSIX path before node sees it. The
+              # kits decode with Buffer.from(raw, 'base64'), which accepts base64url too (32 bytes).
+              TOTP_KEY="$(node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))")" || return 1
               AUTH_SECRET="$AUTH_SECRET" CSRF_SECRET="$CSRF_SECRET" TOTP_KEY="$TOTP_KEY" TRUST_PROXY="0" npm run build || return 1
             fi
             # Load the native Argon2 module once whenever the kit depends on it:
