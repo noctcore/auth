@@ -2,6 +2,8 @@
 
 Each folder here is a kit: a whole app on `@noctcore/auth` that a user copies out with `npx degit noctcore/auth/examples/<directory> my-app` and runs on its own. The kits are listed in [`kits.json`](./kits.json). `bun scripts/check-kits.ts` keeps them in one shape, and CI runs it on every change under `examples/` (the `examples-conformance` job, and `scripts/check-kits.test.ts` in the `test` job). This page is the template every kit README follows.
 
+Inside a fresh checkout of the monorepo, run `bun install` once more after the first `bun run build` before running a kit script that invokes a workspace package's `bin` (such as `auth-drizzle-check-migrations` in `db:check`): Bun links a workspace `bin` only when its built target under `dist/` already exists at install time.
+
 ## Adding a kit
 
 1. Name the folder `<framework>-<orm>` (the first kit keeps `basic`, because its degit URL is already public; the NestJS kit moved to `nestjs-drizzle` when it moved to Drizzle, and the Next.js kit to `nextjs-prisma` when a Drizzle one joined it, and a release tag before each move still has `examples/nestjs` or `examples/nextjs`). The package in it is private and named `@noctcore/example-<directory>`.

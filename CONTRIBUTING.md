@@ -60,6 +60,12 @@ The examples share that database with the adapters' tests, so the root scripts r
 `DATABASE_URL`); a copied example uses the default `public` schema. Run an example's own script
 the same way, e.g. `bun scripts/run-example.ts nestjs-drizzle test:integration`, not from its folder.
 
+In a fresh checkout of the monorepo, a kit script that calls a workspace package's `bin` (such as
+`auth-drizzle-check-migrations` in `db:check`) fails with `command not found` even after
+`bun run build`: Bun links a workspace package's `bin` into `node_modules/.bin` only when the target
+file in `dist/` already exists at install time. Run `bun install` once more after the first
+`bun run build` so the bins are linked.
+
 - `bun run format` rewrites every file with Prettier; `format:check` only reports.
 - `bun run lint` uses type information, so run it after `bun run build` (the adapters read the
   core package's emitted declarations) and `bun run typecheck` (which generates the Prisma
