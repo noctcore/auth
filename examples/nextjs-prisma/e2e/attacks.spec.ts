@@ -2,7 +2,7 @@
 // replayed against the production build in a real browser.
 import { expect, newBrowser, test } from './fixtures';
 import { APP_ORIGIN, FOREIGN_ORIGIN } from './settings';
-import { actionId, cookie, newAccount, sessionId, signedInAs } from './support';
+import { actionId, cookie, newAccount, sessionId, signedInAs, webStorage } from './support';
 
 const SECRETS = [
   'e2e-auth-secret-that-is-at-least-32-bytes-long',
@@ -165,5 +165,48 @@ test.describe('A126: cache poisoning across users', () => {
 
     await alice.close();
     await bob.close();
+  });
+});
+
+test.describe('headers and storage', () => {
+  test('every page carries the nonce CSP and a referrer policy, runs no inline script, and stores no token', async ({
+    page,
+  }) => {
+    const violations: string[] = [];
+
+    page.on('console', (message) => {
+      if (message.text().includes('Content Security Policy')) violations.push(message.text());
+    });
+
+    // The pages a token lands on send no Referer at all; the rest send one only to this origin.
+    const pages = {
+      '/': 'same-origin',
+      '/login': 'same-origin',
+      '/register': 'same-origin',
+      '/reset': 'same-origin',
+      '/verify-email': 'no-referrer',
+      '/reset-password': 'no-referrer',
+      '/login/second-factor': 'no-referrer',
+    };
+
+    for (const [path, referrerPolicy] of Object.entries(pages)) {
+      const response = await page.goto(path);
+      const headers = response?.headers() ?? {};
+      const policy = headers['content-security-policy'] ?? '';
+
+      expect(headers['referrer-policy']).toBe(referrerPolicy);
+      expect(headers['x-content-type-options']).toBe('nosniff');
+      expect(policy).toMatch(/script-src 'self' 'nonce-[A-Za-z0-9+/=]+' 'strict-dynamic'/u);
+      expect(policy).not.toContain('unsafe-inline');
+      expect(policy).not.toContain('unsafe-eval');
+      expect(policy).toContain("frame-ancestors 'none'");
+    }
+
+    await newAccount(page, 'storage');
+
+    expect(await webStorage(page)).toBe('{}{}');
+    // The session cookie is HttpOnly: the page's script cannot read it.
+    expect(await page.evaluate(() => document.cookie)).not.toMatch(/(?:^|; )session=/u);
+    expect(violations).toEqual([]);
   });
 });

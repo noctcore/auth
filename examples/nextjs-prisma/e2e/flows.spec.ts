@@ -8,9 +8,13 @@ import {
   register,
   resetLink,
   signIn,
+  signOut,
   signedInAs,
   uniqueEmail,
 } from './support';
+
+/** One sentence for a wrong password and an unknown address alike. */
+const WRONG = 'That email and password do not match an account.';
 
 test('registers, signs in and sees the account page', async ({ page }) => {
   const email = await newAccount(page, 'flow');
@@ -19,7 +23,7 @@ test('registers, signs in and sees the account page', async ({ page }) => {
   expect(await signedInAs(page)).toBe(email);
 });
 
-test('refuses a wrong password with the code an unknown address gets', async ({ page }) => {
+test('refuses a wrong password with the sentence an unknown address gets', async ({ page }) => {
   const email = uniqueEmail('wrong');
 
   await register(page, email);
@@ -30,12 +34,12 @@ test('refuses a wrong password with the code an unknown address gets', async ({ 
   await form.getByLabel('Email').fill(email);
   await form.getByLabel('Password').fill('not the password at all');
   await form.getByRole('button', { name: 'Sign in' }).click();
-  await expect(form.getByRole('alert')).toHaveText('invalid_credentials');
+  await expect(form.getByRole('alert')).toHaveText(WRONG);
 
   await form.getByLabel('Email').fill(uniqueEmail('nobody'));
   await form.getByLabel('Password').fill(PASSWORD);
   await form.getByRole('button', { name: 'Sign in' }).click();
-  await expect(form.getByRole('alert')).toHaveText('invalid_credentials');
+  await expect(form.getByRole('alert')).toHaveText(WRONG);
 });
 
 test('sends a signed-out browser from /account to /login', async ({ page }) => {
@@ -71,8 +75,8 @@ test('lists the sessions and signs another device out', async ({ browser, page }
 
 test('signs out', async ({ page }) => {
   await newAccount(page, 'signout');
-  await page.getByRole('form', { name: 'Sign out' }).getByRole('button').click();
-  await page.waitForURL('/login');
+  await signOut(page);
+  await expect(page).toHaveURL('/login');
   expect(await signedInAs(page)).toBeNull();
 });
 
@@ -101,7 +105,7 @@ test('resets the password through the mailed link', async ({ browser, page }) =>
   const newPassword = 'a brand new passphrase for this account';
 
   await reset.getByLabel('New password').fill(newPassword);
-  await reset.getByRole('button').click();
+  await reset.getByRole('button', { name: 'Set the new password' }).click();
   await resetPage.waitForURL('/login');
 
   // The reset ended every session of the account, this other browser's too.
