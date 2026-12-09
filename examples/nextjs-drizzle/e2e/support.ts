@@ -3,8 +3,9 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { expect, type BrowserContext, type Page } from '@playwright/test';
-import { OUTBOX } from './settings';
+import { expect, type APIResponse, type BrowserContext, type Page } from '@playwright/test';
+import { createDatabase } from '../src/lib/db';
+import { APP_ORIGIN, OUTBOX } from './settings';
 
 export const PASSWORD = 'correct horse battery staple';
 
@@ -109,6 +110,47 @@ export function actionId(file: string, name: string): string {
   if (!found) throw new Error(`No Server Action ${name} in ${file}`);
 
   return found[0];
+}
+
+/**
+ * Posts a Server Action of `file` the way a form without JavaScript does, with
+ * this browser's cookies and CSRF token and the app's own Origin, and returns
+ * the answer without following a redirect. This is how a forged or replayed
+ * call reaches the server, whatever the page shows.
+ */
+export async function postAction(
+  page: Page,
+  file: string,
+  name: string,
+  path = '/account',
+): Promise<APIResponse> {
+  const token = (await cookie(page.context(), 'csrf')) ?? '';
+
+  return page.request.post(path, {
+    headers: { origin: APP_ORIGIN },
+    multipart: { [`$ACTION_ID_${actionId(file, name)}`]: '', csrf_token: token },
+    maxRedirects: 0,
+  });
+}
+
+/** Moves this browser's last password proof `minutes` into the past, in the session store. */
+export async function ageProof(page: Page, minutes: number): Promise<void> {
+  const token = (await cookie(page.context(), 'session')) ?? '';
+
+  const database = createDatabase(
+    process.env['DATABASE_URL'] ?? 'postgresql://auth:auth@localhost:5440/auth',
+  );
+
+  try {
+    const result = await database.pool.query(
+      'UPDATE auth_session SET authenticated_at = authenticated_at - $1 WHERE id = $2',
+      [minutes * 60_000, sessionId(token)],
+    );
+
+    expect(result.rowCount).toBe(1);
+  } finally {
+    await database.pool.end();
+  }
 }
 
 /** Whether this browser's session cookie is still accepted, asked of the guarded Route Handler. */
