@@ -5,6 +5,7 @@ import type * as NextServer from 'next/server';
 import { vi } from 'vitest';
 
 vi.mock('next/headers', () => import('./next-request'));
+vi.mock('next/headers.js', () => import('./next-request'));
 
 // The adapter imports `next/server.js` (the spelling that resolves under node16
 // and nodenext); the tests import `next/server`. Both name the same module, and
