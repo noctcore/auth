@@ -169,7 +169,10 @@ jobs:
               bun "$GITHUB_WORKSPACE/scripts/export-example.ts" --check-lock . || return 1
             fi
             npm run typecheck || return 1
-            npm run --if-present db:check || return 1
+            needs_db_check="$(node -e "const p = require('./package.json'); const d = { ...p.dependencies, ...p.devDependencies, ...p.peerDependencies, ...p.optionalDependencies }; console.log('@noctcore/auth-drizzle' in d ? 'yes' : 'no');")" || return 1
+            if [ "$needs_db_check" = yes ]; then
+              npm run db:check || return 1
+            fi
             npm test || return 1
             npm run test:integration || return 1
           }
@@ -240,16 +243,25 @@ jobs:
               bun "$GITHUB_WORKSPACE/scripts/export-example.ts" --check-lock . || return 1
             fi
             npm run typecheck || return 1
-            npm run --if-present db:check || return 1
+            needs_db_check="$(node -e "const p = require('./package.json'); const d = { ...p.dependencies, ...p.devDependencies, ...p.peerDependencies, ...p.optionalDependencies }; console.log('@noctcore/auth-drizzle' in d ? 'yes' : 'no');")" || return 1
+            if [ "$needs_db_check" = yes ]; then
+              npm run db:check || return 1
+            fi
             npm test || return 1
-            # A Vite SPA build is fast and needs no database or secrets.
-            if node -e "const s = require('./package.json').scripts?.build ?? ''; process.exit(s.startsWith('vite ') ? 0 : 1)"; then
-              npm run build || return 1
+            has_build="$(node -e "const p = require('./package.json'); console.log(typeof p.scripts?.build === 'string' && p.scripts.build.trim() !== '' ? 'yes' : 'no');")" || return 1
+            if [ "$has_build" = yes ]; then
+              # Throwaway build-time config for frameworks (such as Next.js) whose
+              # build evaluates route modules; no service is contacted here.
+              AUTH_SECRET="$(node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))")" || return 1
+              CSRF_SECRET="$(node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))")" || return 1
+              TOTP_KEY="$(node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))")" || return 1
+              AUTH_SECRET="$AUTH_SECRET" CSRF_SECRET="$CSRF_SECRET" TOTP_KEY="$TOTP_KEY" TRUST_PROXY="0" npm run build || return 1
             fi
             # Load the native Argon2 module once whenever the kit depends on it:
             # unit tests often use a fast test hasher, so a missing binary for
             # this OS would otherwise go unnoticed.
-            if node -e "const p = require('./package.json'); process.exit('@node-rs/argon2' in { ...p.dependencies, ...p.devDependencies } ? 0 : 1)"; then
+            has_argon2="$(node -e "const p = require('./package.json'); const d = { ...p.dependencies, ...p.devDependencies, ...p.peerDependencies, ...p.optionalDependencies }; console.log('@node-rs/argon2' in d ? 'yes' : 'no');")" || return 1
+            if [ "$has_argon2" = yes ]; then
               node --input-type=module -e "const { hash } = await import('@node-rs/argon2'); await hash('probe');" || return 1
             fi
           }

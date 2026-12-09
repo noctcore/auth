@@ -277,14 +277,26 @@ describe('exampleDatabaseUrl', () => {
 });
 
 describe('examples workflow discovery', () => {
-  test('reads kits from examples/kits.json and keeps the Playwright cache key in sync with ci.yml', () => {
+  test('reads kits from examples/kits.json without hard-coded kit lists and keeps the Playwright cache key in sync with ci.yml', () => {
     const examplesWorkflow = readFileSync(new URL('.github/workflows/examples.yml', ROOT), 'utf8');
     const ciWorkflow = readFileSync(new URL('.github/workflows/ci.yml', ROOT), 'utf8');
 
-    expect(examplesWorkflow).toContain('examples/kits.json');
+    const codeLines = examplesWorkflow
+      .split(/\r?\n/u)
+      .map((line) => line.replace(/#.*/u, ''))
+      .join('\n');
 
-    for (const name of exampleNames())
-      expect(examplesWorkflow).not.toMatch(new RegExp(`\\b${name}\\b`, 'u'));
+    expect(codeLines).toContain('examples/kits.json');
+    expect(codeLines).not.toMatch(/\bfor\s+\w+\s+in\b/u);
+
+    for (const name of exampleNames()) {
+      const escaped = name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+
+      expect(codeLines).not.toMatch(new RegExp(`examples/${escaped}/`, 'u'));
+      expect(codeLines).not.toMatch(new RegExp(`kits/${escaped}\\b`, 'u'));
+      expect(codeLines).not.toMatch(new RegExp(`kit_${escaped}\\b`, 'u'));
+      expect(codeLines).not.toMatch(new RegExp(`name:\\s*${escaped}\\b`, 'u'));
+    }
 
     const playwrightKey = (text: string) => /key:\s*(playwright-.+)/u.exec(text)?.[1];
 

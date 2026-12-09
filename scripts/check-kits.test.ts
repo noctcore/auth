@@ -11,6 +11,7 @@ import {
   manifestEntryProblems,
   matrixProblems,
   readmeProblems,
+  rootReadmeProblems,
   stackTable,
   syncReadme,
   tagCopySentence,
@@ -194,6 +195,14 @@ describe('readmeProblems', () => {
       'A tag copy works from v0.15.2 on.',
     );
 
+    expect(problems(readme().replace('from v0.15.2 on', 'from\nv0.15.2 on'))).toEqual([]);
+
+    expect(
+      problems(readme().replace('from v0.15.2 on', 'from the first release\nafter 0.15.0')).join(
+        '\n',
+      ),
+    ).toContain('A tag copy works from v0.15.2 on.');
+
     expect(problems(readme().replace('examples/demo', 'examples/other')).join('\n')).toContain(
       'npx degit noctcore/auth/examples/demo my-app',
     );
@@ -310,6 +319,13 @@ describe('syncReadme', () => {
     const wrongVersion = fixed.replace('v0.15.2', 'v0.15.1');
 
     expect(syncReadme(wrongVersion, manifest, VERSION, kit.firstRelease)).toBe(fixed);
+
+    const wrapped = fixed.replace(
+      tagCopySentence(kit.firstRelease),
+      'A tag copy works from the first release\nafter 0.15.0: 0.15.0 and earlier tags hold examples that only run inside the repository.',
+    );
+
+    expect(syncReadme(wrapped, manifest, VERSION, kit.firstRelease)).toBe(fixed);
   });
 });
 
@@ -445,6 +461,40 @@ describe('kitProblems', () => {
       expect(kitProblems(kit, root, names, site).join('\n')).toContain('stack table');
     });
   });
+
+  test('a kit depending on @noctcore/auth-drizzle must declare a db:check script', () => {
+    const drizzleManifest = {
+      ...onRealManifest,
+      dependencies: {
+        '@noctcore/auth': `^${real}`,
+        '@noctcore/auth-drizzle': `^${real}`,
+      },
+    };
+
+    const drizzleReadme = readme({ stack: stackTable(drizzleManifest) });
+
+    withKit(
+      { 'package.json': JSON.stringify(drizzleManifest), 'README.md': drizzleReadme },
+      (root, names) => {
+        expect(kitProblems(kit, root, names, site).join('\n')).toContain(
+          'must declare a "db:check" script',
+        );
+      },
+    );
+
+    withKit(
+      {
+        'package.json': JSON.stringify({
+          ...drizzleManifest,
+          scripts: { 'db:check': 'auth-drizzle-check-migrations drizzle/' },
+        }),
+        'README.md': drizzleReadme,
+      },
+      (root, names) => {
+        expect(kitProblems(kit, root, names, site)).toEqual([]);
+      },
+    );
+  });
 });
 
 describe('manifestEntryProblems', () => {
@@ -519,9 +569,21 @@ describe('matrixProblems', () => {
     ).toContain('examples/ghost, which is not in examples/kits.json');
 
     expect(
-      matrixProblems(`${row}\n\nA tag copy works from the first release after 0.15.0.\n`, [
+      matrixProblems(`${row}\n\nA tag copy works from the first release\nafter 0.15.0.\n`, [
         kit,
       ]).join('\n'),
+    ).toContain('first release after 0.15.0');
+  });
+});
+
+describe('rootReadmeProblems', () => {
+  test('catches a retired 0.15.0 tag copy sentence even when wrapped across lines', () => {
+    expect(rootReadmeProblems('Each kit README states its first release tag.')).toEqual([]);
+
+    expect(
+      rootReadmeProblems(
+        'A tag copy works from the first release\nafter 0.15.0: 0.15.0 and earlier tags hold examples.',
+      ).join('\n'),
     ).toContain('first release after 0.15.0');
   });
 });
@@ -532,6 +594,7 @@ describe('guideProblems', () => {
       'Run `npx degit noctcore/auth/examples/demo#v<version> my-app`. A tag copy works from v0.15.2 on.';
 
     expect(guideProblems(kit, withTag)).toEqual([]);
+    expect(guideProblems(kit, withTag.replace('from v0.15.2 on', 'from\nv0.15.2 on'))).toEqual([]);
     expect(guideProblems(kit, '<StarterKit kit="demo" />')).toEqual([]);
 
     expect(
