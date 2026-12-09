@@ -6,6 +6,7 @@ import type { AuthErrorCode } from '@noctcore/auth';
 import { TRPCClientError } from '@trpc/client';
 import type { AppRouter } from '../server/router';
 
+// #region auth-messages
 export const AUTH_ERROR_MESSAGES: Readonly<Record<AuthErrorCode, string>> = {
   // The same sentence for an unknown address and a wrong password, on purpose.
   invalid_credentials: 'That email and password do not match an account.',
@@ -36,6 +37,7 @@ export const AUTH_ERROR_MESSAGES: Readonly<Record<AuthErrorCode, string>> = {
   oauth_account_in_use: 'That provider account is already linked to another user.',
   last_sign_in_method: 'Keep at least one way to sign in before removing this one.',
 };
+// #endregion auth-messages
 
 /**
  * Codes `authErrorFormatter` sends for errors that are not auth refusals:
@@ -72,6 +74,7 @@ function retryHint(seconds: number | undefined): string {
     : ` Try again in ${minutes} minute${minutes === 1 ? '' : 's'}.`;
 }
 
+// #region describe-error
 export interface UserFacingError {
   /** The public code, or `network` when nothing came back. */
   readonly code: string;
@@ -109,3 +112,4 @@ export function describeError(error: unknown): UserFacingError {
 
   return { code: message, message: OTHER_MESSAGES[message] ?? FALLBACK, fields: [] };
 }
+// #endregion describe-error

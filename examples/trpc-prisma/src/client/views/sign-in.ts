@@ -19,6 +19,7 @@ export const signInView: View = {
       submit: 'Sign in',
       busy: 'Signing in…',
       onSubmit: async (handle) => {
+        // #region challenge
         const result = await api.login.mutate({
           email: handle.value('email'),
           password: password(handle, 'password'),
@@ -36,6 +37,7 @@ export const signInView: View = {
         await context.refresh();
         tellOtherTabs('signed-in');
         context.navigate(ROUTES.account);
+        // #endregion challenge
       },
     });
 
