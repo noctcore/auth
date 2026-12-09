@@ -114,8 +114,7 @@ export function TwoFactorBlock(props: TwoFactorBlockProps) {
               label="Code the app shows"
               autoComplete="one-time-code"
               inputMode="numeric"
-              maxLength={6}
-              pattern="[0-9]{6}"
+              maxLength={64}
             />
           </ActionForm>
           <ActionForm
