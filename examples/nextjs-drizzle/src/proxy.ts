@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { nextAuth } from '@/lib/auth';
-import { contentSecurityPolicy, newNonce, STATIC_HEADERS } from '@/lib/security-headers';
+import { config as appConfig, nextAuth } from '@/lib/auth';
+import {
+  contentSecurityPolicy,
+  formTargets,
+  newNonce,
+  STATIC_HEADERS,
+} from '@/lib/security-headers';
 
 // A convenience, never the check: it sends a browser with no session cookie
 // on /account to /login, and hands out the pre-session and CSRF cookies a
@@ -9,6 +14,7 @@ import { contentSecurityPolicy, newNonce, STATIC_HEADERS } from '@/lib/security-
 const presence = nextAuth.presenceProxy({ protect: ['/account'], signIn: '/login' });
 
 const dev = process.env['NODE_ENV'] === 'development';
+const targets = formTargets(appConfig.github !== null);
 
 /**
  * The presence proxy, plus a Content-Security-Policy with a nonce of its own
@@ -17,7 +23,7 @@ const dev = process.env['NODE_ENV'] === 'development';
  * response.
  */
 export function proxy(request: NextRequest): NextResponse {
-  const policy = contentSecurityPolicy(newNonce(), dev);
+  const policy = contentSecurityPolicy(newNonce(), dev, targets);
   const headers = new Headers(request.headers);
 
   headers.set('content-security-policy', policy);
