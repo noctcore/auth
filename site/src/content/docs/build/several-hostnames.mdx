@@ -1,0 +1,126 @@
+---
+title: One app on several hostnames
+description: Serve one deployment on several public hostnames with a cached createAuth per allowlisted host, links and cookies per host, and a test that a forged Host header changes nothing.
+---
+
+import { Aside, Code, Steps } from '@astrojs/starlight/components';
+import GuideSummary from '../../../components/docs/GuideSummary.astro';
+import hostsTs from '../../../../snippets/build/several-hostnames/hosts.ts?raw';
+import authForHostTs from '../../../../snippets/build/several-hostnames/auth-for-host.ts?raw';
+import storesTs from '../../../../snippets/build/several-hostnames/stores.ts?raw';
+import handleTs from '../../../../snippets/build/several-hostnames/handle.ts?raw';
+import testTs from '../../../../snippets/build/several-hostnames/several-hostnames.test.ts?raw';
+
+<GuideSummary>
+  <Fragment slot="build">
+    An allowlist of hostnames and one cached `createAuth` for each, so every host has its own links,
+    cookie, CSRF origin and stores, and a `Host` header that is not on the list gets nothing.
+  </Fragment>
+  <Fragment slot="needs">
+    [A Node server](/auth/build/node-server/) or another adapter, and Redis if you use the key
+    prefix of the Redis stores.
+  </Fragment>
+  <Fragment slot="check">
+    `several-hostnames.test.ts` passes: a forged `Host` is refused with a `421` and no mail, forged
+    forwarding headers change no link, and a session is not valid on the other host.
+  </Fragment>
+</GuideSummary>
+
+Apps are often served on several public hostnames: a brand domain and a regional one, a subdomain per customer, a preview and a production host. Two mistakes are common. One is to build a link in a mail, or an OAuth redirect, from the request's `Host` header, which the sender of the request controls. The other is to share one cookie across hosts.
+
+The library never reads the `Host` header ([What the library never does](/auth/learn/request-lifecycle/#what-the-library-never-does)): a link comes from your `urls` functions, an OAuth `redirectUri` is one configured URL per provider ([A130](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A130-redirect-uri-from-a-forged-host-header.test.ts)), and the CSRF check compares the `Origin` header with an allowlist. This guide shows what to do in your own code instead. It builds on the [Node server guide](/auth/build/node-server/).
+
+## One instance per host
+
+A `urls` function takes only the token (`(token: string) => string`), so a link's base is fixed when `createAuth` runs. An OAuth provider takes one absolute `redirectUri`, checked at startup. One instance therefore serves one base URL. To serve several hostnames, make one instance for each host from a factory, and choose it from an allowlist.
+
+If the other hostnames only need to send people to one canonical hostname, you do not need this guide: redirect them before the app runs, and keep one instance.
+
+<Aside type="caution" title="Never key anything by the raw Host header">
+  The `Host` header is read once per request, as a key into a fixed allowlist, and what is used
+  afterwards is the allowlist's own string. A cache keyed by the raw value grows with every header an
+  attacker sends, and a link built from it is a link the attacker chose.
+</Aside>
+
+## What is per host
+
+| Per host | What happens | Where it comes from |
+| --- | --- | --- |
+| Session cookie | Named `__Host-session` and set `Secure`, `Path=/` and with no `Domain`, so the browser keeps it for the one host that set it. A sibling or parent domain cannot set or overwrite it. | `http/cookie.ts` (`sessionCookieName`) |
+| Other cookies | The device cookie (`__Host-device`), the CSRF cookie (`__Host-csrf`) and the pre-session cookie (`__Host-presession`) follow the same rule. | `http/cookie.ts`, `http/csrf-adapter.ts` |
+| Cookie domain | There is no option for it: the library never sets `Domain`, so a cookie cannot be shared across hosts, subdomains of one domain included. | `http/cookie.ts` (`CookieAttributes`) |
+| CSRF origin allowlist | Each host allows its own origin only, so a write from the other host's page is refused. | `http/csrf.ts` (`verifyRequestOrigin`) |
+| Mail and link URLs | Built from the host's allowlisted origin in `urls`, never from the request. | `core/config.ts` (`urls`) |
+| OAuth `redirectUri` | One absolute `https` URL per provider and instance, so one per host, each registered with the provider. | `plugins/oauth/options.ts` |
+| Captcha hostnames | `turnstile({ expectedHostnames })` rejects a token solved on another hostname: list the host's own. | `http/turnstile.ts` |
+| Secret | One secret per host: codes, device cookies, session handles and plugin keyed hashes made under one never verify under another. | [What rotating the secret does](/auth/reference/configuration/#what-rotating-the-secret-does) |
+| Session store key space | Sessions and counters of one host under their own prefix, or in their own database. | `RedisStoreOptions.prefix` in `auth-redis/options.ts` |
+
+### Why a session is not valid on another host
+
+Two walls, and the second is yours to build:
+
+1. **The cookie.** The browser sends a `__Host-` cookie only to the host that set it, so a session cookie of `app.example` never reaches `eu.example`.
+2. **The stores.** A session is stored under a hash of its token. An instance whose stores hold no such row finds no session, so a token that does reach another host's instance is refused there. With one store shared between the hosts, that token is valid on both: only the cookie scope keeps it apart. Give each host its own stores or key prefix.
+
+Users are a separate question. With separate stores per host, the same address can hold an account on each. With one shared user store the accounts are shared, and signing in on one host does not sign in on the other. For fully separate user bases per tenant, see [the tenant-scoped accounts issue](https://github.com/noctcore/auth/issues/287).
+
+## Build it
+
+<Steps>
+
+1. ### The allowlist
+
+   The exact `Host` values you serve, each with the settings the app decides: here the origin that links and the CSRF check use. `allowedHost` looks a header value up whole, and returns the allowlist's own string.
+
+   <Code code={hostsTs} lang="ts" title="src/hosts.ts" />
+
+   - **Exact matches only.** `app.example.evil.example`, a different port and a trailing dot are not `app.example`, so none is allowed. Add `host:port` entries if you serve a port.
+   - **The origin is `https`.** Cookies with the `__Host-` prefix need it; `session.cookie.secure: false` is for local development only.
+
+2. ### One instance per host
+
+   A factory that builds `createAuth` for an allowlisted host on first use and keeps it. `resolve` is the one place the `Host` header is read.
+
+   <Code code={authForHostTs} lang="ts" title="src/auth-for-host.ts" />
+
+   - **Every link is the origin plus a path.** `urls.resetPassword` and `urls.verifyEmail` close over `settings.origin`; add `confirmEmailChange` and `revertEmailChange` the same way if you use the email change flows.
+   - **The cache is bounded by the allowlist.** It holds at most one instance per listed host, so a flood of unknown `Host` values cannot grow it.
+   - **Pass your real collaborators.** The hasher and mailer are shared; the stores and the secret are made per host. For OAuth, create the plugin inside `buildAuth` with the host's own `redirectUri`.
+
+3. ### Stores per host
+
+   Sessions and counters of each host under their own Redis key prefix, so a session of one host is a key the other host's instance never reads and each host counts its own lockouts. With Prisma or Drizzle, give each host its own database or schema.
+
+   <Code code={storesTs} lang="ts" title="src/stores.ts" />
+
+4. ### The handler
+
+   Resolve the host first, answer `421` for one that is not allowlisted, check the write's origin against that host, then run the route with that host's instance. The sample has two routes, a session check and the reset request.
+
+   <Code code={handleTs} lang="ts" title="src/handle.ts" />
+
+   - **`421` before anything else.** A request for an unknown host reads no body, touches no store and sends no mail.
+   - **The first CSRF layer, per host.** The Node server guide runs all three layers; give its `allowedOrigins` the host's one origin.
+   - **The client address.** Behind a proxy, read it as the Node server guide does; see [Trust proxy and client IPs](/auth/learn/trust-proxy-and-client-ips/). The forwarded host headers are not read at all.
+
+</Steps>
+
+## Check it works
+
+The test runs the sample against in-memory stores and a real `node:http` server on a local port. It needs no services:
+
+```sh
+bun run --filter '@noctcore/auth-docs' test:snippets
+```
+
+| Test | Passes when |
+| --- | --- |
+| One instance per allowlisted host | Each listed host gets one instance, made once; a different case maps to the same one; other values (`evil.example`, `app.example.evil.example`, a port, a trailing dot, an empty value) get none, and the cache does not grow. |
+| A forged `Host` changes no link | A listed host's reset mail carries a link on its own origin, whatever `X-Forwarded-Host`, `Forwarded` and `Origin` say. |
+| The cookie is host-only | The session cookie is `__Host-session`, `Secure`, `Path=/`, with no `Domain`, and the other host's instance refuses its token. |
+| One shared store | The same token is valid on both hosts' instances: the cookie scope is the only wall. |
+| The origin check | A write is allowed from the host's own origin and refused from the other host, an unknown origin and no origin. |
+| Over HTTP | A forged `Host` gets `421` and no mail; a listed host with forged forwarding headers gets `202` and a link on its own origin; a write from the other host's origin gets `403`. |
+
+<Code code={testTs} lang="ts" title="src/several-hostnames.test.ts" />
