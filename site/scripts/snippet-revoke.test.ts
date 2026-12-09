@@ -1,8 +1,9 @@
 // The guides' revoke routes answer the client `{ revoked }` only: the
 // `sessionId` that `sessions.revoke` answers is the session's store key, and
 // a sample that passed `result.value` through would teach readers to send it
-// out (A087). The NestJS guide's own app.test.ts needs Postgres, Redis and
-// the generated Prisma client, so the controller is called here directly.
+// out (A087). The NestJS guide's controller builds on the Node server guide's
+// auth.ts (Postgres, Redis and the generated Prisma client), so it is called
+// here directly, over in-memory stores.
 import { describe, expect, it } from 'bun:test';
 import { createAuth, type RequestMeta, type StoredSession } from '@noctcore/auth';
 import { memoryStores, plainHasher, recordingMailer } from '@noctcore/auth/testing';

@@ -4,26 +4,18 @@ description: The NestJS module, with the guard order, the CSRF middleware, the t
 ---
 
 import { Code } from '@astrojs/starlight/components';
+import KitCode from '../../../components/docs/KitCode.astro';
 import StarterKit from '../../../components/docs/StarterKit.astro';
 import accountControllerTs from '../../../../snippets/build/nestjs/account.controller.ts?raw';
 import apiKeysControllerTs from '../../../../snippets/build/nestjs/api-keys.controller.ts?raw';
 import appModuleTs from '../../../../snippets/build/nestjs/app.module.ts?raw';
-import appTestTs from '../../../../snippets/build/nestjs/app.test.ts?raw';
 import authControllerTs from '../../../../snippets/build/nestjs/auth.controller.ts?raw';
 import deviceCodeControllerTs from '../../../../snippets/build/nestjs/device-code.controller.ts?raw';
-import oauthControllerTs from '../../../../snippets/build/nestjs/oauth.controller.ts?raw';
-import mainTs from '../../../../snippets/build/nestjs/main.ts?raw';
 import mailModuleTs from '../../../../snippets/build/nestjs/mail.module.ts?raw';
 
 `@noctcore/auth-nestjs` wires the core into a Nest app with the parts that are easy to get wrong done by default: every route needs a session unless it says otherwise, CSRF is checked before any guard, and the client IP behind a proxy cannot be left to chance. The core stays the same: the flows return `AuthResult` values and never throw HTTP errors, and the module only decides who gets through.
 
-This guide builds on [A Node server with Redis and Prisma](/auth/build/node-server/): `auth.ts` and `config.ts` there are used as they are. The OAuth, API key and device-code controllers further down use the `auth.ts` of their own guides ([Generic OIDC](/auth/build/oidc/), [API keys](/auth/build/api-keys/), [Device-code login](/auth/build/device-code/)) in its place. A full app with its tests, on Drizzle and PostgreSQL only (the same module and controllers, with the stores of [Drizzle stores](/auth/build/drizzle/)), is in [`examples/nestjs-drizzle`](https://github.com/noctcore/auth/tree/main/examples/nestjs-drizzle), a kit you can copy out and run on its own (its README has the steps):
-
-```sh
-npx degit noctcore/auth/examples/nestjs-drizzle my-app
-```
-
-The kit on `main` follows `main`, so it can use a change that is not released yet. For a copy that matches a release, add its release tag: `npx degit noctcore/auth/examples/nestjs-drizzle#v<version> my-app`. A tag copy works from the first release after 0.15.0: 0.15.0 and earlier tags hold examples that only run inside the repository.
+This guide builds on [A Node server with Redis and Prisma](/auth/build/node-server/): `auth.ts` and `config.ts` there are used as they are. The API key and device-code controllers further down use the `auth.ts` of their own guides ([API keys](/auth/build/api-keys/), [Device-code login](/auth/build/device-code/)) in its place. A full app with its tests, on Drizzle and PostgreSQL only (the same module and controllers, with the stores of [Drizzle stores](/auth/build/drizzle/)), is the [NestJS kit](#starter-kit), which you can copy out and run on its own. The `main.ts` lines, the OAuth controller and the compile test below are the kit's own files.
 
 ```sh
 bun add @noctcore/auth-nestjs @noctcore/auth @nestjs/common @nestjs/core @nestjs/platform-express
@@ -81,7 +73,9 @@ The predicate sees the method, the path (a global prefix included, no query stri
 
 ## CSRF before the body parsers
 
-<Code code={mainTs} lang="ts" title="src/main.ts" />
+In `main.ts`, between `NestFactory.create` and `app.listen`:
+
+<KitCode kit="nestjs-drizzle" file="src/main.ts" region="boot" />
 
 Nest runs middleware, `CsrfMiddleware` included, after Express's body parsers. Without more, a forged unsafe request is read and parsed (up to the parser's size cap) before the middleware refuses it, and one over the cap is answered `413` by the parser instead of `403`. `csrfGate(app)` is the same check as plain Express middleware, for `main.ts`:
 
@@ -121,9 +115,9 @@ The sessions routes name each session by its public `handle`, which is what `ses
 
 The plugins add flows, never routes, so each is a controller of yours. The guard order and the CSRF rule stay as above.
 
-**Sign in through a provider.** The start and the callback are `GET` routes marked `@Public()`: a visitor has no session, and the guard still resolves one when there is, so `@CurrentSession()` gives a link its session. A `GET` is a safe method, so no CSRF check applies to the provider's redirect back; the flow's own state cookie is the check. Redirect with `@Res()` and append every cookie, clearing the state cookie on every answer. Link and unlink are `POST` routes without `@Public()`, behind the CSRF check and `@RequireFreshAuth()`. The `oauth_failed`, `oauth_link_required`, `oauth_account_in_use`, `last_sign_in_method` and `email_domain_not_allowed` (a callback that would create an account at a denied domain) codes are yours to map to a status (`toPublicError` gives you the code).
+**Sign in through a provider.** The kit's controller below signs in through GitHub, with the `oauth` plugin set up in the kit's own `auth.ts` (the [Generic OIDC guide](/auth/build/oidc/) sets it up for any provider). The start and the callback are `GET` routes marked `@Public()`: a visitor has no session, and the guard still resolves one when there is, so `@CurrentSession()` gives a link its session. A `GET` is a safe method, so no CSRF check applies to the provider's redirect back; the flow's own state cookie is the check. Redirect with `@Res()` and append every cookie, clearing the state cookie on every answer. Link and unlink are `POST` routes without `@Public()`, behind the CSRF check and `@RequireFreshAuth()`. The `oauth_failed`, `oauth_link_required`, `oauth_account_in_use`, `last_sign_in_method` and `email_domain_not_allowed` (a callback that would create an account at a denied domain) codes are yours to map to a status (`toPublicError` gives you the code).
 
-<Code code={oauthControllerTs} lang="ts" title="src/oauth.controller.ts" />
+<KitCode kit="nestjs-drizzle" file="src/oauth.controller.ts" />
 
 **Device codes.** The CLI's start and poll routes read no cookie and send no `Origin`, so list both paths in `csrf.exempt` and mark them `@Public()`; the approval routes are signed-in and stay behind the CSRF check.
 
@@ -146,9 +140,9 @@ The `main.ts` in [CSRF before the body parsers](#csrf-before-the-body-parsers) c
 
 ## The compile test
 
-<Code code={appTestTs} lang="ts" title="test/app.test.ts" />
+<KitCode kit="nestjs-drizzle" file="tests/app.test.ts" />
 
-Boot the whole `AppModule` in a test. A provider Nest cannot resolve fails there, in CI, instead of on the first deploy. `describeRoutes(app)` lists every controller route with the rule the guard will apply (public or not, its roles, fresh auth), so the test can pin the list of open routes: opening a new one shows up in the diff as a change to that list. [`examples/nestjs-drizzle`](https://github.com/noctcore/auth/tree/main/examples/nestjs-drizzle) walks the unsafe routes too, after a page visit for the CSRF token, and runs the same app end to end on PostgreSQL.
+Boot the whole `AppModule` in a test. A provider Nest cannot resolve fails there, in CI, instead of on the first deploy. `describeRoutes(app)` lists every controller route with the rule the guard will apply (public or not, its roles, fresh auth), so the test can pin the list of open routes: opening a new one shows up in the diff as a change to that list. The kit's test above walks every other route too, unsafe ones included after a page visit for the CSRF token, and expects `401` with `session_expired` from each; its `bootApp` (in `tests/support.ts`) builds the module from a test configuration. The kit runs the same app end to end on PostgreSQL in `tests/e2e.int.test.ts`.
 
 ## Before going live
 
