@@ -2,7 +2,15 @@
 // replayed against the production build in a real browser.
 import { expect, newBrowser, test } from './fixtures';
 import { APP_ORIGIN, FOREIGN_ORIGIN } from './settings';
-import { actionId, cookie, newAccount, sessionId, signedInAs } from './support';
+import {
+  actionId,
+  cookie,
+  newAccount,
+  PASSWORD,
+  sessionId,
+  signedInAs,
+  uniqueEmail,
+} from './support';
 
 const SECRETS = [
   'e2e-auth-secret-that-is-at-least-32-bytes-long',
@@ -202,5 +210,59 @@ test.describe('Headers on every page', () => {
     await form.getByRole('button', { name: 'Create account' }).click();
     await expect(form.getByLabel('Email', { exact: true })).toHaveAttribute('aria-invalid', 'true');
     expect(blocked).toEqual([]);
+  });
+
+  test('redirects keep the nonce CSP and no-store, and plain no-JS Server Action POSTs work', async ({
+    browser,
+  }) => {
+    const noJs = await newBrowser(browser, { javaScriptEnabled: false });
+
+    try {
+      const page = await noJs.newPage();
+
+      // A signed-out GET to /account redirects through presence.forward with no-store and the CSP.
+      const redirected = await page.request.get('/account', { maxRedirects: 0 });
+
+      expect(redirected.status()).toBe(307);
+      expect(redirected.headers()['location']).toBe('/login');
+      expect(redirected.headers()['cache-control']).toBe('private, no-store');
+
+      expect(redirected.headers()['content-security-policy']).toMatch(
+        /script-src 'self' 'nonce-[A-Za-z0-9+/=]+'/u,
+      );
+
+      expect(redirected.headers()['referrer-policy']).toBe('same-origin');
+
+      // First visit to /register: presence.forward hands out the CSRF cookie and forwards it to SSR.
+      const email = uniqueEmail('nojs');
+
+      await page.goto('/register');
+
+      const registerForm = page.getByRole('form', { name: 'Create an account' });
+
+      await registerForm.getByLabel('Email', { exact: true }).fill(email);
+      await registerForm.getByLabel('Password', { exact: true }).fill(PASSWORD);
+      await registerForm.getByRole('button', { name: 'Create account' }).click();
+      await expect(page.getByRole('status').filter({ hasText: 'Check your inbox' })).toBeVisible();
+
+      // Plain HTML form POST to sign in without JS: the proxy leaves the body unread.
+      await page.goto('/login');
+
+      const signInForm = page.getByRole('form', { name: 'Sign in' });
+
+      await signInForm.getByLabel('Email', { exact: true }).fill(email);
+      await signInForm.getByLabel('Password', { exact: true }).fill(PASSWORD);
+      await signInForm.getByRole('button', { name: 'Sign in' }).click();
+      await page.waitForURL('/account');
+      await expect(page.getByTestId('email')).toHaveText(email);
+      expect(await signedInAs(page)).toBe(email);
+
+      // Plain HTML form POST to sign out without JS.
+      await page.getByRole('form', { name: 'Sign out', exact: true }).getByRole('button').click();
+      await page.waitForURL('/login?notice=signed-out');
+      expect(await signedInAs(page)).toBeNull();
+    } finally {
+      await noJs.close();
+    }
   });
 });

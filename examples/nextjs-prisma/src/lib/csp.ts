@@ -24,27 +24,3 @@ export function contentSecurityPolicy(nonce: string, development: boolean): stri
     `form-action 'self' https://github.com`,
   ].join('; ');
 }
-
-/** The name and value of each cookie in a list of Set-Cookie headers. */
-export function setCookiePairs(setCookies: readonly string[]): Map<string, string> {
-  const pairs = new Map<string, string>();
-
-  for (const header of setCookies) {
-    const pair = header.split(';', 1)[0] ?? '';
-    const at = pair.indexOf('=');
-
-    if (at > 0) pairs.set(pair.slice(0, at).trim(), pair.slice(at + 1).trim());
-  }
-
-  return pairs;
-}
-
-/** A Cookie header with `set` in place of the cookies of the same names. */
-export function withCookies(header: string | null, set: ReadonlyMap<string, string>): string {
-  const kept = (header ?? '')
-    .split(';')
-    .map((pair) => pair.trim())
-    .filter((pair) => pair !== '' && !set.has(pair.slice(0, pair.indexOf('=')).trim()));
-
-  return [...kept, ...[...set].map(([name, value]) => `${name}=${value}`)].join('; ');
-}
