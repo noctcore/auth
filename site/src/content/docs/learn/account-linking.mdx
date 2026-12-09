@@ -90,7 +90,7 @@ Every flow carries a state of 256 random bits, a PKCE verifier and a nonce, all 
 
 **The destinations are configured.** Each provider has one `redirect_uri`, fixed at startup and never built from a request ([A130](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A130-redirect-uri-from-a-forged-host-header.test.ts)). The return path is an app-relative path from an allowlist, checked when the flow starts and stored with it; anything else becomes the fallback ([A136](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A136-open-redirect-through-the-oauth-return-path.test.ts)).
 
-**Requests to the provider are bounded.** Discovery, the keys and the code exchange go through one client: HTTPS only, no redirects, a timeout and a cap on the response size.
+**Requests to the provider are bounded.** Discovery, the keys and the code exchange go through one client: HTTPS only, no redirects, a timeout and a cap on the response size. The one exception is plain http to the exact loopback origin of a base URL you set on a built-in provider for a local stand-in (`baseUrl` on `github()` and `discord()`, `issuer` on `google()`), for that provider only; any other plain http base is refused at startup ([A201](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A201-downgrading-a-provider-base-url-to-plain-http.test.ts)). Such a base is also the provider's issuer, so an account made through a stand-in or a GitHub Enterprise Server never signs in at the public provider ([A202](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A202-crossing-issuers-through-a-provider-base-url.test.ts)).
 
 ### Taking the account back removes every link
 
@@ -156,6 +156,8 @@ The plugin's defaults written out. How to wire it, routes included: [Generic OID
 | [A144](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A144-a-named-provider-identity-keyed-on-the-address.test.ts) | A named provider's identity keyed on the address or the login | `plugins/oauth/github.ts`, `plugins/oauth/discord.ts`, `plugins/oauth/linking.ts` |
 | [A158](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A158-a-way-in-outliving-a-retried-email-revert.test.ts) | A way in outliving a retried email revert | `flows/email-change.ts`, `plugins/oauth/index.ts` |
 | [A197](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A197-finishing-an-oauth-flow-at-another-provider.test.ts) | Finishing a flow at another provider's callback | `plugins/oauth/callback.ts`, `plugins/oauth/authorize.ts` |
+| [A201](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A201-downgrading-a-provider-base-url-to-plain-http.test.ts) | Downgrading a built-in provider's base URL to plain http | `plugins/oauth/base-url.ts`, `plugins/oauth/http.ts`, `plugins/oauth/runtime.ts` |
+| [A202](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A202-crossing-issuers-through-a-provider-base-url.test.ts) | Crossing issuers through a built-in provider's base URL | `plugins/oauth/github.ts`, `plugins/oauth/google.ts`, `plugins/oauth/linking.ts` |
 
 </div>
 
