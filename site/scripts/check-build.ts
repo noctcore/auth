@@ -11,7 +11,10 @@ import { changelogProblems } from './changelog-checks';
 import { checkSite, type Page } from './link-check';
 
 const BASE = '/auth';
-const DIST = join(resolve(dirname(fileURLToPath(import.meta.url)), '..'), 'dist');
+const SITE = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const DIST = join(SITE, 'dist');
+const HOOKS_SOURCE = join(SITE, '..', 'packages/auth/src/core/hooks.ts');
+const HOOKS_PAGE = join(SITE, 'src/content/docs/reference/hooks.mdx');
 
 function walk(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
@@ -40,6 +43,40 @@ function pagePath(file: string): string {
   return `${BASE}/${dir}`;
 }
 
+/**
+ * The hook names the code defines (the members of `AuthHooks`), which must be
+ * the ones `mergeHooks` merges (`HOOK_NAMES`), and the names that have a row
+ * (`| \`name\` |`) on the hooks reference page, above its closing section.
+ * Reads the sources, so a hook added to the code without a row fails the build.
+ */
+function hookProblems(source: string, page: string): string[] {
+  const body = /export interface AuthHooks<[^\n]*\{\n([\s\S]*?)\n\}\n/u.exec(source)?.[1] ?? '';
+  const listed = /const HOOK_NAMES: [^=]*= \[([\s\S]*?)\];/u.exec(source)?.[1] ?? '';
+  const defined = [...body.matchAll(/^ {2}(\w+): /gmu)].map((m) => m[1] ?? '');
+  const merged = [...listed.matchAll(/'(\w+)'/gu)].map((m) => m[1] ?? '');
+  const table = page.split('\n## Where the table comes from')[0] ?? '';
+  const rows = [...table.matchAll(/^\| `(\w+)` \|/gmu)].map((m) => m[1] ?? '');
+  const problems: string[] = [];
+
+  // A parse that finds nothing must fail, not pass with nothing to compare.
+  if (defined.length === 0) problems.push('no hook found in the AuthHooks interface of core/hooks.ts');
+  if (merged.length === 0) problems.push('no name found in HOOK_NAMES of core/hooks.ts');
+  if (!page.includes('\n## Where the table comes from')) problems.push('reference/hooks.mdx lost its closing section');
+
+  for (const name of defined)
+    if (!merged.includes(name)) problems.push(`hook ${name} is not in HOOK_NAMES, so mergeHooks drops it`);
+  for (const name of merged)
+    if (!defined.includes(name)) problems.push(`HOOK_NAMES lists ${name}, which AuthHooks does not define`);
+  for (const name of defined)
+    if (!rows.includes(name)) problems.push(`hook ${name} has no row on reference/hooks.mdx`);
+  for (const name of rows)
+    if (!defined.includes(name)) problems.push(`reference/hooks.mdx has a row for ${name}, which is not a hook`);
+  for (const name of new Set(rows))
+    if (rows.filter((row) => row === name).length > 1) problems.push(`reference/hooks.mdx has ${name} twice`);
+
+  return problems;
+}
+
 if (!existsSync(join(DIST, 'index.html'))) {
   console.error('check-build: dist/index.html was not emitted');
   process.exit(1);
@@ -60,6 +97,10 @@ if (!changelog) {
 } else {
   failures.push(...changelogProblems(changelog.html).map((p) => `${changelog.path}: ${p}`));
 }
+
+failures.push(
+  ...hookProblems(readFileSync(HOOKS_SOURCE, 'utf8'), readFileSync(HOOKS_PAGE, 'utf8')),
+);
 
 console.log(`check-build: ${pages.length} HTML pages, ${checked} references checked`);
 
