@@ -12,6 +12,7 @@
  *   one per use (`crypto/keys.ts`).
  * - `SEALED_PURPOSE`: the purpose a ciphertext names in its context and its
  *   plaintext, so no other ciphertext of the app opens as one.
+ * - `RETIRED_PURPOSE`: purposes no longer in use, kept only so none is reused.
  *
  * The values are stored data: a deployed app holds rows filed under them and
  * HMACs keyed by them, so a value never changes (`purpose-derivations.test.ts`

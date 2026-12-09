@@ -106,7 +106,7 @@ Every key is derived from each secret too, so these keep verifying during the gr
 - session handles: a handle listed before the rotation still revokes its session, and `sessions.list` shows the new handles at once;
 - two-factor recovery codes, through the plugins' keyed hashes.
 
-Sessions and invitations never depend on the secret: an invitation token is stored as a SHA-256, under no key. An invitation created before 0.6 was stored under a keyed hash and is no longer accepted, rotation or not.
+Sessions and invitations never depend on the secret: an invitation token is stored as a SHA-256, under no key. An invitation created before 0.6 was stored under a keyed hash and is no longer accepted, whatever `previousSecret` holds.
 
 Remove `previousSecret` once the longest-lived value has expired: the trusted-device cookie (`throttle.lockout.deviceMaxAge`), and the recovery codes that users made before the rotation, which never expire. Ask every user with a factor to make a new set first, counting from the point where every instance runs the new `secret` (after the second deploy of a rolling deploy; a set made earlier is made under the old secret and stops working when `previousSecret` goes), or accept that their old codes stop working. Leave the key out, or pass `undefined`, when no rotation is under way: an empty string is not "unset", and startup refuses it as shorter than the minimum.
 
@@ -114,8 +114,7 @@ Remove `previousSecret` once the longest-lived value has expired: the trusted-de
 
 - outstanding codes and device cookies;
 - every session handle: a client holding an old one gets `{ revoked: false }` and must list again (see [Session handles](/auth/learn/sessions-and-expiry/#session-handles));
-- every recovery code of the two-factor plugin, because their HMAC key is derived from the secret: have every user with a factor regenerate their recovery codes;
-- invitations created before 0.6, found through a fallback lookup under their old keyed hash until they expire.
+- every recovery code of the two-factor plugin, because their HMAC key is derived from the secret: have every user with a factor regenerate their recovery codes.
 
 Sessions themselves never depend on the secret, so no rotation signs anyone out.
 
