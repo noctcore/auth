@@ -46,7 +46,7 @@ export const MESSAGES: Readonly<Record<AuthErrorCode | AdapterCode, string>> = {
 
 /** Where the kit's mail goes: its demo mailer prints instead of sending. */
 export const MAIL_HINT =
-  'In this kit the mail is printed in the server terminal (or written to MAIL_OUTBOX).';
+  'In this kit the mail is not sent: under npm run dev its link is printed in the server terminal, or every mail is written to the MAIL_OUTBOX file when that is set.';
 
 /** What the verification page says once the address is confirmed: signed in, or not. */
 export const CONFIRMED = {

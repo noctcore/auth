@@ -94,7 +94,7 @@ export const auth = createAuth({
     verifyEmail: (token) => `${config.origin}/verify-email#${token}`,
     resetPassword: (token) => `${config.origin}/reset-password#${token}`,
   },
-  mailer: createMailer(config.mailOutbox),
+  mailer: createMailer(config.mailOutbox, process.env['NODE_ENV'] === 'development'),
   plugins: githubSignIn ? [githubSignIn] : [],
 });
 
