@@ -1,0 +1,59 @@
+---
+title: Going to production
+description: A checklist to read before going live, one line per item, each with the attack it prevents and the section that explains it.
+---
+
+:::caution[Pre-1.0]
+The packages are on npm, but they are not ready for production yet, and the API may change until 1.0.
+:::
+
+The settings that matter in production are spread across the configuration reference, the Learn pages and the startup checks. This page puts them in one list. Each line names what to set, the attack or failure it prevents (so you can judge a deviation), and the section that explains it. Go through it once before real users sign in, and again after a change to your hosting.
+
+When a startup check refuses a setting, the fix is the one the check names, never a looser value: see [A startup check refuses a setting](/auth/start/troubleshooting/#startup-refused). Nothing on this page asks you to relax a default.
+
+## Secrets
+
+- **A secret of 32 random bytes or more, kept in your secret store.** `secret` keys the code hashes, the trusted-device cookies and the plugins' keyed hashes; startup refuses a shorter one. Prevents: whoever holds it forging device cookies and code HMACs. [Configuration: required](/auth/reference/configuration/#required).
+- **A CSRF secret that differs from `secret`.** Prevents: one leaked value signing both CSRF tokens and device cookies. [Configuration: required](/auth/reference/configuration/#required).
+- **Rotate with `previousSecret`, then remove it.** Deploy the new value in `secret` and the old one in `previousSecret`; after a suspected leak, rotate without `previousSecret`. Prevents: a leaked old secret staying valid for good. [What rotating the secret does](/auth/reference/configuration/#what-rotating-the-secret-does).
+
+## Network and cookies
+
+- **Serve over HTTPS and leave `session.cookie.secure` on.** The cookie is then `__Host-session`. Prevents: the cookie crossing the network in clear, and a sibling subdomain setting or overwriting it. [Cookies and desktop shells](/auth/learn/cookies-and-desktop-shells/#__host--whenever-the-cookie-is-secure).
+- **`trustedHops` equal to the proxies you run, and a way to check it.** From outside, send a made-up `X-Forwarded-For: 192.0.2.1` and confirm the IP the app sees is your own. Prevents: a client choosing its IP and getting a fresh rate limit on every request, or one proxy address shared by all users. [Trust proxy and client IPs](/auth/learn/trust-proxy-and-client-ips/#finding-your-own-hop-count).
+- **`csrf.allowedOrigins` holding only your own origins.** Keep the origin and fetch-metadata checks and the token on. Prevents: another site making a signed-in browser send a request with the cookie attached. [CSRF](/auth/learn/csrf/#cross-site-origins-you-name).
+- **Every response about a session is `private, no-store`, and your CDN does not cache them.** The adapters set the header; set up the cache in front of the app as the page says. Prevents: a cache handing one visitor's session response to another. [Caches in front of the app](/auth/learn/trust-proxy-and-client-ips/#caches-in-front-of-the-app).
+- **Next.js 16.4.5 or newer within 16.** Prevents: the framework advisories fixed up to that release (a skipped proxy, cross-user cache disclosure). [Next.js versions and advisories](/auth/build/nextjs/#nextjs-versions-and-advisories).
+
+## Mail and background work
+
+- **A mailer that enqueues a job and returns, with its own timeout, on a queue that retries.** The library hands each mail over once and never retries. Prevents: the response time telling an attacker which addresses have accounts, and a mail lost when delivery fails. [Why `send` must enqueue](/auth/build/mail/#why-send-must-enqueue).
+- **`background.waitUntil` on a runtime that freezes after the response, or `await auth.flush()` on shutdown.** Pass `background.timeout` and `background.maxPending` as well. Prevents: a reset mail or a lock notice (the owner's warning that someone is guessing) lost when the process exits before it is handed over. [Keeping sends alive, and bounding them](/auth/build/mail/#keeping-sends-alive-and-bounding-them).
+- **A `logger`, and a look at `Mailer failed` and `Background task dropped`.** The default logger is silent. Prevents: a failing mailer that locks users out of reset, verification and email change for the rest of the hour without anyone seeing it. [A dropped or failed mail still spends the budget](/auth/build/mail/#a-dropped-or-failed-mail-still-spends-the-budget).
+
+## Stores
+
+- **A bounded Redis client (short timeouts, offline queue off), with `maxmemory-policy noeviction`.** Prevents: an outage hanging requests for over a minute, and an evicting Redis dropping a lockout counter (a free budget for the attacker) or a revocation epoch (a signed-out session valid again). [The Redis package](https://github.com/noctcore/auth/tree/main/packages/auth-redis#run-redis-with-noeviction).
+- **Persistence for account data kept in Redis.** The two-factor factor and recovery codes and the membership rows have no TTL: keep them only on a Redis with persistence (AOF), or put them in PostgreSQL. Prevents: a restart silently removing a user's second factor or an owner's seat. [Pick your stack: which store each plugin needs](/auth/start/choose-a-stack/#3-which-store-each-plugin-needs).
+- **A bounded database pool and the tables migrated.** Prevents: an outage hanging every request, and sign-in failing with `internal` because a table is missing. [Drizzle stores](/auth/build/drizzle/#set-it-up), [Troubleshooting](/auth/start/troubleshooting/#tables-missing).
+- **A cleanup job for expired rows, on an indexed `expiresAt`.** Delete expired tokens, and on PostgreSQL sessions and counters too. Prevents: tables that grow without bound from visitors who never come back (each OAuth start leaves a state row, for example). [The cleanup job and its index](/auth/build/without-redis/#the-cleanup-job-and-its-index), [Drizzle: the cleanup job](/auth/build/drizzle/#the-cleanup-job).
+
+## Passwords and abuse limits
+
+- **The breach check on, and a decision for when the service is down.** `pwnedPasswords()` fails open: an outage accepts the password and is logged, counted and audited. Prevents: sign-ups with passwords from known breaches, which credential stuffing tries first. [Passwords: ask whether it has leaked](/auth/learn/passwords/#ask-whether-it-has-leaked), [say why it was unavailable](/auth/learn/passwords/#say-why-it-was-unavailable).
+- **Lockout and door limits read against your traffic.** The defaults hold per account and IP, per account and per door; check that a busy office behind one IP or a test suite does not trip them, and raise a limit only for a reason you can state. Prevents: password guessing and mail flooding at a rate you did not choose. [Every door has its own limit](/auth/learn/brute-force-and-lockout/#every-door-has-its-own-limit).
+
+## Records
+
+- **An `audit` sink, with a retention you chose.** The library stores no audit rows itself; the sink is yours, and so are who can read it and how long it keeps the IPs and user agents in each event. Prevents: an intruder's sign-in, a lock or an email revert leaving no record. [Configuration: collaborators](/auth/reference/configuration/#collaborators).
+
+## Keeping up
+
+- **Exact version pins until 1.0.** Install with `--save-exact` and upgrade on purpose, reading the changelog first; only the latest 0.x release gets security fixes, so plan to upgrade. Prevents: an unreviewed change to an API that is still moving. [Changelog](/auth/changelog/).
+- **A way to hear about advisories.** Watch the repository on GitHub with the security alerts option, and report a problem in the library through the private channel. Prevents: running a known-vulnerable version because nobody told you. [How to report](/auth/security/#how-to-report).
+
+## Next
+
+- [Getting started](/auth/start/getting-started/): the app this list is for.
+- [Troubleshooting](/auth/start/troubleshooting/): symptom, cause and fix.
+- [Security defaults](/auth/security/) and the [threat model](/auth/security/threat-model/): what the library does, and what your app still owns.
