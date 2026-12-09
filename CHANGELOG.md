@@ -7,6 +7,46 @@ Every `@noctcore/auth*` package shares one version, so one section covers all of
 > [!WARNING]
 > Early 0.x releases are not meant for production apps yet. The API may have breaking changes before 1.0.
 
+## 0.16.0 (2026-12-09)
+
+### Behaviour changes and actions needed
+
+- `@noctcore/auth-nextjs`: Add `requestMeta()` for Server Components and `presenceProxy(...).forward(request, headers)` for extra request headers such as a nonce CSP. ([#483](https://github.com/noctcore/auth/pull/483), [docs](https://noctcore.github.io/auth/build/nextjs/))
+
+  **Action needed:** `PresenceProxy` is now a callable interface with a required `forward` method rather than a plain function type, so code that annotates its own function as `PresenceProxy` must add `forward` or type it from the value `presenceProxy(...)` returns.
+
+  <details><summary>Details</summary>
+
+  `nextAuth.requestMeta()` builds `RequestMeta` (client IP through the adapter's `trustedHops` rule, user agent and origin) from `next/headers` using the same code path `action()` and `route()` use, and awaits `connection()` so pages calling it render per request. Server Components that call core flows directly (such as `auth.apiKeys.list({ session, meta })`) no longer need a hand-rolled `clientIp` helper.
+
+  `presenceProxy(...).forward(request, requestHeaders)` forwards extra headers on the request passed to Next.js (such as a per-request `Content-Security-Policy` carrying a nonce) without reading or cloning the request body so Server Action POST requests keep working. Redirects and `Set-Cookie` handouts behave unchanged, existing request headers are preserved, and any name on the denylist throws `AuthConfigError` (case-insensitive): `cookie`, `origin`, `sec-fetch-site`, `host`, `authorization`, `forwarded`, `x-real-ip`, `user-agent`, `next-action`, `rsc`, `next-url`, `transfer-encoding`, `connection`, `upgrade`, Next.js 16's `INTERNAL_HEADERS` (`x-middleware-rewrite`, `x-middleware-redirect`, `x-middleware-set-cookie`, `x-middleware-skip`, `x-middleware-override-headers`, `x-middleware-next`, `x-now-route-matches`, `x-matched-path`, `x-nextjs-data`, `x-next-internal-go-token`, `x-nextjs-switchyard-connection`, `x-next-resume-state-length`, `next-resume`), the prefixes `x-forwarded-*`, `x-middleware-*`, `next-router-*` and `content-*` (except `content-security-policy` and `content-security-policy-report-only`), and the configured CSRF header (`csrf.headerName`).
+
+  </details>
+
+- `@noctcore/auth`, `@noctcore/auth-trpc`: Add the `email_unverified` public code for OAuth linking from an unverified account, and export `OAuthFlows` and `oauthFlows(auth)` from `@noctcore/auth/oauth`. ([#481](https://github.com/noctcore/auth/pull/481), [docs](https://noctcore.github.io/auth/learn/account-linking/))
+
+  **Behaviour change:** `auth.oauth.authorizeLink` and the OAuth link callback now answer `email_unverified` instead of `forbidden` when the signed-in account's own address is not verified.
+
+  **Action needed:** `AuthErrorCode` gains `email_unverified`, so exhaustive `Record<AuthErrorCode, ...>` maps and `never` switches need an entry for it, status maps that fall back for unknown codes should map `email_unverified` like `forbidden` (`403`), and clients matching `forbidden` for this refusal should match `email_unverified`. `auth.oauth` is now typed through `OAuthFlows` with `readonly` members, so code assigning to a property on `auth.oauth` (such as `auth.oauth.callback = ...`) no longer compiles.
+
+  <details><summary>Details</summary>
+
+  Both `authorizeLink` and the callback half of a link flow run for a signed-in user with a fresh live session, so telling the caller their own address is unverified leaks no third-party account state and lets a UI prompt them to confirm their address. The `oauth.link_refused` audit row (reason `email_unverified`) is unchanged. Accepting an invitation for an unverified account keeps answering `forbidden`, because `acceptWithoutSession` runs without a session and must not become an enumeration oracle. `@noctcore/auth-trpc` maps `email_unverified` to `FORBIDDEN` in `AUTH_ERROR_TRPC_CODES`.
+
+  `@noctcore/auth/oauth` also exports the `OAuthFlows<A>` and `OAuthCapableAuth<A>` types and the `oauthFlows(auth)` accessor. Apps that install `oauth()` conditionally (for example when provider credentials are optional at startup) can read `oauthFlows(auth)` as `OAuthFlows<A> | null` with session attributes preserved and no type cast.
+
+  </details>
+
+### Fixes
+
+- `@noctcore/auth`, `@noctcore/auth-drizzle`: Document `search_path` setup for custom PostgreSQL schemas in `@noctcore/auth-drizzle` and update the `urls.verifyEmail` JSDoc on `Referrer-Policy`. ([#478](https://github.com/noctcore/auth/pull/478), [docs](https://noctcore.github.io/auth/build/drizzle/))
+
+  <details><summary>Details</summary>
+
+  The `@noctcore/auth-drizzle` README now shows the `node-postgres` and `postgres.js` options for keeping auth tables on a custom schema's `search_path` and notes that `node-postgres` ignores Prisma's `?schema=` URL parameter while `postgres.js` fails to connect with it. The `urls.verifyEmail` JSDoc in `@noctcore/auth` now recommends putting tokens in the fragment with `Referrer-Policy: same-origin` (safe site-wide), or in the path with `Referrer-Policy: no-referrer` on that page only (posting via `fetch`, since site-wide `no-referrer` sends `Origin: null` on plain form posts).
+
+  </details>
+
 ## 0.15.2 (2026-12-09)
 
 ### Fixes

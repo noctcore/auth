@@ -1,5 +1,9 @@
 # @noctcore/auth-redis
 
+## 0.16.0
+
+No changes of its own: every `@noctcore/auth*` package is released together. See the [0.16.0 release notes](https://github.com/noctcore/auth/releases/tag/v0.16.0).
+
 ## 0.15.2
 
 No changes of its own: every `@noctcore/auth*` package is released together. See the [0.15.2 release notes](https://github.com/noctcore/auth/releases/tag/v0.15.2).

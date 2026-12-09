@@ -1,6 +1,6 @@
 {
   "name": "@noctcore/auth-nestjs",
-  "version": "0.15.2",
+  "version": "0.16.0",
   "description": "NestJS module for @noctcore/auth: a closed-by-default session guard, CSRF middleware, decorators and trust-proxy setup.",
   "license": "MIT",
   "type": "module",
@@ -46,7 +46,7 @@
     "test": "vitest run --coverage"
   },
   "dependencies": {
-    "@noctcore/auth": "0.15.2"
+    "@noctcore/auth": "0.16.0"
   },
   "devDependencies": {
     "@nestjs/common": "12.6.3",

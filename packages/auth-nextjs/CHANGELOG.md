@@ -1,5 +1,15 @@
 # @noctcore/auth-nextjs
 
+## 0.16.0
+
+Release notes for every `@noctcore/auth*` package in 0.16.0, with the full text of each entry: [v0.16.0](https://github.com/noctcore/auth/releases/tag/v0.16.0).
+
+### Minor Changes
+
+- Add `requestMeta()` for Server Components and `presenceProxy(...).forward(request, headers)` for extra request headers such as a nonce CSP. ([#483](https://github.com/noctcore/auth/pull/483), [docs](https://noctcore.github.io/auth/build/nextjs/))
+
+  **Action needed:** `PresenceProxy` is now a callable interface with a required `forward` method rather than a plain function type, so code that annotates its own function as `PresenceProxy` must add `forward` or type it from the value `presenceProxy(...)` returns.
+
 ## 0.15.2
 
 Release notes for every `@noctcore/auth*` package in 0.15.2, with the full text of each entry: [v0.15.2](https://github.com/noctcore/auth/releases/tag/v0.15.2).

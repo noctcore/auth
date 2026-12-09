@@ -1,6 +1,6 @@
 {
   "name": "@noctcore/auth-drizzle",
-  "version": "0.15.2",
+  "version": "0.16.0",
   "description": "Drizzle ORM user and token stores for @noctcore/auth, and PostgreSQL session and counter stores.",
   "license": "MIT",
   "type": "module",
@@ -56,7 +56,7 @@
     "test:integration": "vitest run --config vitest.integration.config.ts --passWithNoTests"
   },
   "dependencies": {
-    "@noctcore/auth": "0.15.2"
+    "@noctcore/auth": "0.16.0"
   },
   "devDependencies": {
     "@types/node": "^22.20.7",

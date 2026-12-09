@@ -1,5 +1,13 @@
 # @noctcore/auth-drizzle
 
+## 0.16.0
+
+Release notes for every `@noctcore/auth*` package in 0.16.0, with the full text of each entry: [v0.16.0](https://github.com/noctcore/auth/releases/tag/v0.16.0).
+
+### Patch Changes
+
+- Document `search_path` setup for custom PostgreSQL schemas in `@noctcore/auth-drizzle` and update the `urls.verifyEmail` JSDoc on `Referrer-Policy`. ([#478](https://github.com/noctcore/auth/pull/478), [docs](https://noctcore.github.io/auth/build/drizzle/))
+
 ## 0.15.2
 
 Release notes for every `@noctcore/auth*` package in 0.15.2, with the full text of each entry: [v0.15.2](https://github.com/noctcore/auth/releases/tag/v0.15.2).
