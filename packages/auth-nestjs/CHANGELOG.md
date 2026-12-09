@@ -1,5 +1,13 @@
 # @noctcore/auth-nestjs
 
+## 0.15.2
+
+Release notes for every `@noctcore/auth*` package in 0.15.2, with the full text of each entry: [v0.15.2](https://github.com/noctcore/auth/releases/tag/v0.15.2).
+
+### Patch Changes
+
+- The package READMEs link the NestJS kit at its new path, `examples/nestjs-drizzle`, where `examples/nestjs` no longer exists. ([#455](https://github.com/noctcore/auth/pull/455), [docs](https://noctcore.github.io/auth/build/nestjs/))
+
 ## 0.15.1
 
 Release notes for every `@noctcore/auth*` package in 0.15.1, with the full text of each entry: [v0.15.1](https://github.com/noctcore/auth/releases/tag/v0.15.1).

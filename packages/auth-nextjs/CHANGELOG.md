@@ -1,5 +1,15 @@
 # @noctcore/auth-nextjs
 
+## 0.15.2
+
+Release notes for every `@noctcore/auth*` package in 0.15.2, with the full text of each entry: [v0.15.2](https://github.com/noctcore/auth/releases/tag/v0.15.2).
+
+### Patch Changes
+
+- `@noctcore/auth-nextjs` now loads outside a bundler under the `react-server` condition, as Next.js loads server code: it imports `next/headers.js`. ([#474](https://github.com/noctcore/auth/pull/474))
+
+- The `@noctcore/auth-nextjs` README links the Next.js kit at its new path, `examples/nextjs-prisma`, where `examples/nextjs` no longer exists. ([#473](https://github.com/noctcore/auth/pull/473), [docs](https://noctcore.github.io/auth/build/nextjs/))
+
 ## 0.15.1
 
 Release notes for every `@noctcore/auth*` package in 0.15.1, with the full text of each entry: [v0.15.1](https://github.com/noctcore/auth/releases/tag/v0.15.1).

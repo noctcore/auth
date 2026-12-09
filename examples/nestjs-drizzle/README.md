@@ -2,7 +2,7 @@
 
 A NestJS JSON API on `@noctcore/auth-nestjs` and `@noctcore/auth-drizzle`, with PostgreSQL as its only service: every table the auth needs, sessions and rate-limit counters included, lives next to your own `users` table, and every route needs a session unless it says `@Public()`.
 
-> Tested against @noctcore/auth 0.15.1 in CI. [Report a problem](https://github.com/noctcore/auth/issues/new?labels=area%3A+example)
+> Tested against @noctcore/auth 0.15.2 in CI. [Report a problem](https://github.com/noctcore/auth/issues/new?labels=area%3A+example)
 
 ## Stack
 
@@ -14,9 +14,9 @@ A NestJS JSON API on `@noctcore/auth-nestjs` and `@noctcore/auth-drizzle`, with 
 | @nestjs/core | 12.6.3 |
 | @nestjs/platform-express | 12.6.3 |
 | @nestjs/testing | 12.6.3 |
-| @noctcore/auth | ^0.15.1 |
-| @noctcore/auth-drizzle | ^0.15.1 |
-| @noctcore/auth-nestjs | ^0.15.1 |
+| @noctcore/auth | ^0.15.2 |
+| @noctcore/auth-drizzle | ^0.15.2 |
+| @noctcore/auth-nestjs | ^0.15.2 |
 | @node-rs/argon2 | 2.2.2 |
 | drizzle-orm | 0.45.4 |
 | pg | 8.23.1 |

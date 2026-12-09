@@ -1,6 +1,64 @@
 {
   "versions": [
     {
+      "version": "0.15.2",
+      "date": "2026-12-09",
+      "entries": [
+        {
+          "kind": "fix",
+          "packages": ["@noctcore/auth-drizzle", "@noctcore/auth-nestjs", "@noctcore/auth-trpc"],
+          "bump": "patch",
+          "summary": "The package READMEs link the NestJS kit at its new path, `examples/nestjs-drizzle`, where `examples/nestjs` no longer exists.",
+          "behaviourChange": null,
+          "actionNeeded": null,
+          "docs": "/build/nestjs/",
+          "body": "The NestJS kit moved to Drizzle and PostgreSQL only and was renamed. The `@noctcore/auth-drizzle` README now names it as its example app (it named `examples/basic`, which runs on Prisma).",
+          "pr": 455,
+          "issues": [334],
+          "commit": "1610fddb77418f11f341157d8f7a2d7bdc1b323b"
+        },
+        {
+          "kind": "fix",
+          "packages": ["@noctcore/auth-nextjs"],
+          "bump": "patch",
+          "summary": "`@noctcore/auth-nextjs` now loads outside a bundler under the `react-server` condition, as Next.js loads server code: it imports `next/headers.js`.",
+          "behaviourChange": null,
+          "actionNeeded": null,
+          "docs": null,
+          "body": "The adapter imported `next/headers` without an extension. `next` has no `exports` map, so Next.js and bundlers resolved it but Node's ESM loader threw `ERR_MODULE_NOT_FOUND`, for example in a Vitest test that imports your auth module from `node_modules`. Behaviour inside Next.js is unchanged. The adapter depends on `server-only`, which still throws outside the `react-server` condition, so a test or script must set it: `node --conditions=react-server`, or in Vitest 5 `test: { execArgv: ['--conditions=react-server'] }` together with `ssr: { resolve: { externalConditions: ['react-server'] } }`. With those settings a test that imports the adapter loads it without `server.deps.inline`.",
+          "pr": 474,
+          "issues": [468],
+          "commit": "3de3aaaa2cf5b401252ccfb2684b4cb8ad48945c"
+        },
+        {
+          "kind": "fix",
+          "packages": ["@noctcore/auth-nextjs"],
+          "bump": "patch",
+          "summary": "The `@noctcore/auth-nextjs` README links the Next.js kit at its new path, `examples/nextjs-prisma`, where `examples/nextjs` no longer exists.",
+          "behaviourChange": null,
+          "actionNeeded": null,
+          "docs": "/build/nextjs/",
+          "body": "The Next.js kit was renamed after its stack, Next.js with Prisma and Redis, beside the other kits named framework then ORM.",
+          "pr": 473,
+          "issues": [332],
+          "commit": "7282b643aa84d81e33523fc8f800222a6bfb854e"
+        },
+        {
+          "kind": "docs",
+          "packages": [],
+          "bump": null,
+          "summary": "A tRPC kit, `examples/trpc-prisma`: a tRPC 11 server on the fetch adapter and a browser client for every flow, with every store on Postgres through Prisma.",
+          "behaviourChange": null,
+          "actionNeeded": null,
+          "docs": "/build/trpc/",
+          "body": "The `@noctcore/auth-trpc` README now links the kit instead of saying there is no tRPC example app.",
+          "pr": 460,
+          "issues": [285, 335],
+          "commit": "fb96199170389ebda76b8d2823c8c7392b5bad2f"
+        }
+      ]
+    },
+    {
       "version": "0.15.1",
       "date": "2026-12-08",
       "entries": [
