@@ -61,6 +61,13 @@ describe('markdownBodyProblems', () => {
     ]);
   });
 
+  it('accepts the lowest real page (0.75) and fails a page cut to 35% (0.52)', () => {
+    const copy = (length: number) => `# T\n\n> D\n\n${'x'.repeat(length)}\n`;
+
+    expect(markdownBodyProblems('a.md', copy(750), 1000)).toEqual([]);
+    expect(markdownBodyProblems('a.md', copy(520), 1000)).toHaveLength(1);
+  });
+
   it('fails a copy that kept a sliver of its page', () => {
     expect(markdownBodyProblems('csrf.md', full, 4000)[0]).toContain('keeps 44 characters');
   });

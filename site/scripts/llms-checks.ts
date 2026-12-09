@@ -36,8 +36,12 @@ export function llmsIndexProblems(index: string): string[] {
   );
 }
 
-/** A Markdown copy must keep at least this share of the characters its page shows as text. */
-export const MIN_BODY_RATIO = 0.5;
+/**
+ * A Markdown copy must keep at least this share of the characters its page shows as text.
+ * Measured on the 658 built pages: the lowest is 0.75 (build/several-hostnames), the median
+ * 1.34. 0.65 leaves a margin under the lowest, and fails learn/csrf.md cut to 35% (0.52).
+ */
+export const MIN_BODY_RATIO = 0.65;
 
 /** The characters of text in a built page's content area, without SVG drawings and tags. */
 export function contentTextLength(html: string): number {
@@ -98,6 +102,9 @@ export function markdownBodyProblems(name: string, text: string, pageTextLength:
 /** Code samples the Markdown copies must hold byte for byte: a page's copy, and the file it shows. */
 export const VERBATIM_SAMPLES = [
   { copy: 'build/nextjs.md', sample: 'site/snippets/build/nextjs/lib/auth.ts' },
+  { copy: 'learn/csrf.md', sample: 'site/snippets/learn/csrf.ts' },
+  { copy: 'build/nestjs.md', sample: 'site/snippets/build/nestjs/account.controller.ts' },
+  { copy: 'build/nestjs.md', sample: 'site/snippets/build/nestjs/auth.controller.ts' },
 ] as const;
 
 /**
