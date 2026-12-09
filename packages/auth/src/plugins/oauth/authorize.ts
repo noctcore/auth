@@ -95,7 +95,7 @@ async function start(
   let url: URL;
 
   try {
-    url = await provider.authorizationUrl(secrets, providerContext(r));
+    url = await provider.authorizationUrl(secrets, providerContext(r, provider));
   } catch (error) {
     await core.tokens.redeemLink(STATE_PURPOSE, state);
 

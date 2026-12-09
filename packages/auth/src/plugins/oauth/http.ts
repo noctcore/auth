@@ -3,7 +3,9 @@
  * key set, the token endpoint, a provider's user API) goes through here:
  *
  * - HTTPS only, and redirects are refused, so a document cannot send the
- *   server to a plain-HTTP or internal address;
+ *   server to a plain-HTTP or internal address; the one exception is plain
+ *   http to the exact loopback origin of a base URL the app configured on a
+ *   built-in provider (a local stand-in, see base-url.ts);
  * - the app's timeout (default 5 s), so a slow provider cannot hold a
  *   request open;
  * - a cap on the response body (default 64 KiB), counted as it streams, so a
@@ -12,6 +14,7 @@
  *   such as GitHub's list of addresses); anything else throws an
  *   `OAuthError` whose reason names the status, never the body.
  */
+import { isAllowedUrlString } from './base-url';
 import { OAuthError } from './errors';
 
 export interface OAuthHttp {
@@ -34,6 +37,8 @@ export interface HttpSettings {
   readonly fetch: typeof fetch;
   readonly timeoutMs: number;
   readonly maxResponseBytes: number;
+  /** Plain http origins this client may call: the loopback bases of one built-in provider. Default none. */
+  readonly loopbackOrigins?: ReadonlySet<string>;
 }
 
 /** Reads the body, refusing it once it passes `max` bytes. */
@@ -91,16 +96,11 @@ function asList(value: unknown): unknown[] {
   return value;
 }
 
-/** Whether `url` is an absolute https URL. */
-export function isHttpsUrl(url: unknown): url is string {
-  if (typeof url !== 'string' || !URL.canParse(url)) return false;
-
-  return new URL(url).protocol === 'https:';
-}
-
 export function createHttp(settings: HttpSettings): OAuthHttp {
+  const loopbackOrigins = settings.loopbackOrigins ?? new Set<string>();
+
   const send = async (url: string, init: RequestInit): Promise<unknown> => {
-    if (!isHttpsUrl(url)) throw new OAuthError('not_https');
+    if (!isAllowedUrlString(url, loopbackOrigins)) throw new OAuthError('not_https');
 
     let response: Response;
 

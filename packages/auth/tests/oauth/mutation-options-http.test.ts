@@ -3,7 +3,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MemoryProviderAccountStore } from '../../src/testing';
 import { oauth, OAuthError, type OAuthProvider } from '../../src/plugins/oauth';
-import { createHttp, isHttpsUrl } from '../../src/plugins/oauth/http';
+import { isAllowedUrlString } from '../../src/plugins/oauth/base-url';
+import { createHttp } from '../../src/plugins/oauth/http';
 import { resolveSettings } from '../../src/plugins/oauth/options';
 import { STATE_PURPOSE } from '../../src/plugins/oauth/runtime';
 
@@ -90,8 +91,8 @@ describe('oauth options: http settings', () => {
   it('takes a URL given as a string only, for the client and for the redirect URI', async () => {
     const url = new URL('https://idp.example/x');
 
-    expect(isHttpsUrl(url)).toBe(false);
-    expect(isHttpsUrl('https://idp.example/x')).toBe(true);
+    expect(isAllowedUrlString(url, new Set())).toBe(false);
+    expect(isAllowedUrlString('https://idp.example/x', new Set())).toBe(true);
 
     expect(() => build({}, provider({ redirectUri: new URL(REDIRECT) }))).toThrow(
       /redirectUri must be an absolute/u,

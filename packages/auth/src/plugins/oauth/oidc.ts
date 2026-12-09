@@ -5,9 +5,10 @@
  *   are fetched through the plugin's HTTP client (HTTPS only, the app's
  *   timeout, a size cap, no redirects) and cached for `cacheTtl` (default 1
  *   hour, at most 24). The document's `issuer` must equal the configured
- *   one exactly, and every endpoint in it must be https. Every endpoint the
- *   plugin calls comes from the document at the configured issuer, never
- *   from a request. Concurrent sign-ins share one discovery fetch, and a
+ *   one exactly, and every endpoint in it must be https (plain http only on
+ *   the origin of a loopback issuer a named provider was pointed at, see
+ *   base-url.ts). Every endpoint the plugin calls comes from the document
+ *   at the configured issuer, never from a request. Concurrent sign-ins share one discovery fetch, and a
  *   failed one is remembered for 30 seconds, so an unreachable provider is
  *   not asked again by every request.
  * - The authorization request is built by `arctic`'s `OAuth2Client` with the
@@ -22,8 +23,8 @@
  *   when `email_verified` is the boolean `true`.
  */
 import { CodeChallengeMethod, OAuth2Client } from 'arctic';
+import { allowLoopbackBases, isAllowedUrlString } from './base-url';
 import { OAuthError } from './errors';
-import { isHttpsUrl } from './http';
 import {
   ID_TOKEN_ALGORITHMS,
   verifyIdTokenWithAliases,
@@ -74,21 +75,30 @@ const DISCOVERY_RETRY_MS = 30_000;
 /** The key set is fetched again for an unknown `kid` at most this often. */
 const KEY_REFRESH_INTERVAL_MS = 60_000;
 
-function endpoint(document: Record<string, unknown>, name: string): string {
+/** An endpoint of the document: https, or plain http on the origin of a loopback issuer a named provider was given. */
+function endpoint(
+  document: Record<string, unknown>,
+  name: string,
+  loopbackOrigins: ReadonlySet<string>,
+): string {
   const value = document[name];
 
-  if (!isHttpsUrl(value)) throw new OAuthError(`discovery_${name}`);
+  if (!isAllowedUrlString(value, loopbackOrigins)) throw new OAuthError(`discovery_${name}`);
 
   return value;
 }
 
-function checkOptions(options: OidcProviderOptions): void {
+function checkOptions(options: OidcProviderOptions, loopbackOrigins: ReadonlySet<string>): void {
   checkProviderId(options.id);
   checkRedirectUri(options.id, options.redirectUri);
 
   const issuer: unknown = options.issuer;
 
-  if (!isHttpsUrl(issuer) || new URL(issuer).search !== '' || new URL(issuer).hash !== '')
+  if (
+    !isAllowedUrlString(issuer, loopbackOrigins) ||
+    new URL(issuer).search !== '' ||
+    new URL(issuer).hash !== ''
+  )
     throw new AuthConfigError(
       `oidc ${options.id}: issuer must be an https URL without a query or fragment`,
     );
@@ -112,13 +122,22 @@ function checkOptions(options: OidcProviderOptions): void {
 }
 
 /**
- * What a named provider built on this one adds, never an app option:
- * other documented spellings of its issuer that an ID token's `iss` may
- * carry (Google's `accounts.google.com`). The stored issuer stays the
- * configured one.
+ * What a named provider built on this one adds, never an app option.
  */
 export interface OidcInternals {
+  /**
+   * Other documented spellings of its issuer that an ID token's `iss` may
+   * carry (Google's `accounts.google.com`). The stored issuer stays the
+   * configured one.
+   */
   readonly issuerAliases?: readonly string[];
+  /**
+   * The origin of an issuer the named provider already checked with
+   * `checkBaseUrl`: when it is plain http (a loopback host), the issuer and
+   * the discovery endpoints may be plain http on that origin, and nowhere
+   * else.
+   */
+  readonly loopbackOrigins?: readonly string[];
 }
 
 /** A generic OpenID Connect provider, configured by its issuer. */
@@ -131,7 +150,9 @@ export function oidcProvider(
   options: OidcProviderOptions,
   internals: OidcInternals,
 ): OAuthProvider {
-  checkOptions(options);
+  const loopbackOrigins: ReadonlySet<string> = new Set(internals.loopbackOrigins ?? []);
+
+  checkOptions(options, loopbackOrigins);
 
   const cacheTtlMs = configMilliseconds(`oidc ${options.id}: cacheTtl`, options.cacheTtl, '1h');
 
@@ -145,6 +166,7 @@ export function oidcProvider(
   const scopes = [...(options.scopes ?? ['openid', 'email'])];
   const algorithms = [...(options.algorithms ?? ['RS256'])];
   const issuerAliases = [...(internals.issuerAliases ?? [])];
+
   const client = new OAuth2Client(clientId, clientSecret, redirectUri);
 
   let discovery: Cached<Discovery> | null = null;
@@ -195,9 +217,9 @@ export function oidcProvider(
       throw new OAuthError('discovery_pkce');
 
     const value = {
-      authorizationEndpoint: endpoint(document, 'authorization_endpoint'),
-      tokenEndpoint: endpoint(document, 'token_endpoint'),
-      jwksUri: endpoint(document, 'jwks_uri'),
+      authorizationEndpoint: endpoint(document, 'authorization_endpoint', loopbackOrigins),
+      tokenEndpoint: endpoint(document, 'token_endpoint', loopbackOrigins),
+      jwksUri: endpoint(document, 'jwks_uri', loopbackOrigins),
       sendsIssuer: document['authorization_response_iss_parameter_supported'] === true,
     };
 
@@ -229,7 +251,7 @@ export function oidcProvider(
     return value;
   }
 
-  return {
+  const provider: OAuthProvider = {
     id: options.id,
     issuer,
     redirectUri,
@@ -289,4 +311,6 @@ export function oidcProvider(
       };
     },
   };
+
+  return allowLoopbackBases(provider, [...loopbackOrigins]);
 }

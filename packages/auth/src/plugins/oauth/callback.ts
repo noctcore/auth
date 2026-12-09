@@ -118,7 +118,7 @@ async function finish<A>(
     identity = checkedIdentity(
       await provider.exchange(
         { code, codeVerifier: secrets.codeVerifier, nonce: secrets.nonce, issuer },
-        providerContext(r),
+        providerContext(r, provider),
       ),
     );
   } catch (error) {
