@@ -201,6 +201,10 @@ export function requireEsmOnlyEntries(
   run: RequireRunner = runNodeRequire,
   log: (line: string) => void = console.log,
 ): void {
+  // Strict while @noctcore/auth-nestjs publishes no `require` condition so this
+  // step cannot pass vacuously. If @noctcore/auth-nestjs ever ships a `require`
+  // condition again (leaving no ES module only package in the workspace), remove
+  // this empty-list error and update the workspace pin in scripts/check-consumer.test.ts.
   if (esmOnly.length === 0) {
     report(
       'no ES module only entry point was found to require from CommonJS: expected at least one entry without a require condition',
