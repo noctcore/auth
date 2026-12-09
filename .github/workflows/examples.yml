@@ -30,8 +30,9 @@ name: examples
 # user does. That run is not a required check: a failure is a red scheduled run
 # on main to read and fix.
 #
-# Pull requests run this only when a kit, a package or the export changes; every
-# push to main runs it, including the one that releases.
+# Pull requests run this only when a kit, a package, the export, the checker,
+# README.md, the build guides or the stack matrix page changes; every push to
+# main runs it, including the one that releases.
 on:
   push:
     branches: [main]
