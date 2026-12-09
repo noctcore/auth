@@ -13,6 +13,7 @@ import type { SessionToWrite } from '@noctcore/auth-nextjs';
 import { PROOF_FIELDS, type Proof, type Refused } from './action-state';
 import { auth } from './auth';
 import { field } from './form';
+import { parseSecondFactorProof } from './second-factor-proof';
 
 type Session = StoredSession<Record<string, never>>;
 
@@ -35,9 +36,6 @@ export function proofFor(code: string): Proof | null {
 export function refused(code: string, needs: Proof | null = proofFor(code)): Refused {
   return needs === null ? { ok: false, code } : { ok: false, code, needs };
 }
-
-/** A recovery code is 10 characters with a dash; an authenticator code is 6 digits. */
-const isTotp = (code: string): boolean => /^\d{6}$/u.test(code);
 
 // #region with-proof
 /**
@@ -70,7 +68,7 @@ export async function withProof<T>(
   if (code !== '') {
     const proved = await auth.twoFactor.stepUp({
       session,
-      proof: { kind: isTotp(code) ? 'totp' : 'recovery-code', code },
+      proof: parseSecondFactorProof(code),
       meta,
     });
 

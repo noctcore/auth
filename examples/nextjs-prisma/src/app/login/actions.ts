@@ -6,6 +6,7 @@ import type { ActionState } from '@/lib/action-state';
 import { auth, nextAuth } from '@/lib/auth';
 import { field } from '@/lib/form';
 import { refused } from '@/lib/proof';
+import { parseSecondFactorProof } from '@/lib/second-factor-proof';
 import { passWithRememberedDevice } from '@/lib/two-factor';
 
 /** What sign-in answers a user with two-step sign-in: the challenge the next form carries. */
@@ -68,7 +69,7 @@ export const secondFactor = nextAuth.action(
 
     const result = await auth.twoFactor.verifyChallenge({
       challenge: field(form, 'challenge'),
-      proof: { kind: /^\d{6}$/u.test(code) ? 'totp' : 'recovery-code', code },
+      proof: parseSecondFactorProof(code),
       rememberDevice: form.get('rememberDevice') === 'on',
       meta,
     });

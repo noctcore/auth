@@ -43,8 +43,10 @@ test('turns on two-step sign-in, answers the challenge, and remembers the device
   await form.getByRole('button', { name: 'Continue' }).click();
   await expect(form.getByRole('alert')).toContainText('not valid');
 
-  // The next step's code: the one that turned it on is spent.
-  await field.fill(totp(secret, Date.now(), 1));
+  // The next step's code: the one that turned it on is spent. Grouped with a space, as authenticator apps show it.
+  const challengeCode = totp(secret, Date.now(), 1);
+
+  await field.fill(`${challengeCode.slice(0, 3)} ${challengeCode.slice(3)}`);
   await form.getByLabel('Remember this device for 30 days').check();
   await form.getByRole('button', { name: 'Continue' }).click();
   await page.waitForURL('/account');
@@ -105,7 +107,12 @@ test('turning it off after the window asks for the password, then a code', async
 
   const code = block.getByRole('group', { name: 'Enter a code to turn off two-step sign-in' });
 
-  await code.getByLabel(/authenticator app/u).fill(totp(secret, Date.now(), 1));
+  const stepUpCode = totp(secret, Date.now(), 1);
+
+  await code
+    .getByLabel(/authenticator app/u)
+    .fill(`${stepUpCode.slice(0, 3)} ${stepUpCode.slice(3)}`);
+
   await block.getByRole('button', { name: 'Confirm and continue' }).click();
   await expect(block.getByText('Off', { exact: true })).toBeVisible();
   await expect(block.getByRole('button', { name: 'Set up two-step sign-in' })).toBeVisible();

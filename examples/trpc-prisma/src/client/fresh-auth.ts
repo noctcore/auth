@@ -6,6 +6,14 @@ import { h, replace, uid } from './dom';
 import { createForm, password, type FormHandle } from './form';
 import { api, authCode } from './trpc';
 
+const SIX_DIGITS = /^\d{6}$/u;
+const WHITESPACE = /\s/gu;
+
+/** Six digits (whitespace ignored) are a TOTP code; anything else is a recovery code. */
+export function secondFactorMethod(code: string): 'totp' | 'recovery-code' {
+  return SIX_DIGITS.test(code.replace(WHITESPACE, '')) ? 'totp' : 'recovery-code';
+}
+
 interface Prompt {
   readonly title: (purpose: string) => string;
   readonly hint: string;
@@ -59,7 +67,7 @@ const codePrompt: Prompt = {
         const code = form.value('code');
 
         await api.twoFactorStepUp.mutate({
-          method: /^\d{6}$/u.test(code) ? 'totp' : 'recovery-code',
+          method: secondFactorMethod(code),
           code,
         });
 
