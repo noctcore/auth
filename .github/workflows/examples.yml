@@ -37,10 +37,12 @@ on:
     branches: [main]
   pull_request:
     paths:
+      - 'README.md'
       - 'examples/**'
       - 'packages/**'
       - 'scripts/export-example.ts'
       - 'scripts/check-kits.ts'
+      - 'site/src/content/docs/build/**'
       - 'site/src/content/docs/start/choose-a-stack.mdx'
       - 'scripts/package-tarballs.ts'
       - 'tsconfig.base.json'
