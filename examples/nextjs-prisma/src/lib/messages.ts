@@ -47,5 +47,8 @@ const FALLBACK = 'Something went wrong. Try again in a moment.';
 export function messageFor(code: string): string {
   if (Object.hasOwn(AUTH_ERROR_MESSAGES, code)) return AUTH_ERROR_MESSAGES[code as AuthErrorCode];
 
-  return OTHER_MESSAGES[code] ?? FALLBACK;
+  // Own keys only: a code from the query such as `constructor` gets the fallback.
+  if (Object.hasOwn(OTHER_MESSAGES, code)) return OTHER_MESSAGES[code] ?? FALLBACK;
+
+  return FALLBACK;
 }
