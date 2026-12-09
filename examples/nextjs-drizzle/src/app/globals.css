@@ -690,7 +690,7 @@ main {
 
 .method {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 1rem;
   padding: 0.875rem 0;
@@ -852,9 +852,16 @@ main {
 }
 
 @media (max-width: 480px) {
+  .method,
   .session {
     align-items: flex-start;
     flex-direction: column;
+  }
+
+  .method-form {
+    justify-items: start;
+    text-align: left;
+    max-width: none;
   }
 }
 

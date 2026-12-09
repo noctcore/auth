@@ -137,7 +137,7 @@ test('links GitHub to a password account, signs in with it, and unlinks it', asy
   await linkForm.getByRole('button', { name: 'Link GitHub' }).click();
 
   await expect(linkForm.getByRole('alert')).toHaveText(
-    'Confirm your email address first, then try again.',
+    'Confirm your email address in the Email address section above, then try again.',
   );
 
   await expect(page).toHaveURL('/account');
@@ -197,7 +197,7 @@ test('the server refuses to link GitHub for an unconfirmed address or a stale pa
   await unconfirmedForm.getByRole('button', { name: 'Link GitHub' }).click();
 
   await expect(unconfirmedForm.getByRole('alert')).toHaveText(
-    'Confirm your email address first, then try again.',
+    'Confirm your email address in the Email address section above, then try again.',
   );
 
   await expect(page).toHaveURL('/account');
