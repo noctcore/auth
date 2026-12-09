@@ -203,12 +203,15 @@ order, and how do I know it works".
    test (`adapter/sqlite-counter-store.test.ts`) or an example app's (`examples/basic/tests/e2e.int.test.ts`,
    `examples/trpc-prisma/tests/router.test.ts`). Name
    the command and the services it needs.
-8. **Starter kit**, last, only in the guide that is a kit's `docsPage` in `examples/kits.json`: a
-   `## Starter kit` heading and `<StarterKit kit="<directory>" />` under it, nothing after. The
-   callout reads the degit command, the tag copy, the README link and the tested-against version
-   from `kits.json` and the package version. A guide with no kit gets none: it builds on a guide
-   that has one, and links that guide. `scripts/check-kit-code.ts` fails on a kit's guide without
-   the callout and on a callout anywhere else.
+8. **Starter kit**, last, only in a guide that is a kit's `docsPage` in `examples/kits.json`: a
+   `## Starter kit` heading and, under it, one `<StarterKit kit="<directory>" />` line per kit
+   whose `docsPage` is this guide (two kits on one guide, such as a Prisma and a Drizzle kit of
+   one framework, get two callouts, a blank line between them), nothing after. Each callout reads
+   the degit command, the tag copy, the README link and the tested-against version from
+   `kits.json`, the package version and the release tags. A guide with no kit gets none: it builds
+   on a guide that has one, and links that guide. `scripts/check-kit-code.ts` fails on a kit in
+   `kits.json` whose guide lacks its callout, on a callout for another guide's kit or a repeated
+   one, and on a callout on a page that is no kit's guide.
 
 ### Steps
 
@@ -277,11 +280,13 @@ guide's six files that the other guides build on, or a variant no kit runs).
 **Which ref the link names.** The tag of the current release, `v<version>` (the version of
 `@noctcore/auth` the kits are tested against), when that tag has the file. Otherwise `main`, and
 the line under the block says why: no release has the kit yet (a new kit, or a folder renamed since
-the release), or the file is newer than the release. The `<StarterKit>` callout offers the tag copy
-(`npx degit ...#v<version>`) by the same rule, on the kit's folder. Git answers from the checkout
-the site is built in, so the build needs the release tags: the docs workflow fetches them. Without
-the tag every link names `main` and the build prints a warning; nothing fails. The excerpt itself
-is always the code the site is built from, on `main`.
+the release), or the file was added after the release. The `<StarterKit>` callout offers the tag
+copy (`npx degit ...#v<version>`) by the same rule, on the kit's folder. Git answers from the
+checkout the site is built in, so the build needs the release tags: the docs workflow fetches them,
+and rebuilds the site when the release workflow has tagged a release (the version-packages merge
+deploys the site before the tag exists). Without the tag every link names `main`, the line says the
+release tag is not published yet, and the build prints a warning; nothing fails. The excerpt
+itself is always the code the site is built from, on `main`.
 
 **Renaming or deleting a region** breaks the page that shows it: search `site/src/content/docs`
 for the file name before you change a marker.

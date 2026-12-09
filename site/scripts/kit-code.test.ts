@@ -1,6 +1,9 @@
 // Kit code in the docs (src/kit-code.ts): the region markers, what a page
 // shows of a region, the "View in kit" ref, and the checks over the whole
 // tree that the docs build would otherwise fail on later.
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'bun:test';
 import {
   extractRegion,
@@ -42,10 +45,12 @@ describe('region markers', () => {
       ['# #region q', 'key: value', '# #endregion q'],
       ['/* #region q */', 'a { b: c; }', '/* #endregion q */'],
       ['<!-- #region q -->', '<p>hi</p>', '<!-- #endregion q -->'],
+      ['<!-- #region q --!>', '<p>hi</p>', '<!-- #endregion q --!>'],
       ['// #region q', 'model User {}', '// #endregion q'],
     ];
 
-    for (const lines of cases) expect(extractRegion(lines.join('\n'), FILE, 'q')).toBe(lines[1] ?? '');
+    for (const lines of cases)
+      expect(extractRegion(lines.join('\n'), FILE, 'q')).toBe(lines[1] ?? '');
   });
 
   it('removes the common indentation and blank edge lines', () => {
@@ -125,10 +130,99 @@ describe('the View in kit link', () => {
     );
   });
 
+  it('refuses a symbolic link that leaves the kit folder', () => {
+    const root = mkdtempSync(join(tmpdir(), 'kit-code-'));
+
+    try {
+      mkdirSync(join(root, 'examples', 'demo'), { recursive: true });
+      mkdirSync(join(root, 'packages', 'auth'), { recursive: true });
+      writeFileSync(
+        join(root, 'examples', 'kits.json'),
+        JSON.stringify({ kits: [{ name: 'Demo', directory: 'demo', docsPage: 'build/demo' }] }),
+      );
+      writeFileSync(join(root, 'packages', 'auth', 'package.json'), '{"version":"1.2.0"}');
+      writeFileSync(join(root, 'secret.ts'), 'export const secret = 1;');
+      writeFileSync(join(root, 'examples', 'demo', 'inside.ts'), 'export const inside = 1;');
+
+      try {
+        symlinkSync(join(root, 'secret.ts'), join(root, 'examples', 'demo', 'outside.ts'));
+        symlinkSync(
+          join(root, 'examples', 'demo', 'inside.ts'),
+          join(root, 'examples', 'demo', 'alias.ts'),
+        );
+      } catch {
+        // Windows without the symlink privilege: nothing to test here.
+        return;
+      }
+
+      const tags = tagWith();
+
+      expect(() => kitExcerpt({ kit: 'demo', file: 'outside.ts' }, root, tags)).toThrow(
+        /resolves outside examples\/demo/u,
+      );
+      expect(kitExcerpt({ kit: 'demo', file: 'alias.ts' }, root, tags).code).toBe(
+        'export const inside = 1;',
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it('refuses an unknown kit, a missing file and a path out of the kit', () => {
     expect(() => kitExcerpt({ kit: 'nope', file: 'a.ts' })).toThrow(/not in examples\/kits\.json/u);
     expect(() => kitExcerpt({ kit: 'basic', file: 'src/none.ts' })).toThrow(/does not exist/u);
     expect(() => kitExcerpt({ kit: 'basic', file: '../kits.json' })).toThrow(/inside examples/u);
+  });
+});
+
+describe('the Starter kit callouts', () => {
+  /** A repository with two kits on one guide, and that guide's text. */
+  function withGuide(text: string, run: (root: string) => void) {
+    const root = mkdtempSync(join(tmpdir(), 'kit-starter-'));
+
+    try {
+      mkdirSync(join(root, 'examples'), { recursive: true });
+      mkdirSync(join(root, 'site', 'src', 'content', 'docs', 'build'), { recursive: true });
+      writeFileSync(
+        join(root, 'examples', 'kits.json'),
+        JSON.stringify({
+          kits: [
+            { name: 'One', directory: 'one', docsPage: 'build/demo' },
+            { name: 'Two', directory: 'two', docsPage: 'build/demo' },
+          ],
+        }),
+      );
+      writeFileSync(join(root, 'site', 'src', 'content', 'docs', 'build', 'demo.mdx'), text);
+      writeFileSync(
+        join(root, 'site', 'src', 'content', 'docs', 'build', 'other.mdx'),
+        '# Other\n',
+      );
+      run(root);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+
+  const ending = (...kits: string[]) =>
+    `# Demo\n\n## Starter kit\n\n${kits.map((kit) => `<StarterKit kit="${kit}" />`).join('\n\n')}\n`;
+
+  it('accepts one callout for every kit that shares the guide, in any order', () => {
+    withGuide(ending('two', 'one'), (root) => expect(starterProblems(root)).toEqual([]));
+  });
+
+  it("reports a kit without its callout, another guide's kit and a repeat", () => {
+    withGuide(ending('one'), (root) =>
+      expect(starterProblems(root).join('\n')).toContain('missing: two'),
+    );
+    withGuide(ending('one', 'two', 'three'), (root) =>
+      expect(starterProblems(root).join('\n')).toContain("not this guide's kit: three"),
+    );
+    withGuide(ending('one', 'two', 'two'), (root) =>
+      expect(starterProblems(root).join('\n')).toContain('twice: two'),
+    );
+    withGuide('# Demo\n', (root) =>
+      expect(starterProblems(root).join('\n')).toContain('end the guide with "## Starter kit"'),
+    );
   });
 });
 

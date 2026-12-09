@@ -10,8 +10,9 @@
  * Everything comes from examples/kits.json, the current package version and
  * the release tags: the degit command, the tag copy (when the release tag has
  * the kit's folder, otherwise a note why not), the README link and the
- * version CI tests the kit against.
- * scripts/kit-code.test.ts checks that each kit's guide ends with it.
+ * version CI tests the kit against. Kits that share a guide get one line
+ * each under the one heading. scripts/check-kit-code.ts checks that every
+ * kit in examples/kits.json has its callout at the end of its guide.
  */
 import { Code } from '@astrojs/starlight/components';
 import { findKit, gitTags, MAIN_NOTE, refFor, REPO, testedVersion } from '../../kit-code';
