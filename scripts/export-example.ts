@@ -27,9 +27,18 @@
  *   bun run build && bun scripts/export-example.ts --pack <tarballs>
  *   bun scripts/export-example.ts <name> <dir> [--tarballs <tarballs> | --latest]
  *   bun scripts/export-example.ts --check-lock <dir>
+ *   bun scripts/export-example.ts --check-published <dir>
  *
- * `--check-lock`, run after `npm install` in a copy, fails unless every
- * `@noctcore/*` package in its package-lock.json came from a tarball.
+ * `--check-lock`, run after `npm install` in a tarball copy, fails unless
+ * package-lock.json has at least one `@noctcore/*` entry (matched by install
+ * path or `name`) and every one came from a `file:` tarball (no link entries
+ * or aliases to other packages).
+ *
+ * `--check-published`, run after `npm install` from the npm registry in
+ * `kit-smoke`, fails unless package-lock.json has at least one `@noctcore/*`
+ * entry (matched by install path or `name`) and every one lives under
+ * `node_modules/`, is not a link entry, names a published workspace package at
+ * its exact current version, and resolved from an `https://` URL.
  *
  * <dir> must be outside the repository (so no parent package.json, lockfile or
  * tsconfig leaks in) and empty or missing.
@@ -200,18 +209,285 @@ export function onLatest(manifest: KitManifest): KitManifest {
   };
 }
 
+const SCOPED_INSTALL_PATH = /(?:^|\/)node_modules\/(@noctcore\/[^/]+)$/u;
+
+const NODE_MODULES_PATH =
+  /^(?:node_modules\/(?:@[^/]+\/)?[^/]+\/)*node_modules\/(?:@[^/]+\/)?[^/]+$/u;
+
+function isNodeModulesPath(path: string): boolean {
+  if (!NODE_MODULES_PATH.test(path)) return false;
+
+  return !path.split('/').some((segment) => segment === '.' || segment === '..');
+}
+
+function isHttpsUrl(value: string): boolean {
+  try {
+    return new URL(value).protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+export interface LockfileEntry {
+  readonly name?: string;
+  readonly version?: string;
+  readonly resolved?: string;
+  readonly link?: boolean;
+}
+
+export interface Lockfile {
+  readonly packages?: Record<string, LockfileEntry>;
+}
+
+interface ScopedLockEntry {
+  readonly path: string;
+  readonly pathName: string | undefined;
+  readonly entryName: string | undefined;
+  readonly entry: Record<string, unknown> | undefined;
+  readonly label: string;
+}
+
+type LockfileRead =
+  | { readonly ok: true; readonly path: string; readonly lockfile: unknown }
+  | { readonly ok: false; readonly path: string; readonly error: string };
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function lockfilePackages(lockfile: unknown): Record<string, unknown> | undefined {
+  if (!isRecord(lockfile)) return undefined;
+
+  const pkgs = lockfile['packages'];
+
+  return isRecord(pkgs) ? pkgs : undefined;
+}
+
 /**
- * The `@noctcore/*` packages an npm lockfile installed from anywhere but a
- * `file:` tarball, as `path resolved`: empty when the copy tested the code
- * under test and nothing from the registry.
+ * Every non-root lockfile entry belonging to `@noctcore/*`, matched either by
+ * its `node_modules/@noctcore/<name>` install path or by its `name` field (for
+ * npm aliases such as `foo@npm:@noctcore/auth@x`).
  */
-export function registryInstalls(lockfile: {
-  packages?: Record<string, { resolved?: string }>;
-}): string[] {
-  return Object.entries(lockfile.packages ?? {})
-    .filter(([path]) => /(?:^|\/)node_modules\/@noctcore\/[^/]+$/u.test(path))
-    .filter(([, entry]) => !(entry.resolved ?? '').startsWith('file:'))
-    .map(([path, entry]) => `${path} ${entry.resolved ?? '(no resolved field)'}`);
+function scopedLockEntries(pkgs: Record<string, unknown>): ScopedLockEntry[] {
+  const entries: ScopedLockEntry[] = [];
+
+  for (const [path, raw] of Object.entries(pkgs)) {
+    if (path === '') continue;
+
+    const pathName = SCOPED_INSTALL_PATH.exec(path)?.[1];
+    const entry = isRecord(raw) ? raw : undefined;
+    const rawName = entry?.['name'];
+    const entryName = typeof rawName === 'string' && rawName !== '' ? rawName : undefined;
+    const isScopedName = entryName !== undefined && entryName.startsWith('@noctcore/');
+
+    if (pathName === undefined && !isScopedName) continue;
+
+    const label =
+      entryName !== undefined && entryName !== pathName ? `${path} (${entryName})` : path;
+
+    entries.push({ path, pathName, entryName, entry, label });
+  }
+
+  return entries;
+}
+
+function readLockfile(dir: string): LockfileRead {
+  const lockfilePath = join(resolve(dir), 'package-lock.json');
+
+  if (!existsSync(lockfilePath))
+    return { ok: false, path: lockfilePath, error: `no ${lockfilePath}: run npm install first` };
+
+  let text: string;
+
+  try {
+    text = readFileSync(lockfilePath, 'utf8');
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+
+    return { ok: false, path: lockfilePath, error: `cannot read ${lockfilePath}: ${detail}` };
+  }
+
+  try {
+    return { ok: true, path: lockfilePath, lockfile: JSON.parse(text) as unknown };
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+
+    return { ok: false, path: lockfilePath, error: `${lockfilePath} is not valid JSON: ${detail}` };
+  }
+}
+
+/**
+ * The `@noctcore/*` entries in an npm lockfile (top-level, nested, or aliased
+ * via `name`) that did not come from a `file:` tarball, plus structural errors
+ * when the lockfile has no `packages` map or no `@noctcore/*` entries at all.
+ * Empty when every `@noctcore/*` package came from a tarball.
+ */
+export function registryInstalls(lockfile: unknown): string[] {
+  const pkgs = lockfilePackages(lockfile);
+
+  if (pkgs === undefined) return ['package-lock.json has no packages map'];
+
+  const entries = scopedLockEntries(pkgs);
+
+  if (entries.length === 0) return ['no @noctcore/* package found in package-lock.json'];
+
+  const problems: string[] = [];
+
+  for (const { path, pathName, entryName, entry, label } of entries) {
+    if (entry === undefined) {
+      problems.push(`${label} (invalid entry)`);
+      continue;
+    }
+
+    const rawName = entry['name'];
+
+    if (rawName !== undefined && (typeof rawName !== 'string' || rawName === '')) {
+      problems.push(`${path} (invalid name field)`);
+      continue;
+    }
+
+    const rawLink = entry['link'];
+
+    if (rawLink !== undefined && typeof rawLink !== 'boolean') {
+      problems.push(`${label} (non-boolean link field)`);
+      continue;
+    }
+
+    const rawResolved = entry['resolved'];
+
+    const resolved =
+      typeof rawResolved === 'string' && rawResolved !== '' ? rawResolved : undefined;
+
+    if (rawLink === true) {
+      problems.push(`${label} ${resolved ?? '(link entry)'} (link)`);
+      continue;
+    }
+
+    if (pathName !== undefined && entryName !== undefined && entryName !== pathName) {
+      problems.push(`${path} aliased to ${entryName}`);
+      continue;
+    }
+
+    if (resolved === undefined || !resolved.startsWith('file:')) {
+      problems.push(`${label} ${resolved ?? '(no resolved field)'}`);
+    }
+  }
+
+  return problems;
+}
+
+/**
+ * Problems with a parsed `package-lock.json` against the published workspace
+ * packages. Every `@noctcore/*` entry in the resolved tree (top-level, nested,
+ * or aliased via `name`) must live under `node_modules/`, not be a `link`
+ * entry, belong to a published workspace package, match that package's exact
+ * version, and resolve from an `https://` registry URL. Fails closed when the
+ * lockfile has no `packages` map, when `packages` is empty, or when no
+ * `@noctcore/*` entries are present.
+ */
+export function publishedLockProblems(
+  lockfile: unknown,
+  packages: readonly PackageManifest[],
+): string[] {
+  const expected = new Map(packages.map((pkg) => [pkg.name, pkg.version]));
+
+  if (expected.size === 0) return ['no published workspace packages to check against'];
+
+  const pkgs = lockfilePackages(lockfile);
+
+  if (pkgs === undefined) return ['package-lock.json has no packages map'];
+
+  const entries = scopedLockEntries(pkgs);
+
+  if (entries.length === 0) return ['no @noctcore/* package found in package-lock.json'];
+
+  const problems: string[] = [];
+
+  for (const { path, pathName, entryName, entry, label } of entries) {
+    if (entry === undefined) {
+      problems.push(`${label} is not an object`);
+      continue;
+    }
+
+    const rawName = entry['name'];
+
+    if (rawName !== undefined && (typeof rawName !== 'string' || rawName === '')) {
+      problems.push(`${path} has an invalid name field`);
+      continue;
+    }
+
+    const rawLink = entry['link'];
+
+    if (rawLink !== undefined && typeof rawLink !== 'boolean') {
+      problems.push(`${label} has a non-boolean link field`);
+      continue;
+    }
+
+    const rawResolved = entry['resolved'];
+
+    const resolved =
+      typeof rawResolved === 'string' && rawResolved !== '' ? rawResolved : undefined;
+
+    if (rawLink === true) {
+      problems.push(
+        `${label} is a link entry (${resolved ?? 'no resolved field'}), expected a published package`,
+      );
+
+      continue;
+    }
+
+    if (!isNodeModulesPath(path)) {
+      problems.push(`${label} is outside node_modules, expected a published package`);
+      continue;
+    }
+
+    if (pathName !== undefined && entryName !== undefined && entryName !== pathName) {
+      problems.push(`${path} is aliased to ${entryName}`);
+      continue;
+    }
+
+    const name = entryName ?? pathName ?? '';
+    const want = expected.get(name);
+
+    if (want === undefined) {
+      problems.push(`${label} is not a published workspace package`);
+      continue;
+    }
+
+    const rawVersion = entry['version'];
+
+    const actualVersion =
+      typeof rawVersion === 'string' && rawVersion !== '' ? rawVersion : '(no version)';
+
+    if (rawVersion !== want) {
+      problems.push(`${label} is ${actualVersion}, expected ${want}`);
+      continue;
+    }
+
+    if (resolved === undefined || !isHttpsUrl(resolved)) {
+      problems.push(
+        `${label} resolved from ${resolved ?? '(no resolved field)'}, expected an https:// registry URL`,
+      );
+    }
+  }
+
+  return problems;
+}
+
+/**
+ * Checks `<dir>/package-lock.json` against the published workspace packages,
+ * failing closed on missing lockfile, broken JSON, or any problem reported by
+ * `publishedLockProblems`.
+ */
+export function checkPublishedLock(
+  dir: string,
+  packages: readonly PackageManifest[] = publishedPackages().map(({ manifest }) => manifest),
+): string[] {
+  const read = readLockfile(dir);
+
+  if (!read.ok) return [read.error];
+
+  return publishedLockProblems(read.lockfile, packages);
 }
 
 function fail(message: string): never {
@@ -292,25 +568,37 @@ function exportExample(
 function main(argv: readonly string[]): void {
   const [first = '', second = '', ...rest] = argv;
 
-  if (first === '--pack' && second !== '') {
+  if (first === '--pack' && second !== '' && rest.length === 0) {
     pack(resolve(second));
 
     return;
   }
 
-  if (first === '--check-lock' && second !== '') {
-    const lockfile = join(resolve(second), 'package-lock.json');
+  if (first === '--check-lock' && second !== '' && rest.length === 0) {
+    const read = readLockfile(second);
 
-    if (!existsSync(lockfile)) fail(`no ${lockfile}: run npm install first`);
+    if (!read.ok) fail(read.error);
 
-    const found = registryInstalls(
-      JSON.parse(readFileSync(lockfile, 'utf8')) as Parameters<typeof registryInstalls>[0],
-    );
+    const found = registryInstalls(read.lockfile);
 
     if (found.length > 0)
       fail(`@noctcore packages not installed from the tarballs:\n  - ${found.join('\n  - ')}`);
 
-    process.stdout.write(`${lockfile}: every @noctcore package came from a tarball\n`);
+    process.stdout.write(`${read.path}: every @noctcore package came from a tarball\n`);
+
+    return;
+  }
+
+  if (first === '--check-published' && second !== '' && rest.length === 0) {
+    const packages = publishedPackages().map(({ manifest }) => manifest);
+    const problems = checkPublishedLock(second, packages);
+
+    if (problems.length > 0)
+      fail(`published package check failed:\n  - ${problems.join('\n  - ')}`);
+
+    process.stdout.write(
+      `${join(resolve(second), 'package-lock.json')}: every @noctcore package matches the published workspace version\n`,
+    );
 
     return;
   }
@@ -319,10 +607,17 @@ function main(argv: readonly string[]): void {
   const tarballs = tarballsAt === -1 ? undefined : rest[tarballsAt + 1];
   const latest = rest.includes('--latest');
 
-  if (first === '' || second === '' || (tarballsAt !== -1 && !tarballs) || (latest && tarballs)) {
+  if (
+    first === '' ||
+    second === '' ||
+    first.startsWith('--') ||
+    (tarballsAt !== -1 && !tarballs) ||
+    (latest && tarballs)
+  ) {
     fail(
       'usage: bun scripts/export-example.ts --pack <tarballs>\n' +
         '       bun scripts/export-example.ts --check-lock <dir>\n' +
+        '       bun scripts/export-example.ts --check-published <dir>\n' +
         '       bun scripts/export-example.ts <name> <dir> [--tarballs <tarballs> | --latest]',
     );
   }
