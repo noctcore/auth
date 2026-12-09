@@ -1,0 +1,40 @@
+---
+/**
+ * A region of a starter kit file, read from examples/ when the page is built,
+ * so the guide and the kit share one copy of the code:
+ *
+ *   <KitCode kit="trpc-prisma" file="src/client/trpc.ts" region="client" />
+ *
+ * `kit` is the kit's directory, `file` its path inside the kit (the code
+ * block's title, as a copy of the kit has it), `region` a `#region` name in
+ * that file (leave it out for the whole file). Under the block, a "View in
+ * kit" link to the file on GitHub at the release tag, or at main when that
+ * tag does not have the file (and the line says why). A missing file or
+ * region, or a broken marker, fails the build. How to mark a region: README.md here, "Kit code in a guide".
+ */
+import { Code } from '@astrojs/starlight/components';
+import { kitExcerpt, MAIN_NOTE } from '../../kit-code';
+
+interface Props {
+  /** The kit's directory under examples/, as in examples/kits.json. */
+  kit: string;
+  /** The file's path inside the kit. */
+  file: string;
+  /** A `#region` name in the file; the whole file when left out. */
+  region?: string;
+}
+
+const { kit, file, region } = Astro.props;
+const excerpt = kitExcerpt(region === undefined ? { kit, file } : { kit, file, region });
+---
+
+<div class="nc-kit-code">
+  <Code code={excerpt.code} lang={excerpt.lang} title={excerpt.title} />
+  <p class="nc-kit-code__source">
+    <a href={excerpt.url}>View in kit</a>
+    <span>
+      <code>{excerpt.path}</code>
+      {excerpt.link.released ? ` at ${excerpt.link.ref}` : ` on main: ${MAIN_NOTE[excerpt.link.reason]}`}
+    </span>
+  </p>
+</div>

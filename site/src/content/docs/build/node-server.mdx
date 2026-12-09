@@ -5,6 +5,7 @@ description: The getting-started app grown into a production server, with config
 
 import { Aside, Code, Steps } from '@astrojs/starlight/components';
 import GuideSummary from '../../../components/docs/GuideSummary.astro';
+import StarterKit from '../../../components/docs/StarterKit.astro';
 import NodeServerWiring from '../../../components/docs/diagrams/NodeServerWiring.astro';
 import authTs from '../../../../snippets/build/node-server/auth.ts?raw';
 import configTs from '../../../../snippets/build/node-server/config.ts?raw';
@@ -29,13 +30,7 @@ import serverTs from '../../../../snippets/build/node-server/server.ts?raw';
   </Fragment>
 </GuideSummary>
 
-[Getting started](/auth/start/getting-started/) ends with a server that signs people in. This guide adds what it left out: configuration read and checked at startup, the client IP behind a proxy, the CSRF token layer, email verification, password reset and a session-aware route. The same pieces, with an end-to-end test, are in [`examples/basic`](https://github.com/noctcore/auth/tree/main/examples/basic), a kit you can copy out and run on its own (its README has the steps):
-
-```sh
-npx degit noctcore/auth/examples/basic my-app
-```
-
-The kit on `main` follows `main`, so it can use a change that is not released yet. For a copy that matches a release, add its release tag: `npx degit noctcore/auth/examples/basic#v<version> my-app`. A tag copy works from the first release after 0.15.0: 0.15.0 and earlier tags hold examples that only run inside the repository.
+[Getting started](/auth/start/getting-started/) ends with a server that signs people in. This guide adds what it left out: configuration read and checked at startup, the client IP behind a proxy, the CSRF token layer, email verification, password reset and a session-aware route. The same pieces, with an end-to-end test, are in the [`node:http` kit](#starter-kit) (`examples/basic`), which you can copy out and run on its own.
 
 The server is six files. Install and the Prisma schema are the same as in Getting started.
 
@@ -155,3 +150,7 @@ curl -si -b jar -X POST http://localhost:3000/api/register \
 | `GET /api/me` answers `401` with `session_expired` | a request without a session cookie gets no user           |
 
 For the whole flow, run the end-to-end test of [`examples/basic`](https://github.com/noctcore/auth/tree/main/examples/basic) against your Postgres and Redis: `DATABASE_URL=... REDIS_URL=... npm run test:integration` in a copy of the kit (`docker compose up -d --wait` there starts both on the ports it defaults to). It registers, signs in, verifies the address, reads the account and signs out; answers a wrong password and an unknown address with the same body; refuses cross-site and token-less writes, and a CSRF token minted for another session; binds signed-out tokens to the pre-session id; and checks the trusted-device cookie on sign-in.
+
+## Starter kit
+
+<StarterKit kit="basic" />
