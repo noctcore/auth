@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from 'next/server';
+import type { NextRequest, NextResponse } from 'next/server';
 import { config as appConfig, nextAuth } from '@/lib/auth';
 import {
   contentSecurityPolicy,
@@ -19,26 +19,12 @@ const targets = formTargets(appConfig.github !== null);
 /**
  * The presence proxy, plus a Content-Security-Policy with a nonce of its own
  * per request. Next.js reads the nonce from the policy on the request it
- * renders, so the policy goes on the forwarded request as well as on the
- * response.
+ * renders, so `presence.forward` adds the policy to the forwarded request
+ * without touching the body, and we also set it on the response.
  */
 export function proxy(request: NextRequest): NextResponse {
   const policy = contentSecurityPolicy(newNonce(), dev, targets);
-  const headers = new Headers(request.headers);
-
-  headers.set('content-security-policy', policy);
-
-  // Its own request with the same URL, method and headers but no body: the
-  // presence proxy reads only those, and the body stays unread for the action.
-  const answer = presence(new NextRequest(request.url, { method: request.method, headers }));
-
-  // A redirect, or a response that hands out cookies: the presence proxy
-  // already forwarded the request headers given to it, the policy included.
-  // Any other answer is a plain pass-through, so forward them here.
-  const response =
-    answer.headers.has('location') || answer.headers.getSetCookie().length > 0
-      ? answer
-      : NextResponse.next({ request: { headers } });
+  const response = presence.forward(request, { 'content-security-policy': policy });
 
   response.headers.set('content-security-policy', policy);
 
