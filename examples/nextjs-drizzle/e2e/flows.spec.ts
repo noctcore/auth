@@ -185,3 +185,11 @@ test('resets the password through the mailed link', async ({ browser, page }) =>
   expect(await signedInAs(resetPage)).toBe(email);
   await fresh.close();
 });
+
+test('a broken link fragment says the link is incomplete', async ({ page }) => {
+  // `%zz` does not decode: a link cut short or mangled by a mail client.
+  await page.goto('/verify-email#%zz');
+  await expect(page.getByText('This link is incomplete.', { exact: false })).toBeVisible();
+  await page.goto('/reset-password#%zz');
+  await expect(page.getByText('This link is incomplete.', { exact: false })).toBeVisible();
+});
