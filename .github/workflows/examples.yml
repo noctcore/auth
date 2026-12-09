@@ -131,7 +131,7 @@ jobs:
         run: bun run build && bun scripts/export-example.ts --pack "$RUNNER_TEMP/tarballs"
       - name: Export every kit outside the workspace
         run: |
-          for kit in basic nestjs-drizzle nextjs trpc-prisma; do
+          for kit in basic nestjs-drizzle nextjs trpc-prisma nextjs-drizzle; do
             if [ "$LATEST" = true ]; then
               bun scripts/export-example.ts "$kit" "$RUNNER_TEMP/kits/$kit" --latest
             else
@@ -143,7 +143,7 @@ jobs:
         env:
           POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
         run: |
-          for kit in basic nestjs-drizzle nextjs trpc-prisma; do
+          for kit in basic nestjs-drizzle nextjs trpc-prisma nextjs-drizzle; do
             docker exec "$POSTGRES_CONTAINER" createdb -U auth "kit_$kit"
           done
       # The Chromium build the basic, Next.js and tRPC kits' browser suites drive (about 150 MB).
@@ -151,7 +151,7 @@ jobs:
         if: env.LATEST != 'true'
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('examples/basic/package.json', 'examples/nextjs/package.json', 'examples/trpc-prisma/package.json') }}
+          key: playwright-${{ runner.os }}-${{ hashFiles('examples/basic/package.json', 'examples/nextjs/package.json', 'examples/trpc-prisma/package.json', 'examples/nextjs-drizzle/package.json') }}
       - name: basic · install, typecheck, test, integration
         working-directory: ${{ runner.temp }}/kits/basic
         env:
@@ -195,6 +195,19 @@ jobs:
           npm run typecheck
           npm test
           npm run test:integration
+      # Postgres only, like nestjs-drizzle: db:check is the
+      # auth-drizzle-check-migrations run over its drizzle/ folder.
+      - name: nextjs-drizzle · install, typecheck, migration check, test, integration
+        working-directory: ${{ runner.temp }}/kits/nextjs-drizzle
+        env:
+          DATABASE_URL: postgresql://auth:auth@localhost:5432/kit_nextjs-drizzle
+        run: |
+          npm install --no-audit --no-fund
+          if [ "$LATEST" != true ]; then bun "$GITHUB_WORKSPACE/scripts/export-example.ts" --check-lock .; fi
+          npm run typecheck
+          npm run db:check
+          npm test
+          npm run test:integration
 
   examples-standalone-os:
     name: examples-standalone · ${{ matrix.os == 'windows-latest' && 'windows' || 'macos' }}
@@ -227,7 +240,7 @@ jobs:
         run: bun run build && bun scripts/export-example.ts --pack "$RUNNER_TEMP/tarballs"
       - name: Export the node:http, Next.js and tRPC kits outside the workspace
         run: |
-          for kit in basic nextjs trpc-prisma; do
+          for kit in basic nextjs trpc-prisma nextjs-drizzle; do
             if [ "$LATEST" = true ]; then
               bun scripts/export-example.ts "$kit" "$RUNNER_TEMP/kits/$kit" --latest
             else
@@ -260,4 +273,15 @@ jobs:
           npm test
           npm run build
           # The unit tests hash with a fast test hasher: load the native Argon2 module once.
+          node --input-type=module -e "const { hash } = await import('@node-rs/argon2'); await hash('probe');"
+      - name: nextjs-drizzle · install, typecheck, migration check, test
+        working-directory: ${{ runner.temp }}/kits/nextjs-drizzle
+        run: |
+          npm install --no-audit --no-fund
+          if [ "$LATEST" != true ]; then bun "$GITHUB_WORKSPACE/scripts/export-example.ts" --check-lock .; fi
+          npm run typecheck
+          npm run db:check
+          npm test
+          # No unit test of this kit loads the native Argon2 module: hash once, so a
+          # binary that does not load on this system fails here.
           node --input-type=module -e "const { hash } = await import('@node-rs/argon2'); await hash('probe');"
