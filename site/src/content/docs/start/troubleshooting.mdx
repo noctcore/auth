@@ -209,7 +209,7 @@ Each entry gives what you see (a message, a result code or a behaviour), what ca
 
 **Fix.** Check `REDIS_URL`, the network and that Redis runs. Keep `maxmemory-policy noeviction` on it. Do not catch the store error and carry on as signed in. Catch it where you answer the request, answer 503, and log only the error name.
 
-**Why.** [Sessions and expiry](/auth/learn/sessions-and-expiry/#a-check-that-fails-signs-no-one-in).
+**Why.** [Sessions and expiry](/auth/learn/sessions-and-expiry/#a-check-that-fails-signs-no-one-in). What every other store does when it is down, and what to monitor, is in [When a store is down](/auth/learn/when-a-store-is-down/).
 
 ### The tables are missing
 
