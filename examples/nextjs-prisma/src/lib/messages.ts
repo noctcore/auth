@@ -17,6 +17,7 @@ export const AUTH_ERROR_MESSAGES: Readonly<Record<AuthErrorCode, string>> = {
   breached_password: 'This password appears in known data breaches. Choose another one.',
   password_not_set: 'This account has no password yet.',
   email_in_use: 'An account already uses this address.',
+  email_unverified: 'Confirm your email address first, then try again.',
   account_locked: 'Too many failed sign-ins. The account is locked for now.',
   captcha_failed: 'The captcha check failed. Try again.',
   captcha_unavailable: 'The captcha service is not answering. Try again in a moment.',

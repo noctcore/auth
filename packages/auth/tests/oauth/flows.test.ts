@@ -743,7 +743,7 @@ describe('oauth link from a session', () => {
     expect(
       await app.auth.oauth.authorizeLink({ session: bob.session, provider: 'acme', meta: meta() }),
     ).toMatchObject({
-      code: 'forbidden',
+      code: 'email_unverified',
       reason: 'email_unverified',
     });
 
@@ -866,7 +866,7 @@ describe('oauth link from a session', () => {
       await app.finish(app.idp.approve(second.url, 's'), app.cookieHeader(second), {
         session: ada.session,
       }),
-    ).toMatchObject({ code: 'forbidden', reason: 'email_unverified' });
+    ).toMatchObject({ code: 'email_unverified', reason: 'email_unverified' });
   });
 
   it('answers linked again for the same subject, and refuses a subject another account holds', async () => {

@@ -112,7 +112,7 @@ describe('a link from a session', () => {
       await app.finish(app.idp.approve(second.url, 's'), app.cookieHeader(second), {
         session: ada.session,
       }),
-    ).toMatchObject({ code: 'forbidden', reason: 'email_unverified' });
+    ).toMatchObject({ code: 'email_unverified', reason: 'email_unverified' });
 
     expect(rows(app, 'oauth.link_refused')).toEqual([
       { type: 'oauth.link_refused', userId: ada.userId, reason: 'email_unverified' },

@@ -33,6 +33,8 @@ export type AuthErrorCode =
   | 'password_not_set'
   /** Only when the app opted into `registration.revealExisting`. */
   | 'email_in_use'
+  /** The signed-in account's own address is not verified yet (for example linking an OAuth provider). */
+  | 'email_unverified'
   /** Only with `throttle.lockout.revealLocked`: the account is locked (`retryAfterSeconds` when temporary). */
   | 'account_locked'
   | 'captcha_failed'
