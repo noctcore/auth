@@ -1,10 +1,12 @@
 // Calls the kit's API key route the way a script, a CLI or a bot would:
 //   API_KEY=nxk_... npm run whoami
 // The key goes in the Authorization header only: never in the URL, where a
-// log or a proxy would keep it.
+// log or a proxy would keep it, and over https unless the server is this
+// machine (scripts/app-origin.ts).
 import process from 'node:process';
+import { appOrigin } from './app-origin';
 
-const origin = process.env['APP_ORIGIN'] ?? 'http://localhost:3100';
+const origin = appOrigin(process.env['APP_ORIGIN']);
 const key = process.env['API_KEY'];
 
 if (!key) {
