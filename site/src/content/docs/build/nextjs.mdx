@@ -94,6 +94,22 @@ bun add @noctcore/auth-nextjs @noctcore/auth next react
 
    The matcher should cover every page that renders a form, so the CSRF cookie is there when the form is posted. A page the proxy missed renders `csrfToken()` as `null`, and its form is refused, never let through.
 
+   To add extra request headers alongside the proxy (for example a per-request `Content-Security-Policy` carrying a nonce that Next.js reads while rendering), call `presence.forward(request, headers)` instead of cloning the `NextRequest`:
+
+   ```ts title="proxy.ts"
+   const presence = nextAuth.presenceProxy({ protect: ['/account'], signIn: '/login' });
+
+   export function proxy(request: NextRequest): NextResponse {
+     const policy = buildCsp(newNonce());
+     const response = presence.forward(request, { 'content-security-policy': policy });
+
+     response.headers.set('content-security-policy', policy);
+     return response;
+   }
+   ```
+
+   `forward()` leaves redirects and `Set-Cookie` answers intact, never reads or clones the request body (so Server Action `POST` requests keep working), preserves existing request headers, and refuses headers the adapter or Next.js relies on (`cookie`, `origin`, `sec-fetch-site`, `host`, `authorization`, `forwarded`, `x-real-ip`, `x-forwarded-*`, `x-middleware-*` and the configured CSRF header).
+
 3. ### Sign-in
 
    <Code code={loginActionsTs} lang="ts" title="app/login/actions.ts" />
@@ -152,6 +168,7 @@ bun add @noctcore/auth-nextjs @noctcore/auth next react
    - **Once per request.** The session is validated once per request (React's `cache`), however many components ask. `getSession()` answers the caller or `null`; `requireRole(role)` is `requireSession` with a role.
    - **Rendered per request.** Every session read awaits `connection()`, so a page that reads the session is never prerendered or cached with one user's data for another.
    - **`csrfToken()`** reads the token from the CSRF cookie the proxy handed out: `null` when the cookie is missing or stale, and a form posted without a token is refused.
+   - **`requestMeta()`** builds `RequestMeta` (client IP through `trustedHops`, user agent and origin) from `headers()` using the same code path `action()` and `route()` use, for flows a Server Component calls directly (such as `auth.apiKeys.list({ session, meta })`). It awaits `connection()` so the page renders per request.
    - **No cookie writes.** A Server Component cannot set cookies, so `setSession` and `signOut` are not available here; the adapter throws an `AuthConfigError` instead of losing a write. Write the session from an action or a route.
 
 7. ### A Route Handler
@@ -376,7 +393,7 @@ The peer range is `next` `>=16.4.5 <17` and `react` `>=19.0.0 <20`. The floor is
 ## Caching
 
 - **Never inside `'use cache'`.** Never put `getSession`, or anything that reads it, inside `'use cache'`: Next.js refuses `cookies()` there, and a cached result would be shared between users.
-- **Every read is per request.** `getSession`, `requireSession`, `requireRole` and `csrfToken` await `connection()`, so a page that calls one renders per request and is never prerendered.
+- **Every read is per request.** `getSession`, `requireSession`, `requireRole`, `csrfToken` and `requestMeta` await `connection()`, so a page that calls one renders per request and is never prerendered.
 - **Routes are never kept.** Every wrapped Route Handler response is `Cache-Control: private, no-store`, and so is a proxy response that hands out cookies and its redirect, so a shared cache never gives one visitor another's answer, pre-session or token. A `Cache-Control` your own proxy code sets on the response afterwards, a header rule in `next.config.js` and a CDN rule are outside the adapter: see [Caches in front of the app](/auth/learn/trust-proxy-and-client-ips/#caches-in-front-of-the-app).
 
 ## Testing your own actions

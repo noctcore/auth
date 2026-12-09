@@ -27,7 +27,7 @@ ApiKeyContext [interface]<U extends AuthUser = AuthUser>
 ApiKeyRefusalCode [type] = 'invalid_token' | 'forbidden' | 'rate_limited' | 'internal'
 ApiKeyRouteOptions [interface]
     readonly apiKey: { /** * The scope every request must hold, checked with the plugin's * `requireScope` (the key's scopes and `permits` for the owner now). * Required: a key route without a scope would serve every valid key. */ readonly scope: string; }
-createNextAuth [function]: <U extends AuthUser = AuthUser, A = unknown>(input: NextAuthOptions<U, A>) => { getSession(): Promise<SignedIn<U, A> | null>; requireSession: (checks?: GuardOptions) => Promise<GuardResult<SignedIn<U, A>>>; requireRole(role: string | readonly string[], checks?: Omit<GuardOptions, "role">): Promise<GuardResult<SignedIn<U, A>>>; csrfToken(): Promise<string | null>; csrfFieldName: string; csrfHeaderName: string; action: <Args extends readonly unknown[], R, const O extends EntryOptions | undefined = undefined>(body: (context: EntryContext<U, SessionMode<O>, A>, ...args: Args) => R | Promise<R>, entry?: O | undefined) => (...args: Args) => Promise<Refusal | R>; route: { <C>(handler: (request: Request, context: ApiKeyContext<U>, segment: C) => Response | Promise<Response>, entry: ApiKeyRouteOptions): (request: Request, segment: C) => Promise<Response>; <C, const O extends EntryOptions | undefined = undefined>(handler: (request: Request, context: EntryContext<U, SessionMode<O>, A>, segment: C) => Response | Promise<Response>, entry?: O | undefined): (request: Request, segment: C) => Promise<Response>; }; presenceProxy: (config: PresenceProxyOptions) => PresenceProxy; }
+createNextAuth [function]: <U extends AuthUser = AuthUser, A = unknown>(input: NextAuthOptions<U, A>) => { getSession(): Promise<SignedIn<U, A> | null>; requireSession: (checks?: GuardOptions) => Promise<GuardResult<SignedIn<U, A>>>; requireRole(role: string | readonly string[], checks?: Omit<GuardOptions, "role">): Promise<GuardResult<SignedIn<U, A>>>; requestMeta(): Promise<RequestMeta>; csrfToken(): Promise<string | null>; csrfFieldName: string; csrfHeaderName: string; action: <Args extends readonly unknown[], R, const O extends EntryOptions | undefined = undefined>(body: (context: EntryContext<U, SessionMode<O>, A>, ...args: Args) => R | Promise<R>, entry?: O | undefined) => (...args: Args) => Promise<Refusal | R>; route: { <C>(handler: (request: Request, context: ApiKeyContext<U>, segment: C) => Response | Promise<Response>, entry: ApiKeyRouteOptions): (request: Request, segment: C) => Promise<Response>; <C, const O extends EntryOptions | undefined = undefined>(handler: (request: Request, context: EntryContext<U, SessionMode<O>, A>, segment: C) => Response | Promise<Response>, entry?: O | undefined): (request: Request, segment: C) => Promise<Response>; }; presenceProxy: (config: PresenceProxyOptions) => PresenceProxy; }
 CsrfMode [type] = 'token' | 'origin'
 EntryContext [interface]<U extends AuthUser, S extends 'required' | 'optional', A = unknown>
     readonly meta: RequestMeta
@@ -75,7 +75,9 @@ NextCsrfOptions [interface]
     readonly headerName?: string
     readonly secrets: readonly (string | Uint8Array)[]
 NO_STORE [const]: "private, no-store"
-PresenceProxy [type] = (request: NextRequest) => NextResponse
+PresenceProxy [interface]
+    forward(request: NextRequest, requestHeaders: HeadersInit): NextResponse
+    (call) (request: NextRequest): NextResponse
 PresenceProxyOptions [interface]
     readonly protect: readonly (string | RegExp)[]
     readonly signIn: string
