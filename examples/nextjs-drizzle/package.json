@@ -1,0 +1,45 @@
+{
+  "name": "@noctcore/example-nextjs-drizzle",
+  "version": "0.0.0",
+  "private": true,
+  "description": "A Next.js App Router app on @noctcore/auth-nextjs with Drizzle and PostgreSQL only, GitHub sign-in, and its Playwright end-to-end suite.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "dev": "next dev --hostname 127.0.0.1 --port 3100",
+    "build": "next build",
+    "start": "next start --hostname 127.0.0.1 --port 3100",
+    "db:migrate": "tsx --env-file-if-exists=.env src/cli.ts migrate",
+    "db:cleanup": "tsx --env-file-if-exists=.env src/cli.ts cleanup",
+    "db:check": "auth-drizzle-check-migrations drizzle/ --user-table users",
+    "typecheck": "next typegen && tsc --noEmit",
+    "test": "vitest run",
+    "test:integration": "tsx --env-file-if-exists=.env src/cli.ts migrate && tsx e2e/install-browser.ts && playwright test",
+    "test:e2e": "playwright test"
+  },
+  "dependencies": {
+    "@fontsource-variable/manrope": "5.3.0",
+    "@fontsource/dm-mono": "5.3.0",
+    "@noctcore/auth": "^0.15.1",
+    "@noctcore/auth-drizzle": "^0.15.1",
+    "@noctcore/auth-nextjs": "^0.15.1",
+    "@node-rs/argon2": "2.2.2",
+    "drizzle-orm": "0.45.4",
+    "next": "16.5.0",
+    "pg": "8.23.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.2",
+    "@types/node": "22.20.7",
+    "@types/pg": "8.23.1",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "tsx": "4.23.15",
+    "typescript": "5.9.3",
+    "vitest": "5.1.2"
+  }
+}
