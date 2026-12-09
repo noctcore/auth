@@ -4,6 +4,7 @@ description: Sign-in with Discord through the OAuth plugin, keyed on the user id
 ---
 
 import { Code } from '@astrojs/starlight/components';
+import baseUrlsTs from '../../../../snippets/build/oidc/base-urls.ts?raw';
 import providersTs from '../../../../snippets/build/oidc/providers.ts?raw';
 
 `discord()` from `@noctcore/auth/oauth` signs users in with Discord over OAuth 2. There is no ID token: the provider reads who signed in from Discord's API with the access token. The state, PKCE, the `redirect_uri` and the linking rules are the plugin's own, the same as for [any provider](/auth/build/oidc/).
@@ -25,6 +26,7 @@ import providersTs from '../../../../snippets/build/oidc/providers.ts?raw';
 | `clientSecret` | required | Sent as HTTP Basic credentials to Discord's token endpoint. |
 | `redirectUri` | required | The registered redirect, exactly. |
 | `scopes` | `['identify', 'email']` | Must include `identify`, which `/users/@me` needs. Without `email` there is no address, so the account links and signs up only from inside a session. |
+| `baseUrl` | `'https://discord.com'` | The base every endpoint is built from (`<baseUrl>/oauth2/authorize`, `<baseUrl>/api/oauth2/token`, `<baseUrl>/api/v10/users/@me`), and the issuer: for a [test stand-in](#a-test-stand-in). |
 
 The plugin's `store` option takes a provider account store: `PrismaProviderAccountStore` from `@noctcore/auth-prisma` or `DrizzleProviderAccountStore` from `@noctcore/auth-drizzle` ([the store](/auth/build/oidc/#the-store)).
 
@@ -34,6 +36,14 @@ The plugin's `store` option takes a provider account store: `PrismaProviderAccou
 - **The address links only when `verified` is the boolean `true`.** Anything else counts as unverified: such an address neither links to an existing account nor creates one ([the linking rules](/auth/learn/account-linking/#the-linking-rules)).
 - **PKCE S256 on every flow.**
 - **The issuer is required on the callback.** Discord puts `iss=https://discord.com` on every authorization response (RFC 9207), so a callback without it, or with another value, is refused: a code from another provider cannot be passed off as Discord's. Accounts store `https://discord.com` as their issuer.
+
+## A test stand-in
+
+`baseUrl` points the provider at a local stand-in that an end-to-end suite runs in place of Discord. It is checked when the provider is created, on the URL as the parser reads it: `https:`, or `http:` only on a loopback host (`localhost`, an address in `127.0.0.0/8`, or `[::1]`), with no user name, password, query, fragment, space or control character; a path is kept and trailing slashes are removed. Anything else throws `AuthConfigError` at startup. The plugin's client calls plain http only on that exact origin, and only for this provider.
+
+The issuer follows the base: the stand-in must send `iss` equal to `baseUrl` (without a trailing slash) on its callback, and accounts made through it store that base, so they never sign in at Discord.
+
+<Code code={baseUrlsTs} lang="ts" title="src/oauth.ts" />
 
 ## What it does not do
 
