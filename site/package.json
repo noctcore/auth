@@ -9,7 +9,7 @@
     "preview": "ASTRO_TELEMETRY_DISABLED=1 astro preview",
     "typecheck": "ASTRO_TELEMETRY_DISABLED=1 astro sync && PRISMA_HIDE_UPDATE_MESSAGE=1 prisma generate --schema snippets/prisma/schema.prisma && tsc --noEmit && tsc -p snippets && bun scripts/check-kit-code.ts",
     "test": "bun test scripts --pass-with-no-tests",
-    "test:snippets": "node --test snippets/build/adapter/sqlite-counter-store.test.ts snippets/build/trpc/router.test.ts snippets/build/migrating-an-app/hasher.test.ts snippets/build/nextjs/lib/hops.test.ts"
+    "test:snippets": "node --test snippets/build/adapter/sqlite-counter-store.test.ts snippets/build/trpc/router.test.ts snippets/build/migrating-an-app/hasher.test.ts snippets/migrate/import.test.ts snippets/build/nextjs/lib/hops.test.ts"
   },
   "dependencies": {
     "@astrojs/starlight": "^0.43.2",
