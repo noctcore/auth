@@ -36,6 +36,7 @@ export const AUTH_ERROR_TRPC_CODES: Readonly<Record<AuthErrorCode, TRPC_ERROR_CO
   breached_password: 'BAD_REQUEST',
   password_not_set: 'BAD_REQUEST',
   email_in_use: 'CONFLICT',
+  email_unverified: 'FORBIDDEN',
   account_locked: 'FORBIDDEN',
   captcha_failed: 'BAD_REQUEST',
   captcha_unavailable: 'SERVICE_UNAVAILABLE',

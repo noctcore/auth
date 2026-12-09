@@ -89,7 +89,9 @@ describe('the audit rows of a refused authorize', () => {
     const bob = await app.passwordUser('bob@example.com', false);
     const ada = await app.passwordUser('ada@example.com');
 
-    await app.auth.oauth.authorizeLink({ session: bob.session, provider: 'acme', meta: meta() });
+    expect(
+      await app.auth.oauth.authorizeLink({ session: bob.session, provider: 'acme', meta: meta() }),
+    ).toMatchObject({ ok: false, code: 'email_unverified', reason: 'email_unverified' });
 
     expect(events(app).at(-1)).toMatchObject({
       type: 'oauth.link_refused',

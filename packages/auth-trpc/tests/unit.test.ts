@@ -18,6 +18,7 @@ import { initTRPC, TRPCError } from '@trpc/server';
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import {
+  AUTH_ERROR_TRPC_CODES,
   AuthedMiddleware,
   authErrorFormatter,
   createAuthContext,
@@ -28,6 +29,7 @@ import {
   MAX_TRUSTED_HOPS,
   RateLimitMiddleware,
   resetInspectionOutput,
+  toTRPCError,
   type AuthContextOptions,
   type AuthState,
   type AuthWriter,
@@ -484,6 +486,17 @@ describe('authErrorFormatter', () => {
       expect(JSON.stringify(formatted)).not.toContain('SECRET');
       expect(formatted.data).not.toHaveProperty('stack');
     }
+  });
+
+  it('maps email_unverified to FORBIDDEN, matching forbidden', () => {
+    expect(AUTH_ERROR_TRPC_CODES.email_unverified).toBe(AUTH_ERROR_TRPC_CODES.forbidden);
+    expect(AUTH_ERROR_TRPC_CODES.email_unverified).toBe('FORBIDDEN');
+
+    const error = toTRPCError({ code: 'email_unverified' });
+
+    expect(error.code).toBe('FORBIDDEN');
+    expect(error.message).toBe('email_unverified');
+    expect(error.auth).toEqual({ code: 'email_unverified' });
   });
 });
 

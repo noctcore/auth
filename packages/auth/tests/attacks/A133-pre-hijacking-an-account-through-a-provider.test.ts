@@ -68,6 +68,6 @@ describe('A133: pre-hijacking an account through a provider', () => {
         provider: 'acme',
         meta: meta(),
       }),
-    ).toMatchObject({ ok: false, code: 'forbidden', reason: 'email_unverified' });
+    ).toMatchObject({ ok: false, code: 'email_unverified', reason: 'email_unverified' });
   });
 });

@@ -618,6 +618,25 @@ describe('invitations accept', () => {
     expect(t.onAccept).not.toHaveBeenCalled();
   });
 
+  it('keeps answering forbidden (not email_unverified) for an unverified account, with or without a session', async () => {
+    const t = invitationApp({ acceptWithoutSession: true });
+    const inviter = await t.user({ canInvite: true });
+    const bob = await t.user({ email: 'bob@example.com', verified: false });
+    const { token } = await t.invite(inviter, 'bob@example.com');
+
+    expect(await t.auth.invitations.accept({ session: bob.session, token, meta: meta() })).toEqual({
+      ok: false,
+      code: 'forbidden',
+      reason: 'email_unverified',
+    });
+
+    expect(await t.auth.invitations.accept({ session: null, token, meta: meta() })).toEqual({
+      ok: false,
+      code: 'forbidden',
+      reason: 'email_unverified',
+    });
+  });
+
   it('refuses a second accept and an invitation spent meanwhile', async () => {
     const t = invitationApp();
     const inviter = await t.user({ canInvite: true });

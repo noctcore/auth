@@ -654,7 +654,7 @@ export async function linkIdentity<A>(
   const user = view.value;
 
   if (!user.emailVerified)
-    return refused(r, 'forbidden', 'email_unverified', meta, user.id, 'oauth.link_refused');
+    return refused(r, 'email_unverified', 'email_unverified', meta, user.id, 'oauth.link_refused');
 
   const existing = await store.find(provider.id, identity.subject);
 
