@@ -196,13 +196,19 @@ order, and how do I know it works".
    mapping, schemas, a second framework. Keep the headings' wording when you move them out of a
    step, so their anchors stay the same.
 6. **Before going live**, if the guide had it.
-7. **Check it works**, last. What to run (the guide's test sample, or a short `sh` session against
+7. **Check it works**. What to run (the guide's test sample, or a short `sh` session against
    the server the guide builds) and a two-column table `| You observe | It shows |` or
    `| Test | Passes when |`, one row per outcome. Put the table before a long test sample, so the
    outcomes are read before the code; after a short `sh` session, the table follows it. Source it from tests that exist: the snippet's own
    test (`adapter/sqlite-counter-store.test.ts`) or an example app's (`examples/basic/tests/e2e.int.test.ts`,
    `examples/trpc-prisma/tests/router.test.ts`). Name
    the command and the services it needs.
+8. **Starter kit**, last, only in the guide that is a kit's `docsPage` in `examples/kits.json`: a
+   `## Starter kit` heading and `<StarterKit kit="<directory>" />` under it, nothing after. The
+   callout reads the degit command, the tag copy, the README link and the tested-against version
+   from `kits.json` and the package version. A guide with no kit gets none: it builds on a guide
+   that has one, and links that guide. `scripts/check-kit-code.ts` fails on a kit's guide without
+   the callout and on a callout anywhere else.
 
 ### Steps
 
@@ -226,6 +232,59 @@ order, and how do I know it works".
 - Moving or rewording is fine; dropping is not. Every claim, config key, number, link and snippet
   of the old page survives, and anything you add (a refusal code in a table, a curl session) is
   checked against `packages/*/src` or the snippet code first.
+
+## Kit code in a guide
+
+Code a starter kit under `examples/` already has is never copied into a page or into `site/snippets/`:
+the page shows a region of the kit file, read when the site builds, with `<KitCode>`. A sample stays
+in `site/snippets/` only when no kit has that code (a guide's own program, such as the Node server
+guide's six files that the other guides build on, or a variant no kit runs).
+
+1. **Mark the region in the kit file**, with a comment pair in the file's own comment syntax. The
+   end marker repeats the name; names are lowercase words joined by hyphens.
+
+   | Files                            | Markers                                            |
+   | -------------------------------- | -------------------------------------------------- |
+   | `.ts`, `.tsx`, `.js`, `.prisma`  | `// #region name` and `// #endregion name`         |
+   | `.sql`                           | `-- #region name` and `-- #endregion name`         |
+   | `.yml`, `.yaml`, `.sh`           | `# #region name` and `# #endregion name`           |
+   | `.css`                           | `/* #region name */` and `/* #endregion name */`   |
+   | `.html`, `.md`                   | `<!-- #region name -->` and `<!-- #endregion name -->` |
+
+   Regions may nest but never overlap, and a name is used once per file. The page drops every
+   marker line (nested ones included) and the excerpt's common indentation, so a region inside a
+   function or an object reads from column one. Leave the region out to show the whole file.
+   Editors fold `#region` blocks; the markers do nothing else in a copy of the kit.
+
+2. **Embed it** in the page:
+
+   ```mdx
+   import KitCode from '../../../components/docs/KitCode.astro';
+
+   <KitCode kit="trpc-prisma" file="src/client/trpc.ts" region="client" />
+   ```
+
+   `kit` is the kit's directory and `file` its path inside the kit, which is also the block's
+   title (the path a copy of the kit has). Under the block, "View in kit" links the file on GitHub.
+
+3. **Check it**: `bun scripts/check-kit-code.ts` in `site/` (also run by the site's `typecheck`
+   and by `scripts/kit-code.test.ts`) checks every marker in every kit file and every `<KitCode>`
+   on every page. `bun run docs:build` fails on the same problems: a missing kit, file or region,
+   and a marker that is malformed, unclosed, unopened, overlapping or used twice. The excerpt's
+   code is compiled and tested by the kit's own typecheck and tests, which the root
+   `bun run typecheck` and `bun run test` run with the site's.
+
+**Which ref the link names.** The tag of the current release, `v<version>` (the version of
+`@noctcore/auth` the kits are tested against), when that tag has the file. Otherwise `main`, and
+the line under the block says why: no release has the kit yet (a new kit, or a folder renamed since
+the release), or the file is newer than the release. The `<StarterKit>` callout offers the tag copy
+(`npx degit ...#v<version>`) by the same rule, on the kit's folder. Git answers from the checkout
+the site is built in, so the build needs the release tags: the docs workflow fetches them. Without
+the tag every link names `main` and the build prints a warning; nothing fails. The excerpt itself
+is always the code the site is built from, on `main`.
+
+**Renaming or deleting a region** breaks the page that shows it: search `site/src/content/docs`
+for the file name before you change a marker.
 
 ## The wiring diagram
 
@@ -264,6 +323,7 @@ description: One sentence.
 
 import { Aside, Code, Steps } from '@astrojs/starlight/components';
 import GuideSummary from '../../../components/docs/GuideSummary.astro';
+import StarterKit from '../../../components/docs/StarterKit.astro';
 import TopicWiring from '../../../components/docs/diagrams/TopicWiring.astro';
 import serverTs from '../../../../snippets/build/topic/server.ts?raw';
 import appTestTs from '../../../../snippets/build/topic/app.test.ts?raw';
@@ -310,4 +370,8 @@ What the test needs (services, a command), in a sentence.
 | ---- | ----------- |
 
 <Code code={appTestTs} lang="ts" title="src/app.test.ts" />
+
+## Starter kit
+
+<StarterKit kit="<directory>" />
 ```
