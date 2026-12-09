@@ -3,7 +3,7 @@
  * checked once when the plugin is created. Where published guidance
  * disagrees on a default, the stricter value wins.
  */
-import { createHttp, type HttpSettings, type OAuthHttp } from './http';
+import type { HttpSettings } from './http';
 import type { OAuthProvider } from './provider';
 import { checkAllowedPath } from './return-to';
 import type { ProviderAccountStore } from '../../ports/provider-accounts';
@@ -71,8 +71,7 @@ export interface OAuthSettings {
   readonly fallback: string;
   readonly autoLink: boolean;
   readonly cipher: SecretCipher | null;
-  readonly http: OAuthHttp;
-  /** What `http` was made from, for a provider's client that may also call its loopback bases. */
+  /** What each provider's HTTP client is made from, with that provider's loopback bases (runtime.ts). */
   readonly httpSettings: HttpSettings;
   readonly perIp: AttemptRule;
   readonly perAccount: AttemptRule;
@@ -190,7 +189,6 @@ export function resolveSettings(options: OAuthOptions): OAuthSettings {
     fallback,
     autoLink: options.autoLink ?? true,
     cipher: resolveCipher(options.tokens),
-    http: createHttp(httpSettings),
     httpSettings,
     perIp: rule('perIp', options.perIp, { limit: 10, window: '1m' }),
     perAccount: rule('perAccount', options.perAccount, { limit: 5, window: '1m' }),

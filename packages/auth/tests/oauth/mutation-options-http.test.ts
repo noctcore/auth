@@ -119,18 +119,21 @@ describe('oauth options: http settings', () => {
     const timeout = vi.spyOn(AbortSignal, 'timeout');
     const fetch = vi.fn(async () => new Response('{}'));
 
-    await settings({ http: { fetch } }).http.getJson('https://idp.example/x');
+    await createHttp(settings({ http: { fetch } }).httpSettings).getJson('https://idp.example/x');
     expect(timeout).toHaveBeenLastCalledWith(5000);
 
-    await settings({ http: { fetch, timeout: '2s' } }).http.getJson('https://idp.example/x');
+    await createHttp(settings({ http: { fetch, timeout: '2s' } }).httpSettings).getJson(
+      'https://idp.example/x',
+    );
+
     expect(timeout).toHaveBeenLastCalledWith(2000);
   });
 
   it('caps a response at 64 KiB unless told otherwise', async () => {
     const answer = (bytes: number) => async () => new Response(`{"a":"${'x'.repeat(bytes - 8)}"}`);
 
-    const fine = settings({ http: { fetch: answer(64 * 1024) } }).http;
-    const big = settings({ http: { fetch: answer(64 * 1024 + 1) } }).http;
+    const fine = createHttp(settings({ http: { fetch: answer(64 * 1024) } }).httpSettings);
+    const big = createHttp(settings({ http: { fetch: answer(64 * 1024 + 1) } }).httpSettings);
 
     await expect(fine.getJson('https://idp.example/x')).resolves.toBeTypeOf('object');
 
@@ -140,7 +143,9 @@ describe('oauth options: http settings', () => {
 
     const roomy = settings({ http: { fetch: answer(64 * 1024 + 1), maxResponseBytes: 70_000 } });
 
-    await expect(roomy.http.getJson('https://idp.example/x')).resolves.toBeTypeOf('object');
+    await expect(
+      createHttp(roomy.httpSettings).getJson('https://idp.example/x'),
+    ).resolves.toBeTypeOf('object');
   });
 });
 
