@@ -1,0 +1,26 @@
+---
+/**
+ * Starlight's footer, plus links to the machine-readable files and the page that
+ * explains them. The files are written at build time (starlight-llms-txt and
+ * integrations/page-markdown.ts); scripts/check-build.ts fails when one is missing.
+ */
+import Default from '@astrojs/starlight/components/Footer.astro';
+
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+---
+
+<Default {...Astro.props}><slot /></Default>
+<p class="nc-footer-ai">
+  For AI assistants:
+  <a href={`${base}/llms.txt`}>llms.txt</a>,
+  <a href={`${base}/llms-full.txt`}>llms-full.txt</a>,
+  <a href={`${base}/start/ai-assistants/`}>use with AI assistants</a>
+</p>
+
+<style>
+  .nc-footer-ai {
+    margin-top: 1rem;
+    font-size: var(--sl-text-sm);
+    color: var(--sl-color-gray-3);
+  }
+</style>
