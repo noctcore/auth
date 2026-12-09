@@ -1,5 +1,6 @@
 // The two-factor plugin never sees a key: it hands a TOTP secret to this
 // cipher and stores only what comes back.
+// #region cipher
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import type { SecretCipher } from '@noctcore/auth';
 
@@ -70,3 +71,4 @@ export function aesGcmCipher(
       new Promise((resolve) => resolve(open(ciphertext, userId))),
   };
 }
+// #endregion cipher

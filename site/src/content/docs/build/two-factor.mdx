@@ -4,8 +4,8 @@ description: Adding TOTP with recovery codes and trusted devices to an app, with
 ---
 
 import { Code } from '@astrojs/starlight/components';
+import KitCode from '../../../components/docs/KitCode.astro';
 import authTs from '../../../../snippets/build/two-factor/auth.ts?raw';
-import cipherTs from '../../../../snippets/build/two-factor/cipher.ts?raw';
 import enforcementTs from '../../../../snippets/build/two-factor/enforcement.ts?raw';
 import loginTs from '../../../../snippets/build/two-factor/login.ts?raw';
 import migrateTs from '../../../../snippets/build/two-factor/migrate.ts?raw';
@@ -20,7 +20,7 @@ The plugin needs a `TwoFactorStore` and a `SecretCipher`.
 - **Store.** `PrismaTwoFactorStore` from `@noctcore/auth-prisma` (copy the four two-factor models from its `prisma/auth.prisma` and migrate) or `RedisTwoFactorStore` from `@noctcore/auth-redis`. The factor and the recovery codes are account data, so on Redis keep them only with persistence on. `MemoryTwoFactorStore` from `@noctcore/auth/testing` is for tests. Your own store must pass `twoFactorStoreConformance` (see [Writing a store adapter](/auth/build/store-adapter/)).
 - **Cipher.** The plugin never sees a key. TOTP secrets are encrypted by the cipher you hand it, and only its output is stored. This one uses AES-256-GCM with the user id as associated data, and names its key in each ciphertext so you can rotate:
 
-<Code code={cipherTs} lang="ts" title="src/two-factor/cipher.ts" />
+<KitCode kit="basic" file="src/cipher.ts" region="cipher" />
 
 Generate each key with `openssl rand -base64 32` and keep it with your other secrets, not in the database the ciphertexts live in. To rotate, add a key, make it current, and the old rows keep decrypting with the old one.
 
