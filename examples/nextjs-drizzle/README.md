@@ -50,7 +50,7 @@ npm run dev                   # http://localhost:3300
 
 Bun works the same way (`bun install`, `bun run db:migrate`, `bun run dev`). The `.devcontainer` folder opens the kit in a dev container with PostgreSQL next to it.
 
-`SECURE_COOKIES=false` (set in `.env.example`) is for plain HTTP on localhost only: in production the cookies are `__Host-` prefixed and need HTTPS. `next build` needs the two secrets too, since the actions are wrapped when their modules load. Mail is printed to stdout. `TRUST_PROXY` is the number of reverse proxies in front of Next.js that append to `X-Forwarded-For`; with `NODE_ENV=production` the app refuses to start without it (unless `APP_ENV=test`, which the end-to-end suite sets). `APP_ORIGIN` (default `http://localhost:3300`) is the one origin allowed to post. GitHub sign-in is off until you set `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` (an OAuth app registered at GitHub with the callback URL `<APP_ORIGIN>/auth/oauth/github/callback`); until then its routes answer 404 and the pages show no GitHub button.
+`SECURE_COOKIES=false` (set in `.env.example`) is for plain HTTP on localhost only: in production the cookies are `__Host-` prefixed and need HTTPS. `next build` needs the two secrets too, since the actions are wrapped when their modules load. Mail is not sent: under `npm run dev` the server terminal prints each mail's link (the verification link after sign-up, the reset link), labelled dev only; `next start` prints only the mail's type and address, since a link holds a live token. Set `MAIL_OUTBOX` to a file path to get every mail as JSON lines instead. `TRUST_PROXY` is the number of reverse proxies in front of Next.js that append to `X-Forwarded-For`; with `NODE_ENV=production` the app refuses to start without it (unless `APP_ENV=test`, which the end-to-end suite sets). `APP_ORIGIN` (default `http://localhost:3300`) is the one origin allowed to post. GitHub sign-in is off until you set `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` (an OAuth app registered at GitHub with the callback URL `<APP_ORIGIN>/auth/oauth/github/callback`); until then its routes answer 404 and the pages show no GitHub button.
 
 ## What it shows
 
@@ -78,7 +78,7 @@ Bun works the same way (`bun install`, `bun run db:migrate`, `bun run dev`). The
 - Two-factor, membership, invitations and API keys: `@noctcore/auth-drizzle` has no store for them (see "Where Drizzle stops" below).
 - Email change, a password change, device-code login and captcha: the flows exist in the core and its plugins, and the guides show them; the kit keeps to the common small-app set.
 - An admin area: `role` is read on every request and handed to `createNextAuth`, but no page checks it.
-- A real mailer: mail is printed to stdout.
+- A real mailer: `src/lib/mailer.ts` prints the link under `next dev` or writes `MAIL_OUTBOX`.
 
 ## Walkthrough
 
