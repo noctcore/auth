@@ -31,6 +31,43 @@ A whole app on these stores and nothing else, NestJS on PostgreSQL with the colu
 
 During an outage every store call rejects and the core does not catch it, so `validateRequest` or a sign-in rejects instead of returning a result. Catch the rejection in your handler, answer 503 and log only `error.name`: every failure comes back as a `DrizzleAuthStoreError`. A refused statement carries only the SQLSTATE `code`; an outage carries a fresh `cause` with only the driver error's `code`, `errno`, `syscall`, `address` and `port` (such as `connect ECONNREFUSED 10.0.0.5:5432`). The driver's own error is never kept, because Drizzle's query error prints the statement and its parameters, a new password hash among them, and postgres.js puts both on the error of every in-flight query, a refused connection included.
 
+### Tables in a schema of your own
+
+The stores name their tables unqualified, so a schema other than `public` must be on every connection's `search_path`. A `?schema=app` query parameter on `DATABASE_URL` is a Prisma convention (read by the Prisma CLI and `PrismaPg`); `node-postgres` and `postgres.js` ignore it, so passing that URL straight to either driver silently puts the tables in `public`.
+
+Set `search_path` on the driver instead, and pass `migrationsSchema` to Drizzle's migrator so it creates the schema if missing and stores its own journal table there instead of in the default `drizzle` schema:
+
+```ts
+// node-postgres
+import { drizzle } from 'drizzle-orm/node-postgres';
+import { migrate } from 'drizzle-orm/node-postgres/migrator';
+import { Pool } from 'pg';
+
+const pool = new Pool({
+  connectionString: process.env.DATABASE_URL,
+  options: '-c search_path=app',
+});
+const db = drizzle({ client: pool });
+
+await migrate(db, { migrationsFolder: 'drizzle', migrationsSchema: 'app' });
+```
+
+```ts
+// postgres.js
+import { drizzle } from 'drizzle-orm/postgres-js';
+import { migrate } from 'drizzle-orm/postgres-js/migrator';
+import postgres from 'postgres';
+
+const client = postgres(process.env.DATABASE_URL ?? '', {
+  connection: { search_path: 'app' },
+});
+const db = drizzle({ client });
+
+await migrate(db, { migrationsFolder: 'drizzle', migrationsSchema: 'app' });
+```
+
+If your deployment passes the schema name in `DATABASE_URL` as `?schema=...` (as `scripts/run-example.ts` does in this repository), strip `schema` from the URL, check that it is a plain identifier (`/^[a-z_][a-z0-9_]{0,62}$/u`) before placing it in a connection setting, and refuse a URL that also carries an `options` parameter (in `node-postgres`, a URL `options` parameter overrides the pool's `options`). `examples/nestjs-drizzle/src/db.ts` and `examples/nextjs-drizzle/src/lib/db.ts` show the full helper.
+
 ## Your user table
 
 `authUserColumns()` gives a new table the columns the store needs: `id` (text, a random UUID by default), `email` (unique), `email_verified`, `password_hash` (nullable) and `deleted_at` (nullable, for soft deletion). An existing table keeps its own names through the column map:
