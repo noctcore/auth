@@ -16,9 +16,9 @@ name: examples
 #                               typecheck, unit tests and the integration suite.
 #                               Each kit gets a database of its own, so its tables
 #                               land in the default `public` schema, as in a copy.
-#   - examples-standalone (os)  the node:http and Next.js kits on macOS and Windows
-#                               (the native Argon2 module, paths and shells):
-#                               install, typecheck and unit tests. Hosted runners
+#   - examples-standalone (os)  every kit on macOS and Windows (the native
+#                               Argon2 module, paths and shells): install,
+#                               typecheck and unit tests. Hosted runners
 #                               have no service containers there.
 #
 # `examples-conformance` is separate and fast: scripts/check-kits.ts holds the kits'
@@ -131,83 +131,61 @@ jobs:
         run: bun run build && bun scripts/export-example.ts --pack "$RUNNER_TEMP/tarballs"
       - name: Export every kit outside the workspace
         run: |
-          for kit in basic nestjs-drizzle nextjs-prisma trpc-prisma nextjs-drizzle; do
+          bun -e "const { kits } = JSON.parse(await Bun.file('examples/kits.json').text()); for (const kit of kits) console.log(kit.directory);" > "$RUNNER_TEMP/kits.txt"
+          [ -s "$RUNNER_TEMP/kits.txt" ] || { echo "no kits in examples/kits.json"; exit 1; }
+          cat "$RUNNER_TEMP/kits.txt"
+          while IFS= read -r kit; do
+            kit="${kit%$'\r'}"
             if [ "$LATEST" = true ]; then
-              bun scripts/export-example.ts "$kit" "$RUNNER_TEMP/kits/$kit" --latest
+              bun scripts/export-example.ts "$kit" "$RUNNER_TEMP/kits/$kit" --latest </dev/null
             else
-              bun scripts/export-example.ts "$kit" "$RUNNER_TEMP/kits/$kit" --tarballs "$RUNNER_TEMP/tarballs"
+              bun scripts/export-example.ts "$kit" "$RUNNER_TEMP/kits/$kit" --tarballs "$RUNNER_TEMP/tarballs" </dev/null
             fi
-          done
+          done < "$RUNNER_TEMP/kits.txt"
       # A database per kit, so each one's tables are in its own `public` schema.
       - name: Create a database per kit
         env:
           POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
         run: |
-          for kit in basic nestjs-drizzle nextjs-prisma trpc-prisma nextjs-drizzle; do
-            docker exec "$POSTGRES_CONTAINER" createdb -U auth "kit_$kit"
-          done
-      # The Chromium build the basic, Next.js and tRPC kits' browser suites drive (about 150 MB).
+          while IFS= read -r kit; do
+            kit="${kit%$'\r'}"
+            docker exec "$POSTGRES_CONTAINER" createdb -U auth "kit_$kit" </dev/null
+          done < "$RUNNER_TEMP/kits.txt"
+      # The Chromium build the kits' browser suites drive (about 150 MB).
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: env.LATEST != 'true'
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('examples/basic/package.json', 'examples/nextjs-prisma/package.json', 'examples/trpc-prisma/package.json', 'examples/nextjs-drizzle/package.json') }}
-      - name: basic · install, typecheck, test, integration
-        working-directory: ${{ runner.temp }}/kits/basic
-        env:
-          DATABASE_URL: postgresql://auth:auth@localhost:5432/kit_basic
+          key: playwright-${{ runner.os }}-${{ hashFiles('examples/*/package.json') }}
+      - name: Install, typecheck, test and integrate every kit
         run: |
-          npm install --no-audit --no-fund
-          if [ "$LATEST" != true ]; then bun "$GITHUB_WORKSPACE/scripts/export-example.ts" --check-lock .; fi
-          npm run typecheck
-          npm test
-          npm run test:integration
-      # Postgres only: the kit reads no Redis setting. db:check is the
-      # auth-drizzle-check-migrations run over its drizzle/ folder.
-      - name: nestjs-drizzle · install, typecheck, migration check, test, integration
-        working-directory: ${{ runner.temp }}/kits/nestjs-drizzle
-        env:
-          DATABASE_URL: postgresql://auth:auth@localhost:5432/kit_nestjs-drizzle
-        run: |
-          npm install --no-audit --no-fund
-          if [ "$LATEST" != true ]; then bun "$GITHUB_WORKSPACE/scripts/export-example.ts" --check-lock .; fi
-          npm run typecheck
-          npm run db:check
-          npm test
-          npm run test:integration
-      - name: nextjs-prisma · install, typecheck, test, integration
-        working-directory: ${{ runner.temp }}/kits/nextjs-prisma
-        env:
-          DATABASE_URL: postgresql://auth:auth@localhost:5432/kit_nextjs-prisma
-        run: |
-          npm install --no-audit --no-fund
-          if [ "$LATEST" != true ]; then bun "$GITHUB_WORKSPACE/scripts/export-example.ts" --check-lock .; fi
-          npm run typecheck
-          npm test
-          npm run test:integration
-      - name: trpc-prisma · install, typecheck, test, integration
-        working-directory: ${{ runner.temp }}/kits/trpc-prisma
-        env:
-          DATABASE_URL: postgresql://auth:auth@localhost:5432/kit_trpc-prisma
-        run: |
-          npm install --no-audit --no-fund
-          if [ "$LATEST" != true ]; then bun "$GITHUB_WORKSPACE/scripts/export-example.ts" --check-lock .; fi
-          npm run typecheck
-          npm test
-          npm run test:integration
-      # Postgres only, like nestjs-drizzle: db:check is the
-      # auth-drizzle-check-migrations run over its drizzle/ folder.
-      - name: nextjs-drizzle · install, typecheck, migration check, test, integration
-        working-directory: ${{ runner.temp }}/kits/nextjs-drizzle
-        env:
-          DATABASE_URL: postgresql://auth:auth@localhost:5432/kit_nextjs-drizzle
-        run: |
-          npm install --no-audit --no-fund
-          if [ "$LATEST" != true ]; then bun "$GITHUB_WORKSPACE/scripts/export-example.ts" --check-lock .; fi
-          npm run typecheck
-          npm run db:check
-          npm test
-          npm run test:integration
+          # Every command ends in `|| return 1`: `set -e` does nothing inside an `if` condition.
+          run_kit() {
+            local kit="$1"
+            cd "$RUNNER_TEMP/kits/$kit" || return 1
+            export DATABASE_URL="postgresql://auth:auth@localhost:5432/kit_$kit"
+            npm install --no-audit --no-fund || return 1
+            if [ "$LATEST" != true ]; then
+              bun "$GITHUB_WORKSPACE/scripts/export-example.ts" --check-lock . || return 1
+            fi
+            npm run typecheck || return 1
+            npm run --if-present db:check || return 1
+            npm test || return 1
+            npm run test:integration || return 1
+          }
+          failed=""
+          while IFS= read -r kit; do
+            kit="${kit%$'\r'}"
+            echo "::group::$kit"
+            if (run_kit "$kit") </dev/null; then
+              echo "$kit: ok"
+            else
+              failed="$failed $kit"
+              echo "::error::kit $kit failed"
+            fi
+            echo "::endgroup::"
+          done < "$RUNNER_TEMP/kits.txt"
+          if [ -n "$failed" ]; then echo "failed kits:$failed"; exit 1; fi
 
   examples-standalone-os:
     name: examples-standalone · ${{ matrix.os == 'windows-latest' && 'windows' || 'macos' }}
@@ -238,50 +216,53 @@ jobs:
       - name: Build and pack the packages
         if: env.LATEST != 'true'
         run: bun run build && bun scripts/export-example.ts --pack "$RUNNER_TEMP/tarballs"
-      - name: Export the node:http, Next.js and tRPC kits outside the workspace
+      - name: Export every kit outside the workspace
         run: |
-          for kit in basic nextjs-prisma trpc-prisma nextjs-drizzle; do
+          bun -e "const { kits } = JSON.parse(await Bun.file('examples/kits.json').text()); for (const kit of kits) console.log(kit.directory);" > "$RUNNER_TEMP/kits.txt"
+          [ -s "$RUNNER_TEMP/kits.txt" ] || { echo "no kits in examples/kits.json"; exit 1; }
+          cat "$RUNNER_TEMP/kits.txt"
+          while IFS= read -r kit; do
+            kit="${kit%$'\r'}"
             if [ "$LATEST" = true ]; then
-              bun scripts/export-example.ts "$kit" "$RUNNER_TEMP/kits/$kit" --latest
+              bun scripts/export-example.ts "$kit" "$RUNNER_TEMP/kits/$kit" --latest </dev/null
             else
-              bun scripts/export-example.ts "$kit" "$RUNNER_TEMP/kits/$kit" --tarballs "$RUNNER_TEMP/tarballs"
+              bun scripts/export-example.ts "$kit" "$RUNNER_TEMP/kits/$kit" --tarballs "$RUNNER_TEMP/tarballs" </dev/null
             fi
-          done
-      - name: basic · install, typecheck, test
-        working-directory: ${{ runner.temp }}/kits/basic
+          done < "$RUNNER_TEMP/kits.txt"
+      - name: Install, typecheck and test every kit
         run: |
-          npm install --no-audit --no-fund
-          if [ "$LATEST" != true ]; then bun "$GITHUB_WORKSPACE/scripts/export-example.ts" --check-lock .; fi
-          npm run typecheck
-          npm test
-          # No unit test of this kit loads the native Argon2 module: hash once, so a
-          # binary that does not load on this system fails here.
-          node --input-type=module -e "const { hash } = await import('@node-rs/argon2'); await hash('probe');"
-      - name: nextjs-prisma · install, typecheck, test
-        working-directory: ${{ runner.temp }}/kits/nextjs-prisma
-        run: |
-          npm install --no-audit --no-fund
-          if [ "$LATEST" != true ]; then bun "$GITHUB_WORKSPACE/scripts/export-example.ts" --check-lock .; fi
-          npm run typecheck
-          npm test
-      - name: trpc-prisma · install, typecheck, test, build
-        working-directory: ${{ runner.temp }}/kits/trpc-prisma
-        run: |
-          npm install --no-audit --no-fund
-          if [ "$LATEST" != true ]; then bun "$GITHUB_WORKSPACE/scripts/export-example.ts" --check-lock .; fi
-          npm run typecheck
-          npm test
-          npm run build
-          # The unit tests hash with a fast test hasher: load the native Argon2 module once.
-          node --input-type=module -e "const { hash } = await import('@node-rs/argon2'); await hash('probe');"
-      - name: nextjs-drizzle · install, typecheck, migration check, test
-        working-directory: ${{ runner.temp }}/kits/nextjs-drizzle
-        run: |
-          npm install --no-audit --no-fund
-          if [ "$LATEST" != true ]; then bun "$GITHUB_WORKSPACE/scripts/export-example.ts" --check-lock .; fi
-          npm run typecheck
-          npm run db:check
-          npm test
-          # No unit test of this kit loads the native Argon2 module: hash once, so a
-          # binary that does not load on this system fails here.
-          node --input-type=module -e "const { hash } = await import('@node-rs/argon2'); await hash('probe');"
+          # Every command ends in `|| return 1`: `set -e` does nothing inside an `if` condition.
+          run_kit() {
+            local kit="$1"
+            cd "$RUNNER_TEMP/kits/$kit" || return 1
+            npm install --no-audit --no-fund || return 1
+            if [ "$LATEST" != true ]; then
+              bun "$GITHUB_WORKSPACE/scripts/export-example.ts" --check-lock . || return 1
+            fi
+            npm run typecheck || return 1
+            npm run --if-present db:check || return 1
+            npm test || return 1
+            # A Vite SPA build is fast and needs no database or secrets.
+            if node -e "const s = require('./package.json').scripts?.build ?? ''; process.exit(s.startsWith('vite ') ? 0 : 1)"; then
+              npm run build || return 1
+            fi
+            # Load the native Argon2 module once whenever the kit depends on it:
+            # unit tests often use a fast test hasher, so a missing binary for
+            # this OS would otherwise go unnoticed.
+            if node -e "const p = require('./package.json'); process.exit('@node-rs/argon2' in { ...p.dependencies, ...p.devDependencies } ? 0 : 1)"; then
+              node --input-type=module -e "const { hash } = await import('@node-rs/argon2'); await hash('probe');" || return 1
+            fi
+          }
+          failed=""
+          while IFS= read -r kit; do
+            kit="${kit%$'\r'}"
+            echo "::group::$kit"
+            if (run_kit "$kit") </dev/null; then
+              echo "$kit: ok"
+            else
+              failed="$failed $kit"
+              echo "::error::kit $kit failed"
+            fi
+            echo "::endgroup::"
+          done < "$RUNNER_TEMP/kits.txt"
+          if [ -n "$failed" ]; then echo "failed kits:$failed"; exit 1; fi

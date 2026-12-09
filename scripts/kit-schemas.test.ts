@@ -195,6 +195,23 @@ describe('declaredMigrationCheck', () => {
     ).toContain('not run by the test script');
   });
 
+  test('refuses a script name that only shares a prefix across ., /, : or -', () => {
+    for (const testScript of [
+      'npm run x.fast && vitest',
+      'npm run x/y && vitest',
+      'npm run x:fast',
+      'npm run x-fast',
+      'npm run x_fast',
+    ]) {
+      expect(
+        declaredMigrationCheck({
+          noctcoreKit: { migrationCheck: 'x' },
+          scripts: { x: 'true', test: testScript },
+        }).problem,
+      ).toContain('not run by the test script');
+    }
+  });
+
   test('declares nothing by default', () => {
     expect(declaredMigrationCheck({})).toEqual({});
   });
@@ -266,6 +283,54 @@ describe('kitDrift on a Drizzle kit', () => {
   test('does not apply to a kit that does not depend on the package', () => {
     drizzleKit({ dependencies: {} }, {}, (dir) => expect(kitDrift(dir, ROOT)).toEqual([]));
   });
+
+  test('reads peerDependencies and optionalDependencies too', () => {
+    for (const field of ['peerDependencies', 'optionalDependencies'] as const) {
+      drizzleKit({ [field]: { '@noctcore/auth-drizzle': '^1.0.0' } }, {}, (dir) => {
+        expect(kitDrift(dir, ROOT)[0]).toContain('holds no copy of the shipped migrations');
+      });
+    }
+  });
+});
+
+describe('kitDrift on a Prisma kit', () => {
+  function prismaKit(
+    manifest: Record<string, unknown>,
+    kitFiles: Record<string, string>,
+    run: (dir: string) => void,
+  ): void {
+    const dir = mkdtempSync(join(tmpdir(), 'kit-prisma-'));
+
+    try {
+      writeFileSync(join(dir, 'package.json'), JSON.stringify(manifest));
+
+      for (const [name, text] of Object.entries(kitFiles)) {
+        mkdirSync(dirname(join(dir, name)), { recursive: true });
+        writeFileSync(join(dir, name), text);
+      }
+
+      run(dir);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  test('reads peerDependencies and optionalDependencies and scans .cts and .cjs files', () => {
+    for (const [field, file] of [
+      ['peerDependencies', 'src/stores.cts'],
+      ['optionalDependencies', 'src/stores.cjs'],
+    ] as const) {
+      prismaKit(
+        { [field]: { '@noctcore/auth-prisma': '^1.0.0' } },
+        { [file]: 'new PrismaCounterStore(prisma);' },
+        (dir) => {
+          expect(kitDrift(dir, ROOT)).toEqual([
+            "PrismaCounterStore is used but model AuthCounter is not in the kit's schema",
+          ]);
+        },
+      );
+    }
+  });
 });
 
 describe('stores need their models', () => {
@@ -290,6 +355,8 @@ describe('stores need their models', () => {
       'AuthTrustedDevice',
       'AuthTwoFactor',
     ]);
+
+    expect(stores.get('deleteExpiredAuthRows')).toEqual(['AuthCounter', 'AuthSession']);
   });
 
   test('every shipped model belongs to a store', () => {
@@ -311,6 +378,65 @@ describe('stores need their models', () => {
     expect(
       missingStoreModels(stores, source, new Set(['AuthToken', 'AuthSession', 'AuthSessionEpoch'])),
     ).toEqual([]);
+  });
+
+  test('covers deleteExpiredAuthRows and respects its tables option', () => {
+    expect(missingStoreModels(stores, 'await deleteExpiredAuthRows(prisma);', new Set())).toEqual([
+      "deleteExpiredAuthRows is used but model AuthCounter is not in the kit's schema",
+      "deleteExpiredAuthRows is used but model AuthSession is not in the kit's schema",
+    ]);
+
+    expect(
+      missingStoreModels(
+        stores,
+        'await deleteExpiredAuthRows(prisma, { batchSize: 100 });',
+        new Set(['AuthSession']),
+      ),
+    ).toEqual(["deleteExpiredAuthRows is used but model AuthCounter is not in the kit's schema"]);
+
+    const sessionsOnly =
+      "import { deleteExpiredAuthRows } from '@noctcore/auth-prisma';\n" +
+      "await deleteExpiredAuthRows(prisma, { tables: ['sessions'] });";
+
+    expect(missingStoreModels(stores, sessionsOnly, new Set(['AuthSession']))).toEqual([]);
+
+    expect(missingStoreModels(stores, sessionsOnly, new Set())).toEqual([
+      "deleteExpiredAuthRows is used but model AuthSession is not in the kit's schema",
+    ]);
+
+    const countersOnly =
+      'await deleteExpiredAuthRows(prisma, { tables: ["counters"], graceMs: 0 });';
+
+    expect(missingStoreModels(stores, countersOnly, new Set(['AuthCounter']))).toEqual([]);
+
+    expect(missingStoreModels(stores, countersOnly, new Set())).toEqual([
+      "deleteExpiredAuthRows is used but model AuthCounter is not in the kit's schema",
+    ]);
+
+    const bothCalls =
+      "await deleteExpiredAuthRows(prisma, { tables: ['sessions'] });\n" +
+      "await deleteExpiredAuthRows(prisma, { tables: ['counters'] });";
+
+    expect(missingStoreModels(stores, bothCalls, new Set())).toEqual([
+      "deleteExpiredAuthRows is used but model AuthCounter is not in the kit's schema",
+      "deleteExpiredAuthRows is used but model AuthSession is not in the kit's schema",
+    ]);
+
+    expect(
+      missingStoreModels(
+        stores,
+        'await deleteExpiredAuthRows(prisma, { tables: selected });',
+        new Set(),
+      ),
+    ).toEqual([
+      "deleteExpiredAuthRows is used but model AuthCounter is not in the kit's schema",
+      "deleteExpiredAuthRows is used but model AuthSession is not in the kit's schema",
+    ]);
+
+    expect(missingStoreModels(stores, 'schedule(deleteExpiredAuthRows);', new Set())).toEqual([
+      "deleteExpiredAuthRows is used but model AuthCounter is not in the kit's schema",
+      "deleteExpiredAuthRows is used but model AuthSession is not in the kit's schema",
+    ]);
   });
 });
 
