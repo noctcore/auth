@@ -74,8 +74,10 @@ waits up to 10 minutes for npm to serve the exact version of every package, copi
 install scripts enabled so `postinstall` hooks such as `prisma generate` run), checks that every
 resolved `@noctcore/*` copy in `package-lock.json` (top-level and nested) is the version just
 published, then runs `npm run typecheck` and `npm test` in it (the unit tests: the integration
-suites need services and run in `examples` on every push to `main`). A run of `release` can
-therefore end red after everything was published.
+suites need services and run in `examples` on every push to `main`). The lockfile check also fails
+on any `@noctcore/*` package that this repository does not publish, so a kit depending on an outside
+`@noctcore` package needs a skip list first. A run of `release` can therefore end red after
+everything was published.
 
 `kit-smoke` runs inside the release workflow's concurrency group (`cancel-in-progress: false`), so a
 push to `main` while `kit-smoke` is running queues behind it until it finishes (up to its 30 minute
