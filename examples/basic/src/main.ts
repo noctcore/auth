@@ -12,8 +12,12 @@ const twoFactorKey = process.env['TOTP_KEY'];
 if (!secret || !csrfSecret)
   throw new Error('Set AUTH_SECRET and CSRF_SECRET (two different values, 32 bytes or more each)');
 
-if (!twoFactorKey || Buffer.from(twoFactorKey, 'base64').length !== 32)
-  throw new Error('Set TOTP_KEY to 32 random bytes in base64: openssl rand -base64 32');
+const twoFactorKeyBytes = Buffer.from(twoFactorKey ?? '', 'base64').length;
+
+if (!twoFactorKey || twoFactorKeyBytes !== 32)
+  throw new Error(
+    `Set TOTP_KEY to 32 random bytes in base64: openssl rand -base64 32 (got ${twoFactorKeyBytes} bytes)`,
+  );
 
 const prisma = createPrisma(
   process.env['DATABASE_URL'] ?? 'postgresql://auth:auth@localhost:5440/auth',
