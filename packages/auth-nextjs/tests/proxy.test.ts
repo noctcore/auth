@@ -219,28 +219,77 @@ describe('presenceProxy', () => {
     expect(postRedirect.headers.get('cache-control')).toBe('private, no-store');
   });
 
-  it('refuses reserved or malformed extra request headers, including custom CSRF headers', () => {
+  it('refuses reserved or malformed extra request headers, including custom CSRF headers and CR/LF values', () => {
     const { next } = setup({
       csrf: { secrets: [CSRF_SECRET], allowedOrigins: [ORIGIN], headerName: 'X-App-Csrf' },
     });
 
     const proxy = next.presenceProxy(config);
 
+    // Every group on the denylist, including mixed case: auth/client meta,
+    // Next.js 16 INTERNAL_HEADERS, Next routing, HTTP framing, prefixes, and
+    // the configured CSRF header.
     const reserved = [
+      // Auth, CSRF, and client metadata
       'cookie',
       'Cookie',
       'origin',
+      'Origin',
       'sec-fetch-site',
+      'Sec-Fetch-Site',
       'host',
+      'Host',
       'authorization',
+      'Authorization',
       'forwarded',
       'x-real-ip',
-      'x-forwarded-for',
-      'x-forwarded-host',
-      'x-middleware-subrequest',
-      'x-middleware-override-headers',
+      'user-agent',
+      'User-Agent',
       'x-app-csrf',
       'X-App-Csrf',
+      // Next.js 16 INTERNAL_HEADERS
+      'x-middleware-rewrite',
+      'x-middleware-redirect',
+      'x-middleware-set-cookie',
+      'x-middleware-skip',
+      'x-middleware-override-headers',
+      'x-middleware-next',
+      'x-now-route-matches',
+      'X-Now-Route-Matches',
+      'x-matched-path',
+      'X-Matched-Path',
+      'x-nextjs-data',
+      'x-next-internal-go-token',
+      'x-nextjs-switchyard-connection',
+      'x-next-resume-state-length',
+      'next-resume',
+      'Next-Resume',
+      // Next.js actions and App Router headers
+      'next-action',
+      'Next-Action',
+      'rsc',
+      'RSC',
+      'next-url',
+      'Next-Url',
+      'next-router-state-tree',
+      'Next-Router-Prefetch',
+      // HTTP framing and content-* headers (except CSP)
+      'content-type',
+      'Content-Type',
+      'content-length',
+      'Content-Length',
+      'content-encoding',
+      'transfer-encoding',
+      'Transfer-Encoding',
+      'connection',
+      'Connection',
+      'upgrade',
+      'Upgrade',
+      // Forwarded and middleware prefixes
+      'x-forwarded-for',
+      'X-Forwarded-Host',
+      'x-middleware-subrequest',
+      'X-Middleware-Request-Cookie',
     ];
 
     for (const name of reserved) {
@@ -252,7 +301,30 @@ describe('presenceProxy', () => {
       );
     }
 
-    for (const bad of [null, undefined, 'x-nonce: 1', 42, { 'bad header': '1' }])
+    // Both CSP headers remain allowed despite starting with `content-`.
+    const reportOnly = proxy.forward(request('/login'), {
+      'content-security-policy-report-only': "default-src 'self'",
+      'X-Nonce': 'nonce-123',
+    });
+
+    expect(reportOnly.headers.get('x-middleware-request-content-security-policy-report-only')).toBe(
+      "default-src 'self'",
+    );
+
+    expect(reportOnly.headers.get('x-middleware-request-x-nonce')).toBe('nonce-123');
+
+    // Non-object, invalid header names, and CR/LF/NUL header values are rejected.
+    for (const bad of [
+      null,
+      undefined,
+      'x-nonce: 1',
+      42,
+      { 'bad header': '1' },
+      { 'x-nonce': 'abc\r\nX-Injected: 1' },
+      { 'x-nonce': 'abc\nfoo' },
+      { 'x-nonce': 'abc\rfoo' },
+      { 'x-nonce': 'abc\0foo' },
+    ])
       expect(() => proxy.forward(request('/login'), bad as never)).toThrow(AuthConfigError);
   });
 });

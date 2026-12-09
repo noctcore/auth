@@ -3,8 +3,8 @@
 // sees.
 import { AuthConfigError, type AuthUser } from '@noctcore/auth';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { connections } from './next-request';
-import { Browser, issue, roles, setup } from './support';
+import { connections, onRequest } from './next-request';
+import { Browser, issue, ORIGIN, roles, setup } from './support';
 
 describe('getSession and requireSession', () => {
   beforeEach(() => roles.clear());
@@ -327,6 +327,33 @@ describe('requestMeta', () => {
         forwardedFor: 'not-an-ip, 10.0.0.1',
         expectedIp: 'unknown',
       },
+      // IPv6 chains follow the same right-to-left hop count.
+      {
+        trustedHops: 0,
+        forwardedFor: '2001:db8::1, 2001:db8::2, ::1',
+        expectedIp: '::1',
+      },
+      {
+        trustedHops: 1,
+        forwardedFor: '2001:db8::1, 2001:db8::2, ::1',
+        expectedIp: '::1',
+      },
+      {
+        trustedHops: 2,
+        forwardedFor: '2001:db8::1, 2001:db8::2, ::1',
+        expectedIp: '2001:db8::2',
+      },
+      // Large trustedHops (MAX_TRUSTED_HOPS = 16): exact chain and shorter chain.
+      {
+        trustedHops: 16,
+        forwardedFor: Array.from({ length: 17 }, (_, i) => `198.51.100.${i + 1}`).join(', '),
+        expectedIp: '198.51.100.2',
+      },
+      {
+        trustedHops: 16,
+        forwardedFor: '198.51.100.1, 203.0.113.50, 10.0.0.1',
+        expectedIp: '198.51.100.1',
+      },
     ];
 
     for (const { trustedHops, forwardedFor, expectedIp } of cases) {
@@ -345,6 +372,33 @@ describe('requestMeta', () => {
       expect(actionMeta).toMatchObject({ ip: expectedIp, userAgent: 'page-ua' });
       expect(pageMeta).toEqual({ ip: expectedIp, userAgent: 'page-ua' });
     }
+  });
+
+  it('matches action meta when X-Forwarded-For arrives as repeated headers', async () => {
+    const { next } = setup({ trustedHops: 2 });
+    const action = next.action(({ meta }) => meta, { session: 'optional', csrf: 'origin' });
+
+    const pageRequest = onRequest({ 'x-forwarded-for': '198.51.100.1', 'user-agent': 'page-ua' });
+
+    pageRequest.headers.append('x-forwarded-for', '203.0.113.50');
+    pageRequest.headers.append('x-forwarded-for', '10.0.0.1');
+
+    const pageMeta = await next.requestMeta();
+
+    const actionRequest = onRequest({
+      origin: ORIGIN,
+      'sec-fetch-site': 'same-origin',
+      'x-forwarded-for': '198.51.100.1',
+      'user-agent': 'page-ua',
+    });
+
+    actionRequest.headers.append('x-forwarded-for', '203.0.113.50');
+    actionRequest.headers.append('x-forwarded-for', '10.0.0.1');
+
+    const actionMeta = await action();
+
+    expect(actionMeta).toMatchObject({ ip: '203.0.113.50', userAgent: 'page-ua' });
+    expect(pageMeta).toEqual({ ip: '203.0.113.50', userAgent: 'page-ua' });
   });
 
   it('includes origin when present and defaults missing user-agent to empty string', async () => {

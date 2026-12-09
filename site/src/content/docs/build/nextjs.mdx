@@ -108,7 +108,7 @@ bun add @noctcore/auth-nextjs @noctcore/auth next react
    }
    ```
 
-   `forward()` leaves redirects and `Set-Cookie` answers intact, never reads or clones the request body (so Server Action `POST` requests keep working), preserves existing request headers, and refuses headers the adapter or Next.js relies on (`cookie`, `origin`, `sec-fetch-site`, `host`, `authorization`, `forwarded`, `x-real-ip`, `x-forwarded-*`, `x-middleware-*` and the configured CSRF header).
+   `forward()` leaves redirects and `Set-Cookie` answers intact, never reads or clones the request body (so Server Action `POST` requests keep working), preserves existing request headers, and throws `AuthConfigError` for any header on its denylist (case-insensitive): `cookie`, `origin`, `sec-fetch-site`, `host`, `authorization`, `forwarded`, `x-real-ip`, `user-agent`, `next-action`, `rsc`, `next-url`, `transfer-encoding`, `connection`, `upgrade`, Next.js 16's `INTERNAL_HEADERS` (`x-middleware-rewrite`, `x-middleware-redirect`, `x-middleware-set-cookie`, `x-middleware-skip`, `x-middleware-override-headers`, `x-middleware-next`, `x-now-route-matches`, `x-matched-path`, `x-nextjs-data`, `x-next-internal-go-token`, `x-nextjs-switchyard-connection`, `x-next-resume-state-length`, `next-resume`), the prefixes `x-forwarded-*`, `x-middleware-*`, `next-router-*` and `content-*` (except `content-security-policy` and `content-security-policy-report-only`), and the configured CSRF header (`csrf.headerName`).
 
 3. ### Sign-in
 
