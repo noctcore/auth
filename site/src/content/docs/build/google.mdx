@@ -42,3 +42,8 @@ The plugin's `store` option takes a provider account store: `PrismaProviderAccou
 - **Restrict sign-in to one Google Workspace domain.** The `hd` claim is not checked, and the `hd` request parameter (which only preselects an account at Google) is not sent. An app that must admit only one organisation's accounts needs a check of its own after sign-in.
 - **Ask for offline access.** The plugin does not send `access_type=offline` or `prompt`, and it does not refresh tokens. With `tokens: { cipher }` it keeps what the code exchange returned.
 - **Use the One Tap or Sign in with Google button tokens.** Only the authorization code flow is supported.
+
+## Go live and fix problems
+
+- [Going to production](/auth/start/going-to-production/): one checklist to walk through before real users sign in.
+- [Troubleshooting](/auth/start/troubleshooting/): the symptom you see, its cause and its fix.

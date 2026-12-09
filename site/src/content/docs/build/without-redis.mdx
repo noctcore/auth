@@ -91,3 +91,8 @@ Read it as: Postgres is a few times slower per call, with medians of a few milli
 <Aside type="note" title="Attack tests">
 The races are tested against a real PostgreSQL, over separate connection pools: a login racing a revoke-all (A116), a burst of logins beyond the cap (A117), a touch after expiry (A118) and after revoke (A119), a counter without an end (A120), the cleanup at the expiry boundary (A121) and guessing while the database is down (A122). Each was first run against the store with its guard removed, and failed.
 </Aside>
+
+## Go live and fix problems
+
+- [Going to production](/auth/start/going-to-production/): one checklist to walk through before real users sign in.
+- [Troubleshooting](/auth/start/troubleshooting/): the symptom you see, its cause and its fix.

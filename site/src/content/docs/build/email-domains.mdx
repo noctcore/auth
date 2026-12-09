@@ -60,3 +60,8 @@ A refused address is answered `email_domain_not_allowed` (reason `email_domain_d
 The list is the [disposable-email-domains](https://github.com/disposable-email-domains/disposable-email-domains) project's blocklist, dedicated to the public domain under CC0 1.0. It changes only with a release of this package. It is always behind: new throwaway domains appear every day, and no list names a provider's custom domains, so it raises the cost of throwaway sign-ups without stopping them. Add your own entries next to it.
 
 It adds about 160 KB to each of the ESM and CommonJS builds of that entry (about 63 KB gzipped). Loading it into a policy resolves every entry once, when `createAuth` starts: tens of milliseconds, more under the `'unicode'` policy.
+
+## Go live and fix problems
+
+- [Going to production](/auth/start/going-to-production/): one checklist to walk through before real users sign in.
+- [Troubleshooting](/auth/start/troubleshooting/): the symptom you see, its cause and its fix.

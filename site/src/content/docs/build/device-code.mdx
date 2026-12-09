@@ -188,3 +188,8 @@ The plugin's own tests run in `packages/auth` (`tests/device-code/device-code.te
 | --- | --- |
 | `signs a scripted CLI in with an API key the browser approves, once` | The CLI starts, a signed-in browser looks the code up, an approval without the confirmation (400) or without the CSRF token (403) is refused, the approval goes through, the CLI receives a key that works on a Bearer route, the browser's answers hold no key, and a replayed device code answers `expired_token`. |
 | `tells the CLI access_denied when the user denies, and slow_down when it polls too fast` | A denial reaches the CLI as `access_denied`, and an early poll answers `slow_down` with a longer interval. |
+
+## Go live and fix problems
+
+- [Going to production](/auth/start/going-to-production/): one checklist to walk through before real users sign in.
+- [Troubleshooting](/auth/start/troubleshooting/): the symptom you see, its cause and its fix.

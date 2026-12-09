@@ -134,3 +134,8 @@ A provider is an object with an `id`, a `redirectUri`, `authorizationUrl` and `e
 - **`emailVerified` is `true` only when the provider vouches for the address.** A provider with its own flag (Discord's `verified`) maps that flag; one whose API lists addresses with a verified marker (GitHub) returns only the verified primary address; one with no reliable flag returns `false`. Anything but the boolean `true` counts as unverified, and an unverified address neither links nor creates an account.
 - **Refuse with `OAuthError` and a fixed reason**, lowercase letters, digits and underscores. Never put provider text in it; anything else thrown is recorded as `exchange_failed`.
 - **Set `pkce: false` only for a provider that does not support PKCE.**
+
+## Go live and fix problems
+
+- [Going to production](/auth/start/going-to-production/): one checklist to walk through before real users sign in.
+- [Troubleshooting](/auth/start/troubleshooting/): the symptom you see, its cause and its fix.

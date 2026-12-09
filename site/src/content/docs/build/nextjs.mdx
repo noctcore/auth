@@ -429,6 +429,11 @@ The example app runs a Playwright suite against Postgres and Redis: it builds th
 
 The adapter's own unit and attack tests run without a database or a Next.js server, over the core's in-memory stores: `bun run --filter '@noctcore/auth-nextjs' test` at the root. They cover the same four attacks, and the CSRF table the NestJS and tRPC adapters share, through `route()` and `action()`.
 
+## Go live and fix problems
+
+- [Going to production](/auth/start/going-to-production/): one checklist to walk through before real users sign in.
+- [Troubleshooting](/auth/start/troubleshooting/): the symptom you see, its cause and its fix.
+
 ## Starter kit
 
 <StarterKit kit="nextjs-prisma" />

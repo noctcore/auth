@@ -42,3 +42,8 @@ Every API request goes through the plugin's HTTP client: https only, no redirect
 - **GitHub Enterprise Server or GHE.com.** Only github.com is supported; another host is another issuer.
 - **Read organisation or team membership.** Restricting sign-in to members of an organisation needs a check of your own after sign-in, with a token you keep (`tokens: { cipher }`) and the `read:org` scope.
 - **Refresh tokens.** A GitHub App with expiring tokens returns a refresh token, which the plugin keeps when asked but never uses.
+
+## Go live and fix problems
+
+- [Going to production](/auth/start/going-to-production/): one checklist to walk through before real users sign in.
+- [Troubleshooting](/auth/start/troubleshooting/): the symptom you see, its cause and its fix.
