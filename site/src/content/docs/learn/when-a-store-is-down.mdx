@@ -1,0 +1,217 @@
+---
+title: When a store is down
+description: What each store, the mailer and the other ports do when they cannot answer, door by door, what the app and the user see, and a short runbook for an outage.
+---
+
+import { Aside } from '@astrojs/starlight/components';
+import InShort from '../../../components/docs/InShort.astro';
+
+<InShort first="The problem">
+  <Fragment slot="threat">
+    A store that cannot answer must never read as signed in, not locked or allowed, and your app
+    needs to know what its users see while it is down.
+  </Fragment>
+  <Fragment slot="rule">
+    The core does not catch a store error on a decision path: the call rejects and nothing is
+    granted. A short list of steps catches on purpose, and each is named below.
+  </Fragment>
+  <Fragment slot="where">`session/session-manager.ts` and `throttle/throttle.ts`; the adapters turn a rejection into `internal`.</Fragment>
+</InShort>
+
+## The problem
+
+Your sessions, counters, users and tokens live in stores you run, so an outage of one of them is your outage, not a hosted provider's. The question is what the library does while it lasts. The worst answer is to read a failed lookup as "no such session" or "no lock" and carry on; the next worst is to sign everyone out because a read failed once. The page lists, for each store and port, what happens at each door when a read or a write fails, cited by file and function, with the test that pins it. Where no test pins a row, the row says so.
+
+Every row names one of three outcomes.
+
+| Outcome | What it means |
+| --- | --- |
+| **Fails closed** | The call rejects with the store's own error before it decides anything. Nothing is granted, and nothing the flow would have granted is written. |
+| **Refused** | The flow answers a failure result (an `AuthResult` with a public `code`). The app gets a value, not an exception. |
+| **Degrades** | The step is skipped, or its failure is logged and the flow goes on. The row says what that costs. |
+
+## What the app and the user see
+
+**The core rejects.** A flow that fails closed returns a rejected promise carrying the store's own error, not an `AuthResult`. Your handler catches it and answers a server error. The [Node server guide](/auth/build/node-server/#routes) answers `500` with `{ "error": { "code": "internal" } }`.
+
+**The adapters answer a fixed `internal`.** The adapters catch the rejection, log the error's name only (a store error can carry a session key), and answer without the message:
+
+| Adapter | What a failed store read answers |
+| --- | --- |
+| tRPC | The context fails with `internal` (`INTERNAL_SERVER_ERROR`), so every procedure of the request is refused. |
+| NestJS | A fixed `500` with the code `internal`, on a `@Public()` route too, before a caller is set. |
+| Next.js | `requireSession` answers `internal`; `getSession` returns `null`. A wrapped Route Handler answers `500`; a wrapped Server Action answers `{ ok: false, code: 'internal' }`. |
+
+**The user sees what your client shows for a server error.** The library renders nothing and says nothing about accounts in an `internal` answer. A sign-in during an outage fails, and so does any request that needs the session. The core revokes nothing when a read rejects, so the same cookie validates again once the store answers.
+
+## Session store
+
+Source: `SessionStore` in `ports/stores.ts`, used through `session/session-manager.ts`.
+
+<div class="nc-stack">
+
+| What fails | Outcome | Where | Pinned by |
+| --- | --- | --- | --- |
+| `get` or `getEpoch` while `validateRequest` reads the session | **Fails closed**: `validateRequest` rejects and never answers with a session. | `session/session-manager.ts` (`validate`, `refusalFor`), `flows/session-validation.ts` | [A190](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A190-a-broken-store-or-hook-read-as-signed-in.test.ts), [A191](https://github.com/noctcore/auth/blob/main/packages/auth-nextjs/tests/attacks/A191-a-broken-store-or-hook-read-as-signed-in-through-nextjs.test.ts), [A192](https://github.com/noctcore/auth/blob/main/packages/auth-nestjs/tests/attacks/A192-a-broken-store-or-hook-read-as-signed-in-through-nest.test.ts), [A193](https://github.com/noctcore/auth/blob/main/packages/auth-trpc/tests/attacks/A193-a-broken-store-or-hook-read-as-signed-in-through-trpc.test.ts) |
+| `touch`, the activity write that slides the idle timeout | **Fails closed**: `validateRequest` rejects, like a failed read. | `session/session-manager.ts` (`validate`) | A190 |
+| `create`, at sign-in or any other issue | **Fails closed**: the flow rejects, and no session or cookie is returned. | `session/session-manager.ts` (`create`) | Nothing pins it. |
+| `delete` at sign-out | **Degrades to a fence**: the user's epoch moves, so every session of that user stops validating, and `logout` reports the fence. The cost is that the user's other sessions end too. | `session/session-manager.ts` (`endToken`, `fenceAfterFailedDelete`), `flows/session-management.ts` (`logout`) | [A177](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A177-a-sign-out-that-silently-fails.test.ts) |
+| `delete` and `bumpEpoch` at sign-out | **Fails closed**: `logout` rejects, the session stays valid and both failures are logged. | `session/session-manager.ts` (`fenceAfterFailedDelete`) | `tests/flows/failure-paths.test.ts`, `tests/core/session.test.ts` |
+| `delete` of a stale row found by validation or by `sessions.list` | **Degrades**: the session stays refused, a warning is logged, and the row is deleted on a later try or expires. | `session/session-manager.ts` (`reap`, `listActive`) | A177 |
+| `bumpEpoch` in a revoke-all (reset, change, sign out everywhere, an email revert) | **Fails closed**: the revocation rejects. After a password write the flow writes its audit row for the write that did happen, then throws the first failure. | `core/auth-core.ts` (`revokeAllSessions`), `flows/password-write.ts` (`closeAfterWrite`) | `tests/flows/failure-paths.test.ts` |
+
+</div>
+
+## Counter store
+
+Source: `CounterStore` in `ports/stores.ts`, used through `throttle/throttle.ts`. It holds the lockout and every rate limit.
+
+<div class="nc-stack">
+
+| What fails | Outcome | Where | Pinned by |
+| --- | --- | --- | --- |
+| Any call a rate-limited door makes (`increment`, `get`, `set`, `decrement`, `reset`) | **Fails closed**: the door rejects before it checks anything. A login does no password check and issues no session, an API key check throws, and the tRPC `rateLimited` middleware refuses every call. | `throttle/throttle.ts` (`hit`, `windowHit`, `peek`, `gateLogin`), `core/auth-core.ts` (`reserveRateLimit`), `auth-trpc/middlewares.ts`, `plugins/api-keys/verify.ts` | [A122](https://github.com/noctcore/auth/blob/main/packages/auth-prisma/tests/attacks/A122-guessing-while-the-counter-database-is-down.test.ts), [A032](https://github.com/noctcore/auth/blob/main/packages/auth-trpc/tests/attacks/A032-rate-limit-with-the-counter-store-down.test.ts), [A153](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A153-guessing-api-key-secrets.test.ts) |
+| The same calls, from a signed-in request | **Unaffected**: `validateRequest` reads no counter store itself, so a signed-in request still validates during a counter outage. Two exceptions: a hook of yours that reads one, and the opt-in permanent lockout tier with trusted devices off, whose `onSessionValidate` hook reads the counter store. | `flows/session-validation.ts`, `flows/permanent-lock.ts` | A190 (the first case) |
+| `decrement`, handing back a slot after a correct password | **Degrades**: the failure is logged and the attempt stays counted, so the limit over-counts until its window ends. | `core/auth-core.ts` (`reserveRateLimit`) | [A188](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A188-stuffing-many-accounts-from-one-address-over-a-day.test.ts) |
+| The marker that makes one audit row per crossed limit | **Degrades**: the failure is logged and the row is written anyway. | `core/auth-core.ts` (`firstNotice`) | A188 |
+| `reset`, lifting a lock after a password reset | **Degrades**: the reset answers ok, the lock stays and the failure is logged. | `flows/password-write.ts` (`afterPasswordWrite`) | `tests/flows/failure-paths.test.ts` |
+| The marker of the breach notice at login | **Degrades**: no mail is sent, the failure is logged, and the audit row and the `onBreachedPassword` hooks still run. | `flows/breach-at-login.ts` (`firstNotice`) | `tests/flows/breach-at-login.test.ts` |
+
+</div>
+
+## User store
+
+Source: `UserStore` in `ports/stores.ts`.
+
+<div class="nc-stack">
+
+| What fails | Outcome | Where | Pinned by |
+| --- | --- | --- | --- |
+| `findCredentialByEmail` or `findCredentialById` at login | **Fails closed**: the login rejects before any password check, and no session is issued. | `flows/login.ts` | Nothing pins it. |
+| `create` at sign-up | **Fails closed**: the sign-up rejects and sends no mail. | `flows/register.ts` | Nothing pins it. |
+| `findById`, the adapters' per-request lookup of the user | **Fails closed**: tRPC refuses the procedure with `internal`, NestJS answers `500 internal`, Next.js `requireSession` answers `internal` and `getSession` returns `null`. | `auth-trpc/middlewares.ts` (`principalOf`), `auth-nestjs/session.guard.ts`, `auth-nextjs/create.ts` (`readState`) | A191, A192, A193 |
+| `setPasswordHash`, writing a reset or a change | **Fails closed**: the flow rejects, the old password stays, and the reset links were voided before the write, so the user asks again. The audit row is `password.reset_failed` (or `password.change_failed`) with the reason `write_failed`. | `flows/password-write.ts` (`writePasswordHash`), `flows/password-reset.ts`, `flows/password-change.ts` | `tests/flows/failure-paths.test.ts` |
+| `setPasswordHash` throws after the write committed (a dropped connection) | **Fails closed**, but the password did change: every session ends first, then the flow throws, so no session from before the change lives on. | `flows/password-write.ts` (`closeAfterWrite`) | `tests/flows/failure-paths.test.ts` |
+| `markEmailVerified`, after a reset, an invitation or an OAuth sign-up | **Degrades**: the flow answers ok, the address stays unverified and the failure is logged. | `flows/password-write.ts` (`afterPasswordWrite`), `plugins/invitations/accept.ts`, `plugins/oauth/linking.ts` (`markVerified`) | `tests/flows/failure-paths.test.ts` (reset), `tests/invitations/invitations.test.ts`, `tests/oauth/flows.test.ts` |
+| `setPasswordHash`, the rehash after a correct login | **Degrades**: the failure is logged and the login goes on with the old hash. | `flows/rehash.ts` | `tests/flows/failure-paths.test.ts` |
+
+</div>
+
+## Token store
+
+Source: `TokenStore` in `ports/stores.ts`, used through `tokens/one-time-tokens.ts`. It holds the links and codes of email verification, password reset, email change, the second-factor challenge and OAuth state.
+
+<div class="nc-stack">
+
+| What fails | Outcome | Where | Pinned by |
+| --- | --- | --- | --- |
+| `deleteByUser`, the sweep that voids reset links before a password write | **Fails closed**: the reset rejects, the password is unchanged and the link was already spent. | `flows/password-write.ts` (`writePasswordHash`, `sweepTwice`) | `tests/flows/failure-paths.test.ts` |
+| `deleteByUser`, the sweep after the write | **Fails closed**: it is tried twice, every session ends whatever the sweep did, and the first failure is thrown once the audit row is written. A link minted while the write ran may stay live until it expires. | `flows/password-write.ts` (`closeAfterWrite`) | Nothing pins it. |
+| `put`, `find`, `consume` for a link or a code | **Fails closed**: the flow rejects and no link or code is accepted. | `tokens/one-time-tokens.ts` | Nothing pins it. |
+| `findLive` in the core's email revert lockout hooks, on every sign-in, reset request and reset, when the user store implements `changeEmail` (the Prisma and Drizzle stores do) | **Fails closed**: the sign-in or the reset rejects. | `flows/email-lockout.ts` (`lockoutHooks`), `create-auth.ts` | Nothing pins it. |
+| The rows of a device login (the token store you give the device code plugin) | **Fails closed**: the flow rejects. The plugin catches only the failure of your own `locate` callback. | `plugins/device-code/` | Nothing pins it. |
+
+</div>
+
+## Plugin stores
+
+Each plugin takes its own store. A plugin catches a store error only where a row says so.
+
+<div class="nc-stack">
+
+| Store and what fails | Outcome | Where | Pinned by |
+| --- | --- | --- | --- |
+| Two-factor: `findFactor` when a sign-in asks for a challenge | **Fails closed**: the sign-in rejects, and no challenge and no session are made. | `plugins/two-factor/challenge.ts` (`loginChallenge`) | Nothing pins it. |
+| Two-factor: reads in the `sessionStanding` hook (with `enforcement`, for a session not stamped unrestricted) | **Fails closed**: `validateRequest` rejects. | `plugins/two-factor/enforcement.ts` (`sessionStanding`), `flows/session-validation.ts` | A190 (a throwing `sessionStanding` hook) |
+| Two-factor: the count, the user lookup and the set replacement after an imported recovery code was spent | **Degrades**: the session is kept and the failures are logged; the owner's audit row and mail still go, with the count unknown. | `plugins/two-factor/proofs.ts` (`rotateImportedSet`, `reportImportedCode`) | `tests/two-factor/imported-recovery-codes.test.ts` |
+| Membership: `findMember` in an admin action | **Refused**: `forbidden` with the reason `check_failed`, logged as `Membership check failed`. | `plugins/membership/guards.ts` (`authorize`) | `tests/membership/membership.test.ts` |
+| Membership: `addMember`, `changeRole`, `removeMember` | **Fails closed**: the call rejects. | `plugins/membership/guards.ts` | Nothing pins it. |
+| Invitations: `create`, `findByHash`, `consume` and the rest | **Fails closed**: the call rejects. The plugin catches only your `authorize` callback (a throw refuses) and the verified mark. | `plugins/invitations/` | Nothing pins it. |
+| Invitations: `markEmailVerified` after an invitation sign-up | **Degrades**: the account goes on unverified, accepted and signed in. | `plugins/invitations/accept.ts` (`markVerified`) | `tests/invitations/invitations.test.ts` |
+| API keys: `find` or `create` | **Fails closed**: the call rejects, and no key is accepted without the store. | `plugins/api-keys/verify.ts`, `plugins/api-keys/create.ts` | Nothing pins it. |
+| API keys: `revokeAll` when sessions end | **Degrades, then fails closed when it matters**: it is tried twice; after the second failure an error is logged and an `api_key.refused` row (`revoke_with_sessions_failed`) is written. In an account takeback (`secureAccount`) the flow throws. | `plugins/api-keys/index.ts`, `plugins/api-keys/manage.ts` (`revokeOrRecord`) | `tests/api-keys/api-keys.test.ts` |
+| API keys: `revoke` of a key that was refused | **Fails closed**: it is tried twice, then audited as `refused_key_not_deleted`, and the error is thrown. | `plugins/api-keys/create.ts` (`revokeRefused`) | `tests/api-keys/api-keys.test.ts` |
+| Provider accounts (OAuth): any call in the callback | **Refused**: `oauth_failed` with the reason `internal_error`, the state cookie cleared and the error logged. A new account the callback created before the failed link stays, with its `afterRegister` hooks run. | `plugins/oauth/callback.ts` (`callback`) | `tests/oauth/hardening.test.ts` |
+| Provider accounts (OAuth): `unlinkAll` when the owner takes the account back | **Fails closed**: the sessions are still revoked, then the flow throws. | `plugins/oauth/index.ts` (`secureAccount`), `core/auth-core.ts` (`#secureAccount`) | `tests/core/secure-account.test.ts` |
+
+</div>
+
+## The other ports
+
+These are not stores, but a user asks the same question about them.
+
+<div class="nc-stack">
+
+| Port and what fails | Outcome | Where | Pinned by |
+| --- | --- | --- | --- |
+| Mailer: `send` throws or hangs | **Degrades**: the failure is logged as `Mailer failed` and the flow answers as if the mail went. The mail is not retried, and it still spends the per-account mail budget. A hung mailer never holds the response. | `core/auth-core.ts` (`mail`, `deliver`), `core/background.ts` | `tests/flows/failure-paths.test.ts`, [A023](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A023-hung-mailer-holds-the-response.test.ts) |
+| Audit sink: `emit` throws | **Degrades**: the failure is logged as `Audit sink failed` and the flow answers. | `core/auth-core.ts` (`emit`) | `tests/flows/failure-paths.test.ts` |
+| Captcha verifier answers `unavailable` (what `turnstile()` answers when the provider cannot be reached) | **Refused**: `captcha_unavailable`, never a pass. A verifier that throws makes the flow reject. | `core/auth-core.ts` (`checkCaptcha`), `http/turnstile.ts` | [A077](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A077-captcha-token-from-elsewhere-or-an-outage.test.ts), `tests/flows/failure-paths.test.ts` |
+| Breach checker answers `unavailable` or throws | **Degrades, on purpose, and open**: the password is accepted unchecked and a sign-in goes ahead. The failure is logged, counted and audited as `password.breach_check_unavailable`. This is the one check that fails open. | `core/auth-core.ts` (`#breachVerdict`), `flows/breach-at-login.ts` | [A196](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A196-blocking-sign-in-through-a-range-api-outage.test.ts), `tests/flows/breach-at-login.test.ts` |
+
+</div>
+
+<Aside type="caution" title="Your hooks and callbacks are not covered here">
+  A hook that throws is its own case: twelve hooks are not wrapped and make the flow reject, five
+  are. See [Hooks](/auth/reference/hooks/). A policy callback of yours that throws (`authorize`,
+  `canManage`, `isActive`) refuses where the plugin catches it, as the rows above say.
+</Aside>
+
+## A runbook
+
+**Monitor.** Pass a `logger` and `metrics` to `createAuth`: the default logger is silent, so without one none of the lines below exist. Alert on the rate of `internal` answers from your adapter, and on these log messages:
+
+- `Audit sink failed` and `Mailer failed`: the audit sink or the mailer is down.
+- `Could not delete a refused session; it stays refused` and `Sign-out could not delete the session`: the session store rejects writes.
+- `Rate limit refund failed; the attempt stays counted` and `Rate limit notice marker failed; the row is written anyway`: the counter store rejects writes.
+- `Step after a password write failed`: a user, token or counter write after a password change failed.
+- `Breached-password check unavailable`: the breach range API cannot be reached.
+
+**Expect.** What stops depends on the store:
+
+| Store down | What stops | What keeps working |
+| --- | --- | --- |
+| Session store | Every sign-in, and every request that validates a session. | Requests with no session cookie that reach no session flow: sign-up and the reset request touch no session store. |
+| Counter store | Every rate-limited door: sign-in, sign-up, the reset request, the email change flows, API key checks. | Requests that carry a session, unless a hook reads a counter (see the table above). |
+| User store | Sign-in, sign-up, reset, password change, and every adapter that loads the user per request. | `validateRequest` itself, called directly, unless the two-factor `sessionStanding` hook runs for a user with no confirmed factor. |
+| Token store | Verification, reset, email change links and codes, the second-factor challenge, OAuth callbacks, and every sign-in when the user store implements `changeEmail`. | Requests that carry a session, unless a hook of yours reads the token store. |
+| Mailer | Nothing in the flows. Mails stop arriving. | Everything else. |
+
+Ioredis with its defaults holds a request for about a minute and a quarter while Redis is down. The [Node server guide](/auth/build/node-server/#auth) shows the bounded client that rejects after one reconnect, so a store outage becomes a fast `internal` instead of a pile of waiting requests.
+
+**What recovers by itself.** There is nothing to restart in the library. A read that rejects changes nothing the core keeps, so the next call that reaches a healthy store works, and a signed-in user's cookie validates again.
+
+**What does not recover.** Some effects of an outage stay:
+
+- A sign-out that fell back to the fence ended every session of that user. They sign in again.
+- A reset link spent by a failed write does not work again. The user asks for a new one.
+- A mail that failed or was dropped is not retried. A user asks again, and the per-account budget the first attempt spent stays spent.
+- A counter that over-counted stays counted until its window ends.
+- A store that lost its data is not an outage. Sessions are gone, so users sign in again; the Redis store's epoch fails closed when it lapses, never open; and lockout counters restart empty, which is why [Redis runs with `noeviction`](/auth/build/node-server/#auth).
+
+## Attack tests
+
+<div class="nc-attacks">
+
+| Test | Attack | Stopped by |
+| --- | --- | --- |
+| [A023](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A023-hung-mailer-holds-the-response.test.ts) | Holding responses up through a slow or hung mailer | `core/auth-core.ts`, `core/background.ts` |
+| [A032](https://github.com/noctcore/auth/blob/main/packages/auth-trpc/tests/attacks/A032-rate-limit-with-the-counter-store-down.test.ts) | Getting past a tRPC rate limit while its counter store is down | `auth-trpc/middlewares.ts` |
+| [A077](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A077-captcha-token-from-elsewhere-or-an-outage.test.ts) | Passing a captcha while the provider is down | `core/auth-core.ts` |
+| [A122](https://github.com/noctcore/auth/blob/main/packages/auth-prisma/tests/attacks/A122-guessing-while-the-counter-database-is-down.test.ts) | Guessing passwords while the database behind the Postgres counter store is unreachable | `throttle/throttle.ts` |
+| [A153](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A153-guessing-api-key-secrets.test.ts) | Guessing API key secrets during a counter store outage | `plugins/api-keys/verify.ts` |
+| [A177](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A177-a-sign-out-that-silently-fails.test.ts) | Keeping a session usable through a sign-out that silently fails | `session/session-manager.ts` |
+| [A190](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A190-a-broken-store-or-hook-read-as-signed-in.test.ts) | A broken store or a throwing hook read as signed in | `flows/session-validation.ts` |
+| [A191](https://github.com/noctcore/auth/blob/main/packages/auth-nextjs/tests/attacks/A191-a-broken-store-or-hook-read-as-signed-in-through-nextjs.test.ts) | The same, through Next.js | `auth-nextjs/create.ts` |
+| [A192](https://github.com/noctcore/auth/blob/main/packages/auth-nestjs/tests/attacks/A192-a-broken-store-or-hook-read-as-signed-in-through-nest.test.ts) | The same, through NestJS | `auth-nestjs/session.guard.ts` |
+| [A193](https://github.com/noctcore/auth/blob/main/packages/auth-trpc/tests/attacks/A193-a-broken-store-or-hook-read-as-signed-in-through-trpc.test.ts) | The same, through tRPC | `auth-trpc/context.ts` |
+| [A196](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A196-blocking-sign-in-through-a-range-api-outage.test.ts) | Blocking or slowing every sign-in by taking down the breach range API | `flows/breach-at-login.ts` |
+
+</div>
+
+## Further reading
+
+- [Sessions and expiry](/auth/learn/sessions-and-expiry/): what `validateRequest` checks.
+- [Brute force and lockout](/auth/learn/brute-force-and-lockout/): the counters behind the throttle.
+- [Mail into your templates and queue](/auth/build/mail/#a-dropped-or-failed-mail-still-spends-the-budget): what a dropped mail costs.
+- [Writing a store adapter](/auth/build/store-adapter/): what each store must guarantee.
