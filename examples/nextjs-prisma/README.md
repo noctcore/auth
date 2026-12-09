@@ -39,7 +39,7 @@ npx degit noctcore/auth/examples/nextjs-prisma my-app
 cd my-app
 ```
 
-The kit on `main` follows `main`, so it can use a change that is not released yet. For a copy that matches a release, add its release tag: `npx degit noctcore/auth/examples/nextjs-prisma#v<version> my-app`. A tag copy works from the first release after 0.15.0: 0.15.0 and earlier tags hold examples that only run inside the repository.
+The kit on `main` follows `main`, so it can use a change that is not released yet. For a copy that matches a release, add its release tag: `npx degit noctcore/auth/examples/nextjs-prisma#v<version> my-app`. A tag copy works from v0.15.2 on.
 
 ## Run it in under 5 minutes
 

@@ -5,35 +5,40 @@
       "directory": "basic",
       "adapter": "@noctcore/auth",
       "stores": ["@noctcore/auth-prisma", "@noctcore/auth-redis"],
-      "docsPage": "build/node-server"
+      "docsPage": "build/node-server",
+      "firstRelease": "0.15.1"
     },
     {
       "name": "NestJS with Drizzle",
       "directory": "nestjs-drizzle",
       "adapter": "@noctcore/auth-nestjs",
       "stores": ["@noctcore/auth-drizzle"],
-      "docsPage": "build/nestjs"
+      "docsPage": "build/nestjs",
+      "firstRelease": "0.15.2"
     },
     {
       "name": "Next.js with Prisma",
       "directory": "nextjs-prisma",
       "adapter": "@noctcore/auth-nextjs",
       "stores": ["@noctcore/auth-prisma", "@noctcore/auth-redis"],
-      "docsPage": "build/nextjs"
+      "docsPage": "build/nextjs",
+      "firstRelease": "0.15.2"
     },
     {
       "name": "tRPC",
       "directory": "trpc-prisma",
       "adapter": "@noctcore/auth-trpc",
       "stores": ["@noctcore/auth-prisma"],
-      "docsPage": "build/trpc"
+      "docsPage": "build/trpc",
+      "firstRelease": "0.15.2"
     },
     {
       "name": "Next.js with Drizzle",
       "directory": "nextjs-drizzle",
       "adapter": "@noctcore/auth-nextjs",
       "stores": ["@noctcore/auth-drizzle"],
-      "docsPage": "build/nextjs"
+      "docsPage": "build/nextjs",
+      "firstRelease": "0.15.2"
     }
   ]
 }
