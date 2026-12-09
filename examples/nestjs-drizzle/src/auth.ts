@@ -76,10 +76,3 @@ export function buildAuth(
 }
 
 export type AppAuth = ReturnType<typeof buildAuth>;
-
-type OAuthFlows = ReturnType<NonNullable<ReturnType<typeof oauth>['flows']>>;
-
-/** The OAuth flows, or null when GitHub sign-in is off (no plugin, so no `auth.oauth`). */
-export function oauthFlows(auth: AppAuth): OAuthFlows | null {
-  return (auth as Partial<Record<'oauth', OAuthFlows>>).oauth ?? null;
-}

@@ -6,7 +6,15 @@ import { argon2id } from '@noctcore/auth/argon2';
 import { deviceCode } from '@noctcore/auth/device-code';
 import { invitations } from '@noctcore/auth/invitations';
 import { membership } from '@noctcore/auth/membership';
-import { discord, github, google, oauth, oidc, type OAuthProvider } from '@noctcore/auth/oauth';
+import {
+  discord,
+  github,
+  google,
+  oauth,
+  oauthFlows,
+  oidc,
+  type OAuthProvider,
+} from '@noctcore/auth/oauth';
 import { twoFactor } from '@noctcore/auth/two-factor';
 import {
   PrismaApiKeyStore,
@@ -176,14 +184,8 @@ export function buildAuth(options: AppOptions) {
     ],
   });
 
-  // The plugin is optional here, so its flows are typed by hand.
-  const oauthFlows = oauthPlugin ? (auth as unknown as { oauth: OAuthFlows }).oauth : null;
-
-  return { auth, users, members, oauthFlows };
+  return { auth, users, members, oauthFlows: oauthFlows(auth) };
 }
 
 export type AppAuth = ReturnType<typeof buildAuth>['auth'];
 export type Users = ReturnType<typeof buildAuth>['users'];
-
-/** The OAuth plugin's flows (they exist only when a provider is configured). */
-export type OAuthFlows = ReturnType<NonNullable<ReturnType<typeof oauth>['flows']>>;

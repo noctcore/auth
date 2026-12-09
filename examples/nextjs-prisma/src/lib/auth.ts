@@ -144,10 +144,3 @@ export const nextAuth = createNextAuth({
   csrf: { secrets: [config.csrfSecret], allowedOrigins: [config.origin] },
   roles: (user) => [user.role],
 });
-
-type OAuthFlows = ReturnType<NonNullable<ReturnType<typeof oauth>['flows']>>;
-
-/** The GitHub flows, or null when GitHub sign-in is off (no plugin, so no `auth.oauth`). */
-export function githubFlows(): OAuthFlows | null {
-  return (auth as Partial<Record<'oauth', OAuthFlows>>).oauth ?? null;
-}

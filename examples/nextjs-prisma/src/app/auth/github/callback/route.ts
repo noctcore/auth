@@ -1,5 +1,6 @@
 import { serializeCookie } from '@noctcore/auth';
-import { githubFlows, nextAuth } from '@/lib/auth';
+import { oauthFlows } from '@noctcore/auth/oauth';
+import { auth, nextAuth } from '@/lib/auth';
 import { ROUTES } from '@/lib/routes';
 import { passWithRememberedDevice } from '@/lib/two-factor';
 import { redirectWith } from '../../redirect';
@@ -10,7 +11,7 @@ import { redirectWith } from '../../redirect';
 // session that started a link comes along as `signedIn`.
 export const GET = nextAuth.route(
   async (request, { signedIn, setSession, meta }) => {
-    const flows = githubFlows();
+    const flows = oauthFlows(auth);
 
     if (flows === null) return new Response(null, { status: 404 });
 

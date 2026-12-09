@@ -90,7 +90,7 @@ To call the API with a key: make one on the account page, then run `API_KEY=nxk_
 - `src/lib/two-factor.ts`: passing a sign-in challenge with this browser's remembered-device cookie.
 - `src/lib/github-fetch.ts`: the fetch the GitHub plugin uses; the end-to-end suite points it at a stand-in.
 - `src/lib/csp.ts`, `src/proxy.ts`: the per-response nonce CSP, and the proxy that redirects a cookieless browser and hands out the CSRF cookie.
-- `src/lib/cookies.ts`, `src/lib/page-meta.ts`: writing a plugin's cookie from a Server Action, and the request meta a Server Component passes to a read.
+- `src/lib/cookies.ts`: writing a plugin's cookie from a Server Action.
 - `src/lib/messages.ts`, `src/lib/action-state.ts`, `src/lib/routes.ts`: one sentence per refusal code, the shape every action answers with, and the fixed paths the app ever redirects to.
 - `src/app/login/`, `src/app/register/`, `src/app/reset/`, `src/app/reset-password/`, `src/app/verify-email/`: the signed-out screens and their actions. Tokens in links ride in the fragment; `src/app/ui/use-fragment.ts` reads it and clears the address bar.
 - `src/app/account/`: the account page, one block per feature, with the actions beside them (`actions.ts`, `two-factor/`, `keys/`, `github/`).
