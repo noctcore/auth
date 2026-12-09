@@ -183,8 +183,12 @@ export async function enrollTotp(page: Page): Promise<{ secret: string; recovery
 
   const secret = (await block.getByTestId('totp-secret').innerText()).replace(/\s/gu, '');
   const turnOn = block.getByRole('form', { name: 'Turn on two-step sign-in' });
+  const enrollmentCode = totp(secret, Date.now());
 
-  await turnOn.getByLabel('Code the app shows').fill(totp(secret, Date.now()));
+  await turnOn
+    .getByLabel('Code the app shows')
+    .fill(`${enrollmentCode.slice(0, 3)} ${enrollmentCode.slice(3)}`);
+
   await turnOn.getByRole('button', { name: 'Turn on' }).click();
 
   const list = block.getByTestId('recovery-codes').getByRole('listitem');
