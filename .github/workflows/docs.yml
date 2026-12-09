@@ -24,6 +24,8 @@ on:
       - 'changelog/**'
       - 'package.json'
       - 'bun.lock'
+      # The agent skill is checked against the built site (scripts/check-build.ts).
+      - 'skills/**'
       - '.github/workflows/docs.yml'
   pull_request:
     paths:
@@ -36,6 +38,8 @@ on:
       - 'changelog/**'
       - 'package.json'
       - 'bun.lock'
+      # The agent skill is checked against the built site (scripts/check-build.ts).
+      - 'skills/**'
       - '.github/workflows/docs.yml'
   # Rebuild once a release has pushed its tag: the version-packages merge
   # deploys the site before the publish job tags it, so the "View in kit"
