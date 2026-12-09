@@ -41,7 +41,10 @@ updates:
       # prisma and @prisma/* share an engine and must stay on one version.
       prisma:
         patterns: ['prisma', '@prisma/*']
-      # The typescript-eslint packages share types and move together.
+      # The typescript-eslint packages share types and move together. They depend on
+      # each other at exact versions, so the root package.json overrides for
+      # @typescript-eslint/* must move with this group; scripts/lock-pins.test.ts
+      # fails when the lockfile splits.
       typescript-eslint:
         patterns: ['@typescript-eslint/*', 'typescript-eslint']
       noctcore-eslint-plugins:
