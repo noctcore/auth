@@ -127,7 +127,7 @@ describe('A201: a plain http base is refused when the provider is created', () =
       expect(() => discord({ ...credentials('discord'), baseUrl: base }), base).not.toThrow();
   });
 
-  it('github: baseUrl without apiUrl or apiUrl without baseUrl, so a token never goes to another host', () => {
+  it('github: a half-set pair is refused (baseUrl without apiUrl, or apiUrl without baseUrl); the two are not cross-checked', () => {
     expect(() => github({ ...credentials('github'), baseUrl: 'https://ghe.example' })).toThrow(
       'github github: baseUrl and apiUrl must be set together',
     );

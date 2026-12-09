@@ -41,7 +41,7 @@ The plugin's `store` option takes a provider account store: `PrismaProviderAccou
 
 ## A test stand-in
 
-`issuer` points the provider at a local OpenID Connect stand-in that an end-to-end suite runs in place of Google. It is checked when the provider is created, on the URL as the parser reads it: `https:`, or `http:` only on a loopback host (`localhost`, an address in `127.0.0.0/8`, or `[::1]`), with no user name, password, query, fragment, space or control character; a path is kept and trailing slashes are removed. Anything else throws `AuthConfigError` at startup.
+`issuer` points the provider at a local OpenID Connect stand-in that an end-to-end suite runs in place of Google. It is checked when the provider is created, on the URL as the parser reads it: `https:`, or `http:` only on a loopback host (`localhost`, an address in `127.0.0.0/8`, or `[::1]`), with no user name, password, query, fragment, space or control character; a path is kept and trailing slashes are removed. Anything else throws `AuthConfigError` at startup. The stand-in's discovery document must state its `issuer` exactly as this value, without a trailing slash: one that ends in `/` never matches, and sign-in fails.
 
 What changes with it:
 

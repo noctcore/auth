@@ -5,7 +5,8 @@ const origin = process.env.APP_ORIGIN ?? 'https://app.example';
 /** The callback route of a provider id: the exact URL registered at the provider. */
 const callback = (id: string) => `${origin}/auth/${id}/callback`;
 
-// A GitHub Enterprise Server: the web base and its REST API, always set together.
+// A GitHub Enterprise Server: the web base and its REST API, set together for the
+// same instance (the two are not checked against each other).
 // Accounts store https://github.example.com as their issuer, apart from github.com.
 export const enterprise = github({
   clientId: process.env.GHE_CLIENT_ID ?? '',

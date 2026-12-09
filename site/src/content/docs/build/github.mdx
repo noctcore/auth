@@ -26,8 +26,8 @@ import providersTs from '../../../../snippets/build/oidc/providers.ts?raw';
 | `clientSecret` | required | Sent as HTTP Basic credentials to GitHub's token endpoint. |
 | `redirectUri` | required | The authorization callback URL, exactly. |
 | `scopes` | `['read:user', 'user:email']` | Must include `user:email` (or `user`, which contains it): the address comes from the emails API. |
-| `baseUrl` | `'https://github.com'` | The web base: the authorization and token endpoints are `<baseUrl>/login/oauth/authorize` and `<baseUrl>/login/oauth/access_token`, and it is the issuer accounts store. Set together with `apiUrl` ([another GitHub](#a-github-enterprise-server-or-a-test-stand-in)). |
-| `apiUrl` | `'https://api.github.com'` | The REST API base the identity is read from: `<apiUrl>/user` and `<apiUrl>/user/emails`. Set together with `baseUrl`. |
+| `baseUrl` | `'https://github.com'` | The web base: the authorization and token endpoints are `<baseUrl>/login/oauth/authorize` and `<baseUrl>/login/oauth/access_token`, and it is the issuer accounts store. Set together with `apiUrl`, for the same instance ([another GitHub](#a-github-enterprise-server-or-a-test-stand-in)). |
+| `apiUrl` | `'https://api.github.com'` | The REST API base the identity is read from: `<apiUrl>/user` and `<apiUrl>/user/emails`. Set together with `baseUrl`, for the same instance: the two are not checked against each other. |
 
 The plugin's `store` option takes a provider account store: `PrismaProviderAccountStore` from `@noctcore/auth-prisma` or `DrizzleProviderAccountStore` from `@noctcore/auth-drizzle` ([the store](/auth/build/oidc/#the-store)).
 
@@ -46,7 +46,7 @@ Every API request goes through the plugin's HTTP client: https only (plain http 
 
 <Code code={baseUrlsTs} lang="ts" title="src/oauth.ts" />
 
-- **Both or neither.** One without the other is refused when the provider is created, so an access token from one host is never sent to another host's API.
+- **Both or neither, for the same instance.** Setting one without the other is refused when the provider is created. `baseUrl` and `apiUrl` are not checked against each other, so they must name the same GitHub instance: the plugin cannot tell which API belongs to which web base (github.com serves its API from another host), so a pair that names two instances, such as `https://github.com` with a stand-in `apiUrl`, sends that instance's access tokens to the other one and stores the ids it answers under the `baseUrl` issuer.
 - **Checked when the provider is created**, on the URL as the parser reads it, not on the string: `https:`, or `http:` only when the host is a loopback host (`localhost`, an address in `127.0.0.0/8`, or `[::1]`). `http://127.0.0.1@evil.example`, `http://localhost.evil.example`, `http://127.0.0.1.nip.io` and `http://[::ffff:127.0.0.1]` are refused, and so is a base with a user name, a password, a query or a fragment (even an empty one), a space or a control character. A refusal throws `AuthConfigError` at startup, so a production config cannot send the token exchange over plain http.
 - **A path is kept** (the Enterprise Server API needs `/api/v3`); trailing slashes are removed.
 - **Plain http stays with this provider.** The plugin's client calls plain http only on the exact origins of these two bases, and only for this provider: another provider, or a discovery document, cannot use them.

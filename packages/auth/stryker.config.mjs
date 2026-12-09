@@ -130,7 +130,7 @@
 //     `!r.settings.clients.has(clientId)` (same `Map.prototype.has` SameValueZero
 //     behaviour as `poll.ts:82`).
 // - plugins/oauth:
-//   - base-url.ts: L21 the `^` anchor of `IPV4_LOOPBACK` (the URL parser
+//   - base-url.ts: L23 the `^` anchor of `IPV4_LOOPBACK` (the URL parser
 //     serialises any host whose last label is a number as a dotted IPv4
 //     address or refuses it, so nothing can come before `127.`);
 //   - authorize.ts: L64 `typeof id === 'string'` in `findProvider` (`providers`
@@ -140,9 +140,9 @@
 //     `!secretsEqual(state, secrets.state)` (`secretsEqual(null, secrets.state)`
 //     encodes `"null"`, while `secrets.state` is a 64-hex token validated by
 //     `isTokenShape`, so they can never match);
-//   - github.ts: L71 `typeof id !== 'number'` turned `false` before
+//   - github.ts: L74 `typeof id !== 'number'` turned `false` before
 //     `!Number.isSafeInteger(id)` (`Number.isSafeInteger` is already false for
-//     non-numbers) and L83 `primary?.['verified']` made non-optional
+//     non-numbers) and L86 `primary?.['verified']` made non-optional
 //     (`email !== null` short-circuits whenever `primary` is null);
 //   - google.ts: L79, L80 `options.scopes === undefined` and
 //     `options.cacheTtl === undefined` spread guards (`oidcProvider` treats
@@ -171,7 +171,7 @@
 //     `typeof sealed !== 'object'` turned `false` (`JSON.parse` never returns
 //     undefined, `sealed === null` is still checked, and property reads on any
 //     JSON primitive yield undefined, returning null);
-//   - oauth2.ts: L119 `value !== null` turned `true` in `record` (`record(null)`
+//   - oauth2.ts: L120 `value !== null` turned `true` in `record` (`record(null)`
 //     returns null in both branches of the ternary);
 //   - oidc.ts: L246 `typeof key === 'object'` turned `true` when filtering JWKS
 //     `keys` (non-null JSON primitives have `kty === undefined` and are filtered

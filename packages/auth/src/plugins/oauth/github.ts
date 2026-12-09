@@ -15,7 +15,8 @@
  *   verified primary the address counts as unvouched and links nothing.
  * - GitHub sends no `iss` with its authorization response; one that is there
  *   must be the issuer, `https://github.com` (or the configured `baseUrl`).
- * - `baseUrl` and `apiUrl`, always set together, point the provider at a
+ * - `baseUrl` and `apiUrl`, set together for the same instance (they are not
+ *   checked against each other), point the provider at a
  *   GitHub Enterprise Server (`https://HOST` and `https://HOST/api/v3`) or a
  *   local stand-in. The issuer is then `baseUrl`, so an account at one
  *   GitHub never signs in at another: user ids are numbered per instance.
@@ -31,7 +32,8 @@ export interface GitHubProviderOptions extends OAuth2ProviderOptions {
    * The web base for the authorization and token endpoints
    * (`<baseUrl>/login/oauth/authorize`, `<baseUrl>/login/oauth/access_token`),
    * and the issuer stored with each account and matched against a callback's
-   * `iss`. Default `https://github.com`. Set it with `apiUrl`, never alone:
+   * `iss`. Default `https://github.com`. Set it with `apiUrl`, never alone, and
+   * for the same instance: the two are not checked against each other.
    * `https://HOST` for a GitHub Enterprise Server, or a local stand-in for
    * end-to-end tests. Checked when the provider is created, on the parsed URL:
    * https, or plain http only on a loopback host (`localhost`, `127.0.0.0/8`,
@@ -42,7 +44,8 @@ export interface GitHubProviderOptions extends OAuth2ProviderOptions {
   /**
    * The REST API base the identity is read from (`<apiUrl>/user`,
    * `<apiUrl>/user/emails`) with the access token. Default
-   * `https://api.github.com`. Set it with `baseUrl`, never alone:
+   * `https://api.github.com`. Set it with `baseUrl`, never alone, for the
+   * same instance (the two are not checked against each other):
    * `https://HOST/api/v3` for a GitHub Enterprise Server. Checked like
    * `baseUrl`.
    */
@@ -89,7 +92,8 @@ export function github(options: GitHubProviderOptions): OAuthProvider {
   const { baseUrl, apiUrl, ...credentials } = options;
   const id = options.id ?? 'github';
 
-  // Tokens from one host sent to another's API, or one GitHub's ids read as another's: both or neither.
+  // A half-set pair is refused. The two are not checked against each other (github.com serves its
+  // API from another host), so the app must name one instance with both.
   if ((baseUrl === undefined) !== (apiUrl === undefined))
     throw new AuthConfigError(`github ${id}: baseUrl and apiUrl must be set together`);
 
