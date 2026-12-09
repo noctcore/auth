@@ -28,15 +28,15 @@ describe('contentSecurityPolicy', () => {
 });
 
 describe('standInUrl', () => {
-  const standIn = 'http://localhost:3102';
+  const standIn = 'http://localhost:3302';
 
   it('moves the GitHub token and API calls onto the stand-in', () => {
     expect(standInUrl('https://github.com/login/oauth/access_token', standIn)).toBe(
-      'http://localhost:3102/github.com/login/oauth/access_token',
+      'http://localhost:3302/github.com/login/oauth/access_token',
     );
 
     expect(standInUrl('https://api.github.com/user/emails?x=1', standIn)).toBe(
-      'http://localhost:3102/api.github.com/user/emails?x=1',
+      'http://localhost:3302/api.github.com/user/emails?x=1',
     );
   });
 

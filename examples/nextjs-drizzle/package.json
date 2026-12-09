@@ -8,9 +8,9 @@
     "node": ">=22.12"
   },
   "scripts": {
-    "dev": "next dev --hostname 127.0.0.1 --port 3100",
+    "dev": "next dev --hostname 127.0.0.1 --port 3300",
     "build": "next build",
-    "start": "next start --hostname 127.0.0.1 --port 3100",
+    "start": "next start --hostname 127.0.0.1 --port 3300",
     "db:migrate": "tsx --env-file-if-exists=.env src/cli.ts migrate",
     "db:cleanup": "tsx --env-file-if-exists=.env src/cli.ts cleanup",
     "db:check": "auth-drizzle-check-migrations drizzle/ --user-table users",

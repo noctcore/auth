@@ -68,19 +68,19 @@ describe('readConfig E2E_GITHUB_ORIGIN', () => {
   });
 
   it('is refused outside the end-to-end suite', () => {
-    expect(() => readConfig({ ...secrets, E2E_GITHUB_ORIGIN: 'http://localhost:3102' })).toThrow(
+    expect(() => readConfig({ ...secrets, E2E_GITHUB_ORIGIN: 'http://localhost:3302' })).toThrow(
       /APP_ENV=test/u,
     );
   });
 
   it('takes an http origin on localhost under APP_ENV=test', () => {
     expect(
-      readConfig({ ...secrets, APP_ENV: 'test', E2E_GITHUB_ORIGIN: 'http://localhost:3102/' })
+      readConfig({ ...secrets, APP_ENV: 'test', E2E_GITHUB_ORIGIN: 'http://localhost:3302/' })
         .githubStandIn,
-    ).toBe('http://localhost:3102');
+    ).toBe('http://localhost:3302');
   });
 
-  it.each(['https://localhost:3102', 'http://evil.example', 'http://localhost.evil.example'])(
+  it.each(['https://localhost:3302', 'http://evil.example', 'http://localhost.evil.example'])(
     'refuses %s',
     (origin) => {
       expect(() => readConfig({ ...secrets, APP_ENV: 'test', E2E_GITHUB_ORIGIN: origin })).toThrow(

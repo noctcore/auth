@@ -24,7 +24,7 @@ describe('GitHub sign-in without credentials', () => {
 
     for (const route of [start, callback]) {
       const response = await route.GET(
-        new Request('http://localhost:3100/auth/oauth/github', {
+        new Request('http://localhost:3300/auth/oauth/github', {
           headers: { 'user-agent': 'vitest' },
         }),
         segment,
