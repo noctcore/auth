@@ -211,8 +211,9 @@ only (no Redis), with email verification, password reset, GitHub sign-in and lin
 job, the migration check, and a compile test that boots the whole app and pins the routes open
 without a session.
 [`examples/nextjs-prisma`](examples/nextjs-prisma) is a Next.js 16 App Router app on
-`@noctcore/auth-nextjs` (Server Actions, a Route Handler and the presence-only proxy) with a
-Playwright suite.
+`@noctcore/auth-nextjs` (Server Actions, Route Handlers and the presence-only proxy) on Prisma
+and Redis, with email verification, two-step sign-in with recovery codes and remembered devices,
+GitHub sign-in and linking, API keys a script can call, and a Playwright suite for each flow.
 
 Each example is a kit you can copy out and run on its own, with its own `.env.example`,
 `docker-compose.yml` and dev container; its README has the steps:
