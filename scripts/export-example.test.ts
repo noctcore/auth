@@ -731,4 +731,16 @@ describe('examples workflow discovery', () => {
     expect(playwrightKey(examplesWorkflow)).toBeDefined();
     expect(playwrightKey(examplesWorkflow)).toBe(playwrightKey(ciWorkflow));
   });
+
+  test('triggers on the root README, build guides, and stack matrix page that check-kits reads', () => {
+    const examplesWorkflow = readFileSync(new URL('.github/workflows/examples.yml', ROOT), 'utf8');
+
+    for (const path of [
+      'README.md',
+      'site/src/content/docs/build/**',
+      'site/src/content/docs/start/choose-a-stack.mdx',
+    ]) {
+      expect(examplesWorkflow).toContain(`- '${path}'`);
+    }
+  });
 });
