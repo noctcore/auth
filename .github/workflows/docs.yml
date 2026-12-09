@@ -39,9 +39,9 @@ on:
       - '.github/workflows/docs.yml'
   # Rebuild once a release has pushed its tag: the version-packages merge
   # deploys the site before the publish job tags it, so the "View in kit"
-  # links would name main until the next docs change. Read-only: the jobs
-  # check out the default branch, never the triggering run's head, and the
-  # build runs only when that run tagged a release.
+  # links would name main until the next docs change. Read-only: the build
+  # checks out the default branch, never the triggering run's head, and runs
+  # only when that run tagged a release.
   workflow_run:
     workflows: [release]
     types: [completed]
@@ -65,15 +65,14 @@ jobs:
     outputs:
       tagged: ${{ steps.tag.outputs.tagged }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
+      # Asks the remote for its tags; nothing is checked out. A lightweight tag
+      # lists the commit, an annotated one lists it on its "^{}" line.
       - id: tag
         env:
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
         run: |
-          if git tag --points-at "$HEAD_SHA" | grep -q '^v'; then
+          if git ls-remote --tags "$REPO_URL" 'refs/tags/v*' | awk -v sha="$HEAD_SHA" '$1 == sha { found = 1 } END { exit !found }'; then
             echo "tagged=true" >> "$GITHUB_OUTPUT"
           else
             echo "tagged=false" >> "$GITHUB_OUTPUT"
@@ -114,7 +113,11 @@ jobs:
 
   deploy:
     name: deploy to Pages
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.PAGES_ENABLED == 'true'
+    # An explicit status check: release-tag is skipped on every push, and a job
+    # whose needs chain holds a skipped job is itself skipped under the implicit
+    # success() (actions/runner#491), so without it a push would build the site
+    # and never deploy it. A release-triggered rebuild runs on main and deploys too.
+    if: ${{ !cancelled() && needs.build.result == 'success' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.PAGES_ENABLED == 'true' }}
     needs: build
     runs-on: ubuntu-24.04
     permissions:
