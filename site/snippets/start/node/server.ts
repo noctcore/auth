@@ -10,9 +10,9 @@ import {
   type CookieSpec,
   type RequestMeta,
 } from '@noctcore/auth';
-import { auth } from './auth';
+import { auth, users } from './auth';
 
-const ORIGIN = 'https://app.example';
+const ORIGIN = process.env.APP_ORIGIN ?? 'http://localhost:3000';
 
 async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
   const method = req.method ?? 'GET';
@@ -67,6 +67,17 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
       const { cookie, deviceCookie } = result.value.session;
 
       return send(res, 200, { ok: true }, [cookie, deviceCookie]);
+    }
+
+    case 'GET /me': {
+      const token = auth.readSessionToken(req.headers.cookie);
+      const validated = token ? await auth.validateRequest({ token, meta }) : null;
+
+      if (!validated?.ok) return send(res, 401, { error: { code: 'session_expired' } });
+
+      const user = await users.findById(validated.value.userId);
+
+      return send(res, 200, { user: user && { id: user.id, email: user.email } });
     }
 
     case 'POST /logout': {
@@ -136,4 +147,4 @@ createServer((req, res) => {
   handle(req, res).catch(() => {
     if (!res.headersSent) send(res, 500, { error: { code: 'internal' } });
   });
-}).listen(3000);
+}).listen(Number(process.env.PORT ?? 3000));
