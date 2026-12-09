@@ -30,7 +30,7 @@ The guides build on [Migrating an existing app](/auth/build/migrating-an-app/). 
    | The old system holds | Here | How |
    | -------------------- | ---- | --- |
    | Users: id, email, verified flag | The user table: `id`, `email`, `emailVerified` | The user store. [Own users table](/auth/migrate/own-users-table/#map-the-columns) shows the column map. |
-   | A password hash | The user table's `passwordHash`, as it was stored | The hasher seam reads the old format and the next correct sign-in rewrites it as Argon2id. See [Existing password hashes](/auth/build/migrating-an-app/#existing-password-hashes). |
+   | A password hash | The user table's `passwordHash`, as it was stored | The hasher seam reads the old format and the sign-in that proves the password rewrites it as Argon2id. See [Existing password hashes](/auth/build/migrating-an-app/#existing-password-hashes). |
    | TOTP seeds and recovery codes | The two-factor store | [Moving existing TOTP users over](/auth/build/two-factor/#moving-existing-totp-users-over) |
    | Linked accounts at identity providers | The provider account store | `link`, with the provider's own id for the person. See [From another TypeScript auth library](/auth/migrate/other-typescript-libraries/#linked-provider-accounts). |
    | Sessions | Not imported | One forced re-login, or `adoptLegacySessions`. See [Switching from your own sessions](/auth/build/store-adapter/#switching-from-your-own-sessions). |
@@ -42,7 +42,7 @@ The guides build on [Migrating an existing app](/auth/build/migrating-an-app/). 
 
 2. ### Import
 
-   Run a dry run first. [`planImport`](/auth/migrate/own-users-table/#import-into-a-new-table) sorts every exported row into importable, refused by the email normaliser, or a duplicate of another row's normalised address, and writes nothing. Fix the refused and duplicate rows in the export, then write. Keep the old id to new id map: second factors and provider accounts are keyed on the new id.
+   Run a dry run first. The sample `planImport` ([own users table](/auth/migrate/own-users-table/#import-into-a-new-table); it is code in these guides, not a library API) sorts every exported row into importable, refused by the email normaliser, or a duplicate of another row's normalised address, and writes nothing. Fix the refused and duplicate rows in the export, then write. Keep the old id to new id map: second factors and provider accounts are keyed on the new id.
 
    Leave the old system as it is during this step. It stays the source of truth until the cutover, and it is your rollback.
 

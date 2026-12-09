@@ -54,9 +54,14 @@ test('a provider account links once per subject and once per user and provider',
 
   assert.equal(await importProviderAccount(accounts, 'https://accounts.google.com', row), true);
   assert.equal(await importProviderAccount(accounts, 'https://accounts.google.com', row), false);
+  // Another user cannot take a subject that is linked already.
+  assert.equal(await importProviderAccount(accounts, null, { ...row, userId: 'u2' }), false);
+  // The same user cannot hold a second account at one provider.
+  assert.equal(await importProviderAccount(accounts, null, { ...row, subject: '5678' }), false);
+  // A different provider is a different account.
   assert.equal(
-    await importProviderAccount(accounts, null, { ...row, userId: 'u2' }),
-    false,
+    await importProviderAccount(accounts, null, { ...row, provider: 'github', subject: '9' }),
+    true,
   );
 
   const stored = await accounts.find('google', '1234');

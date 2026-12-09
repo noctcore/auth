@@ -35,11 +35,11 @@ Two public pages say a little about their tables. This guide relies on no more t
 | Library | What the documentation says | Source |
 | ------- | --------------------------- | ------ |
 | Auth.js | A first sign-in through OAuth saves the user's `id`, `name`, `email` and `image` by default, and one through an email link saves `id`, `email` and `emailVerified`. An account row saves `access_token`, `expires_at`, `refresh_token`, `id_token`, `token_type`, `scope` and `session_state` by default. A session has an `expires` field. A verification token is single use and lasts one day by default. | [Database models](https://authjs.dev/concepts/database-models) |
-| Better Auth | The core tables are `user`, `session`, `account` and `verification`. A credential account uses the `credential` provider id and the linked user's `id` as the `accountId`. The page does not list the columns of a table. | [Database](https://www.better-auth.com/docs/concepts/database) |
+| Better Auth | The core tables are `user`, `session`, `account` and `verification`. An account is one authentication method linked to a user, recognised by the pair of `providerId` and `accountId`. A credential account uses the `credential` provider id and the linked user's `id` as the `accountId`. The CLI `generate` command writes the schema for your ORM. The field tables of that page are drawn by the site and were not readable in the text fetched for this guide, so no column is named here. | [Database](https://www.better-auth.com/docs/concepts/database) |
 
 </div>
 
-Neither page says where the password hash is stored or in which format. Read it from your own table and your own library's documentation before you plan the password.
+The Auth.js page does not say where a password hash is stored, and neither page states a hash format. Read the hash column and its format from your own table and the library's documentation before you plan the password.
 
 ## Map the tables
 
@@ -47,7 +47,7 @@ Neither page says where the password hash is stored or in which format. Read it 
 
 | The old library has | Here | Note |
 | ------------------- | ---- | ---- |
-| A user table: id, email, verified flag | The user table | Import with `planImport` and `importUsers`, or map your table with `fields` or `columns`. See [From your own users table](/auth/migrate/own-users-table/). |
+| A user table: id, email, verified flag | The user table | Import with the sample `planImport` and `importUsers`, or map your table with `fields` or `columns`. See [From your own users table](/auth/migrate/own-users-table/). |
 | A password hash, in the user table or in a credential account row | `passwordHash` on the user | The hasher seam reads the old format. A credential account row is not a provider account: take its hash, and do not link it. |
 | Account rows that name an OAuth provider and the provider's id for the person | `AuthProviderAccount`: `provider`, `subject`, `userId`, `issuer` | See [Linked provider accounts](#linked-provider-accounts). |
 | Stored OAuth tokens: access, refresh, ID token, scope, expiry | Not imported | See below. |

@@ -45,7 +45,7 @@ For any other provider, check the same four things in its documentation before y
 
 | The export holds | Goes to | Note |
 | ---------------- | ------- | ---- |
-| An id, an email, an email verified flag | `id` (new), `email`, `emailVerified` | The store issues new ids: keep the map from the provider's id to the new one. See [Import into a new table](/auth/migrate/own-users-table/#import-into-a-new-table). |
+| An id, an email, an email verified flag | `id` (new), `email`, `emailVerified` | Carry the verified flag as exported, never `true` for a row the provider did not verify: a verified address is what a provider sign-in auto-link trusts. The store issues new ids: keep the map from the provider's id to the new one. See [Import into a new table](/auth/migrate/own-users-table/#import-into-a-new-table). |
 | A password hash | `passwordHash`, as exported | Only if your hasher reads that format. See below. |
 | No hash, or an empty one | `passwordHash` null | The user resets, or signs in another way. |
 | A second-factor secret | The two-factor store | Only a secret you can read in the clear. See below. |
@@ -54,13 +54,13 @@ For any other provider, check the same four things in its documentation before y
 
 </div>
 
-The column rules, and how the dry run and the import work, are in [From your own users table](/auth/migrate/own-users-table/). The same `planImport` and `importUsers` apply:
+The column rules, and how the dry run and the import work, are in [From your own users table](/auth/migrate/own-users-table/). The same sample `planImport` and `importUsers` apply (they are code in these guides, not part of the library):
 
 <Code code={importUsersTs} lang="ts" title="src/migrate/import-users.ts" />
 
 ## Passwords
 
-This guide covers what ships today: the hasher seam, and the rewrite on the next correct sign-in. Built-in verifiers for the formats providers export are planned, tracked in [#498](https://github.com/noctcore/auth/issues/498). Until they exist you write the verifier of the format yourself.
+This guide covers what ships today: the hasher seam, and the rewrite on the sign-in that proves the password. Built-in verifiers for the formats providers export are planned, tracked in [#498](https://github.com/noctcore/auth/issues/498). Until they exist you write the verifier of the format yourself.
 
 Three cases:
 
@@ -69,7 +69,7 @@ Three cases:
 3. **Hashes for some users only.** Firebase's page above says exactly this: users on other algorithms come with empty fields. Treat each row by case 1 or case 2.
 
 <Aside type="caution" title="Plan the reset mail">
-  A reset needs a verified address and a working mailer, and every user in case 2 gets one. Send
+  A reset needs a working mailer, and every user in case 2 gets one. A finished reset also marks the address verified (`passwordReset.markEmailVerified`, on by default). Do not mark imported rows verified to get around this: carry the flag the provider exported. Send
   the resets in batches you can support, and say in the mail why. Until a user resets, the account
   has no password.
 </Aside>
