@@ -27,6 +27,7 @@ export const EXAMPLE_SCHEMAS = {
   'nestjs-drizzle': 'example_nestjs_drizzle',
   nextjs: 'example_nextjs',
   'trpc-prisma': 'example_trpc_prisma',
+  'nextjs-drizzle': 'example_nextjs_drizzle',
 } as const;
 
 export type ExampleName = keyof typeof EXAMPLE_SCHEMAS;
