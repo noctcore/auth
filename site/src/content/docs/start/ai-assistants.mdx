@@ -1,0 +1,78 @@
+---
+title: Use with AI assistants
+description: Where the docs are served as plain text and Markdown, the rules block to put in AGENTS.md or an editor rules file, what each rule stops, and how to install the agent skill that routes an assistant to the right page or starter kit.
+---
+
+import { Code } from '@astrojs/starlight/components';
+import skillMd from '../../../../../skills/noctcore-auth/SKILL.md?raw';
+
+export const rules = skillMd
+  .slice(
+    skillMd.indexOf('<!-- noctcore-auth-rules:start -->') +
+      '<!-- noctcore-auth-rules:start -->'.length,
+    skillMd.indexOf('<!-- noctcore-auth-rules:end -->'),
+  )
+  .trim();
+
+:::caution[Pre-1.0]
+The packages are on npm, but they are not ready for production yet, and the API may change until 1.0.
+:::
+
+A coding assistant writes much of the auth wiring in an app, and it tends to hand-roll the parts that are easy to get wrong: it skips the CSRF check, logs a token while debugging, or guards a route only in middleware. This page gives an assistant three things: the docs as plain text, a short list of rules that must hold, and a skill that says which page to read for which task.
+
+## The docs as text
+
+The site publishes these files. Each is built from the same pages as the site. Code that comes from a sample file is the file CI compiles.
+
+| File                                                                | What it holds                                                                                                                                                                    |
+| ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`/llms.txt`](https://noctcore.github.io/auth/llms.txt)             | The index: what the library is, and links to the other two files.                                                                                                                |
+| [`/llms-full.txt`](https://noctcore.github.io/auth/llms-full.txt)   | Every page, in one file, including the generated API reference and the changelog.                                                                                                |
+| [`/llms-small.txt`](https://noctcore.github.io/auth/llms-small.txt) | The same pages without the generated API reference and the changelog, with notes, tips and collapsed details left out, for a small context window.                               |
+| `<page>.md`                                                         | One page as Markdown: the page address without its trailing slash, plus `.md`. This page is [`/start/ai-assistants.md`](https://noctcore.github.io/auth/start/ai-assistants.md). |
+
+Every page has a **Copy as Markdown** button under its title, which copies that page's `.md` file, and a **View as Markdown** link to it. Links in the Markdown copy are absolute, so they work away from the site.
+
+The full file is long. For one task, give the assistant the page for that task (the skill below lists them) instead of the whole file.
+
+## Rules for AGENTS.md or an editor rules file
+
+Copy this block into the file your assistant reads for project rules, such as `AGENTS.md`, or into an editor rules file.
+
+<Code code={rules} lang="md" title="AGENTS.md" wrap />
+
+The same block is at the top of each [starter kit](/auth/start/choose-a-stack/)'s README, so a copy of a kit carries it.
+
+### What each rule stops
+
+The library enforces what it can, and the table says where. Two of the rules are about your own code, which the library cannot check.
+
+<div class="nc-stack">
+
+| Rule                         | What it stops                                                                                                                                                                                                                      | What the library does                                                                                                                                                                                                                                                                                                                           |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Call `createAuth` once       | Stops: Not an attack. `createAuth` checks the whole configuration at startup, and each instance tracks its own background mail, so `auth.flush()` at shutdown waits only for the instance it is called on.                         | Library: Throws `AuthConfigError` for anything unsafe at startup. It cannot stop you from calling it again.                                                                                                                                                                                                                                     |
+| Close every route by default | Stops: A route someone forgot to guard, read without signing in; a proxy or middleware that a request goes around.                                                                                                                 | Library: NestJS: `SessionGuard` is global and answers 401 without a session unless the route is `@Public()`. Next.js: `action` and `route` need a session unless the entry says `session: 'optional'`; the proxy is a presence check, not the guard. tRPC has no global guard: `assertProceduresGuarded(router)` fails on a bare `t.procedure`. |
+| Use the adapter's CSRF check | Stops: A page on another origin making the browser send a state-changing request with the user's cookie. See [CSRF](/auth/learn/csrf/).                                                                                            | Library: NestJS, Next.js and tRPC refuse an unsafe request or mutation that did not pass the check. A route you exempt is yours to protect.                                                                                                                                                                                                     |
+| Never log tokens or secrets  | Stops: A log line that holds a live session, a reset link or a key. The store holds only hashes (see [Why tokens are hashed](/auth/learn/why-tokens-are-hashed/)), so a logged token is the one copy an attacker can use.          | Library: The library logs a store error by its name only. It cannot see what your own code logs, including what your mailer receives.                                                                                                                                                                                                           |
+| Set `trustedHops` explicitly | Stops: A client that writes its own `X-Forwarded-For`, choosing its IP: a fresh rate-limit bucket on every request, and any address in your audit rows. See [Trust proxy and client IPs](/auth/learn/trust-proxy-and-client-ips/). | Library: The adapters require `trustedHops`: a count from 0 to 16, or in NestJS and tRPC a list of addresses, and a list that trusts every address is refused. It cannot know how many proxies you run.                                                                                                                                         |
+
+</div>
+
+## The agent skill
+
+The skill is one file, [`skills/noctcore-auth/SKILL.md`](https://github.com/noctcore/auth/blob/main/skills/noctcore-auth/SKILL.md). It holds the rules block above and a table that routes a task to a docs page and a starter kit: add sign-in to Next.js, NestJS or tRPC, add OAuth, add API keys, add two-factor, write a store adapter. It routes only to pages and kit files that exist.
+
+Copy the folder into the place your assistant loads skills from. For an assistant that reads `.claude/skills/` in the project, from the project root:
+
+```sh
+npx degit noctcore/auth/skills/noctcore-auth .claude/skills/noctcore-auth
+```
+
+### Versions
+
+The skill lives in this repository, so a release tag holds the skill as it was at that release. For a copy that matches the version you installed, add the tag: `npx degit noctcore/auth/skills/noctcore-auth#v<version> .claude/skills/noctcore-auth`. A tag copy works from the first release after 0.16.1. The skill's page links point at this site, which follows `main`, so check the [changelog](/auth/changelog/) when your installed version is older than the docs.
+
+### How it stays true
+
+The docs build reads `SKILL.md` back and fails when a docs link or a kit file it names does not exist, and a test fails when a kit README's rules block differs from the skill's. Both checks are in `site/scripts` (`skill-checks.ts`). Neither can tell you that a rule is still true after the code changes: when a guard, a CSRF option or the `trustedHops` option changes, read the rules block again.

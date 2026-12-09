@@ -234,6 +234,14 @@ The docs site, with a Learn guide that explains every defense in plain terms, li
 [noctcore.github.io/auth](https://noctcore.github.io/auth/). Every source module also starts with a
 comment that says what it defends against, and the package READMEs cover the adapters.
 
+For AI assistants, the site serves [llms.txt](https://noctcore.github.io/auth/llms.txt),
+[llms-full.txt](https://noctcore.github.io/auth/llms-full.txt) and
+[llms-small.txt](https://noctcore.github.io/auth/llms-small.txt), and every page as Markdown (the
+page address without its trailing slash, plus `.md`). The page
+[Use with AI assistants](https://noctcore.github.io/auth/start/ai-assistants/) has a rules block for
+`AGENTS.md`, and [`skills/noctcore-auth`](skills/noctcore-auth/SKILL.md) is an agent skill that
+routes a task to the right page or starter kit.
+
 ## Development
 
 ```sh
