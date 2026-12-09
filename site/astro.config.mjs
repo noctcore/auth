@@ -188,6 +188,7 @@ export default defineConfig({
             { label: 'Use with NestJS', link: '/build/nestjs/' },
             { label: 'Use with Next.js', link: '/build/nextjs/' },
             { label: 'Use with tRPC', link: '/build/trpc/' },
+            { label: 'A browser app on tRPC', link: '/build/trpc-spa/' },
             { label: 'Writing a store adapter', link: '/build/store-adapter/' },
             { label: 'Two-factor', link: '/build/two-factor/' },
             { label: 'Email change', link: '/build/email-change/' },

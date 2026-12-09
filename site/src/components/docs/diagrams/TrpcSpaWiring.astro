@@ -1,0 +1,317 @@
+---
+/**
+ * tRPC browser app guide: how the kit's client files connect. The top lane is
+ * one mutation and its answer, in the order the client runs it: the CSRF
+ * cookie read into the header (csrf.ts), splitLink sending the mutation alone
+ * through httpLink (trpc.ts), the server's CSRF check (the one refusal the
+ * lane draws), sessionLink watching the answer, describeError turning the
+ * public code into a sentence (errors.ts). The lower panel is how app.ts learns
+ * that the session ended: a call that said session_expired, another tab on the
+ * BroadcastChannel, and the check on focus and on a timer, all ending on the
+ * sign-in screen. build-guides.test.ts reads the steps and the boxes from the
+ * kit's files; the check interval is read from app.ts here.
+ */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { repoRoot } from '../../../kit-code';
+import DiagramFrame from '../DiagramFrame.astro';
+import Stop from './Stop.astro';
+
+interface Step {
+  /** The call or path in the kit's client, as written there. */
+  code: string;
+  /** What the step hands on. */
+  note: string;
+  /** True where the server can refuse the call. */
+  refuses?: boolean;
+  /** True where the step tells the shell the session ended. */
+  endsSession?: boolean;
+}
+
+const STEPS: readonly Step[] = [
+  { code: 'readCsrfToken()', note: 'x-csrf-token' },
+  { code: 'splitLink', note: 'httpLink' },
+  { code: '/trpc', note: 'CSRF check', refuses: true },
+  { code: 'sessionLink', note: 'session_expired', endsSession: true },
+  { code: 'describeError', note: 'a sentence' },
+];
+
+const REFUSAL = 'forbidden';
+
+const appTs = readFileSync(join(repoRoot(), 'examples/trpc-prisma/src/client/app.ts'), 'utf8');
+const checkMs = Number(/const SESSION_CHECK_MS = ([\d_]+);/u.exec(appTs)?.[1]?.replaceAll('_', ''));
+
+if (!Number.isFinite(checkMs) || checkMs <= 0) throw new Error('SESSION_CHECK_MS not found in app.ts');
+
+const CHECK_NOTE = `focus, and every ${checkMs / 1000} s`;
+
+interface Trigger {
+  label: string;
+  code: string;
+  note: string;
+}
+
+const triggers: readonly Trigger[] = [
+  { label: 'This tab, idle', code: 'visibilitychange', note: CHECK_NOTE },
+  { label: 'Another tab', code: 'onOtherTab', note: 'BroadcastChannel' },
+  { label: 'A call', code: 'onSessionEnded', note: 'from sessionLink' },
+];
+
+const KICKER_CALL = 'ONE MUTATION, src/client/trpc.ts';
+const KICKER_ENDED = 'WHEN THE SESSION ENDS, src/client/app.ts';
+const END_CODE = 'go(ROUTES.signIn)';
+const END_NOTE = 'forget the user, say why';
+
+const wide = {
+  w: 680,
+  h: 428,
+  lane: 100,
+  start: 32,
+  end: 660,
+  stepX: [118, 228, 338, 448, 568],
+  divider: 186,
+  trig: { y: 236, h: 74, x: [24, 248, 472], w: 184 },
+  bus: 332,
+  box: { x: 220, y: 354, w: 240, h: 56 },
+};
+
+const narrow = {
+  w: 360,
+  h: 748,
+  lane: 40,
+  start: 64,
+  end: 410,
+  stepY: [116, 174, 232, 296, 354],
+  text: 110,
+  divider: 446,
+  trig: { x: 44, y: [480, 544, 608], w: 272, h: 52 },
+  box: { x: 44, y: 684, w: 272, h: 48 },
+  wire: 340,
+};
+
+const endIndex = STEPS.findIndex((s) => s.endsSession);
+const callBox = triggers.length - 1;
+
+const title = 'How the tRPC browser app connects its client files';
+const description =
+  'One mutation runs through the client in five steps. readCsrfToken reads the CSRF cookie and the ' +
+  'client sends it in the x-csrf-token header. splitLink sends a mutation alone through httpLink, ' +
+  'never a streamed batch. The server at /trpc runs the CSRF check and refuses a call without a ' +
+  'matching token with forbidden. On the way back, sessionLink watches the answer for ' +
+  'session_expired, and describeError turns the public code into a sentence for the reader. ' +
+  'Below, app.ts learns that the session ended in three ways: the tab checks the session when it ' +
+  `becomes visible and every ${checkMs / 1000} seconds while visible, another tab says so on a ` +
+  'BroadcastChannel, or a call answered session_expired and sessionLink called onSessionEnded. ' +
+  'Each ends on the sign-in screen: the page forgets the user and says why.';
+---
+
+<DiagramFrame id="trpc-spa-wiring" title={title} description={description}>
+  <svg
+    class="nc-d nc-d--wide"
+    viewBox={`0 0 ${wide.w} ${wide.h}`}
+    width={wide.w}
+    height={wide.h}
+    aria-hidden="true"
+    focusable="false"
+  >
+    <text class="nc-d-kicker" x="24" y="30">{KICKER_CALL}</text>
+
+    <!-- The call lane: out through the links, back with the answer. -->
+    <path class="nc-d-route" d={`M${wide.start} ${wide.lane}H${wide.end - 7}`}></path>
+    <circle class="nc-d-node" cx={wide.start} cy={wide.lane} r="5"></circle>
+    <text class="nc-d-label" x="24" y={wide.lane + 30}>a view</text>
+    <circle class="nc-d-node-open" cx={wide.end} cy={wide.lane} r="7"></circle>
+    <text class="nc-d-label" x={wide.w - 12} y={wide.lane + 50} text-anchor="end">reader</text>
+    {
+      STEPS.map((step, i) => {
+        const x = wide.stepX[i] ?? 0;
+
+        return (
+          <g>
+            <text class="nc-d-code" x={x} y={wide.lane - 22} text-anchor="middle">
+              {step.code}
+            </text>
+            <path class="nc-d-post" d={`M${x} ${wide.lane - 10}V${wide.lane + 10}`} />
+            <circle class="nc-d-node" cx={x} cy={wide.lane} r="4" />
+            <text class="nc-d-note" x={x + 8} y={wide.lane + 26}>
+              {step.note}
+            </text>
+            {step.refuses && [
+              <path class="nc-d-attack" d={`M${x} ${wide.lane + 12}V${wide.lane + 46}`} />,
+              <Stop x={x} y={wide.lane + 52} across="vertical" />,
+              <text class="nc-d-stop-text" x={x + 18} y={wide.lane + 56}>
+                {REFUSAL}
+              </text>,
+            ]}
+          </g>
+        );
+      })
+    }
+
+    <!-- sessionLink, down to the box it calls. -->
+    <path
+      class="nc-d-leader"
+      d={`M${wide.stepX[endIndex] ?? 0} ${wide.lane + 34}V${wide.trig.y + wide.trig.h / 2}H${wide.trig.x[callBox] ?? 0}`}
+    ></path>
+
+    <path class="nc-d-rule" d={`M16 ${wide.divider}H${wide.w - 16}`}></path>
+    <text class="nc-d-kicker" x="24" y={wide.divider + 28}>{KICKER_ENDED}</text>
+
+    {
+      triggers.map((t, i) => {
+        const x = wide.trig.x[i] ?? 0;
+        const { y, h, w } = wide.trig;
+        const cx = x + w / 2;
+
+        return (
+          <g>
+            <rect class="nc-d-box" x={x} y={y} width={w} height={h} rx="4" />
+            <text class="nc-d-label" x={cx} y={y + 24} text-anchor="middle">
+              {t.label}
+            </text>
+            <text class="nc-d-code" x={cx} y={y + 44} text-anchor="middle">
+              {t.code}
+            </text>
+            <text class="nc-d-note" x={cx} y={y + 61} text-anchor="middle">
+              {t.note}
+            </text>
+            <path class="nc-d-wire" d={`M${cx} ${y + h}V${wide.bus}`} />
+          </g>
+        );
+      })
+    }
+
+    <!-- One bus from the three into the sign-in screen. -->
+    <path
+      class="nc-d-wire"
+      d={`M${(wide.trig.x[0] ?? 0) + wide.trig.w / 2} ${wide.bus}H${(wide.trig.x[2] ?? 0) + wide.trig.w / 2}`}
+    ></path>
+    <path class="nc-d-wire" d={`M${wide.box.x + wide.box.w / 2} ${wide.bus}V${wide.box.y}`}></path>
+
+    <rect
+      class="nc-d-box nc-d-box--key"
+      x={wide.box.x}
+      y={wide.box.y}
+      width={wide.box.w}
+      height={wide.box.h}
+      rx="4"
+    />
+    <text class="nc-d-code" x={wide.box.x + wide.box.w / 2} y={wide.box.y + 24} text-anchor="middle">
+      {END_CODE}
+    </text>
+    <text class="nc-d-note" x={wide.box.x + wide.box.w / 2} y={wide.box.y + 42} text-anchor="middle">
+      {END_NOTE}
+    </text>
+  </svg>
+
+  <svg
+    class="nc-d nc-d--narrow"
+    viewBox={`0 0 ${narrow.w} ${narrow.h}`}
+    width={narrow.w}
+    height={narrow.h}
+    aria-hidden="true"
+    focusable="false"
+  >
+    <text class="nc-d-kicker" x="16" y="28">{KICKER_CALL}</text>
+
+    <path class="nc-d-route" d={`M${narrow.lane} ${narrow.start}V${narrow.end - 7}`}></path>
+    <circle class="nc-d-node" cx={narrow.lane} cy={narrow.start} r="5"></circle>
+    <text class="nc-d-label" x={narrow.lane + 24} y={narrow.start + 5}>a view</text>
+    <circle class="nc-d-node-open" cx={narrow.lane} cy={narrow.end} r="7"></circle>
+    <text class="nc-d-label" x={narrow.lane + 24} y={narrow.end + 5}>reader</text>
+    {
+      STEPS.map((step, i) => {
+        const y = narrow.stepY[i] ?? 0;
+
+        return (
+          <g>
+            <path class="nc-d-post" d={`M${narrow.lane - 10} ${y}H${narrow.lane + 10}`} />
+            <circle class="nc-d-node" cx={narrow.lane} cy={y} r="4" />
+            <text class="nc-d-code" x={narrow.text} y={y - 2}>
+              {step.code}
+            </text>
+            <text class="nc-d-note" x={narrow.text} y={y + 15}>
+              {step.note}
+            </text>
+            {step.refuses && [
+              <path class="nc-d-attack" d={`M${narrow.lane + 12} ${y}H${narrow.text - 30}`} />,
+              <Stop x={narrow.text - 22} y={y} across="horizontal" />,
+              <text class="nc-d-stop-text" x={narrow.text} y={y + 34}>
+                {REFUSAL}
+              </text>,
+            ]}
+          </g>
+        );
+      })
+    }
+
+    <!-- sessionLink, down the left edge to the box it calls. -->
+    <path
+      class="nc-d-leader"
+      d={`M${narrow.lane - 12} ${narrow.stepY[endIndex] ?? 0}H20V${(narrow.trig.y[callBox] ?? 0) + narrow.trig.h / 2}H${narrow.trig.x}`}
+    ></path>
+
+    <path class="nc-d-rule" d={`M16 ${narrow.divider}H${narrow.w - 16}`}></path>
+    <text class="nc-d-kicker" x={narrow.w - 16} y={narrow.divider + 22} text-anchor="end"
+      >{KICKER_ENDED}</text
+    >
+
+    {
+      triggers.map((t, i) => {
+        const y = narrow.trig.y[i] ?? 0;
+        const { x, w, h } = narrow.trig;
+        const mid = y + h / 2;
+
+        return (
+          <g>
+            <rect class="nc-d-box" x={x} y={y} width={w} height={h} rx="4" />
+            <text class="nc-d-label" x={x + 12} y={y + 20}>
+              {t.label}
+            </text>
+            <text class="nc-d-code" x={x + w - 12} y={y + 20} text-anchor="end">
+              {t.code}
+            </text>
+            <text class="nc-d-note" x={x + 12} y={y + 40}>
+              {t.note}
+            </text>
+            <path class="nc-d-wire" d={`M${x + w} ${mid}H${narrow.wire}`} />
+          </g>
+        );
+      })
+    }
+
+    <!-- The three, down the right edge into the sign-in screen. -->
+    <path
+      class="nc-d-wire"
+      d={`M${narrow.wire} ${(narrow.trig.y[0] ?? 0) + narrow.trig.h / 2}V${narrow.box.y + narrow.box.h / 2}H${narrow.box.x + narrow.box.w}`}
+    ></path>
+
+    <rect
+      class="nc-d-box nc-d-box--key"
+      x={narrow.box.x}
+      y={narrow.box.y}
+      width={narrow.box.w}
+      height={narrow.box.h}
+      rx="4"
+    />
+    <text
+      class="nc-d-code"
+      x={narrow.box.x + narrow.box.w / 2}
+      y={narrow.box.y + 21}
+      text-anchor="middle">{END_CODE}</text
+    >
+    <text
+      class="nc-d-note"
+      x={narrow.box.x + narrow.box.w / 2}
+      y={narrow.box.y + 38}
+      text-anchor="middle">{END_NOTE}</text
+    >
+  </svg>
+
+  <Fragment slot="caption">
+    <strong>Every call carries the CSRF token from the cookie, and every answer is
+    read for <code>session_expired</code></strong>; the reader sees a sentence chosen for the public code,
+    never the server's text. A session that ends elsewhere reaches the page three ways, and each
+    lands on the sign-in screen with the reason.
+  </Fragment>
+</DiagramFrame>
