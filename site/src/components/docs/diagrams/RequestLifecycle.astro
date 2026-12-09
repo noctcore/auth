@@ -1,0 +1,196 @@
+---
+/**
+ * The request lifecycle, in two frames (one mechanism each). `request` is one
+ * request through an adapter, in the order the Node server snippet
+ * (snippets/build/node-server/server.ts) and the tRPC and Nest adapters run
+ * it: the client IP, `validateRequest` (the session store, then the
+ * `onSessionValidate` and `sessionStanding` hooks), the CSRF check, the flow,
+ * the cookies. `login` is the inside of `auth.login` (flows/login.ts): the
+ * user store reads, the throttle on the counter store, the password check,
+ * the hooks, the session store write, the audit row. A box on the right is
+ * the port the step calls. A step that turns the request away carries a stop.
+ */
+import DiagramFrame from '../DiagramFrame.astro';
+import Stop from './Stop.astro';
+
+interface Props {
+  panel: 'request' | 'login';
+}
+
+interface Step {
+  /** The call, as written in the code. */
+  readonly code: string;
+  /** What the step does or hands on. */
+  readonly note: string;
+  /** The port the step calls, drawn as a box on the right. */
+  readonly port?: string;
+  /** The words under a refusal at this step. */
+  readonly refuses?: string;
+}
+
+interface Panel {
+  readonly id: string;
+  readonly kicker: string;
+  readonly title: string;
+  readonly steps: readonly Step[];
+  readonly footer?: string;
+  readonly description: string;
+  readonly caption: string;
+}
+
+const PANELS: Readonly<Record<Props['panel'], Panel>> = {
+  request: {
+    id: 'request-lifecycle',
+    kicker: 'ONE REQUEST, THROUGH AN ADAPTER',
+    title: 'One request, from the adapter to the response',
+    steps: [
+      { code: 'clientIp', note: 'ip, agent, origin' },
+      { code: 'validateRequest', note: 'session or null', port: 'session store' },
+      { code: 'csrfAllowed', note: 'unsafe methods', refuses: '403 forbidden' },
+      { code: 'auth.<flow>', note: 'login, register, ...' },
+      { code: 'Set-Cookie', note: 'written by the adapter' },
+    ],
+    description:
+      'An adapter handles a request in five steps. It reads the client IP, the user agent and the origin into the request meta. ' +
+      'validateRequest asks the session store for the session and runs the onSessionValidate and sessionStanding hooks, and ' +
+      'answers with a session or null. The CSRF check runs on unsafe methods and refuses a failing request with a 403 forbidden. ' +
+      'Then the route calls a flow of the auth instance, which is drawn on its own below, and the adapter writes the cookies of the answer.',
+    caption:
+      '<strong>In the Node, tRPC and Nest adapters the session is read before the CSRF check</strong>, because the CSRF token is bound to the session; ' +
+      'of the steps the adapter runs, only the CSRF check turns a request away.',
+  },
+  login: {
+    id: 'login-lifecycle',
+    kicker: 'INSIDE auth.login, flows/login.ts',
+    title: 'Inside a login: stores, throttle, hooks and audit',
+    steps: [
+      { code: 'findCredentialByEmail', note: 'same for any address', port: 'user store' },
+      {
+        code: 'gateLogin',
+        note: 'budgets and locks',
+        port: 'counter store',
+        refuses: 'lock or budget',
+      },
+      { code: 'verifyPassword', note: 'same cost every time', port: 'hasher' },
+      {
+        code: 'beforeSessionCreate',
+        note: 'your hooks and the core',
+        port: 'your hooks',
+        refuses: 'your refusal',
+      },
+      { code: 'sessions.create', note: 'keyed by a hash', port: 'session store' },
+      { code: 'emit', note: 'login.success', port: 'audit sink' },
+      { code: 'response', note: 'session cookie set' },
+    ],
+    footer: 'after the answer: lock notice, breach check',
+    description:
+      'A login reads the account from the user store by the normalised address, with the same calls for a known and an unknown address. ' +
+      'The throttle then checks the budgets and locks on the counter store, and a spent budget or a lock turns the request away. ' +
+      'The password is checked at the same cost for every address. The hooks run next, among them beforeSessionCreate, and a hook may refuse. ' +
+      'Then the session is written to the session store under a key that is a hash of the token, the audit sink gets the login.success row, ' +
+      'and the answer carries the session cookie. A lock notice mail and the breach check run after the answer, off the response path.',
+    caption:
+      '<strong>Every store read and write, the throttle and the hooks sit before the session is minted</strong>; ' +
+      'the audit row follows, and a lock notice mail and the breach check run off the response path.',
+  },
+};
+
+const { panel } = Astro.props;
+const P = PANELS[panel];
+
+interface Layout {
+  readonly kind: 'wide' | 'narrow';
+  readonly w: number;
+  readonly lane: number;
+  readonly text: number;
+  readonly box: { readonly x: number; readonly w: number };
+}
+
+const layouts: readonly Layout[] = [
+  { kind: 'wide', w: 680, lane: 60, text: 88, box: { x: 440, w: 216 } },
+  { kind: 'narrow', w: 360, lane: 44, text: 68, box: { x: 232, w: 112 } },
+];
+
+const TOP = 76;
+const PITCH = 62;
+const BOX_H = 30;
+const hasFooter = P.footer !== undefined;
+const height = TOP + P.steps.length * PITCH + (hasFooter ? 56 : 28);
+const laneEnd = TOP + (P.steps.length - 1) * PITCH + 34;
+---
+
+<DiagramFrame id={P.id} title={P.title} description={P.description}>
+  {
+    layouts.map((L) => (
+      <svg
+        class={`nc-d nc-d--${L.kind}`}
+        viewBox={`0 0 ${L.w} ${height}`}
+        width={L.w}
+        height={height}
+        aria-hidden="true"
+        focusable="false"
+      >
+        <text class="nc-d-kicker" x="24" y="30">
+          {P.kicker}
+        </text>
+        <text class="nc-d-note" x="24" y="50">
+          each box: what the step calls
+        </text>
+
+        <path class="nc-d-route" d={`M${L.lane} ${TOP - 20}V${laneEnd}`} />
+        <circle class="nc-d-node" cx={L.lane} cy={TOP - 20} r="5" />
+        <circle class="nc-d-node-open" cx={L.lane} cy={laneEnd + 6} r="6" />
+
+        {P.steps.map((step, i) => {
+          const y = TOP + i * PITCH;
+
+          return (
+            <g>
+              <path class="nc-d-post" d={`M${L.lane - 10} ${y}H${L.lane + 10}`} />
+              <circle class="nc-d-node" cx={L.lane} cy={y} r="4" />
+              <text class="nc-d-code" x={L.text} y={y + 4}>
+                {step.code}
+              </text>
+              <text class="nc-d-note" x={L.text} y={y + 21}>
+                {step.note}
+              </text>
+              {step.refuses && [
+                <path class="nc-d-attack" d={`M${L.lane - 12} ${y}H${L.lane - 30}`} />,
+                <Stop x={L.lane - 34} y={y} across="horizontal" />,
+                <text class="nc-d-stop-text" x={L.text} y={y + 38}>
+                  {step.refuses}
+                </text>,
+              ]}
+              {step.port && [
+                <rect
+                  class="nc-d-box"
+                  x={L.box.x}
+                  y={y - BOX_H / 2 + 6}
+                  width={L.box.w}
+                  height={BOX_H}
+                  rx="4"
+                />,
+                <text
+                  class="nc-d-label"
+                  x={L.box.x + L.box.w / 2}
+                  y={y + 11}
+                  text-anchor="middle"
+                >
+                  {step.port}
+                </text>,
+              ]}
+            </g>
+          );
+        })}
+
+        {hasFooter && (
+          <text class="nc-d-note" x="24" y={height - 20}>
+            {P.footer}
+          </text>
+        )}
+      </svg>
+    ))
+  }
+
+  <Fragment slot="caption"><Fragment set:html={P.caption} /></Fragment>
+</DiagramFrame>

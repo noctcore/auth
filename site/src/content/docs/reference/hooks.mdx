@@ -1,0 +1,99 @@
+---
+title: Hooks
+description: Every hook the core calls, when it runs, whether it may refuse or change the result, whether it is awaited, and what it receives.
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+A hook is a function the core calls at a fixed point of a flow. Hooks come from the `hooks` option of `createAuth` and from plugins (`hooks` on a plugin). Each seam takes one function or a list; the lists run in order, plugins first and then the app (`mergeHooks` in `core/hooks.ts`). The page lists the 17 names of `HookName`.
+
+A hook that refuses returns `refuse(reason, code)`. The `code` reaches the client and defaults to `invalid_credentials`; the `reason` goes to the audit row only. A hook can add a refusal or an attribute, never skip a core check: the core runs its own checks before and after the hooks whatever they return. The full story of the frozen views and the order inside a sign-in is in [What the hooks do](/auth/reference/configuration/#what-the-hooks-do); the order of events in a request is in [The request lifecycle](/auth/learn/request-lifecycle/).
+
+<Aside type="caution" title="Most hooks are not wrapped">
+  The core awaits twelve hooks without a `try`: a hook that throws makes the flow reject, and
+  nothing is granted. `validateRequest` rejects the same way when an `onSessionValidate` or
+  `sessionStanding` hook throws ([A190](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A190-a-broken-store-or-hook-read-as-signed-in.test.ts)).
+  Five hooks are wrapped, and the rows say what a throw does there: `secondFactorActive` (on the
+  OAuth path), `secureAccount`, `onSessionsRevoked`, `onPermanentLock` and `onBreachedPassword`.
+</Aside>
+
+## Reading the tables
+
+- **Refuse or change** says what the hook's return value can do. "Refuses" means `refuse(reason, code)` ends the flow with that code.
+- **Awaited** means the flow waits for the hook on the response path, so its time is part of the response time. **Background** means the core starts it as a background task (`background.waitUntil`, `timeout` and `maxPending` apply, and `auth.flush()` waits for it).
+- **Frozen** means the hook gets a read-only view, not your object. A write to a view throws and fails the flow. Plain data in a view is copied deep and frozen; class instances, `Map` and `Set` entries, typed array bytes and a `Date`'s time are shared and stay writable. See [What the hooks do](/auth/reference/configuration/#what-the-hooks-do).
+
+## Sessions
+
+<div class="nc-stack">
+
+| Hook | Runs | Refuse or change | Awaited | Receives | Guide |
+| --- | --- | --- | --- | --- | --- |
+| `sessionAttributes` | Each time a session is issued, before `beforeSessionCreate`; also for the check made after a correct password and before a second-factor challenge. | Changes: adds attributes, merged in order, checked against the `session.attributes` schema and copied with the structured clone. Cannot refuse. A result the schema or the clone refuses refuses the issue. | Awaited. | `{ user, via, inherited, issue }`. `user` is a frozen view. | [Configuration](/auth/reference/configuration/#what-the-hooks-do), [Two-factor](/auth/build/two-factor/) |
+| `beforeSessionCreate` | Before every session is minted, on every `via`; with a second-factor plugin also after a correct password, before any challenge (`beforeChallenge: true`). | Refuses. Cannot change anything. On the password path a refusal counts as a wrong password in the lockout. | Awaited. | `{ user, via, attributes, meta, issue, reissueOf?, beforeChallenge? }`. The whole context is frozen: `user` is a view, `attributes`, `reissueOf` and `meta` are frozen copies. | [Second factors](/auth/learn/second-factors/), [Configuration](/auth/reference/configuration/#what-the-hooks-do) |
+| `onSessionValidate` | On every `validateRequest` that finds a live session. With no `onSessionValidate` and no `sessionStanding` hook, validation makes no view and runs none. | Refuses: the session is revoked and `validateRequest` answers `session_expired` (an `invalid_credentials` code reads as `session_expired`, another code passes through). Cannot change. | Awaited, on every request: keep it cheap. | `{ session, meta }`. `session` is a frozen view; a session no view can be made of is revoked before any hook runs. | [Sessions and expiry](/auth/learn/sessions-and-expiry/) |
+| `sessionStanding` | On every validated request, after `onSessionValidate` accepted the session. The API key and device code plugins also run it when they create a key or approve a device. | Changes: returns a standing attached to the session for this request only (`twoFactor`: `grace` or `enrollment-only`). A standing never widens access: `enrollment-only` from any hook wins over `grace`. Cannot refuse. | Awaited, on every request: keep it cheap. | `{ session, meta }`. `session` is a frozen view. | [Sessions and expiry](/auth/learn/sessions-and-expiry/) |
+| `onSessionsRevoked` | Each time a flow ends sessions, with a `reason` (`RevocationReason`: `logout`, `revoke-all`, `password-reset`, `evicted` and others), and when validation revokes a session that an `onSessionValidate` hook refused. | Neither. | Awaited on the response path, on sign-in too when the cap evicts. An error is logged and never thrown into the flow. | `{ userId, sessionIds, sessionHandles, reason, scope? }`. `sessionIds` are store keys: server-side only. | [Sessions and expiry](/auth/learn/sessions-and-expiry/), [Membership](/auth/build/membership/) |
+
+</div>
+
+## Sign-in
+
+<div class="nc-stack">
+
+| Hook | Runs | Refuse or change | Awaited | Receives | Guide |
+| --- | --- | --- | --- | --- | --- |
+| `loginChallenge` | After a correct password and after the `beforeSessionCreate` check, in a password login and in an OAuth sign-in. | Changes: the first hook that returns a challenge wins, and the sign-in answers with the challenge instead of a session. Cannot refuse. | Awaited. | `{ user, rememberMe, epoch, meta }`. `user` is a frozen view. | [Account linking](/auth/learn/account-linking/), [Configuration](/auth/reference/configuration/#what-the-hooks-do) |
+| `secondFactorActive` | When the OAuth plugin decides whether it may link a provider account to a user it found by address. | Answers a boolean: any `true` wins. Nothing else changes. | Awaited. A hook that throws is logged and counts as `true`. | `{ user }`. The configuration page does not list it among the hooks that get a frozen view. | [Account linking](/auth/learn/account-linking/) |
+| `afterRegister` | After a new account is created, before its verification mail; also after an OAuth sign-up and after an invitation is accepted for a new address. Not for an address that already has an account. | Neither: the return value is ignored. | Awaited on the response path, so its time shows in sign-up timing: queue slow work. | `{ user, meta }`. `user` is a frozen view. | [Enumeration](/auth/learn/enumeration/), [Invitations](/auth/build/invitations/) |
+
+</div>
+
+## Password and address changes
+
+<div class="nc-stack">
+
+| Hook | Runs | Refuse or change | Awaited | Receives | Guide |
+| --- | --- | --- | --- | --- | --- |
+| `beforePasswordResetRequest` | When a reset is requested for an account, before the per-account mail budget. | Refuses silently: the request answers the same, the audit row carries your reason, and no mail is sent. | Awaited. | `{ user }`. `user` is a frozen view. | [Configuration](/auth/reference/configuration/#what-the-hooks-do) |
+| `passwordResetRequirements` | When a reset page checks its link (`inspectPasswordReset`). | Answers what applying the reset will ask for (`secondFactor: true`; any `true` wins) or a refusal (the first one answers the check). It must only read. | Awaited. | `{ user }`. `user` is a frozen view. | [Password reset](/auth/learn/password-reset/), [Configuration](/auth/reference/configuration/#what-the-hooks-do) |
+| `beforePasswordReset` | When a reset is applied, after the new password passed the policy and before it is hashed. A second-factor plugin demands its code here. | Refuses, with your code (`invalid_credentials` by default). | Awaited. | `{ user, secondFactor, meta }`. `user` is a frozen view. | [Password reset](/auth/learn/password-reset/) |
+| `beforePasswordChange` | When a password change is applied, after the current password was checked and the new one passed the policy and was hashed. | Refuses; the audit row is `password.change_failed`. | Awaited. | `{ user, session, secondFactor, meta }`. `user` and `session` are frozen views. | [Configuration](/auth/reference/configuration/#what-the-hooks-do) |
+| `beforeEmailChange` | When an email change is requested, after the fresh-authentication check and the address checks. | Refuses, with your code. Use one that does not say whether the address is taken. | Awaited. | `{ user, session, newEmail, secondFactor, meta }`. `user` and `session` are frozen views. | [Email change](/auth/build/email-change/) |
+| `beforeSensitiveAction` | Before a sensitive action a plugin guards, after its fresh-authentication check: creating an API key and approving a device. `action` names it. | Refuses. Without a hook, fresh authentication alone passes. | Awaited. | `{ user, session, action, secondFactor, meta }`. `user` and `session` are frozen views. | [API keys](/auth/learn/api-keys/), [Device codes](/auth/learn/device-codes/) |
+
+</div>
+
+## Account events
+
+<div class="nc-stack">
+
+| Hook | Runs | Refuse or change | Awaited | Receives | Guide |
+| --- | --- | --- | --- | --- | --- |
+| `secureAccount` | When the owner takes the account back or locks it down: reason `password-reset`, `email-reverted`, `password-change` or `revoke-all`. It runs twice inside the revocation, before the sessions are revoked and again after. | Neither. A hook that throws fails the flow once the sessions are revoked: every hook still runs, and the first error is thrown. | Awaited on the response path. Make it idempotent. | `{ userId, reason }`. Plain values. | [Account linking](/auth/learn/account-linking/), [API keys](/auth/learn/api-keys/), [Email change](/auth/learn/email-change/) |
+| `onPermanentLock` | When the opt-in permanent lockout tier locks an account; only for an address that has an account. | Neither. | Background, not dropped by `maxPending`. An error is logged and the next hook still runs. | `{ userId, email, meta }`. Plain values. | [Brute force and lockout](/auth/learn/brute-force-and-lockout/) |
+| `onBreachedPassword` | When a correct password at login is on the breach list (`password.breachCheckAtLogin`): once a year at most per account and stored password hash. | Neither: the sign-in is not refused. | Background, not dropped by `maxPending`. An error is logged and the next hook still runs. | `{ userId, email, meta }`. Plain values. | [Passwords](/auth/learn/passwords/), [Mail](/auth/build/mail/) |
+
+</div>
+
+## Where the table comes from
+
+Each row is read against `AuthHooks` in `packages/auth/src/core/hooks.ts` and the call sites named below. `bun run docs:build` runs `scripts/check-build.ts`, which reads the interface and the `HOOK_NAMES` list in that file and fails when a hook has no row on this page, when a row names a hook that does not exist, or when the interface and the list disagree.
+
+| Hook | Called from |
+| --- | --- |
+| `sessionAttributes` | `core/session-attributes.ts` (`resolveSessionAttributes`) |
+| `beforeSessionCreate` | `core/auth-core.ts` (`#admit`) |
+| `onSessionValidate`, `sessionStanding` | `flows/session-validation.ts` (`validateRequest`); `sessionStanding` also `plugins/api-keys/create.ts` and `plugins/device-code/approve.ts` (`factorOwed`) |
+| `loginChallenge` | `flows/login.ts`, `plugins/oauth/linking.ts` (`signIn`) |
+| `secondFactorActive` | `plugins/oauth/linking.ts` (`hasSecondFactor`) |
+| `beforePasswordResetRequest` | `flows/password-reset-request.ts` |
+| `passwordResetRequirements`, `beforePasswordReset` | `flows/password-reset.ts` |
+| `beforePasswordChange` | `flows/password-change.ts` |
+| `beforeEmailChange` | `flows/email-change.ts` |
+| `beforeSensitiveAction` | `plugins/api-keys/create.ts`, `plugins/device-code/approve.ts` |
+| `afterRegister` | `flows/register.ts`, `plugins/oauth/linking.ts`, `plugins/invitations/accept.ts` |
+| `onPermanentLock` | `flows/lock-notice.ts` (`runPermanentLockHooks`) |
+| `onBreachedPassword` | `flows/breach-at-login.ts` (`runHooks`) |
+| `secureAccount` | `core/auth-core.ts` (`revokeAllSessions`, `#secureAccount`) |
+| `onSessionsRevoked` | `core/auth-core.ts` (`notifyRevoked`) |
