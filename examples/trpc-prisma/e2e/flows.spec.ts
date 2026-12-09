@@ -137,7 +137,12 @@ test.describe('flows', () => {
 
     const code = block.getByRole('form', { name: 'Confirm with a code' });
 
-    await code.getByLabel(/authenticator app/u).fill(totp(secret, nowMs(), 1));
+    const stepUpCode = totp(secret, nowMs(), 1);
+
+    await code
+      .getByLabel(/authenticator app/u)
+      .fill(`${stepUpCode.slice(0, 3)} ${stepUpCode.slice(3)}`);
+
     await code.getByRole('button', { name: 'Confirm and continue' }).click();
     await expect(block.getByText('Two-step sign-in is off')).toBeVisible();
   });
@@ -162,7 +167,12 @@ test.describe('flows', () => {
     const code = block.getByRole('form', { name: 'Confirm with a code' });
 
     await expect(block.getByText('Enter a code to change your password')).toBeVisible();
-    await code.getByLabel(/authenticator app/u).fill(totp(secret, nowMs(), 1));
+    const stepUpCode = totp(secret, nowMs(), 1);
+
+    await code
+      .getByLabel(/authenticator app/u)
+      .fill(`${stepUpCode.slice(0, 3)} ${stepUpCode.slice(3)}`);
+
     await code.getByRole('button', { name: 'Confirm and continue' }).click();
     await expect(code).toHaveCount(0);
     await expect(change.getByRole('status')).toContainText('Password changed');
@@ -196,8 +206,13 @@ test.describe('flows', () => {
 
     const form = page.getByRole('form', { name: 'Second factor' });
 
-    // The next step's code: the one that turned it on is spent.
-    await form.getByLabel('Code from your authenticator app').fill(totp(secret, nowMs(), 1));
+    // The next step's code: the one that turned it on is spent. Grouped with a space, as authenticator apps show it.
+    const challengeCode = totp(secret, nowMs(), 1);
+
+    await form
+      .getByLabel('Code from your authenticator app')
+      .fill(`${challengeCode.slice(0, 3)} ${challengeCode.slice(3)}`);
+
     await form.getByRole('button', { name: 'Continue' }).click();
     await expect(page.getByRole('heading', { level: 1, name: 'Your account' })).toBeVisible();
   });
