@@ -71,13 +71,14 @@ A fourth job, `kit-smoke`, runs after a `publish` that succeeded (it needs `publ
 delays or changes it). It has a read-only token, no secrets, no `id-token` and no environment. It
 waits up to 10 minutes for npm to serve the exact version of every package, copies each kit under
 `examples/` out with `scripts/export-example.ts`, installs it from the registry with npm (no cache,
-install scripts enabled so `postinstall` hooks such as `prisma generate` run), checks that every
-resolved `@noctcore/*` copy in `package-lock.json` (top-level and nested) is the version just
-published, then runs `npm run typecheck` and `npm test` in it (the unit tests: the integration
-suites need services and run in `examples` on every push to `main`). The lockfile check also fails
-on any `@noctcore/*` package that this repository does not publish, so a kit depending on an outside
-`@noctcore` package needs a skip list first. A run of `release` can therefore end red after
-everything was published.
+install scripts enabled so `postinstall` hooks such as `prisma generate` run), checks with
+`scripts/export-example.ts --check-published` that every resolved `@noctcore/*` copy in
+`package-lock.json` (top-level, nested or aliased via `name`) is a non-link `https://` registry
+install of the version just published, then runs `npm run typecheck` and `npm test` in it (the unit
+tests: the integration suites need services and run in `examples` on every push to `main`). The
+lockfile check also fails on any `@noctcore/*` package that this repository does not publish, so a
+kit depending on an outside `@noctcore` package needs a skip list first. A run of `release` can
+therefore end red after everything was published.
 
 `kit-smoke` runs inside the release workflow's concurrency group (`cancel-in-progress: false`), so a
 push to `main` while `kit-smoke` is running queues behind it until it finishes (up to its 30 minute

@@ -259,40 +259,9 @@ jobs:
             # a read-only token with no secrets or OIDC). A second ask covers a
             # registry edge that has not caught up with the first.
             npm install --no-audit --no-fund || { sleep 30; npm install --no-audit --no-fund; } || return 1
-            # Every @noctcore/* copy in the resolved tree (top-level and nested)
-            # must match the published version from this commit.
-            node - "$RUNNER_TEMP/published.txt" <<'NODE' || return 1
-          const fs = require('node:fs');
-          const expected = new Map(
-            fs
-              .readFileSync(process.argv[2], 'utf8')
-              .trim()
-              .split(/\r?\n/u)
-              .filter(Boolean)
-              .map((line) => {
-                const at = line.lastIndexOf('@');
-                return [line.slice(0, at), line.slice(at + 1)];
-              }),
-          );
-          const lock = JSON.parse(fs.readFileSync('package-lock.json', 'utf8'));
-          const problems = [];
-          let checked = 0;
-          for (const [path, entry] of Object.entries(lock.packages ?? {})) {
-            const match = /(?:^|\/)node_modules\/(@noctcore\/[^/]+)$/u.exec(path);
-            if (!match) continue;
-            checked++;
-            const name = match[1];
-            const want = expected.get(name);
-            if (!want) problems.push(`${path} is not a published workspace package`);
-            else if (entry.version !== want)
-              problems.push(`${path} is ${entry.version ?? '(no version)'}, expected ${want}`);
-          }
-          if (checked === 0) problems.push('no @noctcore/* package found in package-lock.json');
-          if (problems.length > 0) {
-            console.error(problems.join('\n'));
-            process.exit(1);
-          }
-          NODE
+            # Every @noctcore/* copy in the resolved tree (top-level, nested, or
+            # aliased) must match the published version from this commit.
+            bun "$GITHUB_WORKSPACE/scripts/export-example.ts" --check-published . || return 1
             npm run typecheck || return 1
             npm test || return 1
           }

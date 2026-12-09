@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -6,12 +7,14 @@ import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 
 import {
+  checkPublishedLock,
   exampleNames,
   kitFiles,
   manifestProblems,
   onLatest,
   onTarballs,
   outsideReferences,
+  publishedLockProblems,
   registryInstalls,
   tarballName,
 } from './export-example.js';
@@ -240,7 +243,7 @@ describe('registryInstalls', () => {
     expect(
       registryInstalls({
         packages: {
-          '': {},
+          '': { name: '@noctcore/example-basic' },
           'node_modules/@noctcore/auth': { resolved: 'file:../tarballs/noctcore-auth-0.14.0.tgz' },
           'node_modules/@noctcore/auth-prisma': {
             resolved: 'https://registry.npmjs.org/@noctcore/auth-prisma/-/auth-prisma-0.14.0.tgz',
@@ -255,6 +258,431 @@ describe('registryInstalls', () => {
       'node_modules/@noctcore/auth-prisma https://registry.npmjs.org/@noctcore/auth-prisma/-/auth-prisma-0.14.0.tgz',
       'node_modules/x/node_modules/@noctcore/auth-redis (no resolved field)',
     ]);
+  });
+
+  test('checks npm aliases, rejects link entries, and fails closed when no @noctcore entries exist', () => {
+    expect(
+      registryInstalls({
+        packages: {
+          '': { name: '@noctcore/example-basic' },
+          'node_modules/foo': {
+            name: '@noctcore/auth',
+            resolved: 'https://registry.npmjs.org/@noctcore/auth/-/auth-0.14.0.tgz',
+          },
+          'node_modules/bar': {
+            name: '@noctcore/auth-redis',
+            resolved: 'file:../tarballs/noctcore-auth-redis-0.14.0.tgz',
+          },
+          'node_modules/@noctcore/auth-prisma': {
+            resolved: 'file:../packages/auth-prisma',
+            link: true,
+          },
+        },
+      }),
+    ).toEqual([
+      'node_modules/foo (@noctcore/auth) https://registry.npmjs.org/@noctcore/auth/-/auth-0.14.0.tgz',
+      'node_modules/@noctcore/auth-prisma file:../packages/auth-prisma (link)',
+    ]);
+
+    expect(
+      registryInstalls({
+        packages: {
+          '': { name: '@noctcore/example-basic' },
+          'node_modules/pg': { resolved: 'https://registry.npmjs.org/pg/-/pg-8.0.0.tgz' },
+        },
+      }),
+    ).toEqual(['no @noctcore/* package found in package-lock.json']);
+
+    expect(registryInstalls({})).toEqual(['package-lock.json has no packages map']);
+  });
+});
+
+describe('publishedLockProblems', () => {
+  const registryUrl = (name: string, ver: string) =>
+    `https://registry.npmjs.org/${name}/-/${name.split('/')[1] ?? name}-${ver}.tgz`;
+
+  test('passes a clean tree with top-level, nested, and aliased copies at the published version', () => {
+    expect(
+      publishedLockProblems(
+        {
+          packages: {
+            '': { name: '@noctcore/example-basic', version: '0.0.0' },
+            'node_modules/@noctcore/auth': {
+              version,
+              resolved: registryUrl('@noctcore/auth', version),
+            },
+            'node_modules/some-pkg/node_modules/@noctcore/auth-redis': {
+              version,
+              resolved: registryUrl('@noctcore/auth-redis', version),
+            },
+            'node_modules/aliased-auth': {
+              name: '@noctcore/auth',
+              version,
+              resolved: registryUrl('@noctcore/auth', version),
+            },
+            'node_modules/@noctcore/auth/node_modules/pg': {
+              version: '8.0.0',
+              resolved: 'https://registry.npmjs.org/pg/-/pg-8.0.0.tgz',
+            },
+          },
+        },
+        packages,
+      ),
+    ).toEqual([]);
+  });
+
+  test('flags a nested old copy', () => {
+    expect(
+      publishedLockProblems(
+        {
+          packages: {
+            '': { name: '@noctcore/example-basic' },
+            'node_modules/@noctcore/auth': {
+              version,
+              resolved: registryUrl('@noctcore/auth', version),
+            },
+            'node_modules/some-pkg/node_modules/@noctcore/auth': {
+              version: '0.1.0',
+              resolved: registryUrl('@noctcore/auth', '0.1.0'),
+            },
+          },
+        },
+        packages,
+      ),
+    ).toEqual([`node_modules/some-pkg/node_modules/@noctcore/auth is 0.1.0, expected ${version}`]);
+  });
+
+  test('flags link entries with or without a version, and local link targets outside node_modules', () => {
+    expect(
+      publishedLockProblems(
+        {
+          packages: {
+            '': { name: '@noctcore/example-basic' },
+            'node_modules/@noctcore/auth': {
+              resolved: '../packages/auth',
+              link: true,
+            },
+            'node_modules/@noctcore/auth-redis': {
+              version,
+              resolved: '../packages/auth-redis',
+              link: true,
+            },
+            '../packages/auth-prisma': {
+              name: '@noctcore/auth-prisma',
+              version,
+            },
+            '../node_modules/@noctcore/auth-drizzle': {
+              version,
+              resolved: registryUrl('@noctcore/auth-drizzle', version),
+            },
+          },
+        },
+        packages,
+      ),
+    ).toEqual([
+      'node_modules/@noctcore/auth is a link entry (../packages/auth), expected a published package',
+      'node_modules/@noctcore/auth-redis is a link entry (../packages/auth-redis), expected a published package',
+      '../packages/auth-prisma (@noctcore/auth-prisma) is outside node_modules, expected a published package',
+      '../node_modules/@noctcore/auth-drizzle is outside node_modules, expected a published package',
+    ]);
+  });
+
+  test('flags an unknown @noctcore/* package', () => {
+    expect(
+      publishedLockProblems(
+        {
+          packages: {
+            '': { name: '@noctcore/example-basic' },
+            'node_modules/@noctcore/auth': {
+              version,
+              resolved: registryUrl('@noctcore/auth', version),
+            },
+            'node_modules/@noctcore/nope': {
+              version,
+              resolved: registryUrl('@noctcore/nope', version),
+            },
+          },
+        },
+        packages,
+      ),
+    ).toEqual(['node_modules/@noctcore/nope is not a published workspace package']);
+  });
+
+  test('fails closed when no @noctcore/* entries exist in the lockfile', () => {
+    expect(
+      publishedLockProblems(
+        {
+          packages: {
+            '': { name: '@noctcore/example-basic', version: '0.0.0' },
+            'node_modules/pg': {
+              version: '8.0.0',
+              resolved: 'https://registry.npmjs.org/pg/-/pg-8.0.0.tgz',
+            },
+          },
+        },
+        packages,
+      ),
+    ).toEqual(['no @noctcore/* package found in package-lock.json']);
+  });
+
+  test('checks npm aliases matched by entry name, including nested, unknown, and reverse aliases', () => {
+    expect(
+      publishedLockProblems(
+        {
+          packages: {
+            '': { name: '@noctcore/example-basic' },
+            'node_modules/foo': {
+              name: '@noctcore/auth',
+              version: '0.1.0',
+              resolved: registryUrl('@noctcore/auth', '0.1.0'),
+            },
+            'node_modules/bar/node_modules/@other/baz': {
+              name: '@noctcore/auth-redis',
+              version: '0.2.0',
+              resolved: registryUrl('@noctcore/auth-redis', '0.2.0'),
+            },
+            'node_modules/mystery': {
+              name: '@noctcore/nope',
+              version,
+              resolved: registryUrl('@noctcore/nope', version),
+            },
+            'node_modules/@noctcore/auth': {
+              name: 'evil-pkg',
+              version,
+              resolved: 'https://registry.npmjs.org/evil-pkg/-/evil-pkg-1.0.0.tgz',
+            },
+            'node_modules/@noctcore/auth-prisma': {
+              name: '@noctcore/auth-redis',
+              version,
+              resolved: registryUrl('@noctcore/auth-redis', version),
+            },
+          },
+        },
+        packages,
+      ),
+    ).toEqual([
+      `node_modules/foo (@noctcore/auth) is 0.1.0, expected ${version}`,
+      `node_modules/bar/node_modules/@other/baz (@noctcore/auth-redis) is 0.2.0, expected ${version}`,
+      'node_modules/mystery (@noctcore/nope) is not a published workspace package',
+      'node_modules/@noctcore/auth is aliased to evil-pkg',
+      'node_modules/@noctcore/auth-prisma is aliased to @noctcore/auth-redis',
+    ]);
+  });
+
+  test('rejects local file: tarballs, missing resolved URLs, and malformed lockfile shapes', () => {
+    expect(
+      publishedLockProblems(
+        {
+          packages: {
+            'node_modules/@noctcore/auth': {
+              version,
+              resolved: `file:../tarballs/noctcore-auth-${version}.tgz`,
+            },
+            'node_modules/@noctcore/auth-redis': {
+              version,
+            },
+            'node_modules/@noctcore/auth-prisma': null,
+          },
+        },
+        packages,
+      ),
+    ).toEqual([
+      `node_modules/@noctcore/auth resolved from file:../tarballs/noctcore-auth-${version}.tgz, expected an https:// registry URL`,
+      'node_modules/@noctcore/auth-redis resolved from (no resolved field), expected an https:// registry URL',
+      'node_modules/@noctcore/auth-prisma is not an object',
+    ]);
+
+    expect(publishedLockProblems(null, packages)).toEqual([
+      'package-lock.json has no packages map',
+    ]);
+
+    expect(publishedLockProblems([], packages)).toEqual(['package-lock.json has no packages map']);
+    expect(publishedLockProblems({}, packages)).toEqual(['package-lock.json has no packages map']);
+
+    expect(publishedLockProblems({ packages: [] }, packages)).toEqual([
+      'package-lock.json has no packages map',
+    ]);
+
+    expect(publishedLockProblems({ packages: {} }, [])).toEqual([
+      'no published workspace packages to check against',
+    ]);
+  });
+});
+
+describe('checkPublishedLock and --check-published CLI', () => {
+  const script = fileURLToPath(new URL('./export-example.ts', import.meta.url));
+
+  const runCli = (args: readonly string[]) =>
+    spawnSync(process.execPath, [script, ...args], { encoding: 'utf8' });
+
+  const cleanLock = JSON.stringify({
+    packages: {
+      '': { name: '@noctcore/example-basic', version: '0.0.0' },
+      'node_modules/@noctcore/auth': {
+        version,
+        resolved: `https://registry.npmjs.org/@noctcore/auth/-/auth-${version}.tgz`,
+      },
+    },
+  });
+
+  test('succeeds on a clean lockfile on disk and exits 0 from the CLI', () => {
+    withFolder({ 'package-lock.json': cleanLock }, (dir) => {
+      expect(checkPublishedLock(dir, packages)).toEqual([]);
+
+      const result = runCli(['--check-published', dir]);
+
+      expect(result.status).toBe(0);
+      expect(result.stdout).toContain('matches the published workspace version');
+
+      const fromKitDir = spawnSync(process.execPath, [script, '--check-published', '.'], {
+        cwd: dir,
+        encoding: 'utf8',
+      });
+
+      expect(fromKitDir.status).toBe(0);
+      expect(fromKitDir.stdout).toContain('matches the published workspace version');
+    });
+  });
+
+  test('fails closed on a missing lockfile', () => {
+    withFolder({}, (dir) => {
+      const problems = checkPublishedLock(dir, packages);
+
+      expect(problems).toHaveLength(1);
+      expect(problems[0]).toContain('package-lock.json');
+
+      const result = runCli(['--check-published', dir]);
+
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('run npm install first');
+    });
+  });
+
+  test('fails closed on broken JSON', () => {
+    withFolder({ 'package-lock.json': '{not valid json' }, (dir) => {
+      const problems = checkPublishedLock(dir, packages);
+
+      expect(problems).toHaveLength(1);
+      expect(problems[0]).toContain('is not valid JSON');
+
+      const result = runCli(['--check-published', dir]);
+
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('is not valid JSON');
+    });
+  });
+
+  test('exits 1 from the CLI for nested old copy, link entry, unknown package, no entries, and npm alias', () => {
+    const cases: { readonly name: string; readonly lock: unknown; readonly expected: string }[] = [
+      {
+        name: 'nested old copy',
+        lock: {
+          packages: {
+            'node_modules/x/node_modules/@noctcore/auth': {
+              version: '0.1.0',
+              resolved: 'https://registry.npmjs.org/@noctcore/auth/-/auth-0.1.0.tgz',
+            },
+          },
+        },
+        expected: `is 0.1.0, expected ${version}`,
+      },
+      {
+        name: 'link entry',
+        lock: {
+          packages: {
+            'node_modules/@noctcore/auth': { resolved: '../packages/auth', link: true },
+          },
+        },
+        expected: 'is a link entry',
+      },
+      {
+        name: 'unknown @noctcore/*',
+        lock: {
+          packages: {
+            'node_modules/@noctcore/unknown': {
+              version,
+              resolved: `https://registry.npmjs.org/@noctcore/unknown/-/unknown-${version}.tgz`,
+            },
+          },
+        },
+        expected: 'is not a published workspace package',
+      },
+      {
+        name: 'no @noctcore entries',
+        lock: {
+          packages: {
+            '': { name: '@noctcore/example-basic' },
+            'node_modules/pg': {
+              version: '8.0.0',
+              resolved: 'https://registry.npmjs.org/pg/-/pg-8.0.0.tgz',
+            },
+          },
+        },
+        expected: 'no @noctcore/* package found',
+      },
+      {
+        name: 'npm alias',
+        lock: {
+          packages: {
+            'node_modules/foo': {
+              name: '@noctcore/auth',
+              version: '0.1.0',
+              resolved: 'https://registry.npmjs.org/@noctcore/auth/-/auth-0.1.0.tgz',
+            },
+          },
+        },
+        expected: `node_modules/foo (@noctcore/auth) is 0.1.0, expected ${version}`,
+      },
+    ];
+
+    for (const testCase of cases) {
+      withFolder({ 'package-lock.json': JSON.stringify(testCase.lock) }, (dir) => {
+        const result = runCli(['--check-published', dir]);
+
+        expect(result.status).toBe(1);
+        expect(result.stderr).toContain(testCase.expected);
+      });
+    }
+
+    const usage = runCli(['--check-published']);
+
+    expect(usage.status).toBe(1);
+    expect(usage.stderr).toContain('--check-published <dir>');
+  });
+
+  test('--check-lock CLI fails closed on missing lockfile, broken JSON, and npm alias from registry', () => {
+    withFolder({}, (dir) => {
+      const result = runCli(['--check-lock', dir]);
+
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('run npm install first');
+    });
+
+    withFolder({ 'package-lock.json': '{broken' }, (dir) => {
+      const result = runCli(['--check-lock', dir]);
+
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('is not valid JSON');
+    });
+
+    withFolder(
+      {
+        'package-lock.json': JSON.stringify({
+          packages: {
+            'node_modules/foo': {
+              name: '@noctcore/auth',
+              resolved: `https://registry.npmjs.org/@noctcore/auth/-/auth-${version}.tgz`,
+            },
+          },
+        }),
+      },
+      (dir) => {
+        const result = runCli(['--check-lock', dir]);
+
+        expect(result.status).toBe(1);
+        expect(result.stderr).toContain('node_modules/foo (@noctcore/auth)');
+      },
+    );
   });
 });
 
