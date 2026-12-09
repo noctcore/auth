@@ -333,6 +333,25 @@ export default tseslint.config(
     },
   },
   {
+    // The Next.js kit's e2e helpers compute the authenticator code for the
+    // current time, which is what Date.now() is for there.
+    files: ['examples/nextjs-prisma/e2e/support.ts'],
+    rules: { 'noctcore-code-quality/no-bare-date-now': 'off' },
+  },
+  {
+    // The kit's command-line script calls the kit's own server, at the origin
+    // the person running it sets (APP_ORIGIN, localhost by default).
+    files: ['examples/nextjs-prisma/scripts/whoami.ts'],
+    rules: { 'noctcore-security/no-user-controlled-fetch-url': 'off' },
+  },
+  {
+    // Linking GitHub redirects to the authorization URL the oauth plugin
+    // built from its fixed provider endpoints; nothing in it comes from the
+    // request.
+    files: ['examples/nextjs-prisma/src/app/account/github/actions.ts'],
+    rules: { 'noctcore-security/no-user-controlled-redirect': 'off' },
+  },
+  {
     ...architecture.configs.recommended,
     files: ['packages/auth/src/**/*.ts'],
     rules: {
