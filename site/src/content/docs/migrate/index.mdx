@@ -1,0 +1,82 @@
+---
+title: Migrate
+description: Moving to @noctcore/auth from your own users table, a hosted identity provider or another TypeScript auth library, with one plan for all three and a note on leaving.
+---
+
+import { Aside, Steps } from '@astrojs/starlight/components';
+
+People arrive from somewhere: a users table of their own, a hosted identity provider, or another TypeScript auth library. The parts that hurt are the same each time: the export, the password hashes, and keeping people signed in during the move. These guides take one source each. This page holds the plan they share.
+
+Pages in this section may name the product a reader migrates from. Every claim about a product here links its public documentation, and says only what that page says.
+
+| You come from | Guide |
+| ------------- | ----- |
+| A users table in your own database | [From your own users table](/auth/migrate/own-users-table/) |
+| A hosted identity provider | [From a hosted identity provider](/auth/migrate/hosted-identity-providers/) |
+| Another TypeScript auth library | [From another TypeScript auth library](/auth/migrate/other-typescript-libraries/) |
+
+The guides build on [Migrating an existing app](/auth/build/migrating-an-app/). That guide holds the two seams (the hasher that reads an old hash format, and the wrapper that adopts old sessions), the order of the slices and a rollback note for each. These pages do not repeat it: they map each source's data onto the stores, and link to it for the how.
+
+## The common plan
+
+<Steps>
+
+1. ### Map the data
+
+   Write down, for each thing the old system holds, where it goes here. The library moves only what has a row below. Anything else has no import path: do not write it into a table of ours.
+
+   <div class="nc-stack">
+
+   | The old system holds | Here | How |
+   | -------------------- | ---- | --- |
+   | Users: id, email, verified flag | The user table: `id`, `email`, `emailVerified` | The user store. [Own users table](/auth/migrate/own-users-table/#map-the-columns) shows the column map. |
+   | A password hash | The user table's `passwordHash`, as it was stored | The hasher seam reads the old format and the next correct sign-in rewrites it as Argon2id. See [Existing password hashes](/auth/build/migrating-an-app/#existing-password-hashes). |
+   | TOTP seeds and recovery codes | The two-factor store | [Moving existing TOTP users over](/auth/build/two-factor/#moving-existing-totp-users-over) |
+   | Linked accounts at identity providers | The provider account store | `link`, with the provider's own id for the person. See [From another TypeScript auth library](/auth/migrate/other-typescript-libraries/#linked-provider-accounts). |
+   | Sessions | Not imported | One forced re-login, or `adoptLegacySessions`. See [Switching from your own sessions](/auth/build/store-adapter/#switching-from-your-own-sessions). |
+   | Reset, verification and email change links in inboxes | Not imported | They die at the switch. See [Old tokens and links](/auth/build/migrating-an-app/#old-tokens-and-links). |
+
+   </div>
+
+   Password hash formats other than the ones your own hasher reads are not built in. Built-in verifiers for imported formats are planned, tracked in [#498](https://github.com/noctcore/auth/issues/498).
+
+2. ### Import
+
+   Run a dry run first. [`planImport`](/auth/migrate/own-users-table/#import-into-a-new-table) sorts every exported row into importable, refused by the email normaliser, or a duplicate of another row's normalised address, and writes nothing. Fix the refused and duplicate rows in the export, then write. Keep the old id to new id map: second factors and provider accounts are keyed on the new id.
+
+   Leave the old system as it is during this step. It stays the source of truth until the cutover, and it is your rollback.
+
+3. ### Cut over with both readers
+
+   For a window, the new code reads what the old system wrote, and writes only the new format:
+
+   - Passwords: the hasher reads both formats and `hash` writes Argon2id only.
+   - Sessions: the wrapper adopts an old session the first time its cookie arrives, or everyone signs in once.
+   - Everything else moves in the slices of [Migrating an existing app](/auth/build/migrating-an-app/#build-it-slice-by-slice), one deploy each.
+
+   End the window on a date you chose: email the accounts that never signed in a password reset, delete the old branch of the hasher, and remove the session wrapper once `maxTtl` has passed.
+
+4. ### Keep a way back
+
+   A rollback is safe while the old data is untouched and no user holds something only the new side wrote: a hash made by a sign-in or reset, a second factor enrolled after the switch, a session ended on the new side. The conditions per slice are in [Rollback, slice by slice](/auth/build/migrating-an-app/#rollback-slice-by-slice). Do not drop the old table until the window is over and you are not rolling back.
+
+</Steps>
+
+<Aside type="caution" title="A rehash is not reversible by the old code">
+  After a user signs in on the new side, their stored hash is Argon2id. Old code that cannot verify
+  Argon2id locks that user out after a rollback. Teach the old code to verify it before the cutover,
+  or keep a copy of the old hash column until you will not roll back.
+</Aside>
+
+## If you leave
+
+Adopting the library does not lock your data in. The user table is yours: the user store reads and writes `id`, `email`, `emailVerified`, `passwordHash` and an optional soft-delete mark on it, in your database. The library's own tables (one-time tokens, the plugin tables, and with the PostgreSQL session store, sessions and counters) are plain tables in the database you pointed the stores at: [`auth.prisma`](https://github.com/noctcore/auth/blob/main/packages/auth-prisma/prisma/auth.prisma) and the [Drizzle tables](/auth/build/drizzle/) list every column. No service holds anything for you.
+
+What you can take, and what is worth less than it looks:
+
+- **Password hashes** are stored as the hasher wrote them. With the shipped hasher they are Argon2id strings starting with `$argon2id$`. A system that verifies that format can take them as they are; one that does not needs a reset for each user.
+- **TOTP seeds** are stored as your `SecretCipher` wrote them, so your own key decrypts them.
+- **Recovery codes, one-time tokens and API key secrets** are hashes or HMACs. They cannot be turned back into the code, so users get new ones.
+- **Sessions** are stored by the SHA-256 of the cookie token, so they cannot be carried to another system. Users sign in again.
+
+A helper that exports the auth data held for one account, with secrets left out by construction, is not shipped: it is open as [#277](https://github.com/noctcore/auth/issues/277). Until it exists, you read your own tables.

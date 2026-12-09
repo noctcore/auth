@@ -1,0 +1,140 @@
+---
+title: From your own users table
+description: Mapping an app's own users table onto the user store, importing rows into a new table, keeping password hashes through the hasher seam, carrying second factors over, and the rollback on paper.
+---
+
+import { Aside, Code } from '@astrojs/starlight/components';
+import GuideSummary from '../../../components/docs/GuideSummary.astro';
+import importUsersTs from '../../../../snippets/migrate/import-users.ts?raw';
+
+<GuideSummary>
+  <Fragment slot="build">
+    The columns of your users table mapped onto the user store, an import with a dry run when the
+    rows move to a new table, and a sign-in with the old password that leaves the account on
+    Argon2id.
+  </Fragment>
+  <Fragment slot="needs">
+    [Migrating an existing app](/auth/build/migrating-an-app/), a user store on
+    [Prisma](/auth/build/node-server/) or [Drizzle](/auth/build/drizzle/), and the old table.
+  </Fragment>
+  <Fragment slot="check">
+    `import.test.ts` passes: rows sort into importable, refused and duplicate, the old hash and
+    only a true verified flag are kept, and a taken address is skipped.
+  </Fragment>
+</GuideSummary>
+
+The simplest source is also the easiest: your users are already rows in your database. There are two cases, and you pick one per table.
+
+- **The table stays.** Point the user store at it with a column map. No row is copied, ids do not change, and the old code and the new code read the same rows.
+- **The rows move to a new table.** Import them through the user store, with a dry run first. Ids change, so keep the map from the old id to the new one.
+
+Either way the user table stays yours. The library never creates it, and reads and writes only the columns below.
+
+## Map the columns
+
+The user store works on four columns and an optional soft-delete mark. Prisma names them with `fields`, Drizzle with `columns`; a key you leave out is the default column.
+
+| What the store reads | Key in `fields` and `columns` | Default column |
+| -------------------- | ----------------------------- | -------------- |
+| The user's id | `id` | `id` |
+| The address | `email` | `email` |
+| Whether the address is verified | `emailVerified` | `emailVerified` on Prisma, `email_verified` on Drizzle |
+| The password hash, or null | `passwordHash` | `passwordHash` on Prisma, `password_hash` on Drizzle |
+| A soft-delete time, or null | `deletedAt` (`null` turns soft deletion off) | `deletedAt` on Prisma, `deleted_at` on Drizzle |
+
+The map for an existing Drizzle table is in [Your user table](/auth/build/drizzle/#your-user-table). Every other column of your table stays as it is: `select` and `toUser` read the ones your user type needs, and `createData` fills the required ones on sign-up.
+
+Now map each column of the old table onto the four:
+
+<div class="nc-stack">
+
+| Your column | Goes to | Check before you rely on it |
+| ----------- | ------- | --------------------------- |
+| The user id | `id` | Every other table keys on it: sessions, second factors, provider accounts, memberships. Keep it unchanged if you can. |
+| The email | `email` | Lookups are exact. A row whose address differs from `auth.normalizeEmail(email)` counts as not found. Rewrite those rows and merge duplicates first: see [Email normalisation](/auth/build/migrating-an-app/#email-normalisation). |
+| A verified flag or a verification time | `emailVerified` | Carry `true` over only when the old system proved the mailbox. A row you cannot vouch for is `false`. Several flows refuse an unverified address, for example an account link from a provider that would join an existing account needs the local address verified. |
+| The password hash | `passwordHash` | Keep the stored string exactly. See [Password hashes](#password-hashes). A null column means no password sign-in. |
+| A closed or deleted marker | `deletedAt` | The store treats a row with a value there as not found. Map the closing time onto it, or keep a column of your own and refuse that account in your hooks. |
+
+</div>
+
+<Aside type="note">
+  `writeWhere` (Prisma) guards only writes: a new hash, a verified mark and an email change. Reads
+  and sign-in still find the row, so a closed account is refused in your own hooks or with
+  `deletedAt`.
+</Aside>
+
+## Import into a new table
+
+When the rows move, run `planImport` on the exported rows. It writes nothing. Every row lands in one list: importable, refused because the normaliser would not accept the address, or a duplicate of another row's normalised address. Fix the refused and duplicate rows, then run `importUsers`.
+
+<Code code={importUsersTs} lang="ts" title="src/migrate/import-users.ts" />
+
+- **The old hash is written as it was.** `create` takes `passwordHash` unchanged, so the hasher you configure reads it at sign-in.
+- **The verified flag is carried only when true.** `create` leaves the address unverified, and `markEmailVerified` sets it, guarded on the stored address still being the one you pass.
+- **A taken address is skipped, never overwritten.** `create` answers null for it, and the row is returned in `taken`. Run the import twice and nothing changes the second time.
+- **The returned map is the bridge.** Import second factors and provider accounts with the new ids it holds.
+
+Pass `auth.normalizeEmail` from your `createAuth` as the normaliser, so the dry run uses the policy the app will run.
+
+## Password hashes
+
+This is what ships today. The hasher is a contract (`hash`, `verify`, `needsRehash`) and `password.hasher` takes any implementation. There is no separate legacy option. A hasher of yours that reads your old format and writes Argon2id does the whole migration, as [Existing password hashes](/auth/build/migrating-an-app/#existing-password-hashes) shows, with a sample and its test.
+
+<div class="nc-stack">
+
+| What the column holds | What happens at sign-in |
+| --------------------- | ----------------------- |
+| An Argon2id hash with the current parameters | It verifies and nothing is rewritten. |
+| A hash in your old format, which your hasher reads | It verifies on your compare, then the next correct sign-in rewrites it as Argon2id, written only if the stored hash is still the old one. |
+| A hash your hasher cannot read | `verify` is false and the sign-in is refused, like a wrong password. The user resets. |
+| Null | No password sign-in: the library verifies against a throwaway hash, so it costs a wrong password. The user resets, or signs in another way you provide. |
+
+</div>
+
+Built-in verifiers for other hash formats are planned and tracked in [#498](https://github.com/noctcore/auth/issues/498). Until then your hasher reads the format, and the four limits in the caution of that guide apply (NFC-normalised passwords, no minimum length at sign-in, cost differences that can tell an old account from an unknown one, and a pepper change that is not detected).
+
+## Second factors
+
+A TOTP seed you can read in the clear moves into the two-factor store already confirmed, so the user's authenticator keeps working. A seed stored hashed cannot move: those users enrol again.
+
+<div class="nc-stack">
+
+| The old system holds | Goes to | Note |
+| -------------------- | ------- | ---- |
+| The TOTP seed | `AuthTwoFactor.secret`, what your `SecretCipher` returns for it | Encrypt with the new user id as the context. |
+| That the factor is on | `AuthTwoFactor.confirmed` | `true`, which `confirmFactor` sets. |
+| The last used time step | `AuthTwoFactor.lastStep` | The sample starts two steps back, so the code on the phone now still works. |
+| Recovery codes hashed the same way every time | `AuthRecoveryCodes.hashes` | Through `importedRecoveryCodeHashes`, and the plugin's `importedRecoveryCodes.hash` option. |
+| Recovery codes hashed with a salt of their own | Nothing | The user generates a new set after the next sign-in. |
+
+</div>
+
+Write these through the store (`putPendingFactor`, `confirmFactor`, `replaceRecoveryCodes`), not with SQL: the store keeps the single-use and step guards. The sample is `migrate-totp.ts` in [Moving existing TOTP users over](/auth/build/two-factor/#moving-existing-totp-users-over), with the carrying of recovery codes and what a login does with an imported one.
+
+## Sessions
+
+Your sessions are not rows the package can read. Pick one, as the [decision in the generic guide](/auth/build/migrating-an-app/#the-session-cutover) says: a forced re-login, or `adoptLegacySessions` when your old cookie carries a 64 character lowercase hex token under the cookie name the package reads and your old store finds a session by the token's SHA-256. The wrapper, the race and the day to remove it are in [Switching from your own sessions](/auth/build/store-adapter/#switching-from-your-own-sessions).
+
+## The cutover
+
+1. Import (or map) the users, then second factors. Nothing has switched yet: the old code still serves everyone.
+2. Deploy the slices in the order of [Migrating an existing app](/auth/build/migrating-an-app/#build-it-slice-by-slice), sessions and login first. The hasher is in place before login ships.
+3. A user who signs in has an Argon2id hash. A user who does not keeps the old one. After your window, email the rest a reset and delete the old branch of the hasher.
+
+## Rollback
+
+On paper, against the shipped stores:
+
+<div class="nc-stack">
+
+| If you chose | A rollback needs |
+| ------------ | ---------------- |
+| The table stays | The old code can read the rewritten hashes: it must verify Argon2id, because `passwordHash` now holds it for every user who signed in. Or you kept a copy of the old column and restore it for users who have not changed their password since. |
+| The rows moved | Nothing to undo in the old table, which was never written. Users who signed in or reset on the new side have a hash only the new side wrote: they reset, or the old code verifies Argon2id. |
+| Sessions were adopted | An adopted session is removed from the old store as it is adopted, so those users sign in again after a rollback. See the first row of [Rollback, slice by slice](/auth/build/migrating-an-app/#rollback-slice-by-slice). |
+| Second factors were imported | Keep the old seeds until the window is over. A factor enrolled on the new side exists only there: reset it with `auth.twoFactor.reset` and tell the owner. |
+
+</div>
+
+A password change or a reset on the new side ends the user's sessions in the new stores only. While both sides can authenticate, end them in the old store as well, as the closing rule of the rollback guide says.
