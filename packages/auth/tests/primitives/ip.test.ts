@@ -50,6 +50,39 @@ describe('clientIp', () => {
       '10.0.0.2',
     );
   });
+
+  it('pins the overshooting hop-count behaviour: picks header[Math.max(0, length - hops)]', () => {
+    // When trustedHops exceeds the header length, clientIp clamps to the leftmost
+    // entry (index 0), with or without a socket address, rather than falling back
+    // to remoteAddress.
+    for (const remoteAddress of ['10.0.0.2', undefined]) {
+      expect(
+        clientIp({
+          remoteAddress,
+          forwardedFor: '198.51.100.66',
+          trustedHops: 3,
+        }),
+      ).toBe('198.51.100.66');
+
+      expect(
+        clientIp({
+          remoteAddress,
+          forwardedFor: '198.51.100.66, 203.0.113.9',
+          trustedHops: 3,
+        }),
+      ).toBe('198.51.100.66');
+    }
+
+    // When trustedHops is larger than the real proxy count and the client pads
+    // the header, header[length - hops] lands on a client-supplied entry.
+    expect(
+      clientIp({
+        remoteAddress: '10.0.0.2',
+        forwardedFor: '198.51.100.11, 198.51.100.22, 203.0.113.9',
+        trustedHops: 2,
+      }),
+    ).toBe('198.51.100.22');
+  });
 });
 
 describe('maskIp', () => {
