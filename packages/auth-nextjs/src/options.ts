@@ -108,7 +108,10 @@ export interface NextAuthOptions<U extends AuthUser = AuthUser, A = unknown> {
    * directly. Next.js gives an app no socket address: it writes the peer
    * address into `X-Forwarded-For` only when the request carries none, so
    * with 0 a client that sends its own header chooses the IP the rate limits
-   * see. See the Build guide, "Use with Next.js".
+   * see. Setting `trustedHops` larger than the real number of proxies that
+   * append also lets a client choose its IP (stepping into client-written
+   * entries or clamping to the leftmost entry). See the Build guide,
+   * "Use with Next.js".
    */
   readonly trustedHops: number;
   readonly csrf: NextCsrfOptions;
