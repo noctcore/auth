@@ -1,13 +1,13 @@
 ---
 /**
  * tRPC browser app guide: how the kit's client files connect. The top lane is
- * one mutation and its answer, in the order the client runs it: the CSRF
- * cookie read into the header (csrf.ts), splitLink sending the mutation alone
- * through httpLink (trpc.ts), the server's CSRF check (the one refusal the
+ * one mutation and its answer, in the order it runs: splitLink sending the
+ * mutation alone through httpLink, whose headers() reads the CSRF cookie into
+ * the header (csrf.ts, trpc.ts), the server's CSRF check (the one refusal the
  * lane draws), sessionLink watching the answer, describeError turning the
  * public code into a sentence (errors.ts). The lower panel is how app.ts learns
  * that the session ended: a call that said session_expired, another tab on the
- * BroadcastChannel, and the check on focus and on a timer, all ending on the
+ * BroadcastChannel, and the check when the tab becomes visible and on a timer, all ending on the
  * sign-in screen. build-guides.test.ts reads the steps and the boxes from the
  * kit's files; the check interval is read from app.ts here.
  */
@@ -29,8 +29,8 @@ interface Step {
 }
 
 const STEPS: readonly Step[] = [
-  { code: 'readCsrfToken()', note: 'x-csrf-token' },
   { code: 'splitLink', note: 'httpLink' },
+  { code: 'readCsrfToken()', note: 'x-csrf-token' },
   { code: '/trpc', note: 'CSRF check', refuses: true },
   { code: 'sessionLink', note: 'session_expired', endsSession: true },
   { code: 'describeError', note: 'a sentence' },
@@ -43,7 +43,7 @@ const checkMs = Number(/const SESSION_CHECK_MS = ([\d_]+);/u.exec(appTs)?.[1]?.r
 
 if (!Number.isFinite(checkMs) || checkMs <= 0) throw new Error('SESSION_CHECK_MS not found in app.ts');
 
-const CHECK_NOTE = `focus, and every ${checkMs / 1000} s`;
+const CHECK_NOTE = `when visible, every ${checkMs / 1000} s`;
 
 interface Trigger {
   label: string;
@@ -94,9 +94,9 @@ const callBox = triggers.length - 1;
 
 const title = 'How the tRPC browser app connects its client files';
 const description =
-  'One mutation runs through the client in five steps. readCsrfToken reads the CSRF cookie and the ' +
-  'client sends it in the x-csrf-token header. splitLink sends a mutation alone through httpLink, ' +
-  'never a streamed batch. The server at /trpc runs the CSRF check and refuses a call without a ' +
+  'One mutation runs through the client in five steps. splitLink sends a mutation alone through ' +
+  'httpLink, never a streamed batch. httpLink builds its headers with readCsrfToken, which reads the ' +
+  'CSRF cookie into the x-csrf-token header. The server at /trpc runs the CSRF check and refuses a call without a ' +
   'matching token with forbidden. On the way back, sessionLink watches the answer for ' +
   'session_expired, and describeError turns the public code into a sentence for the reader. ' +
   'Below, app.ts learns that the session ended in three ways: the tab checks the session when it ' +

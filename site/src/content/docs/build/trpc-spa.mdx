@@ -27,7 +27,7 @@ import TrpcSpaWiring from '../../../components/docs/diagrams/TrpcSpaWiring.astro
 
 [Use with tRPC](/auth/build/trpc/) builds the server: the router, the context and the client's links. This guide is the page in front of it, the browser app of the [tRPC kit](/auth/build/trpc/#starter-kit), file by file. Every block below is a region of the kit, read when the site builds, so it is the code the kit's tests run.
 
-The page never sees the session: it is an `HttpOnly` cookie. What the page does hold (the CSRF token, a mailed token, a second-factor challenge) stays in memory, never in `localStorage`, `sessionStorage` or the URL.
+The page never sees the session: it is an `HttpOnly` cookie. The CSRF token stays in the cookie the adapter writes for the page to read, read again for each request and never kept anywhere else. A mailed token arrives in the URL fragment and is taken out of the address bar at once; it and a second-factor challenge are then held in memory only, never in `localStorage`, `sessionStorage` or the URL.
 
 ## How the pieces fit
 
@@ -89,7 +89,7 @@ Each step is one file of `src/client/` (and, for the headers, `src/server/`), in
    | `onOtherTab`                 | another tab signed out or in                                       | you signed out, or in, in another tab |
    | `visibilitychange` and timer | the `session` query finds nobody signed in                         | the session ended                 |
 
-   A session revoked from another device ([Session handles](/auth/learn/sessions-and-expiry/#session-handles)) sends this tab nothing. The check on focus and every `SESSION_CHECK_MS` while visible is what lets it notice without a click, and because `session` does not count as activity, it never keeps an idle session alive.
+   A session revoked from another device ([Session handles](/auth/learn/sessions-and-expiry/#session-handles)) sends this tab nothing. The check when the tab becomes visible and every `SESSION_CHECK_MS` while it stays visible is what lets it notice without a click, and because `session` does not count as activity, it never keeps an idle session alive.
 
 5. ### Tokens from the fragment
 
@@ -98,6 +98,13 @@ Each step is one file of `src/client/` (and, for the headers, `src/server/`), in
    <KitCode kit="trpc-prisma" file="src/client/fragment.ts" />
 
    The token then travels only in the body of a POST. Every response is served with `Referrer-Policy: no-referrer` ([the headers step](#the-security-headers)), so no link or request from the page tells another site even the path it came from ([Keep the token out of logs and referrers](/auth/learn/password-reset/#keep-the-token-out-of-logs-and-referrers)).
+
+   <Aside type="caution" title="no-referrer suits a page that posts through fetch">
+     This page sends every mutation with `fetch`, whose CORS mode keeps the real `Origin` header
+     under `no-referrer`. A plain HTML form post, or a server-rendered app that works without
+     JavaScript, sends `Origin: null` under `no-referrer`, and the Origin check refuses it. See
+     [issue #466](https://github.com/noctcore/auth/issues/466).
+   </Aside>
 
 6. ### Confirm on a click
 
@@ -156,6 +163,7 @@ Strict-Transport-Security: max-age=31536000
 
 - **Behind a CDN or reverse proxy**, set the same headers there or let these pass through unchanged. A static host that serves `dist/client` on its own needs them too, on the page shell above all: the reset and verification pages hold a token in their fragment.
 - **Development differs in two places.** `npm run dev` puts Vite in the same server, so `style-src` adds `'unsafe-inline'` (Vite injects each stylesheet as a `<style>` element) and `connect-src` adds the origin's WebSocket for hot reload. Neither is in the production policy.
+- **`Referrer-Policy: no-referrer`** works because the page posts only through `fetch`, which keeps the real `Origin`. A plain form post or a no-JavaScript server-rendered page would send `Origin: null`, which the Origin check refuses ([issue #466](https://github.com/noctcore/auth/issues/466)).
 - **`Strict-Transport-Security`** is sent only over HTTPS (`SECURE_COOKIES` not set to `false`).
 - **An API on another origin** needs its origin in `connect-src`, and the page cannot read the CSRF cookie there: use `ctx.auth.csrfToken()` instead (see [the context](/auth/build/trpc/#the-context)).
 
