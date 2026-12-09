@@ -18,27 +18,38 @@
  * with the example's name; the exit code is the first failure's, or 0.
  */
 import { spawn } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
-/** Each example's schema in the shared database. */
-export const EXAMPLE_SCHEMAS = {
-  basic: 'example',
-  'nestjs-drizzle': 'example_nestjs_drizzle',
-  'nextjs-prisma': 'example_nextjs_prisma',
-  'trpc-prisma': 'example_trpc_prisma',
-  'nextjs-drizzle': 'example_nextjs_drizzle',
-} as const;
+/** The Postgres schema for one example in the shared monorepo database. */
+export function exampleSchema(directory: string): string {
+  return directory === 'basic' ? 'example' : `example_${directory.replaceAll('-', '_')}`;
+}
 
-export type ExampleName = keyof typeof EXAMPLE_SCHEMAS;
+function loadExampleSchemas(): Record<string, string> {
+  const manifest = JSON.parse(
+    readFileSync(new URL('../examples/kits.json', import.meta.url), 'utf8'),
+  ) as { kits: readonly { directory: string }[] };
+
+  return Object.fromEntries(
+    manifest.kits.map(({ directory }) => [directory, exampleSchema(directory)]),
+  );
+}
+
+/** Each example's schema in the shared database, derived from examples/kits.json. */
+export const EXAMPLE_SCHEMAS: Readonly<Record<string, string>> = loadExampleSchemas();
+
+export type ExampleName = string;
 
 const DEFAULT_DATABASE_URL = 'postgresql://auth:auth@localhost:5440/auth';
 
 /** DATABASE_URL for one example: the given URL with its `schema` parameter set unless it has one. */
 export function exampleDatabaseUrl(example: ExampleName, databaseUrl: string | undefined): string {
+  const schema = EXAMPLE_SCHEMAS[example] ?? exampleSchema(example);
   const url = new URL(databaseUrl || DEFAULT_DATABASE_URL);
 
-  if (!url.searchParams.get('schema')) url.searchParams.set('schema', EXAMPLE_SCHEMAS[example]);
+  if (!url.searchParams.get('schema')) url.searchParams.set('schema', schema);
 
   return url.toString();
 }
@@ -85,7 +96,7 @@ function run(example: ExampleName, command: readonly string[], prefix: boolean):
 
 async function main(argv: readonly string[]): Promise<number> {
   const [target = '', ...rest] = argv;
-  const examples = target === 'all' ? (Object.keys(EXAMPLE_SCHEMAS) as ExampleName[]) : [target];
+  const examples = target === 'all' ? Object.keys(EXAMPLE_SCHEMAS) : [target];
   const [first = '', ...args] = rest;
   const command = first === '--file' ? args : ['run', first, ...args];
 

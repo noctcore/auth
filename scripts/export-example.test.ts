@@ -16,7 +16,7 @@ import {
   tarballName,
 } from './export-example.js';
 import { publishedPackages } from './package-tarballs.js';
-import { EXAMPLE_SCHEMAS, exampleDatabaseUrl } from './run-example.js';
+import { EXAMPLE_SCHEMAS, exampleDatabaseUrl, exampleSchema } from './run-example.js';
 
 const ROOT = new URL('../', import.meta.url);
 const packages = publishedPackages().map(({ manifest }) => manifest);
@@ -271,5 +271,24 @@ describe('exampleDatabaseUrl', () => {
     expect(exampleDatabaseUrl('basic', undefined)).toBe(
       'postgresql://auth:auth@localhost:5440/auth?schema=example',
     );
+
+    expect(exampleSchema('new-kit')).toBe('example_new_kit');
+  });
+});
+
+describe('examples workflow discovery', () => {
+  test('reads kits from examples/kits.json and keeps the Playwright cache key in sync with ci.yml', () => {
+    const examplesWorkflow = readFileSync(new URL('.github/workflows/examples.yml', ROOT), 'utf8');
+    const ciWorkflow = readFileSync(new URL('.github/workflows/ci.yml', ROOT), 'utf8');
+
+    expect(examplesWorkflow).toContain('examples/kits.json');
+
+    for (const name of exampleNames())
+      expect(examplesWorkflow).not.toMatch(new RegExp(`\\b${name}\\b`, 'u'));
+
+    const playwrightKey = (text: string) => /key:\s*(playwright-.+)/u.exec(text)?.[1];
+
+    expect(playwrightKey(examplesWorkflow)).toBeDefined();
+    expect(playwrightKey(examplesWorkflow)).toBe(playwrightKey(ciWorkflow));
   });
 });

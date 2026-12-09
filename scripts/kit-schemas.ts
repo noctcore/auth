@@ -19,8 +19,9 @@
  *   plus a capital that the package does not ship fails (one the package
  *   renamed or dropped). A kit may leave out the models of a plugin it does
  *   not use, but not those of a store it uses: every `Prisma*Store` class named
- *   in the kit's source (and `prismaStores`) needs the models that class reads
- *   and writes, which `storeModels` derives from the package source.
+ *   in the kit's source (and `prismaStores` and `deleteExpiredAuthRows`) needs
+ *   the models that code reads and writes, which `storeModels` derives from the
+ *   package source.
  * - Drizzle: a kit that depends on `@noctcore/auth-drizzle` must hold the
  *   shipped migrations, every file byte for byte (line endings aside), in some
  *   folder; a shipped `down/` file, when the kit copied one, must match too. A
@@ -149,9 +150,10 @@ function interfaceBlock(source: string, name: string): string {
 }
 
 /**
- * The shipped models each store class of auth-prisma reads and writes, derived
- * from its source: the models its file names (raw SQL tables, `AuthToken`) and
- * the `prisma.auth*` delegates of the delegates interface its constructor takes.
+ * The shipped models each store class and cleanup helper of auth-prisma reads
+ * and writes, derived from its source: the models its file names (raw SQL
+ * tables, `AuthToken`) and the `prisma.auth*` delegates of the delegates
+ * interface its constructor takes.
  */
 export function storeModels(root: string = ROOT): Map<string, string[]> {
   const folder = join(root, 'packages/auth-prisma/src');
@@ -161,7 +163,10 @@ export function storeModels(root: string = ROOT): Map<string, string[]> {
 
   for (const file of files(folder, '.ts')) {
     const text = readFileSync(file, 'utf8');
-    const store = /export class (Prisma\w+Store)\b/u.exec(text)?.[1];
+
+    const store =
+      /export class (Prisma\w+Store)\b/u.exec(text)?.[1] ??
+      /export (?:async )?function (deleteExpiredAuthRows)\b/u.exec(text)?.[1];
 
     if (store === undefined) continue;
 
@@ -179,20 +184,148 @@ export function storeModels(root: string = ROOT): Map<string, string[]> {
   return stores;
 }
 
+const CLEANUP_TABLE_MODELS: Readonly<Record<string, string>> = {
+  sessions: 'AuthSession',
+  counters: 'AuthCounter',
+};
+
+/** The argument text inside each `name(...)` call in `source`, skipping strings and comments. */
+function callArguments(source: string, name: string): string[] {
+  const calls: string[] = [];
+  const pattern = new RegExp(`\\b${name}\\s*\\(`, 'gu');
+
+  for (const match of source.matchAll(pattern)) {
+    const start = match.index + match[0].length;
+    let depth = 1;
+    let quote: string | undefined;
+    let comment: 'line' | 'block' | undefined;
+    let end = -1;
+
+    for (let i = start; i < source.length; i++) {
+      const char = source[i];
+      const next = source[i + 1];
+
+      if (comment === 'line') {
+        if (char === '\n') comment = undefined;
+
+        continue;
+      }
+
+      if (comment === 'block') {
+        if (char === '*' && next === '/') {
+          comment = undefined;
+          i++;
+        }
+
+        continue;
+      }
+
+      if (quote !== undefined) {
+        if (char === '\\') i++;
+        else if (char === quote) quote = undefined;
+
+        continue;
+      }
+
+      if (char === '/' && next === '/') {
+        comment = 'line';
+        i++;
+      } else if (char === '/' && next === '*') {
+        comment = 'block';
+        i++;
+      } else if (char === "'" || char === '"' || char === '`') {
+        quote = char;
+      } else if (char === '(') {
+        depth++;
+      } else if (char === ')') {
+        depth--;
+
+        if (depth === 0) {
+          end = i;
+          break;
+        }
+      }
+    }
+
+    calls.push(end === -1 ? source.slice(start) : source.slice(start, end));
+  }
+
+  return calls;
+}
+
+/** The models `deleteExpiredAuthRows` needs in `source`, respecting literal `tables` options. */
+function cleanupModels(source: string, allModels: readonly string[]): string[] {
+  if (!/\bdeleteExpiredAuthRows\b/u.test(source) || allModels.length === 0) return [];
+
+  const calls = callArguments(source, 'deleteExpiredAuthRows');
+
+  if (calls.length === 0) return [...allModels];
+
+  const needed = new Set<string>();
+
+  for (const args of calls) {
+    if (!/\btables\s*:/u.test(args)) {
+      for (const model of allModels) needed.add(model);
+
+      continue;
+    }
+
+    const list = /\btables\s*:\s*\[([^\]]*)\]/u.exec(args)?.[1];
+
+    if (list === undefined) {
+      for (const model of allModels) needed.add(model);
+
+      continue;
+    }
+
+    const items = list
+      .split(',')
+      .map((item) => item.trim())
+      .filter((item) => item !== '');
+
+    let dynamic = false;
+    const callModels: string[] = [];
+
+    for (const item of items) {
+      const table = /^['"](sessions|counters)['"]$/u.exec(item)?.[1];
+      const model = table === undefined ? undefined : CLEANUP_TABLE_MODELS[table];
+
+      if (model === undefined) {
+        dynamic = true;
+        break;
+      }
+
+      if (allModels.includes(model)) callModels.push(model);
+    }
+
+    for (const model of dynamic ? allModels : callModels) needed.add(model);
+  }
+
+  return [...needed].sort();
+}
+
 /** What a kit's source uses without the model it needs, one line per store and missing model. */
 export function missingStoreModels(
   stores: ReadonlyMap<string, readonly string[]>,
   source: string,
   kitModels: ReadonlySet<string>,
 ): string[] {
-  const used = new Set(source.match(/\bPrisma\w+Store\b/gu));
+  const used = new Map<string, readonly string[]>();
 
-  if (/\bprismaStores\b/u.test(source)) used.add('PrismaTokenStore');
+  for (const store of source.match(/\bPrisma\w+Store\b/gu) ?? [])
+    used.set(store, stores.get(store) ?? []);
 
-  return [...used]
-    .sort()
-    .flatMap((store) =>
-      (stores.get(store) ?? [])
+  if (/\bprismaStores\b/u.test(source))
+    used.set('PrismaTokenStore', stores.get('PrismaTokenStore') ?? []);
+
+  const cleanup = cleanupModels(source, stores.get('deleteExpiredAuthRows') ?? []);
+
+  if (cleanup.length > 0) used.set('deleteExpiredAuthRows', cleanup);
+
+  return [...used.entries()]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .flatMap(([store, models]) =>
+      models
         .filter((model) => !kitModels.has(model))
         .map((model) => `${store} is used but model ${model} is not in the kit's schema`),
     );
@@ -258,6 +391,8 @@ export function migrationDrift(
 interface KitManifest {
   dependencies?: Record<string, string>;
   devDependencies?: Record<string, string>;
+  peerDependencies?: Record<string, string>;
+  optionalDependencies?: Record<string, string>;
   scripts?: Record<string, string>;
   noctcoreKit?: { migrationCheck?: unknown };
 }
@@ -279,7 +414,7 @@ export function declaredMigrationCheck(manifest: KitManifest): {
 
   const escaped = declared.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
 
-  if (!new RegExp(`\\bnpm run ${escaped}(?![\\w:-])`, 'u').test(scripts['test'] ?? ''))
+  if (!new RegExp(`\\bnpm run ${escaped}(?![\\w:./-])`, 'u').test(scripts['test'] ?? ''))
     return { problem: `noctcoreKit.migrationCheck "${declared}" is not run by the test script` };
 
   return { script: declared };
@@ -306,7 +441,13 @@ export function kitDrift(kitRoot: string, root: string = ROOT): string[] {
     : {};
 
   const depends = (name: string): boolean =>
-    name in { ...manifest.devDependencies, ...manifest.dependencies };
+    name in
+    {
+      ...manifest.optionalDependencies,
+      ...manifest.peerDependencies,
+      ...manifest.devDependencies,
+      ...manifest.dependencies,
+    };
 
   const kitModels = new Set<string>();
 
@@ -320,7 +461,7 @@ export function kitDrift(kitRoot: string, root: string = ROOT): string[] {
   }
 
   if (depends('@noctcore/auth-prisma')) {
-    const source = files(kitRoot, '.ts', '.tsx', '.mts', '.js', '.mjs')
+    const source = files(kitRoot, '.ts', '.tsx', '.mts', '.cts', '.js', '.mjs', '.cjs')
       .map((path) => readFileSync(path, 'utf8'))
       .join('\n');
 

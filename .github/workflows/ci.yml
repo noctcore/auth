@@ -274,11 +274,11 @@ jobs:
           bun-version: 1.4.2
       - run: bun install --frozen-lockfile
       - run: bun run build
-      # The Chromium build the basic, Next.js and tRPC kits drive (about 150 MB). Playwright
+      # The Chromium build the kits' browser suites drive (about 150 MB). Playwright
       # skips the download when the browser is already in this folder; the
       # system libraries still install through apt on every run.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('examples/basic/package.json', 'examples/nextjs-prisma/package.json', 'examples/trpc-prisma/package.json', 'examples/nextjs-drizzle/package.json') }}
+          key: playwright-${{ runner.os }}-${{ hashFiles('examples/*/package.json') }}
       - run: bun run test:integration
