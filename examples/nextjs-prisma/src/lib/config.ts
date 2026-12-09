@@ -48,7 +48,9 @@ function totpKey(raw: string | undefined): Uint8Array {
   const key = Buffer.from(raw ?? '', 'base64');
 
   if (key.length !== 32)
-    throw new Error('Set TOTP_KEY to 32 random bytes in base64: `openssl rand -base64 32`');
+    throw new Error(
+      `Set TOTP_KEY to 32 random bytes in base64: \`openssl rand -base64 32\` (got ${key.length} bytes)`,
+    );
 
   return new Uint8Array(key);
 }
