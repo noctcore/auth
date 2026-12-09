@@ -1,8 +1,8 @@
 ---
 /**
- * tRPC guide: how a call reaches a procedure. The client (client.ts) splits
- * mutations onto httpLink, one per request, and queries onto
- * httpBatchStreamLink. On the server, createAuthContext (server.ts) builds
+ * tRPC guide: how a call reaches a procedure. The client (the tRPC kit's
+ * src/client/trpc.ts) splits mutations onto httpLink, one per request, and
+ * queries onto httpBatchStreamLink. On the server, createAuthContext (server.ts) builds
  * ctx.auth once per HTTP request. Then each procedure runs the checks of its
  * chain (router.ts): login on publicProcedure with writesCookies, exportData
  * on protectedProcedure with freshAuth and rateLimited. Under each check, the
@@ -58,7 +58,7 @@ const lanes: readonly Lane[] = [
   },
 ];
 
-const KICKER_CLIENT = 'BROWSER, src/client.ts';
+const KICKER_CLIENT = 'BROWSER, src/client/trpc.ts';
 const KICKER_PROCS = 'EACH PROCEDURE READS ctx.auth';
 const CONTEXT_CODE = 'authContext.node(opts)';
 const CONTEXT_LINES = [
@@ -114,7 +114,7 @@ const narrow = {
 
 const title = 'How a tRPC call reaches a procedure';
 const description =
-  'In the browser, createClient in client.ts sends each mutation on httpLink, one per request, and ' +
+  'In the browser, the client in src/client/trpc.ts sends each mutation on httpLink, one per request, and ' +
   'batches queries on httpBatchStreamLink. On the server, authContext.node(opts), or .fetch(opts) on ' +
   'the fetch adapter, builds ctx.auth once per HTTP request: the session, the client IP, the CSRF ' +
   'checks and, on a query, the cookies the page needs. Each procedure then runs the checks of its ' +

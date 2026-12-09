@@ -11,6 +11,7 @@ import { observable } from '@trpc/server/observable';
 import type { AppRouter } from '../server/router';
 import { CSRF_HEADER, readCsrfToken } from './csrf';
 
+// #region client
 const url = '/trpc';
 
 // The CSRF token is echoed on every request; mutations are refused without it.
@@ -58,6 +59,7 @@ export const api = createTRPCClient<AppRouter>({
     }),
   ],
 });
+// #endregion client
 
 /** The public code of a refusal (`invalid_credentials`, `internal`...), or null for anything else. */
 export function authCode(error: unknown): string | null {

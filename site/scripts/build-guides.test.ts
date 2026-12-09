@@ -5,7 +5,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'bun:test';
-import { DIAGRAMS, SITE, source } from './learn-checks';
+import { DIAGRAMS, REPO, SITE, source } from './learn-checks';
 
 const BUILD = join(SITE, 'src/content/docs/build');
 
@@ -118,11 +118,11 @@ describe('Node server wiring diagram', () => {
 describe('tRPC wiring diagram', () => {
   const drawing = diagram('TrpcWiring');
   const router = sample('trpc/router.ts');
-  const client = sample('trpc/client.ts');
+  const client = readFileSync(join(REPO, 'examples/trpc-prisma/src/client/trpc.ts'), 'utf8');
   const middlewares = source('auth-trpc/src/middlewares.ts');
   const errors = source('auth-trpc/src/errors.ts');
 
-  it('splits mutations and queries the way client.ts does', () => {
+  it('splits mutations and queries the way the kit\'s client does', () => {
     expect(client).toContain("condition: (op) => op.type === 'mutation',");
     expect(client).toContain('true: httpLink(');
     expect(client).toContain('false: httpBatchStreamLink(');
