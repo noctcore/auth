@@ -14,6 +14,7 @@ The all-plugins reference API on `@noctcore/auth` with no framework: sign-up, si
 - Never log a session id or cookie, a mailed token or code, an API key, an OAuth token, a two-factor secret or recovery code, a password or a server secret, not even in a debug line or an error message.
 - Set `trustedHops` to exactly the number of proxies you run in front of the app that append to `X-Forwarded-For` (the NestJS and tRPC adapters also take a list of their addresses). A higher count lets the client choose its own IP. Next.js: never 0 in production, because Next.js gives the app no socket address and with 0 a client that sends its own header chooses its IP; put a proxy that sets `X-Forwarded-For` in front and count it. node:http: pass `trustedHops` to `clientIp`; 0 ignores the header, which is right only when nothing is in front.
 
+Before you go live, read [Going to production](https://noctcore.github.io/auth/start/going-to-production/).
 <!-- noctcore-auth-rules:end -->
 
 ## Stack

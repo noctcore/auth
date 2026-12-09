@@ -234,6 +234,8 @@ The docs site, with a Learn guide that explains every defense in plain terms, li
 [noctcore.github.io/auth](https://noctcore.github.io/auth/). Every source module also starts with a
 comment that says what it defends against, and the package READMEs cover the adapters.
 
+Before going live, read the [Going to production](https://noctcore.github.io/auth/start/going-to-production/) checklist.
+
 For AI assistants, the site serves [llms.txt](https://noctcore.github.io/auth/llms.txt),
 [llms-full.txt](https://noctcore.github.io/auth/llms-full.txt) and
 [llms-small.txt](https://noctcore.github.io/auth/llms-small.txt), and every page as Markdown (the
