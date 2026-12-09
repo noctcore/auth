@@ -345,13 +345,6 @@ export default tseslint.config(
     rules: { 'noctcore-security/no-user-controlled-fetch-url': 'off' },
   },
   {
-    // Linking GitHub redirects to the authorization URL the oauth plugin
-    // built from its fixed provider endpoints; nothing in it comes from the
-    // request.
-    files: ['examples/nextjs-prisma/src/app/account/github/actions.ts'],
-    rules: { 'noctcore-security/no-user-controlled-redirect': 'off' },
-  },
-  {
     ...architecture.configs.recommended,
     files: ['packages/auth/src/**/*.ts'],
     rules: {

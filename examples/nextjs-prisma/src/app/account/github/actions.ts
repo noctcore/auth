@@ -5,6 +5,7 @@ import { redirect } from 'next/navigation';
 import type { ActionState } from '@/lib/action-state';
 import { githubFlows, nextAuth } from '@/lib/auth';
 import { setCookieSpec } from '@/lib/cookies';
+import { githubAuthorizeQuery } from '@/lib/github-authorize';
 import { refused, withProof } from '@/lib/proof';
 import { ROUTES } from '@/lib/routes';
 
@@ -24,9 +25,12 @@ export const linkGitHub = nextAuth.action(
 
     if (!result.ok) return result;
 
+    // Checked before the cookie is set: a URL that is not GitHub's authorize page throws.
+    const query = githubAuthorizeQuery(result.value.url);
+
     await setCookieSpec(result.value.cookie);
-    // GitHub's authorization URL, built by the plugin: never a value from the request.
-    redirect(result.value.url);
+    // GitHub's authorize page as a literal, with the query the plugin built.
+    redirect(`https://github.com/login/oauth/authorize${query}`);
   },
 );
 // #endregion link
