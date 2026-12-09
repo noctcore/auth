@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'bun:test';
-import { generatedFileProblems, llmsIndexProblems } from './llms-checks';
+import {
+  contentTextLength,
+  generatedFileProblems,
+  llmsIndexProblems,
+  markdownBodyProblems,
+  verbatimProblems,
+} from './llms-checks';
 
 describe('generatedFileProblems', () => {
   it('accepts a file with text', () => {
@@ -35,6 +41,50 @@ describe('llmsIndexProblems', () => {
     ).toEqual([]);
     expect(llmsIndexProblems('[a](https://x/auth/llms-full.txt)')).toEqual([
       'llms.txt does not link llms-small.txt',
+    ]);
+  });
+});
+
+describe('markdownBodyProblems', () => {
+  const full = '# Title\n\n> About it.\n\nSome body text that is long enough to count.\n';
+
+  it('accepts a copy that keeps its page', () => {
+    expect(markdownBodyProblems('csrf.md', full, 40)).toEqual([]);
+  });
+
+  it('fails a copy with only a title, with or without a description', () => {
+    expect(markdownBodyProblems('csrf.md', '# Title\n\n> About it.\n\n', 900)).toEqual([
+      'csrf.md has a title and no body',
+    ]);
+    expect(markdownBodyProblems('csrf.md', '# Title\n\n', 900)).toEqual([
+      'csrf.md has a title and no body',
+    ]);
+  });
+
+  it('fails a copy that kept a sliver of its page', () => {
+    expect(markdownBodyProblems('csrf.md', full, 4000)[0]).toContain('keeps 44 characters');
+  });
+});
+
+describe('contentTextLength', () => {
+  it('counts text of the content area, not tags or drawings', () => {
+    const html =
+      '<nav>menu</nav><div class="sl-markdown-content"><p>ab <b>cd</b></p><svg><text>zzzz</text></svg></div><footer>nope</footer></main>after';
+
+    expect(contentTextLength(html)).toBe(5);
+  });
+});
+
+describe('verbatimProblems', () => {
+  it('wants the sample exactly, blank lines included', () => {
+    const sample = 'a();\n\nb();\n';
+
+    expect(verbatimProblems('x.md', '```ts\na();\n\nb();\n```', 'x.ts', sample)).toEqual([]);
+    expect(
+      verbatimProblems('x.md', '1. Step\n\n   ```ts\n   a();\n\n   b();\n   ```', 'x.ts', sample),
+    ).toEqual([]);
+    expect(verbatimProblems('x.md', '```ts\na();\n\n\nb();\n```', 'x.ts', sample)).toEqual([
+      'x.md does not hold x.ts verbatim',
     ]);
   });
 });
