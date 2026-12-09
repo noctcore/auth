@@ -8,6 +8,7 @@ import { setCookieSpec } from '@/lib/cookies';
 import { refused, withProof } from '@/lib/proof';
 import { ROUTES } from '@/lib/routes';
 
+// #region link
 // Linking GitHub to this account: a fresh password first, then the browser
 // goes to GitHub with a state cookie that binds the flow to it. The callback
 // (src/app/auth/github/callback/route.ts) finishes it with this session.
@@ -28,6 +29,7 @@ export const linkGitHub = nextAuth.action(
     redirect(result.value.url);
   },
 );
+// #endregion link
 
 // Unlinking needs a fresh password too. An account without a password keeps
 // its last sign-in method (`last_sign_in_method`).

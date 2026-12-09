@@ -39,6 +39,7 @@ export function refused(code: string, needs: Proof | null = proofFor(code)): Ref
 /** A recovery code is 10 characters with a dash; an authenticator code is 6 digits. */
 const isTotp = (code: string): boolean => /^\d{6}$/u.test(code);
 
+// #region with-proof
 /**
  * Proves what the form carries (the password, then the code), then runs
  * `action` on the session that stands after it. Answers the action's value,
@@ -80,3 +81,4 @@ export async function withProof<T>(
 
   return result.ok ? { ok: true, value: result.value } : refused(result.code);
 }
+// #endregion with-proof

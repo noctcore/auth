@@ -113,6 +113,7 @@ export const requestEmailVerification = nextAuth.action(
   },
 );
 
+// #region verify-email-code
 export const verifyEmailCode = nextAuth.action(
   async ({ signedIn, setSession, meta }, _previous: ActionState, form: FormData) => {
     const result = await auth.verifyEmailCode({
@@ -131,3 +132,4 @@ export const verifyEmailCode = nextAuth.action(
     return { ok: true, message: 'Your address is confirmed.' } satisfies ActionState;
   },
 );
+// #endregion verify-email-code

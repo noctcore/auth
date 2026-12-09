@@ -24,6 +24,7 @@ import deviceTokenTs from '../../../../snippets/build/nextjs/device-code/app/api
 import deviceActionsTs from '../../../../snippets/build/nextjs/device-code/app/device/actions.ts?raw';
 import proxyTs from '../../../../snippets/build/nextjs/proxy.ts?raw';
 import StarterKit from '../../../components/docs/StarterKit.astro';
+import KitCode from '../../../components/docs/KitCode.astro';
 
 <GuideSummary>
   <Fragment slot="build">
@@ -203,6 +204,62 @@ With the API key credential, the CLI's calls after the poll carry the key, and t
 The approval page is the opposite: the user is signed in and sends a cookie, so lookup, approve and deny are wrapped Server Actions behind the session and CSRF checks, and approve asks for fresh authentication. The checkbox that says the login started on the user's own device is its own, unchecked field.
 
 <Code code={deviceActionsTs} lang="ts" title="app/device/actions.ts" />
+
+## Plugins in the kit
+
+The starter kit turns on email verification, two-step sign-in, API keys and GitHub sign-in, and the code below is that kit's, read from [`examples/nextjs-prisma`](https://github.com/noctcore/auth/tree/main/examples/nextjs-prisma) when the site builds. Each plugin has its own guide for the options ([Two-factor](/auth/build/two-factor/), [API keys](/auth/build/api-keys/), [GitHub](/auth/build/github/)); this section shows how the kit wires them into Server Actions and Route Handlers.
+
+### The plugins
+
+GitHub needs a registered OAuth app, so its plugin is built only when the credentials are set. Without it there is no `auth.oauth`, and the GitHub routes answer `404`.
+
+<KitCode kit="nextjs-prisma" file="src/lib/auth.ts" region="github-plugin" />
+
+The plugins go into `createAuth` with the stores from `@noctcore/auth-prisma`. A remembered device lasts 30 days, and a code proved in the session counts as long as a password proof does.
+
+<KitCode kit="nextjs-prisma" file="src/lib/auth.ts" region="plugins" />
+
+### A proof in place
+
+A change on the account page can answer `fresh_auth_required` (no password in the last few minutes) or `second_factor_required` (two-step sign-in is on and no code was proved in this session). The form then asks for what is missing and sends the same action again with it. One helper proves the password first, because `reauthenticate` issues a new session and a step-up is kept per session, then the code on the new session, then runs the change on it.
+
+<KitCode kit="nextjs-prisma" file="src/lib/proof.ts" region="with-proof" />
+
+### Email verification
+
+With `emailVerification: { kind: 'code' }` the user types the mailed code on the account page, inside the session. Confirming revokes every session of the account, so the action writes the re-issued session back.
+
+<KitCode kit="nextjs-prisma" file="src/app/account/actions.ts" region="verify-email-code" />
+
+### Two-step sign-in
+
+Enrolling is two actions: the first (behind a fresh password) returns the key and the URI for the QR code, the second checks the first code. That one signs every other device out, renews this session, and returns the recovery codes, which the page shows once.
+
+<KitCode kit="nextjs-prisma" file="src/app/account/two-factor/actions.ts" region="confirm-enrollment" />
+
+### GitHub
+
+Linking needs a fresh password, and only an account with a confirmed address may link (`forbidden` otherwise). The action writes the plugin's state cookie and redirects to GitHub.
+
+<KitCode kit="nextjs-prisma" file="src/app/account/github/actions.ts" region="link" />
+
+The callback is a Route Handler with an optional session: a sign-in, a link or a second-factor challenge. GitHub never stands in for the second factor; a remembered device passes the challenge, otherwise the code page takes over.
+
+<KitCode kit="nextjs-prisma" file="src/app/auth/github/callback/route.ts" />
+
+### API keys
+
+A key outlives the session, so making one asks for a fresh password, and for a code too when two-step sign-in is on. The whole key leaves the server once, in the action's answer.
+
+<KitCode kit="nextjs-prisma" file="src/app/account/keys/actions.ts" region="create-key" />
+
+The route a script calls is `nextAuth.route` in `apiKey` mode: the key in the `Authorization` header, no CSRF check and no cookie read. A key without the route's scope gets `403`.
+
+<KitCode kit="nextjs-prisma" file="src/app/api/v1/account/route.ts" />
+
+The kit's script calls it the way a CLI or a bot would (`API_KEY=nxk_... npm run whoami`):
+
+<KitCode kit="nextjs-prisma" file="scripts/whoami.ts" />
 
 ## Options
 
