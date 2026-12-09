@@ -12,6 +12,10 @@ import { publishedPackages, type PackageManifest } from './package-tarballs.js';
 const quiet = (): void => {};
 
 describe('check-consumer ESM-only require check', () => {
+  // Pins the workspace ES module only entry list while @noctcore/auth-nestjs has
+  // no `require` condition. If @noctcore/auth-nestjs ever ships a `require`
+  // condition again, update this expectation and relax the empty-list check in
+  // requireEsmOnlyEntries in scripts/check-consumer.ts.
   test('finds the published ESM-only entry points in the workspace', () => {
     const manifests = publishedPackages().map(({ manifest }) => manifest);
 
