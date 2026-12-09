@@ -86,7 +86,8 @@ const BUILTINS = new Set(builtinModules);
  * Resolution modes under test. `cjs` is which entry points a `.cts` file
  * imports: `requirable` (those with a `require` condition), `all` (also the ES
  * module only ones, which `nodenext` lets CommonJS require since TypeScript
- * 5.8, while `node16` reports TS1479), or `none` (no `.cts` file).
+ * 5.8, while `node16` reports TS1471 on `import x = require(...)` and TS1479
+ * on `import ... from`), or `none` (no `.cts` file).
  */
 const MODES = [
   { name: 'node16', module: 'node16', moduleResolution: 'node16', cjs: 'requirable' },
@@ -99,20 +100,27 @@ const workspaceNames = new Set(published.map(({ manifest }) => manifest.name));
 const problems: string[] = [];
 
 /** The public entry specifiers of a manifest: its `exports` keys, without package.json. */
-function entrySpecifiers(manifest: PackageManifest): string[] {
+export function entrySpecifiers(manifest: PackageManifest): string[] {
   return Object.keys(manifest.exports ?? {})
     .filter((key) => key !== './package.json')
     .map((key) => (key === '.' ? manifest.name : `${manifest.name}${key.slice(1)}`));
 }
 
 /** The entry specifiers a CommonJS file can `require`: those whose export has a `require` condition. */
-function requirableSpecifiers(manifest: PackageManifest): string[] {
+export function requirableSpecifiers(manifest: PackageManifest): string[] {
   return entrySpecifiers(manifest).filter((spec) => {
     const key = spec === manifest.name ? '.' : `.${spec.slice(manifest.name.length)}`;
     const target = manifest.exports?.[key];
 
     return typeof target === 'object' && target !== null && 'require' in target;
   });
+}
+
+/** The entry specifiers with no `require` condition, which CommonJS loads through Node's require(esm). */
+export function esmOnlySpecifiers(manifests: readonly PackageManifest[]): string[] {
+  const requirable = new Set(manifests.flatMap(requirableSpecifiers));
+
+  return manifests.flatMap(entrySpecifiers).filter((spec) => !requirable.has(spec));
 }
 
 /** The exact version `bun.lock` records for a package at the top of the tree. */
@@ -147,29 +155,67 @@ function fixtureDependencies(): Record<string, string> {
   return Object.fromEntries([...names].sort().map((name) => [name, lockedVersion(lock, name)]));
 }
 
+export interface RequireRun {
+  readonly status: number | null;
+  readonly stdout: string;
+  readonly stderr: string;
+  readonly error?: Error | undefined;
+}
+
+export type RequireRunner = (spec: string, cwd: string) => RequireRun;
+
+const runNodeRequire: RequireRunner = (spec, cwd) => {
+  // The running process is bun; the claim is about Node, so spawn node itself.
+  const result = spawnSync(
+    'node',
+    [
+      '-e',
+      `const m = require(${JSON.stringify(spec)}); if (Object.keys(m).length === 0) process.exit(3); console.log(process.version);`,
+    ],
+    { cwd, encoding: 'utf8', timeout: CHILD_TIMEOUT_MS },
+  );
+
+  return {
+    status: result.status,
+    stdout: result.stdout ?? '',
+    stderr: result.stderr ?? '',
+    error: result.error,
+  };
+};
+
 /**
  * Requires every ES module only entry point (no `require` condition) from a
  * CommonJS script under the running Node, which must be able to require an ES
  * module (22.12 and later, the repo's floor). The type check proves the
  * declarations; this proves the package really loads that way, so a top-level
- * await or an unsupported syntax in the build fails here.
+ * await or an unsupported syntax in the build fails here. Fails when `esmOnly`
+ * is empty so this step cannot pass silently while an ES module only package is
+ * published.
  */
-function requireEsmOnlyEntries(fixture: string, esmOnly: readonly string[]): void {
-  for (const spec of esmOnly) {
-    const result = spawnSync(
-      // The running process is bun; the claim is about Node, so spawn node itself.
-      'node',
-      [
-        '-e',
-        `const m = require(${JSON.stringify(spec)}); if (Object.keys(m).length === 0) process.exit(3); console.log(process.version);`,
-      ],
-      { cwd: fixture, encoding: 'utf8', timeout: CHILD_TIMEOUT_MS },
+export function requireEsmOnlyEntries(
+  fixture: string,
+  esmOnly: readonly string[],
+  report: (problem: string) => void = (problem) => {
+    problems.push(problem);
+  },
+  run: RequireRunner = runNodeRequire,
+  log: (line: string) => void = console.log,
+): void {
+  if (esmOnly.length === 0) {
+    report(
+      'no ES module only entry point was found to require from CommonJS: expected at least one entry without a require condition',
     );
 
+    return;
+  }
+
+  for (const spec of esmOnly) {
+    const result = run(spec, fixture);
+
     if (result.status === 0) {
-      console.log(`require ${spec}: loads from CommonJS on node ${result.stdout.trim()}`);
+      log(`require ${spec}: loads from CommonJS on node ${result.stdout.trim()}`);
     } else {
-      problems.push(
+      report(
         `require('${spec}') from CommonJS failed (node exit ${result.status}${result.error ? `, ${String(result.error)}` : ''}): ${`${result.stdout}${result.stderr}`.trim()}`,
       );
     }
@@ -576,75 +622,78 @@ async function checkEdge(fixture: string, specifiers: readonly string[]): Promis
   }
 }
 
-const scratch = mkdtempSync(join(tmpdir(), 'consumer-check-'));
+async function main(): Promise<void> {
+  const scratch = mkdtempSync(join(tmpdir(), 'consumer-check-'));
 
-try {
-  const tarballs = new Map<string, string>();
-  const tarballDir = join(scratch, 'tarballs');
-  const fixture = join(scratch, 'fixture');
+  try {
+    const tarballs = new Map<string, string>();
+    const tarballDir = join(scratch, 'tarballs');
+    const fixture = join(scratch, 'fixture');
 
-  mkdirSync(tarballDir);
-  mkdirSync(join(fixture, 'src'), { recursive: true });
+    mkdirSync(tarballDir);
+    mkdirSync(join(fixture, 'src'), { recursive: true });
 
-  for (const { dir, manifest } of published) {
-    const tarball = packPackage(dir, tarballDir);
+    for (const { dir, manifest } of published) {
+      const tarball = packPackage(dir, tarballDir);
 
-    if (tarball === undefined) throw new Error(`bun pm pack failed for ${manifest.name}`);
+      if (tarball === undefined) throw new Error(`bun pm pack failed for ${manifest.name}`);
 
-    tarballs.set(manifest.name, tarball);
-  }
+      tarballs.set(manifest.name, tarball);
+    }
 
-  if (!installFixture(fixture, tarballs)) {
-    throw new Error(
-      'installing the packed tarballs and their peers failed: check:consumer installs from the npm registry, so it needs network access (and the peers pinned in bun.lock must be older than the cooldown in bunfig.toml)',
+    if (!installFixture(fixture, tarballs)) {
+      throw new Error(
+        'installing the packed tarballs and their peers failed: check:consumer installs from the npm registry, so it needs network access (and the peers pinned in bun.lock must be older than the cooldown in bunfig.toml)',
+      );
+    }
+
+    checkAuthResolution(fixture, tarballs, join(scratch, 'unpacked'));
+
+    // Read the entry points from what was installed, not from the source tree.
+    const installedManifests = published.map(
+      ({ manifest }) =>
+        JSON.parse(
+          readFileSync(join(fixture, 'node_modules', manifest.name, 'package.json'), 'utf8'),
+        ) as PackageManifest,
     );
+
+    const specifiers = installedManifests.flatMap(entrySpecifiers);
+
+    // node16 cannot require an ES module only entry (no `require` condition; TS1471 on
+    // `import x = require(...)`, TS1479 on `import ... from`), so its `.cts` file imports
+    // the requirable ones; nodenext imports every entry, which type checks the
+    // CommonJS-requires-ESM path of an ES module only package.
+    const requirable = installedManifests.flatMap(requirableSpecifiers);
+
+    writeFileSync(join(fixture, 'src', 'consumer.mts'), importLines(specifiers, 'esm'));
+    writeFileSync(join(fixture, 'src', 'consumer.requirable.cts'), importLines(requirable, 'cjs'));
+    writeFileSync(join(fixture, 'src', 'consumer.all.cts'), importLines(specifiers, 'cjs'));
+
+    console.log(`\n=== type check of ${specifiers.length} entry point(s), skipLibCheck false`);
+
+    for (const mode of MODES) typecheck(fixture, mode);
+
+    console.log('\n=== CommonJS require of the ES module only entry points');
+
+    const esmOnly = esmOnlySpecifiers(installedManifests);
+
+    requireEsmOnlyEntries(fixture, esmOnly);
+
+    console.log('\n=== plain Node load of every entry point');
+    loadEntriesUnderNode(fixture, specifiers, requirable);
+
+    console.log(`\n=== edge bundle of ${specifiers.length} entry point(s)`);
+    await checkEdge(fixture, specifiers);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
   }
 
-  checkAuthResolution(fixture, tarballs, join(scratch, 'unpacked'));
+  if (problems.length > 0) {
+    console.error(`\nconsumer check failed:\n${problems.map((p) => `  - ${p}`).join('\n')}`);
+    process.exit(1);
+  }
 
-  // Read the entry points from what was installed, not from the source tree.
-  const installedManifests = published.map(
-    ({ manifest }) =>
-      JSON.parse(
-        readFileSync(join(fixture, 'node_modules', manifest.name, 'package.json'), 'utf8'),
-      ) as PackageManifest,
-  );
-
-  const specifiers = installedManifests.flatMap(entrySpecifiers);
-
-  // node16 cannot require an ES module only entry (no `require` condition, TS1479), so its
-  // `.cts` file imports the requirable ones; nodenext imports every entry, which type checks
-  // the CommonJS-requires-ESM path of an ES module only package.
-  const requirable = installedManifests.flatMap(requirableSpecifiers);
-
-  writeFileSync(join(fixture, 'src', 'consumer.mts'), importLines(specifiers, 'esm'));
-  writeFileSync(join(fixture, 'src', 'consumer.requirable.cts'), importLines(requirable, 'cjs'));
-  writeFileSync(join(fixture, 'src', 'consumer.all.cts'), importLines(specifiers, 'cjs'));
-
-  console.log(`\n=== type check of ${specifiers.length} entry point(s), skipLibCheck false`);
-
-  for (const mode of MODES) typecheck(fixture, mode);
-
-  console.log('\n=== CommonJS require of the ES module only entry points');
-
-  const esmOnly = specifiers.filter((spec) => !requirable.includes(spec));
-
-  if (esmOnly.length === 0) console.log('no ES module only entry point to require');
-
-  requireEsmOnlyEntries(fixture, esmOnly);
-
-  console.log('\n=== plain Node load of every entry point');
-  loadEntriesUnderNode(fixture, specifiers, requirable);
-
-  console.log(`\n=== edge bundle of ${specifiers.length} entry point(s)`);
-  await checkEdge(fixture, specifiers);
-} finally {
-  rmSync(scratch, { recursive: true, force: true });
+  console.log('\nconsumer check ok');
 }
 
-if (problems.length > 0) {
-  console.error(`\nconsumer check failed:\n${problems.map((p) => `  - ${p}`).join('\n')}`);
-  process.exit(1);
-}
-
-console.log('\nconsumer check ok');
+if (import.meta.main) await main();
