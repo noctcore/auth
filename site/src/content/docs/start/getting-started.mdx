@@ -1,125 +1,480 @@
 ---
 title: Getting started
-description: Install the packages, create the tables, call createAuth with the Redis and Prisma stores, and serve register, login and logout from node:http.
+description: Eight steps to a working sign-in on your framework (node:http, Next.js, NestJS or tRPC) and your ORM (Prisma or Drizzle), with a first request you can check with curl and a starter kit at the end.
 ---
 
-import { Code, TabItem, Tabs } from '@astrojs/starlight/components';
+import { Aside, Code, TabItem, Tabs } from '@astrojs/starlight/components';
+import GuideSummary from '../../../components/docs/GuideSummary.astro';
 import authPrisma from '../../../../../packages/auth-prisma/prisma/auth.prisma?raw';
 import authTs from '../../../../snippets/start/auth.ts?raw';
 import dbTs from '../../../../snippets/start/db.ts?raw';
-import serverTs from '../../../../snippets/start/server.ts?raw';
+import drizzleAuthTs from '../../../../snippets/start/drizzle/auth.ts?raw';
+import drizzleSchemaTs from '../../../../snippets/start/drizzle/schema.ts?raw';
+import nestAppModuleTs from '../../../../snippets/start/nest/app.module.ts?raw';
+import nestControllerTs from '../../../../snippets/start/nest/auth.controller.ts?raw';
+import nestMainTs from '../../../../snippets/start/nest/main.ts?raw';
+import nextAuthTs from '../../../../snippets/start/nextjs/next-auth.ts?raw';
+import nextLoginTs from '../../../../snippets/start/nextjs/app/api/login/route.ts?raw';
+import nextMeTs from '../../../../snippets/start/nextjs/app/api/me/route.ts?raw';
+import nextRegisterTs from '../../../../snippets/start/nextjs/app/api/register/route.ts?raw';
+import nodeServerTs from '../../../../snippets/start/node/server.ts?raw';
+import trpcRouterTs from '../../../../snippets/start/trpc/router.ts?raw';
+import trpcServerTs from '../../../../snippets/start/trpc/server.ts?raw';
 
 :::caution[Pre-1.0]
 The packages are on npm, but they are not ready for production yet, and the API may change until 1.0.
 :::
 
-This page builds the smallest app that signs people in: users and one-time tokens in PostgreSQL through Prisma 7, sessions and rate-limit counters in Redis, passwords hashed with Argon2id. It needs Node 22 or newer (the core is also tested on Bun, Deno and Cloudflare Workers: [Runtime support](/auth/start/runtime-support/)), Redis 6.2 or newer and PostgreSQL (no Redis? [Running without Redis](/auth/build/without-redis/) swaps the two Redis stores for PostgreSQL ones). On Drizzle instead of Prisma? [Drizzle stores](/auth/build/drizzle/) swaps the user, token, session and counter stores for `@noctcore/auth-drizzle`. Not sure which stores, adapters and plugin stores you need? [Pick your stack](/auth/start/choose-a-stack/) lays out the choices. Every code sample on this page is compiled with the site, so it matches the current API.
+<GuideSummary>
+  <Fragment slot="build">
+    Register, sign in and read the session on your own framework and ORM, in eight steps. Pick a tab
+    once and every step shows your choice.
+  </Fragment>
+  <Fragment slot="needs">
+    Node 22 or newer, PostgreSQL, and Redis 6.2 or newer for the Prisma path (the Drizzle path keeps
+    sessions in PostgreSQL). Not sure which stores and adapters you need? [Pick your
+    stack](/auth/start/choose-a-stack/).
+  </Fragment>
+  <Fragment slot="check">
+    Four `curl` calls in step 7: the session is empty, the sign-up is accepted, the sign-in
+    answers, and the session names you.
+  </Fragment>
+</GuideSummary>
 
-## Install
+The page builds the smallest app that signs people in: users and one-time tokens in PostgreSQL, passwords hashed with Argon2id, and the framework's own routes on top. The core also runs on Bun, Deno and Cloudflare Workers ([Runtime support](/auth/start/runtime-support/)). Every code sample on this page is compiled with the site, so it matches the current API.
 
-The three packages, the Argon2id binding, the Redis client and Prisma with its PostgreSQL driver adapter:
+## 1. Pick your stack
 
-<Tabs syncKey="pkg">
-  <TabItem label="bun">
-```sh
-bun add @noctcore/auth @noctcore/auth-redis @noctcore/auth-prisma @node-rs/argon2 ioredis @prisma/client @prisma/adapter-pg
-bun add -d prisma
-```
+Two choices change what the later steps show. The tabs below are linked: pick a tab here and every other tab on the page follows.
+
+<Tabs syncKey="framework">
+  <TabItem label="node:http">
+    A plain `node:http` server, the shape that carries over to Express, Fastify or any handler you
+    write. Only `@noctcore/auth` is needed.
   </TabItem>
-  <TabItem label="pnpm">
-```sh
-pnpm add @noctcore/auth @noctcore/auth-redis @noctcore/auth-prisma @node-rs/argon2 ioredis @prisma/client @prisma/adapter-pg
-pnpm add -D prisma
-```
+  <TabItem label="Next.js">
+    Route Handlers in the App Router through `@noctcore/auth-nextjs`, which runs the CSRF check and
+    the session guard on every wrapped route.
   </TabItem>
-  <TabItem label="npm">
+  <TabItem label="NestJS">
+    A controller behind the guard and the CSRF middleware of `@noctcore/auth-nestjs`.
+  </TabItem>
+  <TabItem label="tRPC">
+    A tRPC router whose procedures are built on the guarded builders of `@noctcore/auth-trpc`.
+  </TabItem>
+</Tabs>
+
+<Tabs syncKey="orm">
+  <TabItem label="Prisma">
+    Users and one-time tokens through Prisma 7 (`@noctcore/auth-prisma`), sessions and rate-limit
+    counters in Redis (`@noctcore/auth-redis`). No Redis? [Running without
+    Redis](/auth/build/without-redis/) moves those two stores to PostgreSQL.
+  </TabItem>
+  <TabItem label="Drizzle">
+    All four stores in PostgreSQL through `@noctcore/auth-drizzle`. To keep sessions and counters in
+    Redis instead, see [Drizzle stores](/auth/build/drizzle/).
+  </TabItem>
+</Tabs>
+
+Not every pair has a starter kit (the list at the end shows the ones that exist), but the steps are the same for every pair.
+
+## 2. Install
+
+Install the core, then the package for your framework, then the one for your ORM. The commands use `npm`; `pnpm add` and `bun add` take the same package names.
+
 ```sh
-npm install @noctcore/auth @noctcore/auth-redis @noctcore/auth-prisma @node-rs/argon2 ioredis @prisma/client @prisma/adapter-pg
-npm install -D prisma
+npm install @noctcore/auth @node-rs/argon2
 ```
+
+<Tabs syncKey="framework">
+  <TabItem label="node:http">
+    Nothing more. Run it with `npx tsx`, or compile it yourself; the samples use top-level `await`, so
+    the project is ESM (`"type": "module"`).
+  </TabItem>
+  <TabItem label="Next.js">
+    In an App Router app (`npx create-next-app@latest`), Next.js 16.4.5 or newer within 16 and React
+    19:
+
+    ```sh
+    npm install @noctcore/auth-nextjs
+    ```
+  </TabItem>
+  <TabItem label="NestJS">
+    In a Nest 11 or 12 app on Express, with `experimentalDecorators` on in `tsconfig.json`:
+
+    ```sh
+    npm install @noctcore/auth-nestjs
+    ```
+  </TabItem>
+  <TabItem label="tRPC">
+    ```sh
+    npm install @noctcore/auth-trpc @trpc/server zod
+    ```
+  </TabItem>
+</Tabs>
+
+<Tabs syncKey="orm">
+  <TabItem label="Prisma">
+    ```sh
+    npm install @noctcore/auth-prisma @noctcore/auth-redis ioredis @prisma/client @prisma/adapter-pg
+    npm install -D prisma
+    ```
+  </TabItem>
+  <TabItem label="Drizzle">
+    ```sh
+    npm install @noctcore/auth-drizzle drizzle-orm pg
+    npm install -D drizzle-kit @types/pg
+    ```
   </TabItem>
 </Tabs>
 
 - `@node-rs/argon2` is an optional peer of `@noctcore/auth`, needed only by the `@noctcore/auth/argon2` entry point. Skip it if you bring your own `PasswordHasher`.
-- `ioredis` (5.4 or newer, below 7) is a peer of `@noctcore/auth-redis`; `@prisma/client` (7.x) is a peer of `@noctcore/auth-prisma`.
+- `ioredis` (5.4 or newer, below 7) is a peer of `@noctcore/auth-redis`, `@prisma/client` (7.x) of `@noctcore/auth-prisma`, and `drizzle-orm` (0.44.4 up to, not including, 1.0) of `@noctcore/auth-drizzle`.
 - `@prisma/adapter-pg` brings the `pg` driver with it. Any other Prisma 7 driver adapter works the same way.
 
-## Add the tables
+## 3. Create the tables
 
-`@noctcore/auth-prisma` stores users in your own user model and one-time tokens (verification codes, reset links) in an `AuthToken` model that ships with the package.
+The stores keep users in your own user table and one-time tokens (verification codes, reset links) in a table that ships with the package.
 
-1. Copy the `AuthToken` model from `node_modules/@noctcore/auth-prisma/prisma/auth.prisma` into your `schema.prisma`. With a multi-file schema folder, copy the whole file into the folder instead.
-2. Make sure your user model has what the store reads: an id, a unique `email`, a boolean `emailVerified` and a nullable `passwordHash`. A nullable `deletedAt` turns on soft deletion; leave it out and pass `fields: { deletedAt: null }`. Columns with other names are mapped with `fields`, as in the [package README](https://github.com/noctcore/auth/tree/main/packages/auth-prisma).
-3. Generate the client and migrate: `prisma migrate dev --name auth`.
+<Tabs syncKey="orm">
+  <TabItem label="Prisma">
+    `@noctcore/auth-prisma` stores users in your own user model and one-time tokens in an `AuthToken` model that ships with the package.
 
-The model to copy, read from the package itself:
+    1. Copy the `AuthToken` model from `node_modules/@noctcore/auth-prisma/prisma/auth.prisma` into your `schema.prisma`. With a multi-file schema folder, copy the whole file into the folder instead.
+    2. Make sure your user model has what the store reads: an id, a unique `email`, a boolean `emailVerified` and a nullable `passwordHash`. A nullable `deletedAt` turns on soft deletion; leave it out and pass `fields: { deletedAt: null }`. Columns with other names are mapped with `fields`, as in the [package README](https://github.com/noctcore/auth/tree/main/packages/auth-prisma).
+    3. Generate the client and migrate: `prisma migrate dev --name auth`.
 
-<Code code={authPrisma} lang="prisma" title="node_modules/@noctcore/auth-prisma/prisma/auth.prisma" />
+    The model to copy, read from the package itself:
 
-That path is stable: a later release changes the file in place. To upgrade, copy the models you use again from the new version, replacing the old copies, and run `prisma migrate dev`. With Drizzle, either run `drizzle-kit generate` again after the upgrade (it reads the tables the package exports and writes a migration for what changed), or apply the new files in `node_modules/@noctcore/auth-drizzle/migrations/` in order (see [Drizzle](/auth/build/drizzle/)). The starter kits under `examples/` follow the same step: a test in the repository fails when a Prisma kit's copy differs from the shipped file, and requires a Drizzle kit to hold the shipped migrations or to run a check of its own.
+    <Code code={authPrisma} lang="prisma" title="node_modules/@noctcore/auth-prisma/prisma/auth.prisma" />
 
-And a minimal user model beside it:
+    And a minimal user model beside it:
 
-```prisma title="prisma/schema.prisma"
-generator client {
-  provider = "prisma-client"
-  output   = "../src/generated/prisma"
-}
+    ```prisma title="prisma/schema.prisma"
+    generator client {
+      provider = "prisma-client"
+      output   = "../src/generated/prisma"
+    }
 
-datasource db {
-  provider = "postgresql"
-}
+    datasource db {
+      provider = "postgresql"
+    }
 
-model User {
-  id            String    @id @default(cuid())
-  email         String    @unique
-  emailVerified Boolean   @default(false)
-  passwordHash  String?
-  deletedAt     DateTime?
-  createdAt     DateTime  @default(now())
-}
-```
+    model User {
+      id            String    @id @default(cuid())
+      email         String    @unique
+      emailVerified Boolean   @default(false)
+      passwordHash  String?
+      deletedAt     DateTime?
+      createdAt     DateTime  @default(now())
+    }
+    ```
 
-Prisma 7 reads the database URL from `prisma.config.ts`, not from the schema; see the Prisma docs for that file.
+    Prisma 7 reads the database URL from `prisma.config.ts`, not from the schema; see the Prisma docs for that file.
 
-## Create the Prisma client
+    That path is stable: a later release changes the file in place. To upgrade, copy the models you use again from the new version, replacing the old copies, and run `prisma migrate dev`.
+  </TabItem>
+  <TabItem label="Drizzle">
+    Export the library's tables from your schema file, next to a user table made from `authUserColumns()`, so `drizzle-kit` migrates all of them together:
 
-Prisma 7 generates the client into your app, so the import path is the generator's `output`:
+    <Code code={drizzleSchemaTs} lang="ts" title="src/schema.ts" />
 
-<Code code={dbTs} lang="ts" title="src/db.ts" />
+    Tell `drizzle-kit` where the schema is (its own config file), then generate and apply the migration:
 
-## Create the auth object
+    ```ts title="drizzle.config.ts"
+    import { defineConfig } from 'drizzle-kit';
 
-`createAuth` takes the four stores, a password hasher, a server secret of 32 bytes or more and a mailer. It checks the whole configuration once, at startup, and throws an `AuthConfigError` for anything unsafe.
+    export default defineConfig({
+      dialect: 'postgresql',
+      schema: './src/schema.ts',
+      out: './drizzle',
+      dbCredentials: { url: process.env.DATABASE_URL ?? '' },
+    });
+    ```
 
-<Code code={authTs} lang="ts" title="src/auth.ts" />
+    ```sh
+    npx drizzle-kit generate
+    npx drizzle-kit migrate
+    ```
 
-- `breachCheck: pwnedPasswords()` refuses passwords found in known breaches through the Have I Been Pwned range API. Leave it out and no check runs. It fails open: an outage never blocks a sign-up.
+    The tables stay on the connection's `search_path`: the stores name them unqualified. Without `drizzle-kit`, apply the files in `node_modules/@noctcore/auth-drizzle/migrations/` in order (see [Drizzle stores](/auth/build/drizzle/)). To upgrade, run `drizzle-kit generate` again after the new version is installed: it reads the tables the package exports and writes a migration for what changed.
+  </TabItem>
+</Tabs>
+
+The starter kits under `examples/` follow the same step: a test in the repository fails when a Prisma kit's copy differs from the shipped file, and requires a Drizzle kit to hold the shipped migrations or to run a check of its own.
+
+## 4. Create the auth object
+
+`createAuth` takes the four stores, a password hasher, a server secret of 32 bytes or more and a mailer. It checks the whole configuration once, at startup, and throws an `AuthConfigError` for anything unsafe. Generate the secret once and keep it in your secret store, not in the repository: `openssl rand -hex 32`.
+
+<Tabs syncKey="orm">
+  <TabItem label="Prisma">
+    Prisma 7 generates the client into your app, so the import path is the generator's `output`:
+
+    <Code code={dbTs} lang="ts" title="src/db.ts" />
+
+    <Code code={authTs} lang="ts" title="src/auth.ts" />
+
+    - Redis holds sessions and counters, so it must run with `maxmemory-policy noeviction` (see the [Redis package](https://github.com/noctcore/auth/tree/main/packages/auth-redis#run-redis-with-noeviction)). The client is bounded and waited for before the app serves, so an outage fails requests in milliseconds.
+  </TabItem>
+  <TabItem label="Drizzle">
+    <Code code={drizzleAuthTs} lang="ts" title="src/auth.ts" />
+
+    - The pool is bounded, so a database outage fails requests in about two seconds instead of hanging them. Each store call rejects during an outage; see [Drizzle stores](/auth/build/drizzle/) for what to catch.
+  </TabItem>
+</Tabs>
+
+- `session: { cookie: { secure: ... } }` is on in production and off in development. The session cookie is `__Host-session` (HttpOnly, Secure, `SameSite=Lax`) and the `__Host-` prefix makes the browser accept it only over HTTPS, so plain-HTTP local development turns `secure` off. That also drops the prefix. Never ship it off.
 - The mailer here only prints. In production `send` must put the mail on a queue rather than talk to SMTP inline; [Mail into your templates and queue](/auth/build/mail/) shows how.
+- `password.breachCheck: pwnedPasswords()` (Prisma sample) refuses passwords found in known breaches through the Have I Been Pwned range API. Leave it out and no check runs. It fails open: an outage never blocks a sign-up. Add it to the Drizzle sample the same way.
 - Every option and its default is on the [configuration reference](/auth/reference/configuration/).
 
-## Serve register, login and logout
+## 5. Serve register and sign-in
 
-The flows return results instead of throwing, and never touch HTTP: your server reads the request, calls the flow and maps the result onto a response with `toPublicError`. A plain `node:http` server:
+The flows return results instead of throwing, and never touch HTTP: your framework code reads the request, calls the flow and maps the result onto a response. Only the public code of a refusal ever goes to the client (`toPublicError`), so "no such account" and "wrong password" read the same.
 
-<Code code={serverTs} lang="ts" title="src/server.ts" />
+<Tabs syncKey="framework">
+  <TabItem label="node:http">
+    A plain `node:http` server with `POST /register`, `POST /login`, `GET /me` and `POST /logout`:
 
-The session cookie is `__Host-session`: HttpOnly, Secure and `SameSite=Lax`. The `__Host-` prefix means the browser accepts it only over HTTPS, so for plain-HTTP local development pass `session: { cookie: { secure: false } }` to `createAuth`.
+    <Code code={nodeServerTs} lang="ts" title="src/server.ts" />
 
-:::caution[What this sample leaves out]
-CSRF protection here is the Origin allowlist and the `Sec-Fetch-Site` check only. It leaves out the signed double-submit token, which the full example adds on top for older browsers and for apps whose sibling subdomains can set cookies. Read [CSRF](/auth/learn/csrf/) before you ship, then take the token layer from [the Node server guide](/auth/build/node-server/) or from [`examples/basic`](https://github.com/noctcore/auth/tree/main/examples/basic), which you can copy out with `npx degit noctcore/auth/examples/basic my-app`.
+    <Aside type="caution" title="What this sample leaves out">
+      CSRF protection here is the Origin allowlist and the `Sec-Fetch-Site` check only. It leaves out the signed double-submit token, which the full example adds on top for older browsers and for apps whose sibling subdomains can set cookies. Read [CSRF](/auth/learn/csrf/) before you ship, then take the token layer from [the Node server guide](/auth/build/node-server/) or from [`examples/basic`](https://github.com/noctcore/auth/tree/main/examples/basic).
 
-The sample also has no email verification or password reset routes; the guide adds both.
-:::
+      The sample also has no email verification or password reset routes; the guide adds both.
+    </Aside>
+  </TabItem>
+  <TabItem label="Next.js">
+    `createNextAuth` is built once and checked at startup. Each Route Handler is wrapped by `nextAuth.route`, which runs the CSRF check on every unsafe request and marks every response `private, no-store`.
+
+    <Code code={nextAuthTs} lang="ts" title="src/next-auth.ts" />
+
+    <Code code={nextRegisterTs} lang="ts" title="src/app/api/register/route.ts" />
+
+    <Code code={nextLoginTs} lang="ts" title="src/app/api/login/route.ts" />
+
+    <Code code={nextMeTs} lang="ts" title="src/app/api/me/route.ts" />
+
+    Pages, Server Actions and the proxy are in [Use with Next.js](/auth/build/nextjs/).
+  </TabItem>
+  <TabItem label="NestJS">
+    `AuthModule` puts the session guard on every route, so a route is private unless it says `@Public()`. The CSRF check runs ahead of the body parsers, in `main.ts`:
+
+    <Code code={nestAppModuleTs} lang="ts" title="src/app.module.ts" />
+
+    <Code code={nestControllerTs} lang="ts" title="src/auth.controller.ts" />
+
+    <Code code={nestMainTs} lang="ts" title="src/main.ts" />
+
+    More routes and the guard order are in [Use with NestJS](/auth/build/nestjs/).
+  </TabItem>
+  <TabItem label="tRPC">
+    Build every procedure on `publicProcedure` or `protectedProcedure`: a procedure built on neither is caught by `assertProceduresGuarded`. The CSRF check and the session come from the context:
+
+    <Code code={trpcRouterTs} lang="ts" title="src/router.ts" />
+
+    <Code code={trpcServerTs} lang="ts" title="src/server.ts" />
+
+    More procedures and the browser client are in [Use with tRPC](/auth/build/trpc/).
+  </TabItem>
+</Tabs>
+
+## 6. Run it
+
+Set the secrets and addresses in the environment. `openssl rand -hex 32` makes a secret; the CSRF secret must differ from the auth secret. The `node:http` sample reads no CSRF secret.
+
+```sh
+export AUTH_SECRET=$(openssl rand -hex 32)
+export CSRF_SECRET=$(openssl rand -hex 32)
+export DATABASE_URL=postgresql://user:password@localhost:5432/app
+export REDIS_URL=redis://localhost:6379   # Prisma path only
+export APP_ORIGIN=http://localhost:3000
+```
+
+`APP_ORIGIN` is the app's own origin, the only one allowed to send unsafe requests. Then start the server (leave `NODE_ENV` unset, so the cookies work over plain HTTP):
+
+<Tabs syncKey="framework">
+  <TabItem label="node:http">
+    ```sh
+    npx tsx src/server.ts
+    ```
+  </TabItem>
+  <TabItem label="Next.js">
+    ```sh
+    npx next dev
+    ```
+  </TabItem>
+  <TabItem label="NestJS">
+    ```sh
+    npx tsx src/main.ts
+    ```
+  </TabItem>
+  <TabItem label="tRPC">
+    ```sh
+    npx tsx src/server.ts
+    ```
+  </TabItem>
+</Tabs>
+
+The server listens on `PORT`, or on 3000 (Next.js: `next dev` uses 3000 too).
+
+## 7. Make your first request
+
+Keep the cookies in a jar file, as a browser would. The password is a long passphrase that is not in a known breach list; the breach check, where you turned it on, would refuse a famous one with `breached_password`. The calls below were run against the samples on this page, and the ids are the ones the run produced.
+
+<Tabs syncKey="framework">
+  <TabItem label="node:http">
+    The session starts empty, then the sign-up is accepted (the same answer for a new and a taken address), the sign-in sets the cookies, and the session names you:
+
+    ```sh
+    curl -s -w ' %{http_code}\n' -b jar http://localhost:3000/me
+    curl -s -w ' %{http_code}\n' -c jar -b jar -X POST http://localhost:3000/register \
+      -H 'content-type: application/json' -H 'origin: http://localhost:3000' \
+      -d '{"email":"ada@example.com","password":"plum harbor lantern 4827 quiet"}'
+    curl -s -w ' %{http_code}\n' -c jar -b jar -X POST http://localhost:3000/login \
+      -H 'content-type: application/json' -H 'origin: http://localhost:3000' \
+      -d '{"email":"ada@example.com","password":"plum harbor lantern 4827 quiet"}'
+    curl -s -w ' %{http_code}\n' -b jar http://localhost:3000/me
+    ```
+
+    ```text title="Output"
+{"error":{"code":"session_expired"}} 401
+{"status":"check-your-email"} 202
+{"ok":true} 200
+{"user":{"id":"cmxgeya6s00002hrxgjk4lzuu","email":"ada@example.com"}} 200
+    ```
+  </TabItem>
+  <TabItem label="Next.js">
+    The first `GET` hands out the CSRF cookie, and every unsafe request then sends its token in `x-csrf-token` next to an allowed `Origin`:
+
+    ```sh
+    curl -s -w ' %{http_code}\n' -c jar -b jar http://localhost:3000/api/me
+    TOKEN=$(awk '/csrf/ {print $7}' jar)
+    curl -s -w ' %{http_code}\n' -c jar -b jar -X POST http://localhost:3000/api/register \
+      -H 'content-type: application/json' -H 'origin: http://localhost:3000' -H "x-csrf-token: $TOKEN" \
+      -d '{"email":"ada@example.com","password":"plum harbor lantern 4827 quiet"}'
+    curl -s -w ' %{http_code}\n' -c jar -b jar -X POST http://localhost:3000/api/login \
+      -H 'content-type: application/json' -H 'origin: http://localhost:3000' -H "x-csrf-token: $TOKEN" \
+      -d '{"email":"ada@example.com","password":"plum harbor lantern 4827 quiet"}'
+    curl -s -w ' %{http_code}\n' -b jar http://localhost:3000/api/me
+    ```
+
+    ```text title="Output"
+{"user":null} 200
+{"status":"check-your-email"} 202
+{"ok":true} 200
+{"user":{"id":"cmxgeywxu0000derxcivmmif7","email":"ada@example.com"}} 200
+    ```
+  </TabItem>
+  <TabItem label="NestJS">
+    The first `GET` hands out the CSRF cookie, and every unsafe request then sends its token in `x-csrf-token` next to an allowed `Origin`. Nest answers a `POST` with 201 by default, and the sign-in returns the new session's CSRF token:
+
+    ```sh
+    curl -s -w ' %{http_code}\n' -c jar -b jar http://localhost:3000/auth/session
+    TOKEN=$(awk '/csrf/ {print $7}' jar)
+    curl -s -w ' %{http_code}\n' -c jar -b jar -X POST http://localhost:3000/auth/register \
+      -H 'content-type: application/json' -H 'origin: http://localhost:3000' -H "x-csrf-token: $TOKEN" \
+      -d '{"email":"ada@example.com","password":"plum harbor lantern 4827 quiet"}'
+    curl -s -w ' %{http_code}\n' -c jar -b jar -X POST http://localhost:3000/auth/login \
+      -H 'content-type: application/json' -H 'origin: http://localhost:3000' -H "x-csrf-token: $TOKEN" \
+      -d '{"email":"ada@example.com","password":"plum harbor lantern 4827 quiet"}'
+    curl -s -w ' %{http_code}\n' -b jar http://localhost:3000/auth/session
+    ```
+
+    ```text title="Output"
+{"user":null} 200
+{"status":"check-your-email"} 201
+{"csrfToken":"f91294d208331511eb62896e2f4c4298.8297912818e6f0b2501b1e19b534750b21e6115f8b0edc557ad23d31b3004a5a"} 201
+{"user":{"id":"cmxgeyi8900008irx5d7n7fet","email":"ada@example.com"}} 200
+    ```
+  </TabItem>
+  <TabItem label="tRPC">
+    The first query hands out the CSRF cookie, and every mutation then sends its token in `x-csrf-token` next to an allowed `Origin`. A tRPC call without a transformer takes its input as the JSON body and wraps the answer in `result.data`:
+
+    ```sh
+    curl -s -w ' %{http_code}\n' -c jar -b jar http://localhost:3000/trpc/session
+    TOKEN=$(awk '/csrf/ {print $7}' jar)
+    curl -s -w ' %{http_code}\n' -c jar -b jar -X POST http://localhost:3000/trpc/register \
+      -H 'content-type: application/json' -H 'origin: http://localhost:3000' -H "x-csrf-token: $TOKEN" \
+      -d '{"email":"ada@example.com","password":"plum harbor lantern 4827 quiet"}'
+    curl -s -w ' %{http_code}\n' -c jar -b jar -X POST http://localhost:3000/trpc/login \
+      -H 'content-type: application/json' -H 'origin: http://localhost:3000' -H "x-csrf-token: $TOKEN" \
+      -d '{"email":"ada@example.com","password":"plum harbor lantern 4827 quiet"}'
+    curl -s -w ' %{http_code}\n' -b jar http://localhost:3000/trpc/me
+    ```
+
+    ```text title="Output"
+{"result":{"data":{"signedIn":false}}} 200
+{"result":{"data":{"status":"accepted"}}} 200
+{"result":{"data":{"kind":"session","csrfToken":"6c86bcf44646be6c124742c7e6e52a6a.ace4264c75d8b6ed80d005d50149d60e46202dc7b64a8b595d9be98db8720c77"}}} 200
+{"result":{"data":{"id":"cmxgeyo5g000078rxnd4k8i73","email":"ada@example.com","emailVerified":false}}} 200
+    ```
+  </TabItem>
+</Tabs>
+
+What you saw:
+
+| You observe | It shows |
+| --- | --- |
+| the first call answers with no user | no cookie, no session: the check reads the session cookie and nothing else |
+| the sign-up answers `check-your-email` (or `accepted`) | the same answer whether or not the address was taken, so the route cannot be used to find out who has an account |
+| a `[mail]` line on the server's output | the mailer you passed to `createAuth` was called: a verification mail, or an account-exists mail for a taken address |
+| the last call names `ada@example.com` | the sign-in set a session cookie, and the next request resolved it |
+| a refusal such as `403` with `{"error":{"code":"forbidden"}}` | the CSRF check refused the request; see [Troubleshooting](/auth/start/troubleshooting/#csrf-forbidden) |
+
+Something else came back? [Troubleshooting](/auth/start/troubleshooting/) has the message you see, its cause and its fix.
+
+## 8. Go to production
+
+The sample runs on plain HTTP with a printing mailer and no proxy in front. Before real users sign in, walk through [Going to production](/auth/start/going-to-production/): one line per item, each with the attack it prevents and the section that explains it.
 
 ## Next
 
 - [Pick your stack](/auth/start/choose-a-stack/): which framework adapter, store package and plugin stores fit your app.
-- [Drizzle stores](/auth/build/drizzle/): the same four stores on Drizzle ORM and PostgreSQL.
-- [Use with NestJS](/auth/build/nestjs/), [Use with Next.js](/auth/build/nextjs/) and [Use with tRPC](/auth/build/trpc/): the framework adapters.
+- [Troubleshooting](/auth/start/troubleshooting/): symptom, cause and fix for the failures you meet first.
+- [Drizzle stores](/auth/build/drizzle/), [Use with NestJS](/auth/build/nestjs/), [Use with Next.js](/auth/build/nextjs/) and [Use with tRPC](/auth/build/trpc/): the stores and adapters in full.
 - [A browser app on tRPC](/auth/build/trpc-spa/): a single-page app in front of the tRPC adapter, with the CSRF token, mailed links, sessions across tabs, error messages and the headers to serve.
 - [A Node server with Redis and Prisma](/auth/build/node-server/): the same app with every layer a production server needs.
 - [Migrating an existing app](/auth/build/migrating-an-app/): the slice order, the decisions to take first, old password hashes and a rollback note per slice, for an app that already has users.
 - [Security defaults](/auth/security/): what the package does without being asked.
 - [Learn](/auth/learn/): the reasoning behind each rule.
 - [Changelog](/auth/changelog/): what changed in each release, and what an upgrade needs from your app.
+
+## Starter kit
+
+A kit is a whole app with its stores and its tests that you copy out and run on its own, with a README that walks through the wiring file by file. Copy the one for your framework:
+
+<Tabs syncKey="framework">
+  <TabItem label="node:http">
+    The [`basic` kit](https://github.com/noctcore/auth/tree/main/examples/basic) uses Prisma and Redis.
+
+    ```sh
+    npx degit noctcore/auth/examples/basic my-app
+    ```
+  </TabItem>
+  <TabItem label="Next.js">
+    Two kits: [`nextjs-prisma`](https://github.com/noctcore/auth/tree/main/examples/nextjs-prisma) and [`nextjs-drizzle`](https://github.com/noctcore/auth/tree/main/examples/nextjs-drizzle).
+
+    ```sh
+    npx degit noctcore/auth/examples/nextjs-prisma my-app
+    npx degit noctcore/auth/examples/nextjs-drizzle my-app
+    ```
+  </TabItem>
+  <TabItem label="NestJS">
+    The [`nestjs-drizzle` kit](https://github.com/noctcore/auth/tree/main/examples/nestjs-drizzle) uses Drizzle.
+
+    ```sh
+    npx degit noctcore/auth/examples/nestjs-drizzle my-app
+    ```
+  </TabItem>
+  <TabItem label="tRPC">
+    The [`trpc-prisma` kit](https://github.com/noctcore/auth/tree/main/examples/trpc-prisma) uses Prisma.
+
+    ```sh
+    npx degit noctcore/auth/examples/trpc-prisma my-app
+    ```
+  </TabItem>
+</Tabs>
+
+The kits on `main` follow `main`. For a copy that matches a release, add its release tag: `npx degit noctcore/auth/examples/<kit>#v<version> my-app`. A kit on the other ORM than your tab still shows the wiring for its framework; [Pick your stack](/auth/start/choose-a-stack/) lists the kits next to each guide.

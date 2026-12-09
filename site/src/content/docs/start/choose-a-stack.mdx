@@ -7,7 +7,7 @@ description: Which framework adapter, which stores and which plugin stores fit y
 The packages are on npm, but they are not ready for production yet, and the API may change until 1.0.
 :::
 
-`@noctcore/auth` never talks to a database. You choose three things: how the app is served, where the four core stores live, and which plugins you turn on, because each plugin needs a store of its own. This page maps the choices. [Getting started](/auth/start/getting-started/) then builds the smallest app on the most common pair, Prisma and Redis.
+`@noctcore/auth` never talks to a database. You choose three things: how the app is served, where the four core stores live, and which plugins you turn on, because each plugin needs a store of its own. This page maps the choices. [Getting started](/auth/start/getting-started/) then builds the smallest app on the pair you pick here, with tabs for the framework and for Prisma or Drizzle.
 
 ## 1. How the app is served
 
@@ -30,7 +30,7 @@ An adapter holds no storage. It sits on top of the core and of whichever stores 
 | --- | --- | --- | --- |
 | Prisma 7 and Redis | `@noctcore/auth-prisma` | `@noctcore/auth-redis` | [Getting started](/auth/start/getting-started/) |
 | Prisma 7 and PostgreSQL only | `@noctcore/auth-prisma` | `@noctcore/auth-prisma` (PostgreSQL) | [Running without Redis](/auth/build/without-redis/) |
-| Drizzle ORM and PostgreSQL | `@noctcore/auth-drizzle` | `@noctcore/auth-drizzle` (PostgreSQL), or `@noctcore/auth-redis` | [Drizzle stores](/auth/build/drizzle/) |
+| Drizzle ORM and PostgreSQL | `@noctcore/auth-drizzle` | `@noctcore/auth-drizzle` (PostgreSQL), or `@noctcore/auth-redis` | [Getting started](/auth/start/getting-started/), [Drizzle stores](/auth/build/drizzle/) |
 | Another database or ORM | your own | your own, or Redis | [Writing a store adapter](/auth/build/store-adapter/) |
 
 The Redis package has no user or token store, so it is always paired with another package for those two.
@@ -62,5 +62,6 @@ What this means in practice:
 ## Then
 
 - Build the app: [Getting started](/auth/start/getting-started/), then the guide for your framework.
+- Before real users sign in: [Going to production](/auth/start/going-to-production/). When something fails: [Troubleshooting](/auth/start/troubleshooting/).
 - Check what a store must guarantee before you write one: [Writing a store adapter](/auth/build/store-adapter/).
 - See every option and default: [Configuration](/auth/reference/configuration/).
