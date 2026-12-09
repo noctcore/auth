@@ -27,7 +27,7 @@
  * names `main` and the build prints a warning.
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, extname, join, normalize, sep } from 'node:path';
 
 export const REPO = 'https://github.com/noctcore/auth';
@@ -60,7 +60,9 @@ function markerOf(line: string, where: string): Marker | null {
   if (!match) return null;
 
   const kind = match[1] as Marker['kind'];
-  const rest = (match[2] ?? '').replace(/\s*(?:\*\/|-->)\s*$/u, '').trim();
+  // The closing token of a block or HTML comment: `*/`, `-->` or the `--!>`
+  // that HTML parsers also accept as the end of a comment.
+  const rest = (match[2] ?? '').replace(/\s*(?:\*\/|--!?>)\s*$/u, '').trim();
 
   if (!NAME.test(rest))
     throw new KitCodeError(
@@ -269,8 +271,8 @@ export function refFor(kit: Kit, path: string, version: string, tags: TagLookup)
 /** The sentence after the file path when a link names main. */
 export const MAIN_NOTE: Readonly<Record<MainReason, string>> = {
   unreleased: 'no release has this kit yet',
-  newer: 'the file is newer than the last release',
-  'no-tag': 'the release tag was not in the checkout this page was built from',
+  newer: 'this file was added after the last release',
+  'no-tag': 'the tag of the last release is not published yet',
 };
 
 const LANGS: Readonly<Record<string, string>> = {
@@ -318,11 +320,19 @@ export function kitExcerpt(
 
   if (!existsSync(absolute)) throw new KitCodeError(`${path} does not exist`);
 
+  // A symbolic link may point anywhere: read only a file whose real path is
+  // inside the kit's real folder.
+  const real = realpathSync(absolute);
+  const kitFolder = realpathSync(join(root, 'examples', kit.directory));
+
+  if (!real.startsWith(kitFolder + sep))
+    throw new KitCodeError(`${path} resolves outside examples/${kit.directory}`);
+
   const lang = LANGS[extname(file)];
 
   if (!lang) throw new KitCodeError(`${path}: no code language for "${extname(file)}" files`);
 
-  const code = extractRegion(readFileSync(absolute, 'utf8'), path, input.region);
+  const code = extractRegion(readFileSync(real, 'utf8'), path, input.region);
   const link = refFor(kit, path, testedVersion(root), tags);
 
   return { code, lang, title: file, path, url: `${REPO}/blob/${link.ref}/${path}`, link };

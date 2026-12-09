@@ -13,11 +13,24 @@ import { extname, join, relative, sep } from 'node:path';
 import { kitExcerpt, parseRegions, readKits, repoRoot, type TagLookup } from '../src/kit-code';
 
 const SKIP = new Set(['node_modules', 'generated', 'dist', 'test-results', 'playwright-report']);
-const TEXT = new Set(['.ts', '.tsx', '.js', '.mjs', '.sql', '.prisma', '.yml', '.yaml', '.html', '.css', '.md', '.sh']);
+const TEXT = new Set([
+  '.ts',
+  '.tsx',
+  '.js',
+  '.mjs',
+  '.sql',
+  '.prisma',
+  '.yml',
+  '.yaml',
+  '.html',
+  '.css',
+  '.md',
+  '.sh',
+]);
 
 function walk(dir: string, keep: (file: string) => boolean, out: string[] = []): string[] {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    if (SKIP.has(entry.name)) continue;
+    if (SKIP.has(entry.name) || entry.isSymbolicLink()) continue;
 
     const path = join(dir, entry.name);
 
@@ -60,9 +73,10 @@ const attribute = (tag: string, name: string) =>
 export function docsPages(root: string = repoRoot()): { page: string; text: string }[] {
   const docs = join(root, 'site', 'src', 'content', 'docs');
 
-  return walk(docs, (path) => /\.mdx?$/u.test(path) && !path.includes(`${sep}reference${sep}api${sep}`)).map(
-    (path) => ({ page: posix(docs, path), text: readFileSync(path, 'utf8') }),
-  );
+  return walk(
+    docs,
+    (path) => /\.mdx?$/u.test(path) && !path.includes(`${sep}reference${sep}api${sep}`),
+  ).map((path) => ({ page: posix(docs, path), text: readFileSync(path, 'utf8') }));
 }
 
 /** Every <KitCode> tag on a docs page. */
@@ -99,28 +113,64 @@ export function embedProblems(root: string = repoRoot()): string[] {
   return problems;
 }
 
-const STARTER = /\n## Starter kit\n\n<StarterKit kit="([^"]+)" \/>\n*$/u;
+/** The `## Starter kit` section that ends a guide: one <StarterKit> line per kit, nothing else. */
+const STARTER = /\n## Starter kit\n\n((?:<StarterKit kit="[^"]+" \/>\n*)+)$/u;
 
-/** The guide of each kit must end with its callout, and no other page may carry one. */
+/**
+ * Each kit's guide ends with a callout for every kit whose docsPage it is
+ * (several kits may share one guide), and no other page carries one.
+ */
 export function starterProblems(root: string = repoRoot()): string[] {
   const kits = readKits(root);
+  const pages = docsPages(root);
   const problems: string[] = [];
 
-  for (const { page, text } of docsPages(root)) {
-    const slug = page.replace(/\.mdx?$/u, '');
-    const kit = kits.find((entry) => entry.docsPage === slug);
-    const callout = STARTER.exec(text)?.[1];
-    const uses = (text.match(/<StarterKit\b/gu) ?? []).length;
+  for (const kit of kits)
+    if (!pages.some(({ page }) => page.replace(/\.mdx?$/u, '') === kit.docsPage))
+      problems.push(
+        `examples/kits.json "${kit.directory}": docsPage "${kit.docsPage}" has no page, so the kit has no Starter kit callout`,
+      );
 
-    if (kit && callout !== kit.directory)
+  for (const { page, text } of pages) {
+    const slug = page.replace(/\.mdx?$/u, '');
+    const where = `site/src/content/docs/${page}`;
+    const expected = kits
+      .filter((entry) => entry.docsPage === slug)
+      .map((entry) => entry.directory);
+    const uses = [...text.matchAll(/<StarterKit\b[^>]*>/gu)].map(
+      ([tag]) => attribute(tag, 'kit') ?? '',
+    );
+
+    if (expected.length === 0) {
+      if (uses.length > 0)
+        problems.push(
+          `${where}: <StarterKit> belongs only on a kit's guide (its docsPage in examples/kits.json)`,
+        );
+
+      continue;
+    }
+
+    const section = STARTER.exec(text)?.[1];
+    const listed = section
+      ? [...section.matchAll(/<StarterKit kit="([^"]+)" \/>/gu)].map((match) => match[1] ?? '')
+      : [];
+
+    const want = expected.map((dir) => `<StarterKit kit="${dir}" />`).join(', ');
+
+    if (!section || uses.length !== listed.length)
       problems.push(
-        `site/src/content/docs/${page}: end the guide with "## Starter kit" and <StarterKit kit="${kit.directory}" />`,
+        `${where}: end the guide with "## Starter kit" and, under it, nothing but ${want}`,
       );
-    else if (!kit && uses > 0)
-      problems.push(
-        `site/src/content/docs/${page}: <StarterKit> belongs only on a kit's guide (its docsPage in examples/kits.json)`,
-      );
-    else if (uses > 1) problems.push(`site/src/content/docs/${page}: one <StarterKit> per guide`);
+    else {
+      const missing = expected.filter((dir) => !listed.includes(dir));
+      const extra = listed.filter((dir) => !expected.includes(dir));
+      const twice = listed.filter((dir, index) => listed.indexOf(dir) !== index);
+
+      if (missing.length > 0 || extra.length > 0 || twice.length > 0)
+        problems.push(
+          `${where}: the Starter kit section must list ${want} once each (missing: ${missing.join(', ') || 'none'}; not this guide's kit: ${extra.join(', ') || 'none'}; twice: ${twice.join(', ') || 'none'})`,
+        );
+    }
   }
 
   return problems;
@@ -134,7 +184,9 @@ if (import.meta.main) {
   const problems = allProblems();
 
   if (problems.length > 0) {
-    process.stderr.write(`check-kit-code: ${problems.length} problem(s):\n  - ${problems.join('\n  - ')}\n`);
+    process.stderr.write(
+      `check-kit-code: ${problems.length} problem(s):\n  - ${problems.join('\n  - ')}\n`,
+    );
     process.exit(1);
   }
 
