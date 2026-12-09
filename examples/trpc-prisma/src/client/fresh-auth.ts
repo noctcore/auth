@@ -86,11 +86,11 @@ const PROMPTS: Readonly<Record<string, Prompt>> = {
  * click elsewhere cannot swap the prompt for a different action.
  */
 function holdSiblings(slot: HTMLElement, held: boolean): void {
-  slot.parentElement
-    ?.querySelectorAll<HTMLElement>(':scope > .row, :scope > .sessions, :scope > .form')
-    .forEach((element) => {
-      element.inert = held;
-    });
+  const blocks = slot.parentElement?.querySelectorAll<HTMLElement>(
+    ':scope > .row, :scope > .sessions, :scope > .form',
+  );
+
+  for (const element of blocks ?? []) element.inert = held;
 }
 
 /**

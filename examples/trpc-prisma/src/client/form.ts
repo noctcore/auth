@@ -176,9 +176,8 @@ export function createForm(options: FormOptions): FormHandle {
       clear();
 
       // A revealed password goes back to dots.
-      form
-        .querySelectorAll<HTMLButtonElement>('.reveal[aria-pressed="true"]')
-        .forEach((toggle) => toggle.click());
+      for (const toggle of form.querySelectorAll<HTMLButtonElement>('.reveal[aria-pressed="true"]'))
+        toggle.click();
     },
   };
 
