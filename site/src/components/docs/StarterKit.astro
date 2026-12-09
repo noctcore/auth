@@ -1,0 +1,52 @@
+---
+/**
+ * The end of a Build guide that has a starter kit, under its own
+ * `## Starter kit` heading:
+ *
+ *   ## Starter kit
+ *
+ *   <StarterKit kit="trpc-prisma" />
+ *
+ * Everything comes from examples/kits.json, the current package version and
+ * the release tags: the degit command, the tag copy (when the release tag has
+ * the kit's folder, otherwise a note why not), the README link and the
+ * version CI tests the kit against.
+ * scripts/kit-code.test.ts checks that each kit's guide ends with it.
+ */
+import { Code } from '@astrojs/starlight/components';
+import { findKit, gitTags, MAIN_NOTE, refFor, REPO, testedVersion } from '../../kit-code';
+
+interface Props {
+  /** The kit's directory under examples/, as in examples/kits.json. */
+  kit: string;
+}
+
+const kit = findKit(Astro.props.kit);
+const version = testedVersion();
+const link = refFor(kit, `examples/${kit.directory}`, version, gitTags());
+const ref = link.ref;
+const source = `noctcore/auth/examples/${kit.directory}`;
+const readme = `${REPO}/blob/${ref}/examples/${kit.directory}/README.md`;
+---
+
+<section class="nc-starter" aria-label={`The ${kit.name} starter kit`}>
+  <p>
+    The <strong>{kit.name}</strong> kit is this guide as an app you copy out and run on its own, with
+    its tests. Its <a href={readme}>README</a> walks through the wiring file by file.
+  </p>
+  <Code code={`npx degit ${source} my-app`} lang="sh" />
+  {
+    link.released ? (
+      <p>
+        A copy from <code>main</code> can use a change that is not released yet. For a copy that
+        matches the release, add its tag: <code>{`npx degit ${source}#${ref} my-app`}</code>.
+      </p>
+    ) : (
+      <p>
+        Copy it from <code>main</code> ({MAIN_NOTE[link.reason]}), which can use a change that is
+        not released yet.
+      </p>
+    )
+  }
+  <p class="nc-starter__tested">Tested against @noctcore/auth {version} in CI.</p>
+</section>

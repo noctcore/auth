@@ -7,6 +7,7 @@ tableOfContents:
 
 import { Aside, Code, Steps } from '@astrojs/starlight/components';
 import GuideSummary from '../../../components/docs/GuideSummary.astro';
+import StarterKit from '../../../components/docs/StarterKit.astro';
 import TrpcWiring from '../../../components/docs/diagrams/TrpcWiring.astro';
 import clientTs from '../../../../snippets/build/trpc/client.ts?raw';
 import fetchTs from '../../../../snippets/build/trpc/fetch.ts?raw';
@@ -277,3 +278,7 @@ The test runs the router over in-memory stores, so it needs no Redis or Postgres
 - `assertNoSecretQueries(router)` fails on a query or subscription whose input has a key naming a secret (`password`, `pwd`, `token`, `code`, `secret`, `otp`, `hotp`, `pin`). It splits a key into words (camelCase, snake_case, kebab-case) in one linear pass, so `currentPassword` and `reset_token` match, and it matches plurals (`recoveryCodes`, `apiTokens`) and run-together lower-case names ending in a secret word (`resettoken`, `accesstokens`, `otpcode`, `verificationcode`, `pincode`, `newpin`, `2facode`). `credential`, `jwt`, `bearer` and `authorization` match as the last word only (`credentials`, `accessJwt`), so `credentialId`, `jwtIssuer` and `authorizationUrl` pass. Key pairs match written as two words or one: `apiKey`, `privateKey`, `accessKey`, `signingKey` and `encryptionKey`, while `publicKey` and a bare `key` pass. Names that only look like a secret word (`postcode`, `barcode`, `pinned`, `spinner`, `keyboard`) pass, and `sessionId`, `pass` and `signature` stay out on purpose: each is as often a plain identifier, a flag or a value meant for a URL. A postal `pincode` field is flagged like `pinCode` always was; allow its path once checked. It walks every part of a Zod 4 schema: object shapes and catch-alls, array elements, tuple items and rest, record, map and set keys and values (a record keyed by an enum or literal is checked by its values), unions, intersections, both sides of a pipe, and wrapped and lazy schemas. It fails closed on what it cannot read: `z.preprocess()` (its function sees the raw input before any schema), a validator that is not Zod 4, `z.unknown()` and `z.any()` (a loose object's catch-all among them), `z.custom()` and `z.instanceof()`, and any Zod type it does not know. It also fails on a lazy router. List a path in `allow` once you have checked it by hand. A record keyed by `z.string()` accepts any key name, which no static check can see.
 
 Both walk a plain tRPC router. They cannot see into nestjs-trpc, which builds its router at boot. Neither can see what a procedure's handler calls, so they cannot report a cookie writer without `writesCookies`; the type of `ctx.auth` does that at compile time instead, and the writers refuse at run time.
+
+## Starter kit
+
+<StarterKit kit="trpc-prisma" />

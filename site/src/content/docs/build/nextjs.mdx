@@ -23,6 +23,7 @@ import deviceStartTs from '../../../../snippets/build/nextjs/device-code/app/api
 import deviceTokenTs from '../../../../snippets/build/nextjs/device-code/app/api/device/token/route.ts?raw';
 import deviceActionsTs from '../../../../snippets/build/nextjs/device-code/app/device/actions.ts?raw';
 import proxyTs from '../../../../snippets/build/nextjs/proxy.ts?raw';
+import StarterKit from '../../../components/docs/StarterKit.astro';
 
 <GuideSummary>
   <Fragment slot="build">
@@ -343,3 +344,7 @@ The example app runs a Playwright suite against Postgres and Redis: it builds th
 | `e2e/attacks.spec.ts` | two browsers signed in as two users each see only their own email on the page and from the Route Handler, and every response is `private, no-store` ([A126](https://github.com/noctcore/auth/blob/main/packages/auth-nextjs/tests/attacks/A126-cache-poisoning-across-users.test.ts)) |
 
 The adapter's own unit and attack tests run without a database or a Next.js server, over the core's in-memory stores: `bun run --filter '@noctcore/auth-nextjs' test` at the root. They cover the same four attacks, and the CSRF table the NestJS and tRPC adapters share, through `route()` and `action()`.
+
+## Starter kit
+
+<StarterKit kit="nextjs" />

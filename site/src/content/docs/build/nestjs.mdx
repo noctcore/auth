@@ -4,6 +4,7 @@ description: The NestJS module, with the guard order, the CSRF middleware, the t
 ---
 
 import { Code } from '@astrojs/starlight/components';
+import StarterKit from '../../../components/docs/StarterKit.astro';
 import accountControllerTs from '../../../../snippets/build/nestjs/account.controller.ts?raw';
 import apiKeysControllerTs from '../../../../snippets/build/nestjs/api-keys.controller.ts?raw';
 import appModuleTs from '../../../../snippets/build/nestjs/app.module.ts?raw';
@@ -157,3 +158,7 @@ Boot the whole `AppModule` in a test. A provider Nest cannot resolve fails there
 - Keep the CSRF secret separate from the auth secret; during a rollover, list the new one first and the old one after it. Each safe request replaces a token signed by the old secret with one under the new secret. A page that kept the old token in memory gets one `403` after another request replaced the cookie, and should read the token again (or retry once after a safe request). Remove the old secret once your clients have made a safe request since the deploy (keeping it for one session idle timeout covers every signed-in client); a client that has not gets one 403, and a new token on its next safe request.
 - Fastify is not supported yet. The middleware and the cookies work on the raw Node request and response, but only Express is tested.
 - If you use a global prefix, run Nest 11.2.8 or later (or 12.1.3 or later), so the middleware reaches the prefix root and excluded routes and the guard's safety net never has to refuse a legitimate request.
+
+## Starter kit
+
+<StarterKit kit="nestjs-drizzle" />
