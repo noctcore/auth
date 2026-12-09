@@ -4,6 +4,7 @@ description: Sign-in with GitHub through the OAuth plugin, keyed on the numeric 
 ---
 
 import { Code } from '@astrojs/starlight/components';
+import baseUrlsTs from '../../../../snippets/build/oidc/base-urls.ts?raw';
 import providersTs from '../../../../snippets/build/oidc/providers.ts?raw';
 
 `github()` from `@noctcore/auth/oauth` signs users in with GitHub. GitHub speaks OAuth 2 without OpenID Connect, so there is no ID token: the provider reads who signed in from GitHub's API with the access token. The state, PKCE, the `redirect_uri` and the linking rules are the plugin's own, the same as for [any provider](/auth/build/oidc/).
@@ -25,6 +26,8 @@ import providersTs from '../../../../snippets/build/oidc/providers.ts?raw';
 | `clientSecret` | required | Sent as HTTP Basic credentials to GitHub's token endpoint. |
 | `redirectUri` | required | The authorization callback URL, exactly. |
 | `scopes` | `['read:user', 'user:email']` | Must include `user:email` (or `user`, which contains it): the address comes from the emails API. |
+| `baseUrl` | `'https://github.com'` | The web base: the authorization and token endpoints are `<baseUrl>/login/oauth/authorize` and `<baseUrl>/login/oauth/access_token`, and it is the issuer accounts store. Set together with `apiUrl` ([another GitHub](#a-github-enterprise-server-or-a-test-stand-in)). |
+| `apiUrl` | `'https://api.github.com'` | The REST API base the identity is read from: `<apiUrl>/user` and `<apiUrl>/user/emails`. Set together with `baseUrl`. |
 
 The plugin's `store` option takes a provider account store: `PrismaProviderAccountStore` from `@noctcore/auth-prisma` or `DrizzleProviderAccountStore` from `@noctcore/auth-drizzle` ([the store](/auth/build/oidc/#the-store)).
 
@@ -33,13 +36,24 @@ The plugin's `store` option takes a provider account store: `PrismaProviderAccou
 - **The identity is the numeric user id** from `GET /user`, as a string. Never the login: a login can be renamed, and someone else can then take the old one.
 - **The address comes only from `GET /user/emails`**: the one entry marked `primary`, and it counts as vouched only when that entry is also `verified`. The profile address on `/user` is never read, since it is whatever public address the person typed. A verified address that is not the primary one is not used either. With no verified primary, the address is unvouched: it neither links to an existing account nor creates one ([the linking rules](/auth/learn/account-linking/#the-linking-rules)). Such a person can still link GitHub from inside a signed-in session.
 - **PKCE S256 on every flow.** GitHub supports S256 only, and checks the verifier at its token endpoint.
-- **No `iss` on the callback.** GitHub does not send one; if a callback carries one, it must be `https://github.com` (mix-up defence, RFC 9207). Accounts store `https://github.com` as their issuer.
+- **No `iss` on the callback.** GitHub does not send one; if a callback carries one, it must be the issuer, `https://github.com` or your `baseUrl` without a trailing slash (mix-up defence, RFC 9207). Accounts store that issuer.
 
-Every API request goes through the plugin's HTTP client: https only, no redirects, the timeout and the response size cap. If the emails API refuses (a token without `user:email`), the sign-in fails with `oauth_failed` rather than going on without an address.
+Every API request goes through the plugin's HTTP client: https only (plain http only to a loopback `baseUrl` or `apiUrl` you configured), no redirects, the timeout and the response size cap. If the emails API refuses (a token without `user:email`), the sign-in fails with `oauth_failed` rather than going on without an address.
+
+## A GitHub Enterprise Server or a test stand-in
+
+`baseUrl` and `apiUrl` point the provider at another GitHub: a GitHub Enterprise Server (`https://HOST` and `https://HOST/api/v3`), or a local stand-in that an end-to-end suite runs in place of GitHub, so no `http.fetch` rewrite is needed.
+
+<Code code={baseUrlsTs} lang="ts" title="src/oauth.ts" />
+
+- **Both or neither.** One without the other is refused when the provider is created, so an access token from one host is never sent to another host's API.
+- **Checked when the provider is created**, on the URL as the parser reads it, not on the string: `https:`, or `http:` only when the host is a loopback host (`localhost`, an address in `127.0.0.0/8`, or `[::1]`). `http://127.0.0.1@evil.example`, `http://localhost.evil.example`, `http://127.0.0.1.nip.io` and `http://[::ffff:127.0.0.1]` are refused, and so is a base with a user name, a password, a query or a fragment (even an empty one), a space or a control character. A refusal throws `AuthConfigError` at startup, so a production config cannot send the token exchange over plain http.
+- **A path is kept** (the Enterprise Server API needs `/api/v3`); trailing slashes are removed.
+- **Plain http stays with this provider.** The plugin's client calls plain http only on the exact origins of these two bases, and only for this provider: another provider, or a discovery document, cannot use them.
+- **The issuer is `baseUrl`.** User ids are numbered per GitHub instance, so accounts made through an Enterprise Server or a stand-in store its base as their issuer, and never sign in at github.com (the sign-in is refused with `issuer_changed`), nor the reverse.
 
 ## What it does not do
 
-- **GitHub Enterprise Server or GHE.com.** Only github.com is supported; another host is another issuer.
 - **Read organisation or team membership.** Restricting sign-in to members of an organisation needs a check of your own after sign-in, with a token you keep (`tokens: { cipher }`) and the `read:org` scope.
 - **Refresh tokens.** A GitHub App with expiring tokens returns a refresh token, which the plugin keeps when asked but never uses.
 

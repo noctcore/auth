@@ -4,6 +4,7 @@ description: Sign-in with Google through the OAuth plugin, as an OpenID Connect 
 ---
 
 import { Code } from '@astrojs/starlight/components';
+import baseUrlsTs from '../../../../snippets/build/oidc/base-urls.ts?raw';
 import providersTs from '../../../../snippets/build/oidc/providers.ts?raw';
 
 `google()` from `@noctcore/auth/oauth` is the [generic OIDC provider](/auth/build/oidc/) pointed at Google's issuer, `https://accounts.google.com`. Discovery, the key set, the ID token checks, the state, PKCE and the linking rules are the same code, so everything on that page holds here. This page covers what is specific to Google.
@@ -27,6 +28,7 @@ import providersTs from '../../../../snippets/build/oidc/providers.ts?raw';
 | `redirectUri` | required | The authorized redirect URI, exactly. |
 | `scopes` | `['openid', 'email']` | Must include `openid`. Add `profile` if you want the name and picture claims in your own code; the plugin reads only `sub`, `email` and `email_verified`. |
 | `cacheTtl` | `'1h'` | How long Google's discovery document and key set are kept, at most a day. |
+| `issuer` | `'https://accounts.google.com'` | Another issuer, for a [test stand-in](#a-test-stand-in). The ID token's `iss` must then equal it exactly. |
 
 The plugin's `store` option takes a provider account store: `PrismaProviderAccountStore` from `@noctcore/auth-prisma` or `DrizzleProviderAccountStore` from `@noctcore/auth-drizzle` ([the store](/auth/build/oidc/#the-store)).
 
@@ -36,6 +38,20 @@ The plugin's `store` option takes a provider account store: `PrismaProviderAccou
 - **The address links only when `email_verified` is the boolean `true`.** Google sets it for a Gmail address and for any other address Google has confirmed. Anything else counts as unverified: such an address neither links to an existing account nor creates one ([the linking rules](/auth/learn/account-linking/#the-linking-rules)).
 - **The ID token is verified, not decoded**: the signature against Google's published keys (RS256 only), the issuer, the audience (your client ID), the expiry and the nonce. Google documents two spellings of its issuer in ID tokens, `https://accounts.google.com` and `accounts.google.com`; both are accepted, each exactly, and the account stores the https one.
 - **PKCE S256 on every flow.** Google's discovery document lists S256, and the plugin refuses a provider that lists PKCE methods without it.
+
+## A test stand-in
+
+`issuer` points the provider at a local OpenID Connect stand-in that an end-to-end suite runs in place of Google. It is checked when the provider is created, on the URL as the parser reads it: `https:`, or `http:` only on a loopback host (`localhost`, an address in `127.0.0.0/8`, or `[::1]`), with no user name, password, query, fragment, space or control character; a path is kept and trailing slashes are removed. Anything else throws `AuthConfigError` at startup.
+
+What changes with it:
+
+- **Discovery** is read from `<issuer>/.well-known/openid-configuration`, and the document's `issuer` must equal the configured one exactly. Its endpoints must be https, or plain http on the issuer's own origin; the plugin's client calls plain http only there, and only for this provider.
+- **The ID token's `iss` must equal the configured issuer exactly.** Google's second spelling, `accounts.google.com`, names Google, so it is accepted only with Google's own issuer: a stand-in cannot pass a token off as Google's, and Google's cannot pass at a stand-in.
+- **Accounts store the stand-in's issuer**, so an account made through it never signs in at Google (the sign-in is refused with `issuer_changed`).
+
+Everything else (the key set, the signature, the audience, the expiry, the nonce, PKCE) is checked the same way.
+
+<Code code={baseUrlsTs} lang="ts" title="src/oauth.ts" />
 
 ## What it does not do
 
