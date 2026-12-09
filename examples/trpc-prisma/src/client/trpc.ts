@@ -17,6 +17,7 @@ const url = '/trpc';
 // The CSRF token is echoed on every request; mutations are refused without it.
 const headers = () => ({ [CSRF_HEADER]: readCsrfToken() });
 
+// #region session-link
 /** Procedures where session_expired is an answer about the input, not about this browser's session. */
 const NOT_ABOUT_THIS_SESSION = new Set(['verifyEmailLink', 'login', 'secondFactor']);
 
@@ -45,6 +46,7 @@ const sessionLink: TRPCLink<AppRouter> =
         },
       }),
     );
+// #endregion session-link
 
 export const api = createTRPCClient<AppRouter>({
   links: [

@@ -84,6 +84,7 @@ const resetLinkOutput = resetInspectionOutput.pick({ expiresAt: true, secondFact
 
 export function createAppRouter(auth: AppAuth, settings: { emailVerification: 'code' | 'link' }) {
   return t.router({
+    // #region session-query
     // A query: on first load it hands the page its pre-session and CSRF
     // cookies. The client also calls it on a timer and on focus to notice a
     // session revoked elsewhere, so it does not count as activity: an idle
@@ -95,6 +96,7 @@ export function createAppRouter(auth: AppAuth, settings: { emailVerification: 'c
         user: await ctx.auth.user(),
         emailVerification: settings.emailVerification,
       })),
+    // #endregion session-query
 
     // The same answer for a new address and a taken one.
     register: publicProcedure

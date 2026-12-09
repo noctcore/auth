@@ -257,6 +257,7 @@ export function startApp(root: HTMLElement): void {
 
   window.addEventListener('popstate', () => void render());
 
+  // #region session-ended
   // The session ended while this tab was open: revoked from another device,
   // signed out in another tab, or expired. Say so instead of failing quietly.
   const ENDED = 'Your session ended: it was signed out from another device, or it expired.';
@@ -297,6 +298,7 @@ export function startApp(root: HTMLElement): void {
 
   document.addEventListener('visibilitychange', check);
   setInterval(check, SESSION_CHECK_MS);
+  // #endregion session-ended
 
   refreshSession()
     .then(() => render())

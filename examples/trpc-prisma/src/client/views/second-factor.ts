@@ -48,6 +48,7 @@ export const secondFactorView: View = {
       submit: 'Continue',
       busy: 'Checking…',
       fieldFor: { invalid_second_factor: 'code' },
+      // #region answer
       onSubmit: async (handle) => {
         await api.secondFactor.mutate({
           challenge: pending.challenge,
@@ -60,6 +61,7 @@ export const secondFactorView: View = {
         tellOtherTabs('signed-in');
         context.navigate(ROUTES.account);
       },
+      // #endregion answer
     });
 
     const input = form.form.querySelector('input');

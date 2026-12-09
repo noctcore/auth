@@ -43,6 +43,7 @@ export const verifyEmailView: View = {
       'One click and this address is confirmed for your account.',
     );
 
+    // #region confirm-on-click
     const button = h('button', { type: 'button', class: 'button' }, 'Confirm my address');
     const actions = h('div', { class: 'form-actions' }, button);
     const result = h('div', { role: 'status', class: 'form-status' });
@@ -81,6 +82,7 @@ export const verifyEmailView: View = {
           replace(error, describeError(problem).message);
         });
     });
+    // #endregion confirm-on-click
 
     return {
       title: 'Confirm your email address',

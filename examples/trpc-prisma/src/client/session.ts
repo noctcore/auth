@@ -32,6 +32,7 @@ export function forgetUser(): void {
   state = { ...state, user: null };
 }
 
+// #region challenge
 export interface PendingChallenge {
   readonly challenge: string;
   readonly methods: readonly string[];
@@ -47,3 +48,4 @@ export function holdChallenge(challenge: PendingChallenge | null): void {
 export function pendingChallenge(): PendingChallenge | null {
   return pending;
 }
+// #endregion challenge
