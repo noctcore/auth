@@ -17,6 +17,7 @@ export interface MintedKey {
   readonly token: string;
 }
 
+// #region create-key
 // A fresh password, and for a user with two-step sign-in a code proved in
 // this session, before a key is made: a key outlives the session.
 export const createKey = nextAuth.action(
@@ -40,6 +41,7 @@ export const createKey = nextAuth.action(
     } satisfies ActionState<MintedKey>;
   },
 );
+// #endregion create-key
 
 // The next request with the key is refused.
 export const revokeKey = nextAuth.action(

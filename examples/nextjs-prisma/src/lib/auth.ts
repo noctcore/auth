@@ -67,6 +67,7 @@ const KEY_RIGHTS: Readonly<Record<string, readonly string[]>> = {
   admin: ACCOUNT_SCOPES,
 };
 
+// #region github-plugin
 // GitHub sign-in needs a registered OAuth app, so the plugin is on only when
 // its credentials are set; without them the GitHub routes answer 404.
 const githubSignIn = config.github
@@ -83,6 +84,7 @@ const githubSignIn = config.github
       http: { fetch: githubFetch(config.githubStandIn) },
     })
   : null;
+// #endregion github-plugin
 
 export const auth = createAuth({
   stores: { users, tokens, sessions, counters },
@@ -103,6 +105,7 @@ export const auth = createAuth({
     resetPassword: (token) => `${config.origin}${ROUTES.resetPassword}#${token}`,
   },
   mailer: createMailer(config.mailOutbox),
+  // #region plugins
   plugins: [
     twoFactor<Record<string, never>>({
       store: new PrismaTwoFactorStore({
@@ -132,6 +135,7 @@ export const auth = createAuth({
     }),
     ...(githubSignIn ? [githubSignIn] : []),
   ],
+  // #endregion plugins
 });
 
 export const nextAuth = createNextAuth({

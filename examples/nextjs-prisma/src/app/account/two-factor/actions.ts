@@ -34,6 +34,7 @@ export const startEnrollment = nextAuth.action(
   },
 );
 
+// #region confirm-enrollment
 // Step two: the first code turns it on, signs out every other device,
 // renews this session and returns the recovery codes, once.
 export const confirmEnrollment = nextAuth.action(
@@ -56,6 +57,7 @@ export const confirmEnrollment = nextAuth.action(
     return { ok: true, value: { recoveryCodes } } satisfies ActionState<RecoveryCodes>;
   },
 );
+// #endregion confirm-enrollment
 
 // Replaces every recovery code; the old ones stop working. Needs a fresh
 // password and, on top, a code proved in this session (a step-up).
