@@ -72,7 +72,11 @@ jobs:
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
           REPO_URL: ${{ github.server_url }}/${{ github.repository }}
         run: |
-          if git ls-remote --tags "$REPO_URL" 'refs/tags/v*' | awk -v sha="$HEAD_SHA" '$1 == sha { found = 1 } END { exit !found }'; then
+          if ! tags="$(git ls-remote --tags "$REPO_URL" 'refs/tags/v*')"; then
+            echo "::error::git ls-remote failed for $REPO_URL; could not check whether $HEAD_SHA was tagged"
+            exit 1
+          fi
+          if printf '%s\n' "$tags" | awk -v sha="$HEAD_SHA" '$1 == sha { found = 1 } END { exit !found }'; then
             echo "tagged=true" >> "$GITHUB_OUTPUT"
           else
             echo "tagged=false" >> "$GITHUB_OUTPUT"

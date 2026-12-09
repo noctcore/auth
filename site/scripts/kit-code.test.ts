@@ -18,6 +18,28 @@ import { embedProblems, markerProblems, starterProblems } from './check-kit-code
 
 const FILE = 'examples/demo/src/app.ts';
 
+/** Whether this OS and user account can create symbolic links (Windows often requires a privilege). */
+function canSymlink(): boolean {
+  const dir = mkdtempSync(join(tmpdir(), 'kit-code-symlink-probe-'));
+
+  try {
+    mkdirSync(join(dir, 'sub'));
+    writeFileSync(join(dir, 'target'), '');
+    symlinkSync(join(dir, 'target'), join(dir, 'link'));
+    symlinkSync(join(dir, 'sub'), join(dir, 'dir-link'), 'dir');
+
+    return true;
+  } catch (error) {
+    if (process.platform === 'win32') return false;
+
+    throw error;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const CAN_SYMLINK = canSymlink();
+
 describe('region markers', () => {
   it('finds nested regions and drops every marker line from an excerpt', () => {
     const text = [
@@ -130,7 +152,7 @@ describe('the View in kit link', () => {
     );
   });
 
-  it('refuses a symbolic link that leaves the kit folder', () => {
+  it.skipIf(!CAN_SYMLINK)('refuses a symbolic link that leaves the kit folder', () => {
     const root = mkdtempSync(join(tmpdir(), 'kit-code-'));
 
     try {
@@ -144,16 +166,11 @@ describe('the View in kit link', () => {
       writeFileSync(join(root, 'secret.ts'), 'export const secret = 1;');
       writeFileSync(join(root, 'examples', 'demo', 'inside.ts'), 'export const inside = 1;');
 
-      try {
-        symlinkSync(join(root, 'secret.ts'), join(root, 'examples', 'demo', 'outside.ts'));
-        symlinkSync(
-          join(root, 'examples', 'demo', 'inside.ts'),
-          join(root, 'examples', 'demo', 'alias.ts'),
-        );
-      } catch {
-        // Windows without the symlink privilege: nothing to test here.
-        return;
-      }
+      symlinkSync(join(root, 'secret.ts'), join(root, 'examples', 'demo', 'outside.ts'));
+      symlinkSync(
+        join(root, 'examples', 'demo', 'inside.ts'),
+        join(root, 'examples', 'demo', 'alias.ts'),
+      );
 
       const tags = tagWith();
 
@@ -168,7 +185,7 @@ describe('the View in kit link', () => {
     }
   });
 
-  it('refuses a kit folder that is a symbolic link out of examples', () => {
+  it.skipIf(!CAN_SYMLINK)('refuses a kit folder that is a symbolic link out of examples', () => {
     const root = mkdtempSync(join(tmpdir(), 'kit-code-'));
 
     try {
@@ -182,12 +199,7 @@ describe('the View in kit link', () => {
       writeFileSync(join(root, 'packages', 'auth', 'package.json'), '{"version":"1.2.0"}');
       writeFileSync(join(root, 'outside', 'secret.ts'), 'export const secret = 1;');
 
-      try {
-        symlinkSync(join(root, 'outside'), join(root, 'examples', 'esc'), 'dir');
-      } catch {
-        // Windows without the symlink privilege: nothing to test here.
-        return;
-      }
+      symlinkSync(join(root, 'outside'), join(root, 'examples', 'esc'), 'dir');
 
       expect(() => kitExcerpt({ kit: 'esc', file: 'secret.ts' }, root, tagWith())).toThrow(
         /examples\/esc resolves outside examples/u,

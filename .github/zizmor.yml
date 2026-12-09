@@ -15,7 +15,8 @@ rules:
     ignore:
       # docs.yml's workflow_run on the release workflow: it rebuilds the site
       # once a release has pushed its tag (a tag pushed with GITHUB_TOKEN starts
-      # no workflow). Both jobs check out the default branch, never the
-      # triggering run's head or artifacts, and only read its head_sha (through
-      # env) to see whether a v* tag points at it. Line scoped to the `on:` key.
+      # no workflow). release-tag checks out nothing and only queries git
+      # ls-remote with the triggering run's head_sha (through env) to see
+      # whether a v* tag points at it; build checks out only the default branch,
+      # never the triggering run's head or artifacts. Line scoped to the `on:` key.
       - docs.yml:14
