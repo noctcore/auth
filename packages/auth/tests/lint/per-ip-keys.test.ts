@@ -351,24 +351,6 @@ export function withoutComments(text: string, strings = false): string {
 const OPENERS = '({[';
 const CLOSERS = ')}]';
 
-/** The index of the bracket that closes the one at `open`, or -1. */
-function closing(code: string, open: number): number {
-  let depth = 0;
-
-  for (let i = open; i < code.length; i += 1) {
-    const char = code.charAt(i);
-
-    if (OPENERS.includes(char)) depth += 1;
-    else if (CLOSERS.includes(char)) {
-      depth -= 1;
-
-      if (depth === 0) return i;
-    }
-  }
-
-  return -1;
-}
-
 /** The index of the nearest bracket before `from` that is still open there, or -1. */
 function enclosing(code: string, from: number): number {
   let depth = 0;
@@ -387,48 +369,153 @@ function enclosing(code: string, from: number): number {
   return -1;
 }
 
-/** The text before `index` without trailing spaces. */
-const before = (code: string, index: number): string => code.slice(0, index).trimEnd();
-
-/** The text up to the `<...>` type arguments that end it, if any. */
-function withoutTypeArguments(text: string): string {
-  if (!text.endsWith('>')) return text;
-
-  let depth = 0;
-
-  for (let i = text.length - 1; i >= 0; i -= 1) {
-    const char = text.charAt(i);
-
-    if (char === '>') depth += 1;
-    else if (char === '<') {
-      depth -= 1;
-
-      if (depth === 0) return text.slice(0, i);
-    }
-  }
-
-  return text;
+interface BracketIndex {
+  /** Matching partner index for paired `({[` / `)}]`, and matching `<` for paired `>`, or -1. */
+  readonly pair: Int32Array;
+  /** Nearest enclosing open bracket before each opener `({[`, or -1. */
+  readonly parent: Int32Array;
+  /** Outermost `{` reached from each `{` by climbing property values (`:` followed by `{` inside `{`). */
+  readonly outer: Int32Array;
+  /** Matching `}` for each `{` (tracking `{` and `}` alone, for skipping nested objects), or -1. */
+  readonly braceClose: Int32Array;
 }
 
-/** The text without the decorators (`@Req()`, `@Inject<Foo>(X)`, `@Body`) at its end. */
-function withoutDecorators(head: string): string {
-  let rest = head;
+/** Whether `code[index]` is whitespace (fast path for ASCII, Unicode fallback above 127). */
+function isWhitespace(code: string, index: number): boolean {
+  const ch = code.charCodeAt(index);
 
-  for (;;) {
-    let name: RegExpExecArray | null;
+  if (ch <= 32) return ch === 32 || ch === 9 || ch === 10 || ch === 13 || ch === 12 || ch === 11;
+  if (ch < 128) return false;
 
-    if (rest.endsWith(')')) {
-      const open = enclosing(rest, rest.length - 1);
+  return /\s/u.test(code.charAt(index));
+}
 
-      name = open === -1 ? null : /@[\w$.]+$/u.exec(withoutTypeArguments(rest.slice(0, open)));
-    } else {
-      name = /@[\w$.]+$/u.exec(withoutTypeArguments(rest));
+/** The exclusive end of `code[0..index)` without trailing whitespace. */
+function skipTrailingSpace(code: string, index: number): number {
+  let i = index;
+
+  while (i > 0 && isWhitespace(code, i - 1)) i -= 1;
+
+  return i;
+}
+
+/** Whether `ch` is a character of a decorator name (`[\w$.]`). */
+function isDecoratorChar(ch: number): boolean {
+  return (
+    (ch >= 48 && ch <= 57) ||
+    (ch >= 65 && ch <= 90) ||
+    (ch >= 97 && ch <= 122) ||
+    ch === 95 ||
+    ch === 36 ||
+    ch === 46
+  );
+}
+
+/**
+ * Computes every bracket match, enclosing opener, outermost nested object
+ * pattern and angle-bracket match in a single forward pass over `code`.
+ */
+function indexBrackets(code: string): BracketIndex {
+  const n = code.length;
+  const pair = new Int32Array(n).fill(-1);
+  const parent = new Int32Array(n).fill(-1);
+  const outer = new Int32Array(n).fill(-1);
+  const braceClose = new Int32Array(n).fill(-1);
+  const brackets: number[] = [];
+  const braces: number[] = [];
+  const angles: number[] = [];
+  let lastNonSpace = -1;
+
+  for (let i = 0; i < n; i += 1) {
+    const ch = code.charCodeAt(i);
+
+    if (ch === 123) {
+      const enc = brackets.at(-1) ?? -1;
+
+      parent[i] = enc;
+
+      outer[i] =
+        enc !== -1 && code.charCodeAt(enc) === 123 && lastNonSpace === 58 ? (outer[enc] ?? i) : i;
+
+      brackets.push(i);
+      braces.push(i);
+    } else if (ch === 40 || ch === 91) {
+      parent[i] = brackets.at(-1) ?? -1;
+      brackets.push(i);
+    } else if (ch === 125) {
+      const open = brackets.pop();
+
+      if (open !== undefined) {
+        pair[open] = i;
+        pair[i] = open;
+      }
+
+      const openBrace = braces.pop();
+
+      if (openBrace !== undefined) braceClose[openBrace] = i;
+    } else if (ch === 41 || ch === 93) {
+      const open = brackets.pop();
+
+      if (open !== undefined) {
+        pair[open] = i;
+        pair[i] = open;
+      }
+    } else if (ch === 60) {
+      angles.push(i);
+    } else if (ch === 62) {
+      const openAngle = angles.pop();
+
+      if (openAngle !== undefined) pair[i] = openAngle;
     }
 
-    if (!name) return rest;
-
-    rest = rest.slice(0, name.index).trimEnd();
+    if (!isWhitespace(code, i)) lastNonSpace = ch;
   }
+
+  return { pair, parent, outer, braceClose };
+}
+
+/** The exclusive end of `code[0..end)` without the decorators (`@Req()`, `@Inject<Foo>(X)`, `@Body`) at its end. */
+function withoutDecoratorsEnd(code: string, end: number, pair: Int32Array): number {
+  let rest = end;
+
+  for (;;) {
+    let cursor = rest;
+
+    if (cursor > 0 && code.charCodeAt(cursor - 1) === 41) {
+      const open = pair[cursor - 1] ?? -1;
+
+      if (open === -1) return rest;
+
+      cursor = open;
+    }
+
+    if (cursor > 0 && code.charCodeAt(cursor - 1) === 62) {
+      const openAngle = pair[cursor - 1] ?? -1;
+
+      if (openAngle !== -1) cursor = openAngle;
+    }
+
+    let start = cursor;
+
+    while (start > 0 && isDecoratorChar(code.charCodeAt(start - 1))) start -= 1;
+
+    if (start === cursor || start === 0 || code.charCodeAt(start - 1) !== 64) return rest;
+
+    rest = skipTrailingSpace(code, start - 1);
+  }
+}
+
+const HEAD_PATTERN_PREFIX = /(?:[(,]|\b(?:const|let|var))$/u;
+const TAIL_ASSIGN_OR_LOOP = /\s*(?:=(?![=>])|(?:of|in)\b)/uy;
+const TAIL_TYPE = /\s*:\s*(?:[A-Z{]|readonly\b)/uy;
+const TAIL_PARAM_END = /\s*[),]/uy;
+const TAIL_FN_BODY = /\s*(?::[^;{}=]*)?(?:=>|\{)/uy;
+const TAIL_CLOSE_BRACKET = /\s*\]/uy;
+
+function testAt(pattern: RegExp, code: string, index: number): boolean {
+  pattern.lastIndex = index;
+
+  return pattern.test(code);
 }
 
 /**
@@ -437,32 +524,55 @@ function withoutDecorators(head: string): string {
  * `,`, and is followed by `=`, `of`/`in`, a type annotation, or a `)` or `,`
  * that ends the parameters of an arrow function or a function.
  */
-function isPattern(code: string, open: number, close: number): boolean {
-  const head = withoutDecorators(before(code, open));
+function isPattern(
+  code: string,
+  open: number,
+  close: number,
+  index: BracketIndex,
+  fnBodyCache: Map<number, boolean>,
+): boolean {
+  const headEnd = withoutDecoratorsEnd(code, skipTrailingSpace(code, open), index.pair);
 
-  if (!/(?:[(,]|\b(?:const|let|var))$/u.test(head)) return false;
+  if (!HEAD_PATTERN_PREFIX.test(code.slice(Math.max(0, headEnd - 6), headEnd))) return false;
 
-  const tail = code.slice(close + 1);
+  const after = close + 1;
 
-  if (/^\s*=(?![=>])/u.test(tail) || /^\s*(?:of|in)\b/u.test(tail)) return true;
-  if (/^\s*:\s*(?:[A-Z{]|readonly\b)/u.test(tail)) return true;
-  if (!/^\s*[),]/u.test(tail)) return false;
+  if (testAt(TAIL_ASSIGN_OR_LOOP, code, after)) return true;
+  if (testAt(TAIL_TYPE, code, after)) return true;
+  if (!testAt(TAIL_PARAM_END, code, after)) return false;
 
-  const paren = enclosing(code, close + 1);
-  const end = paren === -1 ? -1 : closing(code, paren);
+  const paren = index.parent[open] ?? -1;
+  const end = paren === -1 ? -1 : (index.pair[paren] ?? -1);
 
-  return end !== -1 && /^\s*(?::[^;{}=]*)?(?:=>|\{)/u.test(code.slice(end + 1));
+  if (end === -1) return false;
+
+  const cached = fnBodyCache.get(end);
+
+  if (cached !== undefined) return cached;
+
+  const result = testAt(TAIL_FN_BODY, code, end + 1);
+
+  fnBodyCache.set(end, result);
+
+  return result;
 }
 
 /** The offsets of `ip` read through a `meta` key of a destructuring pattern. */
 function nestedMetaReads(code: string, raw: string): number[] {
+  const matches = [...raw.matchAll(META_KEY)];
+
+  if (matches.length === 0) return [];
+
+  const index = indexBrackets(code);
+  const patternCache = new Map<number, boolean>();
+  const fnBodyCache = new Map<number, boolean>();
   const offsets: number[] = [];
 
   // The key is looked up in the text that still has its strings (`'meta'`), the
   // structure in the copy with them blanked; the offsets are the same.
-  for (const match of raw.matchAll(META_KEY)) {
+  for (const match of matches) {
     const inner = match.index + match[0].length - 1;
-    const innerEnd = code.charAt(inner) === '{' ? closing(code, inner) : -1;
+    const innerEnd = code.charCodeAt(inner) === 123 ? (index.pair[inner] ?? -1) : -1;
 
     if (innerEnd === -1) continue;
 
@@ -470,43 +580,68 @@ function nestedMetaReads(code: string, raw: string): number[] {
     // from the text that still has its strings, so 'ip' and ['ip'] count too.
     let level = 0;
     let keys = '';
+    let segStart = inner + 1;
 
     for (let i = inner + 1; i < innerEnd; i += 1) {
-      const char = code.charAt(i);
+      const ch = code.charCodeAt(i);
 
-      if (char === '{') level += 1;
-      else if (char === '}') level -= 1;
-      else if (level === 0) keys += raw.charAt(i);
+      if (ch === 123) {
+        if (level === 0) {
+          if (i > segStart) keys += raw.slice(segStart, i);
+
+          const closeBrace = index.braceClose[i] ?? -1;
+
+          if (closeBrace !== -1 && closeBrace < innerEnd) {
+            i = closeBrace;
+            segStart = i + 1;
+            continue;
+          }
+
+          segStart = innerEnd;
+          break;
+        }
+
+        level += 1;
+
+        if (level === 0) segStart = i + 1;
+      } else if (ch === 125) {
+        if (level === 0 && i > segStart) keys += raw.slice(segStart, i);
+
+        level -= 1;
+
+        if (level === 0) segStart = i + 1;
+      }
     }
 
-    if (!/\bip\b/u.test(keys)) continue;
+    if (level === 0 && innerEnd > segStart) keys += raw.slice(segStart, innerEnd);
+    if (!IP_WORD.test(keys)) continue;
 
-    let open = enclosing(code, match.index);
+    const immediate = index.parent[inner] ?? -1;
 
-    while (open !== -1 && code.charAt(open) === '{') {
-      const parent = enclosing(code, open);
+    if (immediate === -1 || code.charCodeAt(immediate) !== 123) continue;
 
-      // A pattern nested in a property value of a wider pattern: judge the whole.
-      if (!before(code, open).endsWith(':') || code.charAt(parent) !== '{') break;
+    const root = index.outer[immediate] ?? immediate;
+    let isMetaPattern = patternCache.get(root);
 
-      open = parent;
+    if (isMetaPattern === undefined) {
+      let open = root;
+      let close = index.pair[open] ?? -1;
+
+      // An array pattern around it (`[{ meta: { ip } }] = rows`): judge the array.
+      while (close !== -1 && testAt(TAIL_CLOSE_BRACKET, code, close + 1)) {
+        const bracket = index.parent[open] ?? -1;
+
+        if (bracket === -1 || code.charCodeAt(bracket) !== 91) break;
+
+        open = bracket;
+        close = index.pair[bracket] ?? -1;
+      }
+
+      isMetaPattern = close !== -1 && isPattern(code, open, close, index, fnBodyCache);
+      patternCache.set(root, isMetaPattern);
     }
 
-    if (open === -1 || code.charAt(open) !== '{') continue;
-
-    let close = closing(code, open);
-
-    // An array pattern around it (`[{ meta: { ip } }] = rows`): judge the array.
-    while (close !== -1 && /^\s*\]/u.test(code.slice(close + 1))) {
-      const bracket = enclosing(code, open);
-
-      if (bracket === -1 || code.charAt(bracket) !== '[') break;
-
-      open = bracket;
-      close = closing(code, bracket);
-    }
-
-    if (close !== -1 && isPattern(code, open, close)) offsets.push(match.index);
+    if (isMetaPattern) offsets.push(match.index);
   }
 
   return offsets;
@@ -1234,8 +1369,9 @@ describe('the per-IP key guard', () => {
     20_000,
   );
 
-  // The flat destructuring patterns and the line mapping. Before they were scanned
-  // once, a `{` followed by a run of `ip ` took about 12 s at 100 KB, and a single
+  // The flat and nested destructuring patterns and the line mapping. Before they
+  // were scanned in one pass, a `{` followed by a run of `ip ` took about 12 s
+  // at 100 KB, `{meta:{ip}}=a ` repeated took about 5.7 s at 100 KB, and a single
   // line of hits took seconds to map to lines (about 2 s at 1 MB). The limit is
   // relative: a run may take at most 12 times a run over the same amount of
   // ordinary code, plus a second, so a slow CI machine does not fail it while a
@@ -1248,6 +1384,7 @@ describe('the per-IP key guard', () => {
     ['one line of destructures of meta', 2_000_000, '', '{ip}=meta ', ''],
     ['one line of typed destructures', 2_000_000, '', '{ip}: RequestMeta ', ''],
     ['one line of member reads', 2_000_000, '', 'meta.ip ', ''],
+    ['one line of nested meta destructures', 1_000_000, '', '{meta:{ip}}=a ', ''],
   ])(
     'reads %s in linear time',
     (_, size, head, unit, tail) => {
