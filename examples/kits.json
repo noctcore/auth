@@ -27,6 +27,13 @@
       "adapter": "@noctcore/auth-trpc",
       "stores": ["@noctcore/auth-prisma"],
       "docsPage": "build/trpc"
+    },
+    {
+      "name": "Next.js with Drizzle",
+      "directory": "nextjs-drizzle",
+      "adapter": "@noctcore/auth-nextjs",
+      "stores": ["@noctcore/auth-drizzle"],
+      "docsPage": "build/nextjs"
     }
   ]
 }
