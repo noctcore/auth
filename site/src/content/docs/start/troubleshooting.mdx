@@ -203,9 +203,9 @@ Each entry gives what you see (a message, a result code or a behaviour), what ca
 
 <a id="redis-down"></a>
 
-**You see.** Requests that need a session or a counter answer `internal` (or fail with a 500), and the log has a line such as `redis: <ErrorName>`. At startup the Getting started Redis client fails with `Redis was not ready within 10 seconds`.
+**You see.** Requests that need a session or a counter answer `internal` (or fail with a 500), and the log has a line such as `redis: <ErrorName>`.
 
-**Cause.** Redis holds the sessions and the rate-limit counters on the Prisma path. When it cannot be reached the store call fails, and the library fails closed: a session check that cannot finish signs no one in, and the adapters answer `internal`. The client in the sample is bounded (offline queue off, short timeouts), so the failure is quick instead of a hang of over a minute.
+**Cause.** Redis holds the sessions and the rate-limit counters on the Prisma path. When it cannot be reached the store call fails, and the library fails closed: a session check that cannot finish signs no one in, and the adapters answer `internal`. The client in the Getting started sample is bounded (`maxRetriesPerRequest` 1, `connectTimeout` 2 s, every command limited to 1 s by `commandTimeout`), so the failure is quick instead of a hang of over a minute. The [node server guide](/auth/build/node-server/) client is bounded further: it also turns the offline queue off and waits for Redis at startup.
 
 **Fix.** Check `REDIS_URL`, the network and that Redis runs. Keep `maxmemory-policy noeviction` on it. Do not catch the store error and carry on as signed in. Catch it where you answer the request, answer 503, and log only the error name.
 
