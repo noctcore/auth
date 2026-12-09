@@ -70,7 +70,7 @@ The plugin looks the provider and its subject up first. A linked subject signs i
 
 ### Linking from inside a session
 
-`authorizeLink` needs a live session with fresh authentication, of an account whose own address is verified, and the callback must arrive in that same session, still fresh. The provider's address plays no part: the signed-in owner chose the provider account.
+`authorizeLink` needs a live session with fresh authentication, of an account whose own address is verified, and the callback must arrive in that same session, still fresh. An account whose own address is not verified is refused with `email_unverified` (at `authorizeLink`, and again at the callback if the address became unverified in between), so a UI can ask the signed-in user to confirm their address first; the audit row records `oauth.link_refused` with the reason `email_unverified`. The provider's address plays no part: the signed-in owner chose the provider account.
 
 ### The flow is bound to one browser and used once
 

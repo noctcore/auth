@@ -82,6 +82,14 @@ Every `authorize` writes the flow's state to the token store, also for visitors 
 | `algorithms` | `['RS256']` | Add `ES256`, `PS256` or `EdDSA` only when your provider signs with them. |
 | `cacheTtl` | `'1h'` | How long the discovery document and key set are kept, at most a day. |
 
+When a provider is optional at startup (for example credentials are only set in some environments, so `oauth()` is added to `plugins` conditionally), use `oauthFlows(auth)` from `@noctcore/auth/oauth` to read the flows as `OAuthFlows | null` without a type cast:
+
+```ts
+import { oauthFlows, type OAuthFlows } from '@noctcore/auth/oauth';
+
+const flows: OAuthFlows | null = oauthFlows(auth);
+```
+
 ## Named providers
 
 Google, GitHub and Discord each have a setup page: how to register the app, the scopes, the redirect URI, and what the provider vouches for.
@@ -101,8 +109,8 @@ Each one supplies only its endpoints and the identity; the state, PKCE S256, the
 | Flow | Answers | Refusals |
 | --- | --- | --- |
 | `authorize({ provider, returnTo?, rememberMe?, meta })` | `{ url, cookie }`: set the cookie, redirect to `url` | `oauth_failed` (unknown provider, provider unreachable), `rate_limited` |
-| `authorizeLink({ session, provider, returnTo?, meta })` | the same | `fresh_auth_required`, `forbidden` (the account's address is unverified), `oauth_account_in_use` (a provider of this kind is linked already), `oauth_failed`, `rate_limited` |
-| `callback({ provider, params, cookieHeader, session?, meta })` | `{ kind: 'session', session, created }`, `{ kind: 'challenge', challenge, methods }` or `{ kind: 'linked' }`, each with `returnTo`; and always `clearStateCookie` | `oauth_failed`, `oauth_link_required`, `oauth_account_in_use`, `account_locked`, `fresh_auth_required`, `rate_limited`, `email_domain_not_allowed` (a new account's address is at a domain `email.domainPolicy` denies), and any refusal of the session |
+| `authorizeLink({ session, provider, returnTo?, meta })` | the same | `fresh_auth_required`, `email_unverified` (the account's address is unverified), `oauth_account_in_use` (a provider of this kind is linked already), `oauth_failed`, `rate_limited` |
+| `callback({ provider, params, cookieHeader, session?, meta })` | `{ kind: 'session', session, created }`, `{ kind: 'challenge', challenge, methods }` or `{ kind: 'linked' }`, each with `returnTo`; and always `clearStateCookie` | `oauth_failed`, `oauth_link_required`, `oauth_account_in_use`, `email_unverified` (a link flow whose account's address is unverified), `account_locked`, `fresh_auth_required`, `rate_limited`, `email_domain_not_allowed` (a new account's address is at a domain `email.domainPolicy` denies), and any refusal of the session |
 | `unlink({ session, provider, meta })` | | `fresh_auth_required`, `forbidden` (not linked), `last_sign_in_method` |
 | `accounts(session)` | the linked providers, without tokens | `session_expired` |
 | `providerTokens({ session, provider })` | the decrypted tokens, or `null` when none are kept | `session_expired` |
@@ -113,7 +121,7 @@ Serve the callback route on the exact `redirectUri`, pass it the raw query, and 
 
 ## Linking from a session
 
-A signed-in user links a provider through `authorizeLink`, which needs fresh authentication and a verified address. The callback must arrive in the same session that started it, still fresh; the link then belongs to that account, or answers `oauth_account_in_use` when the provider account is linked to someone else. `unlink` also needs fresh authentication, and refuses to remove the last way in of an account with no password (`last_sign_in_method`). The [Account linking](/auth/learn/account-linking/) page has the whole rules table.
+A signed-in user links a provider through `authorizeLink`, which needs fresh authentication and a verified address (an unverified account is refused with `email_unverified`). The callback must arrive in the same session that started it, still fresh and verified (otherwise `email_unverified`); the link then belongs to that account, or answers `oauth_account_in_use` when the provider account is linked to someone else. `unlink` also needs fresh authentication, and refuses to remove the last way in of an account with no password (`last_sign_in_method`). The [Account linking](/auth/learn/account-linking/) page has the whole rules table.
 
 Every outcome writes an audit row: `oauth.linked`, `oauth.unlinked` (with the revocation as the reason when securing the account removed it, or `link_raced` when a link written while the account was being secured was taken back), `oauth.link_refused`, `oauth.failed` (with the reason), `login.success` with the provider, and `register.created` for an account made by a provider sign-in.
 

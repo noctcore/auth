@@ -231,7 +231,7 @@ Some of these answers are not procedures. The provider's redirect back is a `GET
 
 <Code code={pluginsTs} lang="ts" title="src/plugins.ts" />
 
-The OAuth plugin's four public codes are mapped by `toTRPCError` like the rest: `oauth_failed` to `BAD_REQUEST` (as is `email_domain_not_allowed`, which a callback answers when the account it would create is at a denied domain), and `oauth_link_required`, `oauth_account_in_use` and `last_sign_in_method` to `CONFLICT`.
+The OAuth plugin's public codes are mapped by `toTRPCError` like the rest: `oauth_failed` to `BAD_REQUEST` (as is `email_domain_not_allowed`, which a callback answers when the account it would create is at a denied domain), `email_unverified` to `FORBIDDEN`, and `oauth_link_required`, `oauth_account_in_use` and `last_sign_in_method` to `CONFLICT`.
 
 ## Errors
 
