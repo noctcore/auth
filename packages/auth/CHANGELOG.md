@@ -1,5 +1,19 @@
 # @noctcore/auth
 
+## 0.17.0
+
+Release notes for every `@noctcore/auth*` package in 0.17.0, with the full text of each entry: [v0.17.0](https://github.com/noctcore/auth/releases/tag/v0.17.0).
+
+### Minor Changes
+
+- Invitations created before 0.6.0 are no longer accepted: the keyed-hash fallback lookup is removed. ([#507](https://github.com/noctcore/auth/pull/507))
+
+  **Behaviour change:** an invitation created before 0.6.0 (stored under an HMAC of the server secret) now answers `invalid_token`, with `unknown_token` in the audit trail, and spends a per-IP hit like any unknown token. An invitation lives at most 30 days from the day it was created, so an app that upgraded to 0.6 on release (2026-11-19) has none left after 2026-12-19. An app still on 0.5.x that upgrades straight to this release loses its pending pre-0.6 invitations at deploy.
+
+  **Action needed:** revoke and invite again for every invitation created before 0.6.0 that is still pending. `previousSecret` no longer covers them: the 0.7.0 notes said it would, and it does not. Invitations created since 0.6.0 are stored as a plain SHA-256 and are not affected.
+
+- Point the built-in OAuth providers at another base: `baseUrl` and `apiUrl` on `github()` (GitHub Enterprise Server, test stand-ins), `baseUrl` on `discord()` and `issuer` on `google()`. ([#508](https://github.com/noctcore/auth/pull/508), [docs](https://noctcore.github.io/auth/build/github/))
+
 ## 0.16.1
 
 No changes of its own: every `@noctcore/auth*` package is released together. See the [0.16.1 release notes](https://github.com/noctcore/auth/releases/tag/v0.16.1).

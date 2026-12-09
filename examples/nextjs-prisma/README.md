@@ -2,7 +2,7 @@
 
 A Next.js 16 app on `@noctcore/auth-nextjs`: email verification, two-step sign-in with remembered devices and recovery codes, GitHub sign-in, and API keys for scripts. Forms post to Server Actions wrapped by `nextAuth.action`, Route Handlers are wrapped by `nextAuth.route`, and the proxy only checks that a cookie is there.
 
-> Tested against @noctcore/auth 0.16.1 in CI. [Report a problem](https://github.com/noctcore/auth/issues/new?labels=area%3A+example)
+> Tested against @noctcore/auth 0.17.0 in CI. [Report a problem](https://github.com/noctcore/auth/issues/new?labels=area%3A+example)
 
 <!-- noctcore-auth-rules:start -->
 
@@ -25,10 +25,10 @@ Before you go live, read [Going to production](https://noctcore.github.io/auth/s
 | Node.js | >=22.12 |
 | @fontsource-variable/manrope | 5.3.0 |
 | @fontsource/dm-mono | 5.3.0 |
-| @noctcore/auth | ^0.16.1 |
-| @noctcore/auth-nextjs | ^0.16.1 |
-| @noctcore/auth-prisma | ^0.16.1 |
-| @noctcore/auth-redis | ^0.16.1 |
+| @noctcore/auth | ^0.17.0 |
+| @noctcore/auth-nextjs | ^0.17.0 |
+| @noctcore/auth-prisma | ^0.17.0 |
+| @noctcore/auth-redis | ^0.17.0 |
 | @node-rs/argon2 | 2.2.2 |
 | @playwright/test | 1.65.2 |
 | @prisma/adapter-pg | 7.10.1 |

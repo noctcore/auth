@@ -7,6 +7,36 @@ Every `@noctcore/auth*` package shares one version, so one section covers all of
 > [!WARNING]
 > Early 0.x releases are not meant for production apps yet. The API may have breaking changes before 1.0.
 
+## 0.17.0 (2026-12-09)
+
+### Behaviour changes and actions needed
+
+- `@noctcore/auth`, `@noctcore/auth-prisma`: Invitations created before 0.6.0 are no longer accepted: the keyed-hash fallback lookup is removed. ([#507](https://github.com/noctcore/auth/pull/507))
+
+  **Behaviour change:** an invitation created before 0.6.0 (stored under an HMAC of the server secret) now answers `invalid_token`, with `unknown_token` in the audit trail, and spends a per-IP hit like any unknown token. An invitation lives at most 30 days from the day it was created, so an app that upgraded to 0.6 on release (2026-11-19) has none left after 2026-12-19. An app still on 0.5.x that upgrades straight to this release loses its pending pre-0.6 invitations at deploy.
+
+  **Action needed:** revoke and invite again for every invitation created before 0.6.0 that is still pending. `previousSecret` no longer covers them: the 0.7.0 notes said it would, and it does not. Invitations created since 0.6.0 are stored as a plain SHA-256 and are not affected.
+
+  <details><summary>Details</summary>
+
+  The comment on the `AuthInvitation` model in the shipped Prisma schema no longer says old rows are accepted. The model itself is unchanged.
+
+  </details>
+
+### New
+
+- `@noctcore/auth`: Point the built-in OAuth providers at another base: `baseUrl` and `apiUrl` on `github()` (GitHub Enterprise Server, test stand-ins), `baseUrl` on `discord()` and `issuer` on `google()`. ([#508](https://github.com/noctcore/auth/pull/508), [docs](https://noctcore.github.io/auth/build/github/))
+
+  <details><summary>Details</summary>
+
+  Each base is checked when the provider is created, on the parsed URL: `https:`, or plain `http:` only on a loopback host (`localhost`, `127.0.0.0/8` or `[::1]`), with no user name, password, query, fragment, space or control character. Anything else throws `AuthConfigError`, so a production config cannot send the code exchange or an access token over plain http. A path is kept (an Enterprise Server API lives at `/api/v3`) and trailing slashes are removed. The plugin's HTTP client calls plain http only on the exact loopback origins of the provider in hand: another provider, a discovery document or a custom provider cannot use them.
+
+  The issuer follows the base. Accounts made through an Enterprise Server or a stand-in store its base as their issuer, so they never sign in through the public provider (`issuer_changed`), a callback's `iss` must name the configured base, and a Google stand-in's ID token must carry the configured issuer exactly, without the `accounts.google.com` spelling. `github()` refuses a half-set `baseUrl` and `apiUrl` pair; the two are not checked against each other, so they must name the same instance.
+
+  With none of these options, every endpoint, issuer and API URL is the same as before. An end-to-end suite can drop its `http.fetch` rewrite of the provider hosts and set the base instead.
+
+  </details>
+
 ## 0.16.1 (2026-12-09)
 
 ### Behaviour changes and actions needed
