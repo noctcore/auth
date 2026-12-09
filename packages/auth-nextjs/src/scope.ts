@@ -15,7 +15,7 @@
  * entry. So the client is the entry `trustedHops` from the right, counting
  * Next.js itself as the first when no proxy is configured.
  */
-import { headers as nextHeaders, cookies as nextCookies } from 'next/headers';
+import { headers as nextHeaders, cookies as nextCookies } from 'next/headers.js';
 import {
   clientIp,
   NO_STORE as CORE_NO_STORE,
