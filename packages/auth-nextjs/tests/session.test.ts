@@ -277,3 +277,101 @@ describe('csrfToken', () => {
     expect(next.csrfHeaderName).toBe('x-csrf-token');
   });
 });
+
+describe('requestMeta', () => {
+  it('awaits connection() so a Server Component reading meta is never prerendered', async () => {
+    const { next } = setup();
+    const browser = new Browser();
+    const before = connections.count;
+
+    await browser.render(() => next.requestMeta());
+
+    expect(connections.count).toBe(before + 1);
+  });
+
+  it('matches action meta on spoofed X-Forwarded-For chains for trustedHops 0, 1 and 2', async () => {
+    const cases: readonly {
+      readonly trustedHops: number;
+      readonly forwardedFor: string | null;
+      readonly expectedIp: string;
+    }[] = [
+      // Spoofed left entries are ignored; with 0 or 1 hops, Next.js or the single
+      // proxy wrote the rightmost entry.
+      {
+        trustedHops: 0,
+        forwardedFor: '198.51.100.1, 203.0.113.50, 10.0.0.1',
+        expectedIp: '10.0.0.1',
+      },
+      {
+        trustedHops: 1,
+        forwardedFor: '198.51.100.1, 203.0.113.50, 10.0.0.1',
+        expectedIp: '10.0.0.1',
+      },
+      {
+        trustedHops: 2,
+        forwardedFor: '198.51.100.1, 203.0.113.50, 10.0.0.1',
+        expectedIp: '203.0.113.50',
+      },
+      {
+        trustedHops: 2,
+        forwardedFor: '203.0.113.50, 10.0.0.1',
+        expectedIp: '203.0.113.50',
+      },
+      {
+        trustedHops: 1,
+        forwardedFor: null,
+        expectedIp: 'unknown',
+      },
+      {
+        trustedHops: 2,
+        forwardedFor: 'not-an-ip, 10.0.0.1',
+        expectedIp: 'unknown',
+      },
+    ];
+
+    for (const { trustedHops, forwardedFor, expectedIp } of cases) {
+      const { next } = setup({ trustedHops });
+      const browser = new Browser();
+      const action = next.action(({ meta }) => meta, { session: 'optional', csrf: 'origin' });
+
+      const overrides = {
+        'x-forwarded-for': forwardedFor,
+        'user-agent': 'page-ua',
+      };
+
+      const pageMeta = await browser.render(() => next.requestMeta(), overrides);
+      const actionMeta = await browser.act(action, [], overrides);
+
+      expect(actionMeta).toMatchObject({ ip: expectedIp, userAgent: 'page-ua' });
+      expect(pageMeta).toEqual({ ip: expectedIp, userAgent: 'page-ua' });
+    }
+  });
+
+  it('includes origin when present and defaults missing user-agent to empty string', async () => {
+    const { next } = setup({ trustedHops: 1 });
+    const browser = new Browser();
+
+    const withOrigin = await browser.render(() => next.requestMeta(), {
+      'x-forwarded-for': '203.0.113.9',
+      origin: 'http://app.test',
+      'user-agent': null,
+    });
+
+    expect(withOrigin).toEqual({
+      ip: '203.0.113.9',
+      userAgent: '',
+      origin: 'http://app.test',
+    });
+
+    const withoutOrigin = await browser.render(() => next.requestMeta(), {
+      'x-forwarded-for': '203.0.113.9',
+      origin: null,
+      'user-agent': 'curl/8',
+    });
+
+    expect(withoutOrigin).toEqual({
+      ip: '203.0.113.9',
+      userAgent: 'curl/8',
+    });
+  });
+});

@@ -12,13 +12,13 @@
  */
 import { cache } from 'react';
 import { connection } from 'next/server.js';
-import type { AuthUser } from '@noctcore/auth';
+import type { AuthUser, RequestMeta } from '@noctcore/auth';
 import { createAction } from './action';
 import { handOut } from './csrf';
 import { resolveOptions, type NextAuthOptions } from './options';
 import { createPresenceProxy, type PresenceProxyOptions } from './proxy';
 import { createRoute } from './route';
-import { viewFromNextHeaders } from './scope';
+import { headersFromNext, requestMeta as buildRequestMeta, viewFromNextHeaders } from './scope';
 import {
   assertGuardOptions,
   guard,
@@ -93,6 +93,18 @@ export function createNextAuth<U extends AuthUser = AuthUser, A = unknown>(
       checks: Omit<GuardOptions, 'role'> = {},
     ): Promise<GuardResult<SignedIn<U, A>>> {
       return requireSession({ ...checks, role });
+    },
+
+    /**
+     * Request metadata (client IP through `trustedHops`, user agent and
+     * origin) for a Server Component, built from `headers()` with the same
+     * rule `action()` and `route()` use. Awaits `connection()` so a page that
+     * calls it renders per request and is never prerendered.
+     */
+    async requestMeta(): Promise<RequestMeta> {
+      await connection();
+
+      return buildRequestMeta(await headersFromNext(), options.trustedHops);
     },
 
     /**

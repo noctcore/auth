@@ -54,6 +54,16 @@ export function fromRequest(request: Request): RequestScope & { readonly written
 }
 
 /**
+ * The request headers of a Server Component or Server Action, from
+ * `next/headers`, read-only and without reading `cookies()`.
+ */
+export async function headersFromNext(): Promise<RequestView> {
+  const headers = await nextHeaders();
+
+  return { header: (name) => headers.get(name) ?? undefined, cookieHeader: null };
+}
+
+/**
  * The request behind a Server Component or a Server Action, from
  * `next/headers`, read-only. Cookies are read through `cookies()`, not the
  * `Cookie` header, so a page rendered after a Server Action set a cookie
@@ -62,10 +72,10 @@ export function fromRequest(request: Request): RequestScope & { readonly written
  * uses cannot be planted twice, and a mismatch only ever fails the check.
  */
 export async function viewFromNextHeaders(): Promise<RequestView> {
-  const [headers, jar] = await Promise.all([nextHeaders(), nextCookies()]);
+  const [view, jar] = await Promise.all([headersFromNext(), nextCookies()]);
 
   return {
-    header: (name) => headers.get(name) ?? undefined,
+    ...view,
     cookieHeader: jar
       .getAll()
       .map(({ name, value }) => `${name}=${encodeURIComponent(value)}`)
