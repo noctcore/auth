@@ -1,3 +1,4 @@
+import { oauthFlows } from '@noctcore/auth/oauth';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
@@ -6,7 +7,7 @@ import { Check, Field } from '@/app/ui/field';
 import { readNotice, type SearchParams } from '@/app/ui/notice';
 import { Screen } from '@/app/ui/screen';
 import { Submit } from '@/app/ui/submit';
-import { nextAuth, oauthFlows } from '@/lib/auth';
+import { auth, nextAuth } from '@/lib/auth';
 import { csrfField } from '@/lib/csrf';
 import { login } from './actions';
 
@@ -15,7 +16,7 @@ export const metadata: Metadata = { title: 'Sign in' };
 export default async function LoginPage({ searchParams }: { readonly searchParams: SearchParams }) {
   if (await nextAuth.getSession()) redirect('/account');
 
-  const github = oauthFlows() !== null;
+  const github = oauthFlows(auth) !== null;
 
   return (
     <Screen

@@ -1,3 +1,4 @@
+import { oauthFlows } from '@noctcore/auth/oauth';
 import type { Metadata } from 'next';
 import { redirect } from 'next/navigation';
 import type { ReactNode } from 'react';
@@ -6,7 +7,7 @@ import { Field } from '@/app/ui/field';
 import { readNotice, type SearchParams } from '@/app/ui/notice';
 import { Screen } from '@/app/ui/screen';
 import { Submit } from '@/app/ui/submit';
-import { auth, nextAuth, oauthFlows } from '@/lib/auth';
+import { auth, nextAuth } from '@/lib/auth';
 import { FRESH_AUTH_MINUTES } from '@/lib/config';
 import { csrfField } from '@/lib/csrf';
 import { deviceName, timeAgo } from '@/lib/device';
@@ -54,7 +55,7 @@ export default async function AccountPage({
   if (!signedIn.ok) redirect('/login?notice=session-ended');
 
   const { session, user } = signedIn.value;
-  const flows = oauthFlows();
+  const flows = oauthFlows(auth);
 
   const [sessions, linked, csrf] = await Promise.all([
     auth.sessions.list(session),
@@ -162,7 +163,8 @@ export default async function AccountPage({
               >
                 <Submit label="Unlink" busy="Unlinking…" tone="danger" />
               </ActionForm>
-            ) : user.emailVerified ? (
+            ) : (
+              // Linking an unconfirmed account answers `email_unverified`, shown in the form.
               <ActionForm
                 action={linkGitHub}
                 csrf={csrf}
@@ -171,11 +173,6 @@ export default async function AccountPage({
               >
                 <Submit label="Link GitHub" busy="Opening GitHub…" tone="secondary" />
               </ActionForm>
-            ) : (
-              // The plugin links a provider only to an account whose address is confirmed.
-              <p className="method-note">
-                <a href="#email-heading">Confirm your address</a> to link GitHub.
-              </p>
             )}
           </div>
         </Block>

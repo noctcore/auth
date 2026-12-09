@@ -1,11 +1,12 @@
 'use server';
 
 import type { CookieSpec } from '@noctcore/auth';
+import { oauthFlows } from '@noctcore/auth/oauth';
 import { revalidatePath } from 'next/cache';
 import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import type { ActionState } from '@/app/ui/action-form';
-import { auth, nextAuth, oauthFlows } from '@/lib/auth';
+import { auth, nextAuth } from '@/lib/auth';
 import { field } from '@/lib/form';
 import { githubAuthorizeQuery } from '@/lib/redirect';
 
@@ -92,7 +93,7 @@ async function writeCookie(cookie: CookieSpec): Promise<void> {
 
 export const linkGitHub = nextAuth.action(
   async ({ signedIn, meta }, _previous: ActionState, _form: FormData): Promise<ActionState> => {
-    const flows = oauthFlows();
+    const flows = oauthFlows(auth);
 
     if (!flows) return { ok: false, code: 'forbidden' };
 
@@ -102,7 +103,7 @@ export const linkGitHub = nextAuth.action(
       meta,
     });
 
-    // `oauth_account_in_use` and the like; the guard already asked for a fresh proof.
+    // `email_unverified`, `oauth_account_in_use` and the like; the guard already asked for a fresh proof.
     if (!result.ok) return { ok: false, code: result.code };
 
     // The state cookie binds the flow to this browser; then on to GitHub,
@@ -115,7 +116,7 @@ export const linkGitHub = nextAuth.action(
 
 export const unlinkGitHub = nextAuth.action(
   async ({ signedIn, meta }, _previous: ActionState, _form: FormData): Promise<ActionState> => {
-    const flows = oauthFlows();
+    const flows = oauthFlows(auth);
 
     if (!flows) return { ok: false, code: 'forbidden' };
 

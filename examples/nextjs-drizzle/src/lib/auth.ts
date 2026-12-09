@@ -98,13 +98,6 @@ export const auth = createAuth({
   plugins: githubSignIn ? [githubSignIn] : [],
 });
 
-type OAuthFlows = ReturnType<NonNullable<ReturnType<typeof oauth>['flows']>>;
-
-/** The OAuth flows, or null when GitHub sign-in is off (no plugin, so no `auth.oauth`). */
-export function oauthFlows(): OAuthFlows | null {
-  return (auth as Partial<Record<'oauth', OAuthFlows>>).oauth ?? null;
-}
-
 export const nextAuth = createNextAuth({
   auth,
   trustedHops: config.trustedHops,
