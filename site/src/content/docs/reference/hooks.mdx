@@ -10,8 +10,10 @@ A hook is a function the core calls at a fixed point of a flow. Hooks come from 
 A hook that refuses returns `refuse(reason, code)`. The `code` reaches the client and defaults to `invalid_credentials`; the `reason` goes to the audit row only. A hook can add a refusal or an attribute, never skip a core check: the core runs its own checks before and after the hooks whatever they return. The full story of the frozen views and the order inside a sign-in is in [What the hooks do](/auth/reference/configuration/#what-the-hooks-do); the order of events in a request is in [The request lifecycle](/auth/learn/request-lifecycle/).
 
 <Aside type="caution" title="Most hooks are not wrapped">
-  The core awaits twelve hooks without a `try`: a hook that throws makes the flow reject, and
-  nothing is granted. `validateRequest` rejects the same way when an `onSessionValidate` or
+  The core calls twelve hooks without a `try`. Eleven of them are awaited on the response path: a
+  hook that throws makes the flow reject, and nothing is granted. The twelfth,
+  `beforePasswordResetRequest`, runs off the response path, so a throw never rejects the request:
+  it is logged, or it rejects the job on your queue. `validateRequest` rejects the same way when an `onSessionValidate` or
   `sessionStanding` hook throws ([A190](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A190-a-broken-store-or-hook-read-as-signed-in.test.ts)).
   Five hooks are wrapped, and the rows say what a throw does there: `secondFactorActive` (on the
   OAuth path), `secureAccount`, `onSessionsRevoked`, `onPermanentLock` and `onBreachedPassword`.
@@ -55,7 +57,7 @@ A hook that refuses returns `refuse(reason, code)`. The `code` reaches the clien
 
 | Hook | Runs | Refuse or change | Awaited | Receives | Guide |
 | --- | --- | --- | --- | --- | --- |
-| `beforePasswordResetRequest` | When a reset is requested for an account, before the per-account mail budget. | Refuses silently: the request answers the same, the audit row carries your reason, and no mail is sent. | Awaited. | `{ user }`. `user` is a frozen view. | [Configuration](/auth/reference/configuration/#what-the-hooks-do) |
+| `beforePasswordResetRequest` | When a reset is requested for an account, before the per-account mail budget. | Refuses silently: the request answers the same, the audit row carries your reason, and no mail is sent. | Background: it runs inside `processPasswordReset`, on the app's `enqueue` queue or as a background task, never on the response path (`flows/password-reset-request.ts`). A throw is logged, or rejects the queue job; the request is not affected. | `{ user }`. `user` is a frozen view. | [Configuration](/auth/reference/configuration/#what-the-hooks-do) |
 | `passwordResetRequirements` | When a reset page checks its link (`inspectPasswordReset`). | Answers what applying the reset will ask for (`secondFactor: true`; any `true` wins) or a refusal (the first one answers the check). It must only read. | Awaited. | `{ user }`. `user` is a frozen view. | [Password reset](/auth/learn/password-reset/), [Configuration](/auth/reference/configuration/#what-the-hooks-do) |
 | `beforePasswordReset` | When a reset is applied, after the new password passed the policy and before it is hashed. A second-factor plugin demands its code here. | Refuses, with your code (`invalid_credentials` by default). | Awaited. | `{ user, secondFactor, meta }`. `user` is a frozen view. | [Password reset](/auth/learn/password-reset/) |
 | `beforePasswordChange` | When a password change is applied, after the current password was checked and the new one passed the policy and was hashed. | Refuses; the audit row is `password.change_failed`. | Awaited. | `{ user, session, secondFactor, meta }`. `user` and `session` are frozen views. | [Configuration](/auth/reference/configuration/#what-the-hooks-do) |

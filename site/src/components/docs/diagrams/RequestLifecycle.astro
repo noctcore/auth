@@ -46,7 +46,7 @@ const PANELS: Readonly<Record<Props['panel'], Panel>> = {
     steps: [
       { code: 'clientIp', note: 'ip, agent, origin' },
       { code: 'validateRequest', note: 'session or null', port: 'session store' },
-      { code: 'csrfAllowed', note: 'unsafe methods', refuses: '403 forbidden' },
+      { code: 'csrfRequestAllowed', note: 'unsafe methods', refuses: '403 forbidden' },
       { code: 'auth.<flow>', note: 'login, register, ...' },
       { code: 'Set-Cookie', note: 'written by the adapter' },
     ],
@@ -64,6 +64,13 @@ const PANELS: Readonly<Record<Props['panel'], Panel>> = {
     kicker: 'INSIDE auth.login, flows/login.ts',
     title: 'Inside a login: stores, throttle, hooks and audit',
     steps: [
+      { code: 'checkCaptcha', note: 'when a captcha is set', refuses: 'captcha failed' },
+      {
+        code: "rateLimit('login')",
+        note: 'the per-IP hit',
+        port: 'counter store',
+        refuses: 'rate limited',
+      },
       { code: 'findCredentialByEmail', note: 'same for any address', port: 'user store' },
       {
         code: 'gateLogin',
@@ -84,8 +91,8 @@ const PANELS: Readonly<Record<Props['panel'], Panel>> = {
     ],
     footer: 'after the answer: lock notice, breach check',
     description:
-      'A login reads the account from the user store by the normalised address, with the same calls for a known and an unknown address. ' +
-      'The throttle then checks the budgets and locks on the counter store, and a spent budget or a lock turns the request away. ' +
+      'A login first checks the captcha, when one is configured, and takes the per-IP rate limit hit on the counter store; either may turn the request away. It then reads the account from the user store by the normalised address, with the same calls for a known and an unknown address. ' +
+      'The throttle then checks the account budgets and locks on the counter store, and a spent budget or a lock turns the request away. ' +
       'The password is checked at the same cost for every address. The hooks run next, among them beforeSessionCreate, and a hook may refuse. ' +
       'Then the session is written to the session store under a key that is a hash of the token, the audit sink gets the login.success row, ' +
       'and the answer carries the session cookie. A lock notice mail and the breach check run after the answer, off the response path.',

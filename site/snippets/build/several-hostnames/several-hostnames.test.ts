@@ -10,26 +10,17 @@ import { allowedHost, hosts, originAllowed } from './hosts.ts';
 const password = 'correct horse battery staple';
 const meta = { ip: '203.0.113.7' };
 
-/** Two hosts, each with stores of its own, or the same stores when `shared` is set. */
-function setup(options: { shared?: boolean } = {}) {
+/** One user base served on both hosts: one set of stores and one secret. */
+function setup() {
   const hasher = plainHasher();
   const mailer = recordingMailer();
-  const made = new Map<string, ReturnType<typeof memoryStores>>();
-  const common = memoryStores();
+  const stores = memoryStores();
 
   const hostAuth = hostAuthFactory({
     hasher,
     mailer,
-    stores: (key) => {
-      if (options.shared) return common;
-
-      const stores = memoryStores();
-
-      made.set(key, stores);
-
-      return stores;
-    },
-    secret: (key) => `secret-of-${key}-which-is-at-least-32-bytes`,
+    stores,
+    secret: 'one-secret-for-the-user-base-at-least-32-bytes',
   });
 
   const factory = {
@@ -39,16 +30,11 @@ function setup(options: { shared?: boolean } = {}) {
     },
   };
 
-  /** An account on a host, written straight to that host's user store. */
-  async function addUser(key: string, email: string) {
-    // The instance first: a host's stores are made with it.
-    const auth = factory.forHost(key);
+  /** An account in the user store. */
+  async function addUser(email: string) {
+    const auth = factory.forHost('app.example');
 
     assert.ok(auth);
-
-    const stores = options.shared ? common : made.get(key);
-
-    assert.ok(stores, `no stores for ${key}`);
 
     const normalized = auth.normalizeEmail(email);
 
@@ -99,7 +85,7 @@ test('one instance per allowlisted host, made once, and none for any other host'
 test('a forged Host header changes no link: mail links come from the allowlisted origin', async () => {
   const { factory, mailer, addUser } = setup();
 
-  await addUser('app.example', 'ada@example.com');
+  await addUser('ada@example.com');
 
   // Not on the list: no instance, so no reset and no mail.
   assert.equal(factory.forHost('evil.example'), null);
@@ -130,23 +116,23 @@ test('a forged Host header changes no link: mail links come from the allowlisted
 
   assert.ok(eu);
 
-  await addUser('eu.example', 'grace@example.com');
+  await addUser('grace@example.com');
   await eu.requestPasswordReset({ email: 'grace@example.com', meta });
   await eu.flush();
 
-  assert.ok((mailer.last('password-reset')?.url ?? '').startsWith('https://eu.example/reset-password#'));
+  assert.ok(
+    (mailer.last('password-reset')?.url ?? '').startsWith('https://eu.example/reset-password#'),
+  );
 });
 
-test('the session cookie is host-only, and a session is not valid on the other host', async () => {
+test('the session cookie is host-only: no Domain, so the browser keeps it for one host', async () => {
   const { factory, addUser } = setup();
 
-  await addUser('app.example', 'ada@example.com');
+  await addUser('ada@example.com');
 
   const app = factory.forHost('app.example');
-  const eu = factory.forHost('eu.example');
 
   assert.ok(app);
-  assert.ok(eu);
 
   const login = await app.login({ email: 'ada@example.com', password, meta });
 
@@ -159,17 +145,44 @@ test('the session cookie is host-only, and a session is not valid on the other h
   assert.equal(cookie.attributes.secure, true);
   assert.equal(cookie.attributes.path, '/');
   assert.ok(!('domain' in cookie.attributes));
-
-  assert.equal((await app.validateRequest({ token: cookie.value, meta })).ok, true);
-
-  // The same token, handed to the other host's instance: its stores hold no such session.
-  assert.equal((await eu.validateRequest({ token: cookie.value, meta })).ok, false);
 });
 
-test('with one shared store the cookie scope is the only wall, so give each host its own', async () => {
-  const { factory, addUser } = setup({ shared: true });
+test('with shared stores, signing out everywhere on one host ends the session seen through the other', async () => {
+  const { factory, addUser } = setup();
 
-  await addUser('app.example', 'ada@example.com');
+  await addUser('ada@example.com');
+
+  const app = factory.forHost('app.example');
+  const eu = factory.forHost('eu.example');
+
+  assert.ok(app);
+  assert.ok(eu);
+
+  const first = await app.login({ email: 'ada@example.com', password, meta });
+  const second = await eu.login({ email: 'ada@example.com', password, meta });
+
+  assert.ok(first.ok && first.value.kind === 'session');
+  assert.ok(second.ok && second.value.kind === 'session');
+
+  const appToken = first.value.session.cookie.value;
+  const euToken = second.value.session.cookie.value;
+
+  const onApp = await app.validateRequest({ token: appToken, meta });
+
+  assert.ok(onApp.ok && onApp.value);
+  assert.equal((await eu.validateRequest({ token: euToken, meta })).ok, true);
+
+  await app.sessions.revokeAll({ session: onApp.value, meta });
+
+  // Both are over: the epoch lives in the shared session store.
+  assert.equal((await app.validateRequest({ token: appToken, meta })).ok, false);
+  assert.equal((await eu.validateRequest({ token: euToken, meta })).ok, false);
+});
+
+test('with shared stores a token that reaches the other host is valid there: the cookie scope is the wall', async () => {
+  const { factory, addUser } = setup();
+
+  await addUser('ada@example.com');
 
   const app = factory.forHost('app.example');
   const eu = factory.forHost('eu.example');
@@ -181,11 +194,59 @@ test('with one shared store the cookie scope is the only wall, so give each host
 
   assert.ok(login.ok && login.value.kind === 'session');
 
-  const token = login.value.session.cookie.value;
+  // Only a browser's host-only cookie keeps the token from being sent to the other host.
+  assert.equal(
+    (await eu.validateRequest({ token: login.value.session.cookie.value, meta })).ok,
+    true,
+  );
+});
 
-  // A token that reaches the other instance is valid there: only a browser's host-only
-  // cookie keeps it from going. Separate stores (or a key prefix) remove that dependence.
-  assert.equal((await eu.validateRequest({ token, meta })).ok, true);
+test('stores split per host, with one shared user store, leave a session alive after a revocation on the other host', async () => {
+  // The mistake the guide warns about: the epoch lives in the session store.
+  const hasher = plainHasher();
+  const users = memoryStores();
+  const perHost = new Map<string, ReturnType<typeof memoryStores>>();
+
+  const make = (key: string) => {
+    const own = memoryStores();
+
+    perHost.set(key, { ...own, users: users.users } as ReturnType<typeof memoryStores>);
+
+    return hostAuthFactory({
+      hasher,
+      mailer: recordingMailer(),
+      stores: perHost.get(key)!,
+      secret: 'one-secret-for-the-user-base-at-least-32-bytes',
+    });
+  };
+
+  const app = make('app').resolve('app.example')?.auth;
+  const eu = make('eu').resolve('eu.example')?.auth;
+
+  assert.ok(app);
+  assert.ok(eu);
+
+  const normalized = app.normalizeEmail('ada@example.com');
+
+  assert.ok(normalized);
+  await users.users.create({ email: normalized, passwordHash: await hasher.hash(password) });
+
+  const first = await app.login({ email: 'ada@example.com', password, meta });
+  const second = await eu.login({ email: 'ada@example.com', password, meta });
+
+  assert.ok(first.ok && first.value.kind === 'session');
+  assert.ok(second.ok && second.value.kind === 'session');
+
+  const onApp = await app.validateRequest({ token: first.value.session.cookie.value, meta });
+
+  assert.ok(onApp.ok && onApp.value);
+  await app.sessions.revokeAll({ session: onApp.value, meta });
+
+  // The session on the other host survives: do not split stores under one user base.
+  assert.equal(
+    (await eu.validateRequest({ token: second.value.session.cookie.value, meta })).ok,
+    true,
+  );
 });
 
 test('an unsafe request must come from the origin of its own host', () => {
@@ -221,7 +282,13 @@ function send(
 
   return new Promise((resolve, reject) => {
     const req = request(
-      { host: '127.0.0.1', port, method: options.method, path: options.path, headers: options.headers },
+      {
+        host: '127.0.0.1',
+        port,
+        method: options.method,
+        path: options.path,
+        headers: options.headers,
+      },
       (res) => {
         const chunks: Buffer[] = [];
 
@@ -239,12 +306,14 @@ function send(
 
 test('over HTTP, a forged Host is refused and forged forwarding headers change no link', async () => {
   const { hostAuth, mailer, addUser } = setup();
-  const server = createServer((req, res) => void handle(req, res, (host) => hostAuth.resolve(host)));
+  const server = createServer(
+    (req, res) => void handle(req, res, (host) => hostAuth.resolve(host)),
+  );
 
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
 
   try {
-    await addUser('app.example', 'ada@example.com');
+    await addUser('ada@example.com');
 
     const reset = (headers: Record<string, string>) =>
       send(server, {

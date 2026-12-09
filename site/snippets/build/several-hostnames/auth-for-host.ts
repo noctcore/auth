@@ -9,21 +9,25 @@ import { allowedHost, type HostSettings } from './hosts.ts';
 
 type Stores = AuthConfig<AuthUser, Record<string, never>, []>['stores'];
 
-/** What every host shares, and what is made per host. */
+/**
+ * What every host shares. One user base means one set of stores and one secret: a revocation,
+ * a lockout budget and a reset-link sweep must reach every host's instance. For fully separate
+ * user bases, make one factory per base.
+ */
 export interface HostDependencies {
   readonly hasher: PasswordHasher;
   readonly mailer: Mailer;
-  /** Called once per allowlisted host: its own stores, so its own key space. */
-  readonly stores: (hostKey: string) => Stores;
-  /** One secret per host: codes, device cookies and session handles of one never verify on another. */
-  readonly secret: (hostKey: string) => string;
+  /** The user, session, counter and token stores of the one user base all hosts serve. */
+  readonly stores: Stores;
+  /** The secret of that user base: keyed hashes made on one host must verify on the others. */
+  readonly secret: string;
 }
 
-function buildAuth(hostKey: string, settings: HostSettings, deps: HostDependencies) {
+function buildAuth(settings: HostSettings, deps: HostDependencies) {
   return createAuth({
-    stores: deps.stores(hostKey),
+    stores: deps.stores,
     password: { hasher: deps.hasher },
-    secret: deps.secret(hostKey),
+    secret: deps.secret,
     // Every link is the allowlisted origin plus a path: no request value reaches it.
     urls: {
       verifyEmail: (token) => `${settings.origin}/verify-email#${token}`,
@@ -56,7 +60,7 @@ export function hostAuthFactory(deps: HostDependencies) {
       let auth = instances.get(allowed.key);
 
       if (auth === undefined) {
-        auth = buildAuth(allowed.key, allowed.settings, deps);
+        auth = buildAuth(allowed.settings, deps);
         instances.set(allowed.key, auth);
       }
 
