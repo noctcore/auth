@@ -1,0 +1,224 @@
+---
+title: Troubleshooting
+description: Symptom, cause and fix for the failures you meet first, each with the exact message or code you see, a stable link, and the page that explains why.
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+:::caution[Pre-1.0]
+The packages are on npm, but they are not ready for production yet, and the API may change until 1.0.
+:::
+
+Each entry gives what you see (a message, a result code or a behaviour), what causes it, how to fix it, and the page that explains the rule. Every entry has an id that does not change when its heading is reworded, so an error message or a log line can link to `/auth/start/troubleshooting/#<id>`.
+
+<Aside type="note" title="About the result codes">
+  The client-visible result codes (`invalid_credentials`, `rate_limited` and the rest of `AuthErrorCode`) will get one generated row each (client code, audit reason, common cause, fix) once the result code catalogue ([#279](https://github.com/noctcore/auth/issues/279)) lands, with a docs test that every code has a row. That work is tracked in [#497](https://github.com/noctcore/auth/issues/497). Until then this page is written by hand, and it covers the causes people hit first. The OAuth reasons below are the audit reasons the plugin writes; they never reach the client, which only sees `oauth_failed`.
+</Aside>
+
+## Find your symptom
+
+| You see | Entry |
+| --- | --- |
+| Sign-in answers 200, the next request answers `session_expired` | [The cookie is not kept](#cookie-not-kept) |
+| The cookie is there, but a request from another page has none | [The cookie is not sent](#cookie-not-sent) |
+| `403` with `forbidden` on a `POST` | [CSRF refused](#csrf-forbidden) |
+| Every user shares one rate limit, or the audit trail shows your proxy's address | [Wrong client IP behind a proxy](#wrong-client-ip) |
+| `oauth_failed` on the callback | [OAuth state is missing or does not match](#oauth-state) |
+| The provider shows a redirect error before the callback | [`redirect_uri` mismatch](#redirect-uri-mismatch) |
+| A signed-in user is suddenly `session_expired` | [A session that was valid is gone](#session-gone) |
+| The right password is refused, or `rate_limited` with `retryAfterSeconds` | [A locked account](#locked-account) |
+| `check-your-email` and no mail arrives | [The mail is not sent](#mail-not-sent) |
+| The app throws `AuthConfigError` and does not start | [A startup check refuses a setting](#startup-refused) |
+| Sign-up answers `breached_password` | [A password is refused as breached](#breached-password) |
+| `invalid_token` on a code or a link | [A code or link is refused](#invalid-token) |
+| `internal` and a Redis error in the log | [Redis is down or unreachable](#redis-down) |
+| `internal` and a table or SQLSTATE error in the log | [The tables are missing](#tables-missing) |
+
+## Cookies
+
+### The cookie is not kept
+
+<a id="cookie-not-kept"></a>
+
+**You see.** `POST` sign-in answers 200 and carries a `Set-Cookie` header, but the next request answers `{"error":{"code":"session_expired"}}`, and the browser's storage panel shows no session cookie.
+
+**Cause.** The session cookie is `Secure` by default, and with `Secure` its name is `__Host-session`. A browser accepts a `__Host-` cookie only if it is `Secure`, has `Path=/` and has no `Domain`, so over plain HTTP (on any host that is not a local development host) the browser drops it. A `Domain` attribute added by a proxy or by your own code has the same effect.
+
+**Fix.** Serve the app over HTTPS and leave `session.cookie.secure` on. For plain-HTTP local development only, set `session: { cookie: { secure: false } }` (the [Getting started](/auth/start/getting-started/) sample does it whenever `NODE_ENV` is not `production`); that also drops the `__Host-` prefix, so never ship it. Do not set a `Domain` on the session cookie.
+
+**Why.** [Cookies and desktop shells](/auth/learn/cookies-and-desktop-shells/#__host--whenever-the-cookie-is-secure).
+
+### The cookie is not sent
+
+<a id="cookie-not-sent"></a>
+
+**You see.** The session cookie is stored, but a request from a page on another site, or a form post from another site, arrives with no session cookie and answers `session_expired`.
+
+**Cause.** The session cookie is `SameSite=Lax` by default: cross-site subrequests and form posts carry no session cookie, while a link into the site still does. This is the defence against cross-site requests working as designed.
+
+**Fix.** Serve the page and the API from the same site (a proxy path such as `/api` on the page's own origin is the usual way). An app with a desktop shell on another origin sets `SameSite` per origin and takes the rest of the CSRF defence along; follow the page below before changing `sameSite`.
+
+**Why.** [Cookies and desktop shells](/auth/learn/cookies-and-desktop-shells/#samesitelax-by-default).
+
+## Requests
+
+### CSRF refused
+
+<a id="csrf-forbidden"></a>
+
+**You see.** An unsafe request (`POST`, `PUT`, `PATCH`, `DELETE`) answers HTTP 403 with `{"error":{"code":"forbidden"}}`. Over tRPC the same refusal is the error `{"message":"forbidden","code":-32003,"data":{"code":"FORBIDDEN","httpStatus":403,...,"auth":{"code":"forbidden"}}}`. A `GET` is never refused this way.
+
+**Cause.** One of the checks failed, and the answer does not say which: the `Origin` header is missing (curl sends none) or is not in `csrf.allowedOrigins` (a different scheme, host or port counts as different), the browser's `Sec-Fetch-Site` says the request is cross-site, or the `X-CSRF-Token` header is missing, does not match the `csrf` cookie, or was made for another session. The token changes when the session changes, so a token read before sign-in does not work after it.
+
+**Fix.** Send `Origin` with the app's own origin and list exactly that origin in `csrf.allowedOrigins`. Make a `GET` first, so the CSRF cookie is set, send the cookie back (a cookie jar, or `credentials: 'include'` from a page), and send the token in the `x-csrf-token` header. After sign-in use the token the sign-in returned, or read the new cookie. The Getting started sample for `node:http` checks the origin only, so it asks for no token. Keep the checks on; do not turn them off to get a request through.
+
+**Why.** [CSRF](/auth/learn/csrf/).
+
+### Wrong client IP behind a proxy
+
+<a id="wrong-client-ip"></a>
+
+**You see.** Every user is rate limited together (`{"error":{"code":"rate_limited","retryAfterSeconds":...}}` for people who did nothing), or the audit trail and the session list show your proxy's address for everyone. In the opposite case, a client can pick its own address by sending an `X-Forwarded-For` header.
+
+**Cause.** `trustedHops` does not match the proxies you run. With too few hops the proxy's address is read as the client's; with too many, the client's own `X-Forwarded-For` entries are trusted, and one client gets a fresh limit on every request. An address that is missing altogether becomes the single IP `unknown`, shared by all such requests.
+
+**Fix.** Count the proxies between the internet and the app that append to `X-Forwarded-For` and set exactly that number (a CDN in front of a load balancer in front of the app is two), or pass the proxies' addresses where the adapter takes a list. Then check it: from outside, send a made-up `X-Forwarded-For: 192.0.2.1` and confirm the IP the app sees is your own public address. The NestJS adapter reads `TRUST_PROXY` through `trustedHopsFromEnv(process.env)` and refuses to boot in production without it; `true` is refused everywhere.
+
+**Why.** [Trust proxy and client IPs](/auth/learn/trust-proxy-and-client-ips/#finding-your-own-hop-count).
+
+## Sign-in with a provider
+
+### OAuth state is missing or does not match
+
+<a id="oauth-state"></a>
+
+**You see.** The callback answers `oauth_failed`. The client never learns more, and that is deliberate. The audit trail has an `oauth.failed` event whose reason is `state_cookie_missing` or `state_mismatch`.
+
+**Cause.** The flow is bound to the browser that started it: `authorize` sets one `__Host-` cookie (HttpOnly, `SameSite=Lax`, ten minutes) holding the state, and the callback needs that cookie and a state that matches the one in the query. It is missing when the callback is opened in another browser or profile, when more than ten minutes passed, when the callback's host differs from the host that started the flow (a `__Host-` cookie belongs to one host), or when the app is on plain HTTP and the browser dropped the cookie. A state that was already used (a double click, a replay) is refused as well.
+
+**Fix.** Start the flow and receive the callback on the same HTTPS host, in the same browser, and start again if the page sat open. Set `clearStateCookie` on every callback answer. Do not loosen the check: a state that does not match is what stops a callback made for someone else's flow.
+
+**Why.** [OAuth and OIDC](/auth/build/oidc/).
+
+### `redirect_uri` mismatch
+
+<a id="redirect-uri-mismatch"></a>
+
+**You see.** The provider's own page shows an error about the redirect URI before your callback runs (the wording is the provider's), or the provider refuses the code exchange.
+
+**Cause.** The plugin sends one fixed `redirectUri`, taken from configuration and never built from the request's `Host`, and the provider compares it with the one registered for the client. A different scheme, host, port, path or trailing slash does not match. Plain `http` is accepted only on a loopback host, for development.
+
+**Fix.** Register the exact `redirectUri` you configured with the provider, and serve your callback route on that exact URL. For several hostnames, register each one and configure each; do not derive the URI from the incoming request.
+
+**Why.** [OAuth and OIDC](/auth/build/oidc/).
+
+## Sessions and accounts
+
+### A session that was valid is gone
+
+<a id="session-gone"></a>
+
+**You see.** A user who was signed in gets `{"error":{"code":"session_expired"}}` with no sign-out of their own.
+
+**Cause.** A session ends when it passes its absolute lifetime (24 hours by default, 30 days with remember me), when it is idle too long (30 minutes by default, 7 days with remember me), or when it is revoked: sign out everywhere, a password reset or change, an email change, a lock, a removed member. It also ends if the store forgets it. A Redis that evicts keys can drop a revocation epoch or a session to make room, and a Redis restarted without persistence loses what it held.
+
+**Fix.** Find which one it was before changing a lifetime: look at the audit trail for a revocation and at the user's last activity. Run Redis with `maxmemory-policy noeviction` and give it enough memory. If sessions end too early for your users, change `absoluteTtl` or `idleTimeout` on purpose, with the cost in mind (a longer lifetime makes a stolen cookie worth more).
+
+**Why.** [Sessions and expiry](/auth/learn/sessions-and-expiry/#two-expiries-for-two-threats).
+
+### A locked account
+
+<a id="locked-account"></a>
+
+**You see.** After repeated wrong passwords, even the right password is refused. The answer is `{"error":{"code":"invalid_credentials"}}`, or `{"error":{"code":"rate_limited","retryAfterSeconds":60}}` (the number is the seconds left) when it is a spent budget.
+
+**Cause.** Login counts attempts per account and IP and per account, and an exhausted account budget locks the account for 5 minutes, then 15, then 45, capped at 1 hour. A lock looks like a wrong password on purpose, so the answer does not tell an attacker which addresses have accounts. `account_locked` appears only if the app set `throttle.lockout.revealLocked`.
+
+**Fix.** Wait for `retryAfterSeconds`, or let the owner reset the password: a completed reset lifts the temporary lock. Support code can lift a lock with `auth.lockout.clear({ email, meta })`. Do not raise the limits to stop a lock from showing up in a test; use a fresh account or the clear call.
+
+**Why.** [Brute force and lockout](/auth/learn/brute-force-and-lockout/#a-lock-looks-like-a-wrong-password).
+
+### A password is refused as breached
+
+<a id="breached-password"></a>
+
+**You see.** Sign-up or a password change answers `{"error":{"code":"breached_password"}}`.
+
+**Cause.** `password.breachCheck` is on (`pwnedPasswords()`), and the password was found in a known breach through the Have I Been Pwned range API. A famous passphrase counts: a well-known sample password is refused.
+
+**Fix.** Choose another password. In tests, use a long random one. The check fails open: when the service is down the password is accepted, and the outage is logged and written to the audit trail, so a refusal always means a real hit.
+
+**Why.** [Passwords](/auth/learn/passwords/#ask-whether-it-has-leaked).
+
+### A code or link is refused
+
+<a id="invalid-token"></a>
+
+**You see.** Verifying an address, resetting a password or accepting an invitation answers `{"error":{"code":"invalid_token"}}`.
+
+**Cause.** `invalid_token` covers an unknown, expired, used or exhausted token or code, all alike. The usual causes: the link was opened twice, the code was typed wrong too many times, a newer code replaced it (one live token per purpose), or it is older than its lifetime. A mail scanner that fetches a link cannot use it up when the page reads the token from the URL fragment and spends it only on a click.
+
+**Fix.** Ask for a new code or link. If your own page spends the token on load, move the spend to a button that sends a `POST`, with the token in the fragment.
+
+**Why.** [Email verification](/auth/learn/email-verification/#verify-on-a-click-never-on-a-fetch) and [Password reset](/auth/learn/password-reset/#one-live-token-spent-once).
+
+## Mail
+
+### The mail is not sent
+
+<a id="mail-not-sent"></a>
+
+**You see.** Sign-up answers `{"status":"check-your-email"}` (or `accepted` over tRPC) and no mail arrives. Or a reset is asked for and nothing comes.
+
+**Cause.** The package never sends mail: it hands each event to your `mailer.send` once, without waiting, and a `send` that throws or rejects does not fail the flow. The error goes to your `logger` as `Mailer failed`, and the mail is not retried. A task that is cut off by the background runner is logged as `Background task dropped: <label>`. Every answer is the same for a taken address, which gets an account-exists mail instead of a verification mail. The Getting started mailer only prints a `[mail]` line.
+
+**Fix.** Pass a `logger` to `createAuth` and look for `Mailer failed` and `Background task dropped`. Make `send` enqueue a job and return, and let the queue retry. A mail that failed still spent the account's hourly mail budget (3 an hour by default), so asking again may be refused until the window ends.
+
+**Why.** [Mail into your templates and queue](/auth/build/mail/#why-send-must-enqueue).
+
+## Startup and stores
+
+### A startup check refuses a setting
+
+<a id="startup-refused"></a>
+
+**You see.** The app stops at startup with an `AuthConfigError`, for example:
+
+- `secret is required (32 bytes or more)` or `secret must be at least 32 bytes`: Generate 32 random bytes or more (`openssl rand -hex 32`) and read it from your secret store. A longer string of one repeated character is not stronger; generate it.
+- `stores.users, stores.sessions, stores.tokens and stores.counters are required`: Pass all four stores. See [Pick your stack](/auth/start/choose-a-stack/).
+- `password.hasher is required`: Pass `argon2id()` from `@noctcore/auth/argon2`, or your own `PasswordHasher`.
+- `urls.resetPassword is required for link resets`: Pass the `urls` function that builds the link your page serves.
+- `csrf.allowedOrigins is empty` or `csrf.secrets needs at least one secret`: Give the adapter the app's origin and a CSRF secret that differs from `secret`.
+- `TRUST_PROXY must be set in production: the number of reverse proxies in front of the app (0 when none), or their addresses` (NestJS): Count your proxies and set the number or the addresses. Set `0` only when no proxy sits in front of the app.
+- `trustedHops must be a whole number of proxies from 0 to 16` (Next.js): Read the hop count from the environment as a whole number; an unset or non-numeric value is refused on purpose.
+- `The session store guards sessions up to ... ms, but sessions may last ... ms: raise the store's maxSessionTtl or lower session.rememberMeTtl`: Make the store's limit at least as long as the longest session, or shorten the session.
+
+**Cause.** `createAuth` and the adapters check the whole configuration once, at startup, and refuse a value that would be unsafe or meaningless. Every refusal names the key.
+
+**Fix.** Each refusal has a correct fix in the table. Relaxing the setting (a shorter secret, a trusted-everything proxy value, an empty origin list) would only move the failure to the first attack, so the fix is never to loosen it. The full list of what is checked is under [Startup checks](/auth/reference/configuration/#startup-checks).
+
+**Why.** [Configuration: startup checks](/auth/reference/configuration/#startup-checks).
+
+### Redis is down or unreachable
+
+<a id="redis-down"></a>
+
+**You see.** Requests that need a session or a counter answer `internal` (or fail with a 500), and the log has a line such as `redis: <ErrorName>`. At startup the Getting started Redis client fails with `Redis was not ready within 10 seconds`.
+
+**Cause.** Redis holds the sessions and the rate-limit counters on the Prisma path. When it cannot be reached the store call fails, and the library fails closed: a session check that cannot finish signs no one in, and the adapters answer `internal`. The client in the sample is bounded (offline queue off, short timeouts), so the failure is quick instead of a hang of over a minute.
+
+**Fix.** Check `REDIS_URL`, the network and that Redis runs. Keep `maxmemory-policy noeviction` on it. Do not catch the store error and carry on as signed in. Catch it where you answer the request, answer 503, and log only the error name.
+
+**Why.** [Sessions and expiry](/auth/learn/sessions-and-expiry/#a-check-that-fails-signs-no-one-in).
+
+### The tables are missing
+
+<a id="tables-missing"></a>
+
+**You see.** Sign-up or sign-in answers `{"error":{"code":"internal"}}` (HTTP 500) and the server's log has a database error. With Prisma it is `P2021` ("The table ... does not exist"). With Drizzle it is a `DrizzleAuthStoreError` such as `Drizzle counter store: the database refused the increment (SQLSTATE 42P01); check the tables and the column map against your schema`.
+
+**Cause.** The migration was not applied to the database the app connects to, or the connection reads another schema. The Drizzle stores name their tables unqualified, so they must be on the connection's `search_path`.
+
+**Fix.** Apply the migration to the same database (`prisma migrate dev` or `drizzle-kit migrate`), and check the `DATABASE_URL` the app really uses. See step 3 of [Getting started](/auth/start/getting-started/#3-create-the-tables).
+
+**Why.** [Drizzle stores](/auth/build/drizzle/#set-it-up) and [Running without Redis](/auth/build/without-redis/).
