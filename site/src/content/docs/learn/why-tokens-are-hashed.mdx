@@ -68,7 +68,7 @@ Whoever holds the store holds hashes, and to use one they would need a token tha
 
 **A token in use.** Whoever reads the cookie in the browser, a request body, a URL or a log of requests has the token itself, not its hash.
 
-- Put link tokens in the URL path or fragment and send `Referrer-Policy: no-referrer`.
+- Put link tokens in the URL fragment or path, never the query string, and send `Referrer-Policy: same-origin` (or `Referrer-Policy: no-referrer` on the token pages only; site-wide `no-referrer` makes plain HTML form posts send `Origin: null`, which breaks Server Actions and other `Origin` checks without JavaScript).
 - Keep secrets out of query strings: the tRPC adapter refuses a query whose input names one, attack [A029](https://github.com/noctcore/auth/blob/main/packages/auth-trpc/tests/attacks/A029-secret-in-a-query.test.ts).
 - Never log request bodies of the auth routes.
 

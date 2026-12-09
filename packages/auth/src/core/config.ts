@@ -262,7 +262,7 @@ export interface AuthConfig<U extends AuthUser, A, P extends readonly AuthPlugin
     readonly blockAfterRevert?: Duration;
   };
   readonly urls?: {
-    /** Required for link verification. Put the token in the path or fragment and set `Referrer-Policy: no-referrer`. */
+    /** Required for link verification. Put the token in the fragment or path and set `Referrer-Policy: same-origin` (or `no-referrer` on the token pages only; site-wide `no-referrer` sends `Origin: null` on plain form posts). */
     readonly verifyEmail?: (token: string) => string;
     /** Required for link resets. */
     readonly resetPassword?: (token: string) => string;
