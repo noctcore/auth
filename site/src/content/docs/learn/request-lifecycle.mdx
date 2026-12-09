@@ -13,8 +13,8 @@ import RequestLifecycle from '../../../components/docs/diagrams/RequestLifecycle
     is read first and which step is theirs.
   </Fragment>
   <Fragment slot="rule">
-    The adapter reads the request, the core decides, your router routes: the session is read, then
-    CSRF is checked, then a flow runs the throttle, the stores and the hooks and writes the audit row.
+    The adapter reads the request, the core decides, your router routes: the session is read (in Next.js, CSRF is
+    judged first), then CSRF is checked, then a flow runs the throttle, the stores and the hooks and writes the audit row.
   </Fragment>
   <Fragment slot="where">`flows/session-validation.ts` and `core/auth-core.ts`, called by an adapter.</Fragment>
 </InShort>
@@ -29,7 +29,7 @@ An adapter (the [Node server guide](/auth/build/node-server/), the tRPC, NestJS 
 
 <RequestLifecycle panel="request" />
 
-The order is the one the Node server guide ([`server.ts`](/auth/build/node-server/#routes)), the tRPC context and the NestJS CSRF middleware use: the session is read first, because the CSRF token is bound to the session (or, before sign-in, to a pre-session id).
+The order is the one the Node server guide ([`server.ts`](/auth/build/node-server/#routes)), the tRPC context (`context.ts`) and the NestJS CSRF check (`csrf-check.ts`) use: the session is read first, because the CSRF token is bound to the session (or, before sign-in, to a pre-session id). Next.js differs, as the note below says.
 
 | Step | What happens | Source |
 | --- | --- | --- |
@@ -39,10 +39,10 @@ The order is the one the Node server guide ([`server.ts`](/auth/build/node-serve
 | The flow | `auth.login`, `auth.register`, `auth.resetPassword` and the rest. Each one is a function of the auth instance that returns an `AuthResult`. | `flows/` |
 | Cookies | The flow returns cookie specs (name, value, attributes); the adapter writes them and keeps the response out of shared caches. | `http/cookie.ts`, `http/no-store.ts` |
 
-<Aside type="caution" title="Next.js Server Actions check CSRF first">
-  On an unsafe call, the Server Action wrapper judges the CSRF token before it reads the session
+<Aside type="caution" title="Next.js (Server Actions and Route Handlers) checks CSRF first">
+  On an unsafe call, the Route Handler wrapper (`route.ts` calls `checkEntry`) and the Server Action wrapper judge the CSRF token before it reads the session
   through the core: the token's binding is taken from the value of the session cookie, not from a
-  validated session, and `validateRequest` runs after the check passed (`auth-nextjs/action.ts`). A
+  validated session, and `validateRequest` runs after the check passed (`auth-nextjs/action.ts`, `csrfAllowed` before `resolveState`). A
   request refused by the check never reaches the session store there.
 </Aside>
 
@@ -52,8 +52,9 @@ A flow is where the stores, the throttle and the hooks sit. The drawing follows 
 
 <RequestLifecycle panel="login" />
 
-Three things in it decide most questions about order:
+Four things in it decide most questions about order:
 
+- **The captcha and the per-IP hit come first.** `checkCaptcha` and `rateLimit('login')` run before any store read of an account, so a bot or an address past its budget is turned away without touching the user store (`flows/login.ts`).
 - **The throttle comes before the password check, and a refusal costs the same.** `gateLogin` checks the budgets and locks on the counter store, then the password is checked at the same cost for every address, so a locked or unknown account is not told apart by time. See [Brute force and lockout](/auth/learn/brute-force-and-lockout/) and [Enumeration](/auth/learn/enumeration/).
 - **The hooks run after a correct password and before any session.** `beforeSessionCreate` and `sessionAttributes` run on every issue; with a second-factor plugin they run before the challenge too. A refusal on the password path counts as a wrong password. See [Hooks](/auth/reference/hooks/).
 - **The audit row of a grant is awaited before the flow returns, and a failing sink never fails the flow.** Mail, the lock notice and the breach check run off the response path, as background tasks.

@@ -14,7 +14,7 @@ import testTs from '../../../../snippets/build/several-hostnames/several-hostnam
 <GuideSummary>
   <Fragment slot="build">
     An allowlist of hostnames and one cached `createAuth` for each, so every host has its own links,
-    cookie, CSRF origin and stores, and a `Host` header that is not on the list gets nothing.
+    cookie and CSRF origin over one shared user base, and a `Host` header that is not on the list gets nothing.
   </Fragment>
   <Fragment slot="needs">
     [A Node server](/auth/build/node-server/) or another adapter, and Redis if you use the key
@@ -22,7 +22,7 @@ import testTs from '../../../../snippets/build/several-hostnames/several-hostnam
   </Fragment>
   <Fragment slot="check">
     `several-hostnames.test.ts` passes: a forged `Host` is refused with a `421` and no mail, forged
-    forwarding headers change no link, and a session is not valid on the other host.
+    forwarding headers change no link, and a sign-out everywhere on one host ends the session seen through the other.
   </Fragment>
 </GuideSummary>
 
@@ -53,17 +53,24 @@ If the other hostnames only need to send people to one canonical hostname, you d
 | Mail and link URLs | Built from the host's allowlisted origin in `urls`, never from the request. | `core/config.ts` (`urls`) |
 | OAuth `redirectUri` | One absolute `https` URL per provider and instance, so one per host, each registered with the provider. | `plugins/oauth/options.ts` |
 | Captcha hostnames | `turnstile({ expectedHostnames })` rejects a token solved on another hostname: list the host's own. | `http/turnstile.ts` |
-| Secret | One secret per host: codes, device cookies, session handles and plugin keyed hashes made under one never verify under another. | [What rotating the secret does](/auth/reference/configuration/#what-rotating-the-secret-does) |
-| Session store key space | Sessions and counters of one host under their own prefix, or in their own database. | `RedisStoreOptions.prefix` in `auth-redis/options.ts` |
+| Secret | Shared: codes, device cookies and plugin keyed hashes made on one host must verify on the others. | [What rotating the secret does](/auth/reference/configuration/#what-rotating-the-secret-does) |
+| Stores | Shared, all four: user, session, counter and token. See the next section. | `RedisStoreOptions.prefix` in `auth-redis/options.ts` |
 
-### Why a session is not valid on another host
+### One user base means shared stores
 
-Two walls, and the second is yours to build:
+When the hosts serve the same people, give every instance the same user, session, counter and token stores and the same secret. The `__Host-` cookie of each host is then the wall that keeps a browser's session on the host that set it.
 
-1. **The cookie.** The browser sends a `__Host-` cookie only to the host that set it, so a session cookie of `app.example` never reaches `eu.example`.
-2. **The stores.** A session is stored under a hash of its token. An instance whose stores hold no such row finds no session, so a token that does reach another host's instance is refused there. With one store shared between the hosts, that token is valid on both: only the cookie scope keeps it apart. Give each host its own stores or key prefix.
+<Aside type="caution" title="Do not split the stores under one user base">
+  A user store shared between hosts with session, counter or token stores per host breaks the rules that cross hosts:
 
-Users are a separate question. With separate stores per host, the same address can hold an account on each. With one shared user store the accounts are shared, and signing in on one host does not sign in on the other. For fully separate user bases per tenant, see [the tenant-scoped accounts issue](https://github.com/noctcore/auth/issues/287).
+  - **Revocation.** Sign-out everywhere, a password reset or change, an email revert and a permanent lock bump the user's epoch in the session store (`SessionManager.revokeAll`). With a store per host, the epoch of the other host never moves, so its sessions stay alive.
+  - **Lockout and mail budgets.** Counters are per store, so the sign-in lockout and the mail budgets are multiplied by the number of hosts.
+  - **Tokens.** The reset-link sweep and the email-revert lockout look in one token store; a link issued on the other host is not found.
+
+  One test below proves the revocation case.
+</Aside>
+
+Fully separate stores belong with fully separate user bases, where no user can sign in on two hosts. Make one factory per base (a `hostAuthFactory` for each, with its own stores and secret). Tenant-scoped accounts in one user store are tracked in [issue #287](https://github.com/noctcore/auth/issues/287).
 
 ## Build it
 
@@ -86,11 +93,11 @@ Users are a separate question. With separate stores per host, the same address c
 
    - **Every link is the origin plus a path.** `urls.resetPassword` and `urls.verifyEmail` close over `settings.origin`; add `confirmEmailChange` and `revertEmailChange` the same way if you use the email change flows.
    - **The cache is bounded by the allowlist.** It holds at most one instance per listed host, so a flood of unknown `Host` values cannot grow it.
-   - **Pass your real collaborators.** The hasher and mailer are shared; the stores and the secret are made per host. For OAuth, create the plugin inside `buildAuth` with the host's own `redirectUri`.
+   - **Pass your real collaborators.** The hasher, mailer, stores and secret are the same for every host. For OAuth, create the plugin inside `buildAuth` with the host's own `redirectUri`.
 
-3. ### Stores per host
+3. ### Shared stores
 
-   Sessions and counters of each host under their own Redis key prefix, so a session of one host is a key the other host's instance never reads and each host counts its own lockouts. With Prisma or Drizzle, give each host its own database or schema.
+   One set of Redis stores for every host, under one key prefix, so a revocation, a lockout budget and a reset-link sweep reach every instance. With Prisma or Drizzle, point every instance at the same database.
 
    <Code code={storesTs} lang="ts" title="src/stores.ts" />
 
@@ -102,6 +109,7 @@ Users are a separate question. With separate stores per host, the same address c
 
    - **`421` before anything else.** A request for an unknown host reads no body, touches no store and sends no mail.
    - **The first CSRF layer, per host.** The Node server guide runs all three layers; give its `allowedOrigins` the host's one origin.
+   - **Pass `Host` through unchanged.** The proxy in front must forward the client's `Host` header as it came: nginx's default `proxy_set_header Host $proxy_host` replaces it with the upstream's name, and then every request gets a `421`. Use `proxy_set_header Host $host`.
    - **The client address.** Behind a proxy, read it as the Node server guide does; see [Trust proxy and client IPs](/auth/learn/trust-proxy-and-client-ips/). The forwarded host headers are not read at all.
 
 </Steps>
@@ -118,8 +126,10 @@ bun run --filter '@noctcore/auth-docs' test:snippets
 | --- | --- |
 | One instance per allowlisted host | Each listed host gets one instance, made once; a different case maps to the same one; other values (`evil.example`, `app.example.evil.example`, a port, a trailing dot, an empty value) get none, and the cache does not grow. |
 | A forged `Host` changes no link | A listed host's reset mail carries a link on its own origin, whatever `X-Forwarded-Host`, `Forwarded` and `Origin` say. |
-| The cookie is host-only | The session cookie is `__Host-session`, `Secure`, `Path=/`, with no `Domain`, and the other host's instance refuses its token. |
-| One shared store | The same token is valid on both hosts' instances: the cookie scope is the only wall. |
+| The cookie is host-only | The session cookie is `__Host-session`, `Secure`, `Path=/`, with no `Domain`. |
+| Revocation crosses hosts | With shared stores, signing out everywhere on one host ends the session the same user holds on the other. |
+| The cookie scope is the wall | With shared stores, a token that reaches the other host's instance is valid there, so nothing but the browser's host-only cookie keeps it apart. |
+| Split stores break revocation | With one user store and a session store per host, the same sign-out everywhere leaves the other host's session alive: the mistake the caution names. |
 | The origin check | A write is allowed from the host's own origin and refused from the other host, an unknown origin and no origin. |
 | Over HTTP | A forged `Host` gets `421` and no mail; a listed host with forged forwarding headers gets `202` and a link on its own origin; a write from the other host's origin gets `403`. |
 

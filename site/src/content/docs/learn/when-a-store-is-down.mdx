@@ -162,7 +162,7 @@ These are not stores, but a user asks the same question about them.
 **Monitor.** Pass a `logger` and `metrics` to `createAuth`: the default logger is silent, so without one none of the lines below exist. Alert on the rate of `internal` answers from your adapter, and on these log messages:
 
 - `Audit sink failed` and `Mailer failed`: the audit sink or the mailer is down.
-- `Could not delete a refused session; it stays refused` and `Sign-out could not delete the session`: the session store rejects writes.
+- The session store rejects writes: `Could not delete a refused session; it stays refused`, `Could not delete stale sessions; they stay refused`, `Sign-out could not delete a session that had already ended`, `Sign-out could not delete a session ahead of the current epoch; it is refused for now`, `Sign-out could not delete the session; bumped the epoch, so every session of the user stopped validating` and `Sign-out could not delete the session or bump the epoch; the session stays valid`. The last one is the only one that leaves a session valid.
 - `Rate limit refund failed; the attempt stays counted` and `Rate limit notice marker failed; the row is written anyway`: the counter store rejects writes.
 - `Step after a password write failed`: a user, token or counter write after a password change failed.
 - `Breached-password check unavailable`: the breach range API cannot be reached.
@@ -171,7 +171,7 @@ These are not stores, but a user asks the same question about them.
 
 | Store down | What stops | What keeps working |
 | --- | --- | --- |
-| Session store | Every sign-in, and every request that validates a session. | Requests with no session cookie that reach no session flow: sign-up and the reset request touch no session store. |
+| Session store | Every sign-in, and every request that validates a session. | Requests with no session cookie that reach no session flow: the reset request touches no session store, and neither does sign-up, unless `registration.autoLogin` is on (off by default). With it, sign-up issues a session (`flows/register.ts`), so the outage fails it after the account was created: the user exists, signed out, and signs in once the store is back. |
 | Counter store | Every rate-limited door: sign-in, sign-up, the reset request, the email change flows, API key checks. | Requests that carry a session, unless a hook reads a counter (see the table above). |
 | User store | Sign-in, sign-up, reset, password change, and every adapter that loads the user per request. | `validateRequest` itself, called directly, unless the two-factor `sessionStanding` hook runs for a user with no confirmed factor. |
 | Token store | Verification, reset, email change links and codes, the second-factor challenge, OAuth callbacks, and every sign-in when the user store implements `changeEmail`. | Requests that carry a session, unless a hook of yours reads the token store. |
