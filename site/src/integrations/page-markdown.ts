@@ -48,6 +48,17 @@ function toMarkdownPipeline(origin: string) {
               : [];
 
             code.properties['className'] = [...classes, `language-${language}`];
+
+            // One text node, a line per `.ec-line`: left to the converter, every block-level
+            // line div would add its own blank line, and an empty line holds a newline of its own.
+            code.children = [
+              {
+                type: 'text',
+                value: selectAll('.ec-line', code)
+                  .map((line) => text(line).replace(/\r?\n/gu, ''))
+                  .join('\n'),
+              },
+            ];
           }
         }
       };

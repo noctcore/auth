@@ -17,6 +17,10 @@ import {
   generatedFileProblems,
   LLMS_FILES,
   llmsIndexProblems,
+  contentTextLength,
+  markdownBodyProblems,
+  VERBATIM_SAMPLES,
+  verbatimProblems,
   type GeneratedFile,
 } from './llms-checks';
 import { copyProblems, skillProblems } from './skill-checks';
@@ -130,6 +134,30 @@ const llmsFiles: GeneratedFile[] = LLMS_FILES.map((name) => ({
 }));
 
 failures.push(...generatedFileProblems([...llmsFiles, ...markdownFiles]));
+
+// A copy keeps the body of its page (the heading and description are always written, so an
+// empty copy would pass the check above), and the code samples come through byte for byte.
+for (const html of builtPages(DIST)) {
+  const file = markdownPathFor(DIST, html);
+  const text = readOptional(file);
+
+  if (text !== null)
+    failures.push(
+      ...markdownBodyProblems(
+        relative(DIST, file).split(sep).join('/'),
+        text,
+        contentTextLength(readFileSync(html, 'utf8')),
+      ),
+    );
+}
+
+for (const { copy, sample } of VERBATIM_SAMPLES) {
+  const text = readOptional(join(DIST, copy));
+  const source = readOptional(join(REPO, sample));
+
+  if (text === null || source === null) failures.push(`${copy} or ${sample} is missing`);
+  else failures.push(...verbatimProblems(copy, text, sample, source));
+}
 
 const llmsIndex = llmsFiles.find((f) => f.name === 'llms.txt')?.text;
 

@@ -35,3 +35,83 @@ export function llmsIndexProblems(index: string): string[] {
     index.includes(`/${file}`) ? [] : [`llms.txt does not link ${file}`],
   );
 }
+
+/** A Markdown copy must keep at least this share of the characters its page shows as text. */
+export const MIN_BODY_RATIO = 0.5;
+
+/** The characters of text in a built page's content area, without SVG drawings and tags. */
+export function contentTextLength(html: string): number {
+  const start = html.indexOf('class="sl-markdown-content"');
+
+  if (start === -1) return 0;
+
+  const footer = html.indexOf('<footer', start);
+  const end = footer === -1 ? html.indexOf('</main>', start) : footer;
+
+  return html
+    .slice(html.indexOf('>', start) + 1, end === -1 ? undefined : end)
+    .replace(/<svg[\s\S]*?<\/svg>/gu, '')
+    .replace(/<a class="sl-anchor-link"[\s\S]*?<\/a>/gu, '')
+    .replace(/<[^>]+>/gu, '')
+    .replace(/\s+/gu, ' ')
+    .trim().length;
+}
+
+/** What follows the heading and the description line that every copy starts with. */
+export function markdownBody(text: string): string {
+  return text
+    .split(/\r?\n\r?\n/u)
+    .slice(1)
+    .join('\n\n')
+    .replace(/^> .*(?:\r?\n\r?\n)?/u, '');
+}
+
+/**
+ * A copy whose body is empty, or far shorter than the page's text, lost its content: the
+ * heading and the description are always written, so the empty check alone cannot see it.
+ */
+export function markdownBodyProblems(name: string, text: string, pageTextLength: number): string[] {
+  const body = markdownBody(text).trim().length;
+
+  if (body === 0) return [`${name} has a title and no body`];
+
+  return body < pageTextLength * MIN_BODY_RATIO
+    ? [`${name} keeps ${body} characters of the page's ${pageTextLength}`]
+    : [];
+}
+
+/** Code samples the Markdown copies must hold byte for byte: a page's copy, and the file it shows. */
+export const VERBATIM_SAMPLES = [
+  { copy: 'build/nextjs.md', sample: 'site/snippets/build/nextjs/lib/auth.ts' },
+] as const;
+
+/**
+ * The copy holds the sample file line for line, blank lines included. A sample inside a list
+ * item (a Steps block) is indented as a whole by the list, so the indent is read off its first
+ * line and applied to the rest.
+ */
+export function verbatimProblems(
+  name: string,
+  copy: string,
+  samplePath: string,
+  sample: string,
+): string[] {
+  const want = sample.trim().split(/\r?\n/u);
+  const lines = copy.split(/\r?\n/u);
+  const first = want[0] ?? '';
+
+  const found = lines.some((line, start) => {
+    if (!line.endsWith(first) || line.slice(0, line.length - first.length).trim() !== '')
+      return false;
+
+    const indent = ' '.repeat(line.length - first.length);
+
+    return want.every((expected, offset) => {
+      const got = lines[start + offset];
+
+      return got !== undefined && (expected === '' ? got.trim() === '' : got === indent + expected);
+    });
+  });
+
+  return found ? [] : [`${name} does not hold ${samplePath} verbatim`];
+}
