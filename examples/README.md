@@ -10,10 +10,11 @@ Each folder here is a kit: a whole app on `@noctcore/auth` that a user copies ou
    - `directory`: the folder name;
    - `adapter`: the adapter package it uses (`@noctcore/auth` for a plain Node server);
    - `stores`: the store packages it uses;
-   - `docsPage`: the guide it belongs to, as a path under `site/src/content/docs` without the extension, such as `build/nextjs`; the guide ends with the kit's "Starter kit" callout.
+   - `docsPage`: the guide it belongs to, as a path under `site/src/content/docs` without the extension, such as `build/nextjs`; the guide ends with the kit's "Starter kit" callout;
+   - `firstRelease`: the first release version that holds this kit as a standalone copy, such as `0.15.2` (no leading `v`).
 3. Put the kit in the "Pick your stack" page (`site/src/content/docs/start/choose-a-stack.mdx`): link `https://github.com/noctcore/auth/tree/main/examples/<directory>` in the Kit column of the row of its guide.
 4. Give the kit a `.env.example` and a `package.json` whose `@noctcore/*` ranges are `^<current version>` (no `workspace:`), and keep every import inside the kit's folder: a copy gets nothing else.
-5. Write the README from the template below, then run `bun scripts/check-kits.ts --write` to fill the stack table and the header line, and `bun scripts/check-kits.ts` to see what is left.
+5. Write the README from the template below, then run `bun scripts/check-kits.ts --write` to fill the stack table, header line and tag copy sentence, and `bun scripts/check-kits.ts` to see what is left.
 
 The version-packages script runs `bun scripts/check-kits.ts --write` after the versions change, so the Version Packages PR carries the new "Tested against" line and stack tables.
 
@@ -42,7 +43,7 @@ npx degit noctcore/auth/examples/<directory> my-app
 cd my-app
 ```
 
-<Keep this sentence about releases, with the directory filled in:> The kit on `main` follows `main`, so it can use a change that is not released yet. For a copy that matches a release, add its release tag: `npx degit noctcore/auth/examples/<directory>#v<version> my-app`. A tag copy works from the first release after 0.15.0: 0.15.0 and earlier tags hold examples that only run inside the repository.
+<Keep this sentence about releases, with the directory and firstRelease filled in:> The kit on `main` follows `main`, so it can use a change that is not released yet. For a copy that matches a release, add its release tag: `npx degit noctcore/auth/examples/<directory>#v<version> my-app`. A tag copy works from v<firstRelease> on.
 
 ## Run it in under 5 minutes
 
@@ -75,7 +76,7 @@ What the checker holds each part to:
 
 - **Header:** the first line is `# <title>`, the next paragraph is the one-line promise, and the quote line says `Tested against @noctcore/auth X.Y.Z in CI.` with `X.Y.Z` the current version, plus a report-a-problem link to the repository's issue form.
 - **Stack:** the table between the two comments is generated from the kit's `package.json` (Node.js from `engines`, then every dependency and dev dependency except `@types/*`); edit `package.json` and run `--write`, never the table.
-- **Get it:** has the degit command for the kit's directory and the sentence about release tags.
+- **Get it:** has the degit command for the kit's directory and the sentence `A tag copy works from v<firstRelease> on.` matching `firstRelease` in `kits.json`.
 - **Run it in under 5 minutes:** a `sh` block that copies `.env.example`. If it takes longer than five minutes on a fresh machine, shorten it.
 - **What it shows:** a table with the columns Feature, File and Docs page; each file exists in the kit and each docs page is a link to a page the site has.
 - **Walkthrough:** six to ten numbered entries. Each starts with a file of the kit in backticks, says what it wires, says `Stops:` and the attack, and links the Learn page for it. Say only what the code and tests prove, and name the exceptions.

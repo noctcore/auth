@@ -52,6 +52,8 @@ const STACK_START = '<!-- kit-stack:start -->';
 const STACK_END = '<!-- kit-stack:end -->';
 const TESTED_AGAINST = /^> Tested against @noctcore\/auth (\S+) in CI\./mu;
 const REPORT_LINK = /\]\(https:\/\/github\.com\/noctcore\/auth\/issues\/new[^)\s]*\)/u;
+const FIRST_RELEASE = /^\d+\.\d+\.\d+(?:-[\da-zA-Z.-]+)?$/u;
+const TAG_COPY_SENTENCE = /A tag copy works [^\n]*?\.(?=\s|$)/u;
 
 const URL_IN_TEXT = /https:\/\/[^\s)>"']+/gu;
 const DOC_SECTIONS = new Set(['learn', 'build', 'start', 'reference', 'security']);
@@ -63,6 +65,8 @@ export interface Kit {
   readonly stores: readonly string[];
   /** The guide the kit belongs to, as a site path without the base, e.g. `build/node-server`. */
   readonly docsPage: string;
+  /** The first release version (without a leading `v`) that holds this kit as a standalone copy. */
+  readonly firstRelease: string;
 }
 
 interface KitPackage {
@@ -114,14 +118,44 @@ export function headerLine(version: string): string {
   return `> Tested against @noctcore/auth ${version} in CI. [Report a problem](https://github.com/noctcore/auth/issues/new?labels=area%3A+example)`;
 }
 
-/** The README with its stack table and header line regenerated, or as it was when there is nothing to replace. */
-export function syncReadme(readme: string, manifest: KitPackage, version: string): string {
+/** The tag-copy sentence in "## Get it" for a kit's first standalone release. */
+export function tagCopySentence(firstRelease: string): string {
+  return `A tag copy works from v${firstRelease} on.`;
+}
+
+/**
+ * The README with its stack table, header line and (when `firstRelease` is
+ * given) "## Get it" tag-copy sentence regenerated, or as it was when there is
+ * nothing to replace.
+ */
+export function syncReadme(
+  readme: string,
+  manifest: KitPackage,
+  version: string,
+  firstRelease?: string,
+): string {
   const start = readme.indexOf(STACK_START);
   const end = readme.indexOf(STACK_END);
   let next = readme.replace(/^> Tested against @noctcore\/auth .*$/mu, () => headerLine(version));
 
   if (start !== -1 && end > start)
     next = `${next.slice(0, next.indexOf(STACK_START) + STACK_START.length)}\n${stackTable(manifest)}\n${next.slice(next.indexOf(STACK_END))}`;
+
+  if (firstRelease !== undefined) {
+    const getItStart = next.search(/^##\s+Get it\s*$/mu);
+
+    if (getItStart !== -1) {
+      const rest = next.slice(getItStart);
+      const nextHeading = rest.slice(1).search(/^##\s+/mu);
+      const getItEnd = nextHeading === -1 ? next.length : getItStart + 1 + nextHeading;
+
+      const updated = next
+        .slice(getItStart, getItEnd)
+        .replace(TAG_COPY_SENTENCE, () => tagCopySentence(firstRelease));
+
+      next = `${next.slice(0, getItStart)}${updated}${next.slice(getItEnd)}`;
+    }
+  }
 
   return next;
 }
@@ -396,9 +430,9 @@ export function readmeProblems(readme: string, context: KitContext): string[] {
         `"## Get it" needs the line \`npx degit noctcore/auth/examples/${kit.directory} my-app\``,
       );
 
-    if (!getIt.includes('first release after 0.15.0'))
+    if (!getIt.includes(`A tag copy works from v${kit.firstRelease} on`))
       add(
-        '"## Get it" must keep the sentence that a release tag copy works from the first release after 0.15.0',
+        `"## Get it" must keep the sentence "${tagCopySentence(kit.firstRelease)}": run \`bun scripts/check-kits.ts --write\``,
       );
   }
 
@@ -529,6 +563,11 @@ export function manifestEntryProblems(
       if (typeof kit[field] !== 'string' || kit[field] === '')
         problems.push(`${at}: "${field}" must be a non-empty string`);
 
+    if (typeof kit.firstRelease !== 'string' || !FIRST_RELEASE.test(kit.firstRelease))
+      problems.push(
+        `${at}: "firstRelease" must be a release version without a leading "v" (e.g. "0.15.2")`,
+      );
+
     if (!Array.isArray(kit.stores) || kit.stores.length === 0)
       problems.push(`${at}: "stores" must list the store packages the kit uses`);
 
@@ -582,7 +621,26 @@ export function matrixProblems(mdx: string, kits: readonly Kit[]): string[] {
         `site/src/content/docs/${MATRIX_PAGE}.mdx links examples/${match[1] ?? ''}, which is not in examples/kits.json`,
       );
 
+  if (mdx.includes('first release after 0.15.0'))
+    problems.push(
+      `site/src/content/docs/${MATRIX_PAGE}.mdx still claims every kit works from the first release after 0.15.0: point readers at each kit's README for its first release tag`,
+    );
+
   return problems;
+}
+
+/** Problems with a kit's guide when it shows a prose release-tag degit command. */
+export function guideProblems(kit: Kit, mdx: string): string[] {
+  const degitTag = `npx degit noctcore/auth/examples/${kit.directory}#v`;
+
+  if (!mdx.includes(degitTag)) return [];
+
+  if (!mdx.includes(`A tag copy works from v${kit.firstRelease} on`))
+    return [
+      `site/src/content/docs/${kit.docsPage}.mdx: shows a tag copy for examples/${kit.directory} without "${tagCopySentence(kit.firstRelease)}"`,
+    ];
+
+  return [];
 }
 
 // The tree --------------------------------------------------------------------
@@ -690,6 +748,10 @@ export function checkTree(options: { readonly stackVersions?: boolean } = {}): s
         ...(options.stackVersions === undefined ? {} : { stackVersions: options.stackVersions }),
       }).map((problem) => `examples/${kit.directory}: ${problem}`),
     );
+
+    const guide = sitePageText(kit.docsPage);
+
+    if (guide !== undefined) problems.push(...guideProblems(kit, guide));
   }
 
   const matrix = join(DOCS, `${MATRIX_PAGE}.mdx`);
@@ -699,7 +761,7 @@ export function checkTree(options: { readonly stackVersions?: boolean } = {}): s
   return problems;
 }
 
-/** Regenerates the stack table and the header line of every kit README. Returns the folders it changed. */
+/** Regenerates the stack table, header line and tag-copy sentence of every kit README. Returns the folders it changed. */
 export function writeTree(): string[] {
   const version = currentVersion();
   const changed: string[] = [];
@@ -712,7 +774,12 @@ export function writeTree(): string[] {
 
     if (before === undefined) continue;
 
-    const after = syncReadme(before, readJson<KitPackage>(join(root, 'package.json')), version);
+    const after = syncReadme(
+      before,
+      readJson<KitPackage>(join(root, 'package.json')),
+      version,
+      kit.firstRelease,
+    );
 
     if (after !== before) {
       writeFileSync(readme, after);

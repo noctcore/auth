@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 
 import {
   checkTree,
+  guideProblems,
   headerLine,
   kitProblems,
   manifestEntryProblems,
@@ -12,6 +13,7 @@ import {
   readmeProblems,
   stackTable,
   syncReadme,
+  tagCopySentence,
   type Kit,
   type KitContext,
 } from './check-kits.js';
@@ -27,6 +29,7 @@ const kit: Kit = {
   adapter: '@noctcore/auth',
   stores: ['@noctcore/auth-prisma'],
   docsPage: 'build/node-server',
+  firstRelease: '0.15.2',
 };
 
 const manifest = {
@@ -70,7 +73,7 @@ function readme(
 ): string {
   const sections: Record<string, string> = {
     Stack: `<!-- kit-stack:start -->\n${options.stack ?? stackTable(manifest)}\n<!-- kit-stack:end -->`,
-    'Get it': `\`\`\`sh\nnpx degit noctcore/auth/examples/demo my-app\n\`\`\`\n\nA tag copy works from the first release after 0.15.0.`,
+    'Get it': `\`\`\`sh\nnpx degit noctcore/auth/examples/demo my-app\n\`\`\`\n\n${tagCopySentence(kit.firstRelease)}`,
     'Run it in under 5 minutes': '```sh\ncp .env.example .env\nnpm start\n```',
     'What it shows': `| Feature | File | Docs page |\n| --- | --- | --- |\n| Sign in | \`src/app.ts\` | [A Node server](${SITE}/build/node-server/) |`,
     Walkthrough: (options.walkthrough ?? [1, 2, 3, 4, 5, 6].map((n) => entry(n))).join('\n'),
@@ -177,11 +180,19 @@ describe('readmeProblems', () => {
   });
 
   test('the release tag sentence and the degit line must stay', () => {
-    const found = problems(readme().replace('first release after 0.15.0', 'next release')).join(
-      '\n',
-    );
+    const found = problems(readme().replace('from v0.15.2 on', 'from v0.15.1 on')).join('\n');
 
-    expect(found).toContain('first release after 0.15.0');
+    expect(found).toContain('A tag copy works from v0.15.2 on.');
+
+    expect(
+      problems(readme().replace('from v0.15.2 on', 'from the first release after 0.15.0')).join(
+        '\n',
+      ),
+    ).toContain('A tag copy works from v0.15.2 on.');
+
+    expect(problems(readme().replace('from v0.15.2 on', 'from v0.15.20 on')).join('\n')).toContain(
+      'A tag copy works from v0.15.2 on.',
+    );
 
     expect(problems(readme().replace('examples/demo', 'examples/other')).join('\n')).toContain(
       'npx degit noctcore/auth/examples/demo my-app',
@@ -285,12 +296,20 @@ describe('readmeProblems, names and every section', () => {
 });
 
 describe('syncReadme', () => {
-  test('regenerates the stack table and the header line, and is a fixed point', () => {
-    const stale = readme({ stack: 'old', header: headerLine('0.0.1') });
-    const fixed = syncReadme(stale, manifest, VERSION);
+  test('regenerates the stack table, header line and tag copy sentence, and is a fixed point', () => {
+    const stale = readme({ stack: 'old', header: headerLine('0.0.1') }).replace(
+      tagCopySentence(kit.firstRelease),
+      'A tag copy works from the first release after 0.15.0: 0.15.0 and earlier tags hold examples that only run inside the repository.',
+    );
+
+    const fixed = syncReadme(stale, manifest, VERSION, kit.firstRelease);
 
     expect(problems(fixed)).toEqual([]);
-    expect(syncReadme(fixed, manifest, VERSION)).toBe(fixed);
+    expect(syncReadme(fixed, manifest, VERSION, kit.firstRelease)).toBe(fixed);
+
+    const wrongVersion = fixed.replace('v0.15.2', 'v0.15.1');
+
+    expect(syncReadme(wrongVersion, manifest, VERSION, kit.firstRelease)).toBe(fixed);
   });
 });
 
@@ -466,6 +485,16 @@ describe('manifestEntryProblems', () => {
 
     expect(found).toContain('@noctcore/auth-redis, which');
   });
+
+  test('a missing or malformed firstRelease is reported', () => {
+    for (const bad of ['', 'v0.15.2', '0.15']) {
+      expect(
+        manifestEntryProblems([{ ...kit, firstRelease: bad }], ['demo'], manifests, exists).join(
+          '\n',
+        ),
+      ).toContain('"firstRelease" must be a release version without a leading "v"');
+    }
+  });
 });
 
 describe('matrixProblems', () => {
@@ -488,6 +517,28 @@ describe('matrixProblems', () => {
     expect(
       matrixProblems(`${row}\n| x | y | z | [ghost](${tree}/ghost) |\n`, [kit]).join('\n'),
     ).toContain('examples/ghost, which is not in examples/kits.json');
+
+    expect(
+      matrixProblems(`${row}\n\nA tag copy works from the first release after 0.15.0.\n`, [
+        kit,
+      ]).join('\n'),
+    ).toContain('first release after 0.15.0');
+  });
+});
+
+describe('guideProblems', () => {
+  test('requires the per-kit tag copy sentence when a guide shows a prose tag degit command', () => {
+    const withTag =
+      'Run `npx degit noctcore/auth/examples/demo#v<version> my-app`. A tag copy works from v0.15.2 on.';
+
+    expect(guideProblems(kit, withTag)).toEqual([]);
+    expect(guideProblems(kit, '<StarterKit kit="demo" />')).toEqual([]);
+
+    expect(
+      guideProblems(kit, withTag.replace('from v0.15.2 on', 'from the first release after 0.15.0')),
+    ).toEqual([
+      'site/src/content/docs/build/node-server.mdx: shows a tag copy for examples/demo without "A tag copy works from v0.15.2 on."',
+    ]);
   });
 });
 
