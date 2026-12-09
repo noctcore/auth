@@ -50,7 +50,7 @@ export interface PresenceProxyOptions {
  * A Next.js proxy function, as `proxy.ts` exports it. Call it directly for
  * the standard pass-through, or call `forward(request, headers)` to add extra
  * request headers (such as a per-request nonce CSP) without touching the
- * request body or overriding headers the adapter relies on.
+ * request body.
  */
 export interface PresenceProxy {
   (request: NextRequest): NextResponse;
@@ -58,15 +58,47 @@ export interface PresenceProxy {
    * Runs the proxy and adds `requestHeaders` to the forwarded request (for
    * example a per-request `content-security-policy` carrying a fresh nonce
    * for Next.js to read while rendering). Never reads or clones the request
-   * body, leaves redirects and `Set-Cookie` answers unchanged, and refuses
-   * headers the adapter or Next.js relies on (`cookie`, `origin`,
-   * `sec-fetch-site`, `host`, `authorization`, `forwarded`, `x-real-ip`,
-   * `x-forwarded-*`, `x-middleware-*` and the configured CSRF header).
+   * body, leaves redirects and `Set-Cookie` answers unchanged, and throws
+   * `AuthConfigError` for any name on the denylist (case-insensitive):
+   * `cookie`, `origin`, `sec-fetch-site`, `host`, `authorization`,
+   * `forwarded`, `x-real-ip`, `user-agent`, `next-action`, `rsc`, `next-url`,
+   * `transfer-encoding`, `connection`, `upgrade`, Next.js 16's
+   * `INTERNAL_HEADERS` (`x-middleware-rewrite`, `x-middleware-redirect`,
+   * `x-middleware-set-cookie`, `x-middleware-skip`,
+   * `x-middleware-override-headers`, `x-middleware-next`,
+   * `x-now-route-matches`, `x-matched-path`, `x-nextjs-data`,
+   * `x-next-internal-go-token`, `x-nextjs-switchyard-connection`,
+   * `x-next-resume-state-length`, `next-resume`), the prefixes
+   * `x-forwarded-*`, `x-middleware-*`, `next-router-*` and `content-*`
+   * (except `content-security-policy` and
+   * `content-security-policy-report-only`), and the configured CSRF header.
    */
   forward(request: NextRequest, requestHeaders: HeadersInit): NextResponse;
 }
 
-const RESERVED_REQUEST_HEADERS = new Set([
+/**
+ * Next.js 16 internal request headers copied from
+ * `next/dist/server/lib/server-ipc/utils.js` (`INTERNAL_HEADERS`), kept as
+ * plain strings so the adapter never imports Next.js internals.
+ */
+const NEXT_INTERNAL_HEADERS = [
+  'x-middleware-rewrite',
+  'x-middleware-redirect',
+  'x-middleware-set-cookie',
+  'x-middleware-skip',
+  'x-middleware-override-headers',
+  'x-middleware-next',
+  'x-now-route-matches',
+  'x-matched-path',
+  'x-nextjs-data',
+  'x-next-internal-go-token',
+  'x-nextjs-switchyard-connection',
+  'x-next-resume-state-length',
+  'next-resume',
+] as const;
+
+const RESERVED_REQUEST_HEADERS = new Set<string>([
+  ...NEXT_INTERNAL_HEADERS,
   'cookie',
   'origin',
   'sec-fetch-site',
@@ -74,15 +106,28 @@ const RESERVED_REQUEST_HEADERS = new Set([
   'authorization',
   'forwarded',
   'x-real-ip',
+  'user-agent',
+  'next-action',
+  'rsc',
+  'next-url',
+  'transfer-encoding',
+  'connection',
+  'upgrade',
+]);
+
+const RESERVED_REQUEST_PREFIXES = ['x-forwarded-', 'x-middleware-', 'next-router-'] as const;
+
+const ALLOWED_CONTENT_HEADERS = new Set([
+  'content-security-policy',
+  'content-security-policy-report-only',
 ]);
 
 function isReservedRequestHeader(name: string, csrfHeaderName: string): boolean {
-  return (
-    RESERVED_REQUEST_HEADERS.has(name) ||
-    name === csrfHeaderName ||
-    name.startsWith('x-forwarded-') ||
-    name.startsWith('x-middleware-')
-  );
+  if (RESERVED_REQUEST_HEADERS.has(name) || name === csrfHeaderName) return true;
+
+  if (RESERVED_REQUEST_PREFIXES.some((prefix) => name.startsWith(prefix))) return true;
+
+  return name.startsWith('content-') && !ALLOWED_CONTENT_HEADERS.has(name);
 }
 
 /** Validates caller-supplied extra request headers as `[name, value]` entries. */
