@@ -3,7 +3,16 @@
 // store. GitHub is the stand-in in e2e/github.ts, run by this process.
 import { expect, newBrowser, test } from './fixtures';
 import { standInGitHub } from './github';
-import { newAccount, signedInAs, signIn, uniqueEmail, verifyAddress } from './support';
+import {
+  ageProof,
+  newAccount,
+  PASSWORD,
+  postAction,
+  signedInAs,
+  signIn,
+  uniqueEmail,
+  verifyAddress,
+} from './support';
 
 const github = standInGitHub();
 let subject = Date.now();
@@ -161,4 +170,44 @@ test('links GitHub to a password account, signs in with it, and unlinks it', asy
   await signIn(otherPage, email);
   expect(await signedInAs(otherPage)).toBe(email);
   await other.close();
+});
+
+test('the server refuses to link GitHub for an unconfirmed address or a stale password proof', async ({
+  page,
+}) => {
+  const email = await newAccount(page, 'link-refused');
+
+  const link = (): ReturnType<typeof postAction> =>
+    postAction(page, 'src/app/account/actions.ts', 'linkGitHub');
+
+  // No Link button for an unconfirmed address, and posting the action anyway
+  // starts no flow: the page renders again, no redirect to GitHub.
+  const unconfirmed = await link();
+
+  expect(unconfirmed.status()).toBe(200);
+  expect(unconfirmed.headers()['location']).toBeUndefined();
+
+  // Confirmed now, but the password proof is 11 minutes old (the limit is 10).
+  await verifyAddress(page, email);
+  await ageProof(page, 11);
+
+  const stale = await link();
+
+  expect(stale.status()).toBe(200);
+  expect(stale.headers()['location']).toBeUndefined();
+
+  // The control: a fresh proof, and the same post is sent on to GitHub.
+  await page.goto('/account');
+
+  const proof = page.getByRole('form', { name: 'Confirm your password' });
+
+  await proof.getByLabel('Password', { exact: true }).fill(PASSWORD);
+  await proof.getByRole('button', { name: 'Confirm' }).click();
+  await expect(proof).toBeHidden();
+
+  const fresh = await link();
+
+  expect(fresh.status()).toBe(303);
+  expect(fresh.headers()['location']).toMatch(/^https:\/\/github\.com\/login\/oauth\/authorize\?/u);
+  await expect(page.getByTestId('github-status')).toHaveText('Not linked');
 });
