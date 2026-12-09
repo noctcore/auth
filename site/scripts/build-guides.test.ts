@@ -208,12 +208,16 @@ describe('tRPC browser app wiring diagram', () => {
   const app = kit('client/app.ts');
   const middlewares = source('auth-trpc/src/middlewares.ts');
 
-  it('draws the steps of one call in the order the client runs them', () => {
+  it('draws a mutation as it runs: splitLink to httpLink, whose headers() reads the token', () => {
     const steps = [...drawing.matchAll(/\{ code: '([^']+)', note:/gu)].map((m) => m[1] ?? '');
 
-    expect(steps).toEqual(['readCsrfToken()', 'splitLink', '/trpc', 'sessionLink', 'describeError']);
+    expect(steps).toEqual(['splitLink', 'readCsrfToken()', '/trpc', 'sessionLink', 'describeError']);
     expect(client).toContain("const url = '/trpc';");
     expect(client).toContain('const headers = () => ({ [CSRF_HEADER]: readCsrfToken() });');
+    // headers() runs inside the link splitLink picks for a mutation.
+    expect(client).toContain("condition: (op) => op.type === 'mutation',");
+    expect(client).toContain('true: httpLink({ url, headers }),');
+    // sessionLink comes first in the chain, so it sees every answer on the way back.
     expect(ascending(positions(client, ['links: [', 'sessionLink,', 'splitLink({']))).toBe(true);
     expect(client).toContain("authCode(error) === 'session_expired'");
     expect(kit('client/errors.ts')).toContain('export function describeError(error: unknown)');
@@ -231,6 +235,7 @@ describe('tRPC browser app wiring diagram', () => {
     }
 
     expect(drawing).toContain("code: 'visibilitychange'");
+    expect(drawing).toContain('const CHECK_NOTE = `when visible, every');
     expect(app).toContain("document.addEventListener('visibilitychange', check);");
     expect(app).toContain('setInterval(check, SESSION_CHECK_MS);');
     expect(app).toMatch(/const ended = \(\): void => \{\n\s+forgetUser\(\);/u);
