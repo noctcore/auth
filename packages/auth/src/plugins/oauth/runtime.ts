@@ -2,8 +2,10 @@
  * What the OAuth flows share: the runtime, throttling, the audit row of a
  * refusal, and the context handed to providers.
  */
+import { loopbackOriginsOf } from './base-url';
+import { createHttp } from './http';
 import type { OAuthSettings } from './options';
-import type { ProviderContext } from './provider';
+import type { OAuthProvider, ProviderContext } from './provider';
 import type { PluginContext } from '../../core/plugin-context';
 import { KEYED_HASH_PURPOSE, TOKEN_PURPOSE } from '../../crypto/purposes';
 import type { AuthEventType } from '../../ports/audit';
@@ -64,6 +66,17 @@ export async function refused(
   return fail(code, reason);
 }
 
-export function providerContext(r: Runtime): ProviderContext {
-  return { http: r.settings.http, now: () => r.core.clock.now() };
+/**
+ * The context handed to `provider`: the plugin's HTTP client, which may also
+ * call plain http on the loopback origins of the base URLs the provider was
+ * configured with (none for every provider but a built-in one pointed at a
+ * local stand-in), and the core's clock.
+ */
+export function providerContext(r: Runtime, provider: OAuthProvider): ProviderContext {
+  const http = createHttp({
+    ...r.settings.httpSettings,
+    loopbackOrigins: loopbackOriginsOf(provider),
+  });
+
+  return { http, now: () => r.core.clock.now() };
 }

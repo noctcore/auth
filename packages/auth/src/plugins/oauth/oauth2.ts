@@ -1,8 +1,9 @@
 /**
  * What the named OAuth 2 providers without an ID token (GitHub, Discord)
- * share: their fixed endpoints, the authorization URL with the S256 PKCE
- * challenge, the `iss` check of the callback and the code exchange through
- * the plugin's bounded HTTP client. Each provider adds only how it reads
+ * share: their endpoints (the public ones, or built from a checked base
+ * URL), the authorization URL with the S256 PKCE challenge, the `iss` check
+ * of the callback and the code exchange through the plugin's bounded HTTP
+ * client. Each provider adds only how it reads
  * the identity from its API with the access token; the plugin's own checks
  * (state, PKCE, `redirect_uri`, `checkedIdentity`, the linking rules) run on
  * top, unchanged.
@@ -38,7 +39,7 @@ export interface ApiIdentity {
 export interface OAuth2ProviderSpec {
   /** The provider's name: the default id and the prefix of configuration errors. */
   readonly name: string;
-  /** The fixed name of the issuer, stored with each account and matched against a callback's `iss`. */
+  /** The name of the issuer (the provider's web base), stored with each account and matched against a callback's `iss`. */
   readonly issuer: string;
   readonly authorizationEndpoint: string;
   readonly tokenEndpoint: string;

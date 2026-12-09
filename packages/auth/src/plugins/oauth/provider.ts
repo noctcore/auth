@@ -4,7 +4,8 @@
  * so no provider can skip or loosen the linking rules, the state, PKCE or
  * the `redirect_uri`:
  *
- * - the authorization URL must be https, carry the plugin's `state`, the
+ * - the authorization URL must be https (plain http only to the loopback
+ *   base a built-in provider was configured with), carry the plugin's `state`, the
  *   provider's configured `redirect_uri`, `response_type=code` and, unless
  *   the provider declares `pkce: false`, the S256 challenge of the plugin's
  *   verifier; anything else refuses the request;
@@ -17,6 +18,7 @@
  * rules refuse an unverified one); a provider with its own verified flag
  * (Discord) maps that flag. A provider without a reliable flag returns false.
  */
+import { isAllowedUrl, loopbackOriginsOf } from './base-url';
 import type { OAuthHttp } from './http';
 import { codeChallenge } from './token';
 
@@ -106,7 +108,8 @@ export function authorizationUrlProblem(
   provider: OAuthProvider,
   input: AuthorizationUrlInput,
 ): string | null {
-  if (!(url instanceof URL) || url.protocol !== 'https:') return 'not_https';
+  // Plain http only to a loopback base the provider was configured with (base-url.ts).
+  if (!(url instanceof URL) || !isAllowedUrl(url, loopbackOriginsOf(provider))) return 'not_https';
   if (one(url, 'state') !== input.state) return 'state';
   if (one(url, 'redirect_uri') !== provider.redirectUri) return 'redirect_uri';
   if (one(url, 'response_type') !== 'code') return 'response_type';

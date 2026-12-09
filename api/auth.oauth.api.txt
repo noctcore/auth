@@ -47,7 +47,13 @@ CallbackParams [type] = URLSearchParams | Readonly<Record<string, unknown>>
 CallbackResult [type]<A> = AuthResult<OAuthOutcome<A>> & { readonly clearStateCookie: CookieSpec; }
 codeChallenge [function]: (codeVerifier: string) => string
 discord [function]: (options: DiscordProviderOptions) => OAuthProvider
-DiscordProviderOptions [type] = OAuth2ProviderOptions
+DiscordProviderOptions [interface]
+    readonly baseUrl?: string
+    readonly clientId: string
+    readonly clientSecret: string
+    readonly id?: string
+    readonly redirectUri: string
+    readonly scopes?: readonly string[]
 exchangeCode [function]: (http: OAuthHttp, input: ExchangeCodeInput) => Promise<ExchangedTokens>
 ExchangeCodeInput [interface]
     readonly clientId: string
@@ -66,7 +72,14 @@ ExchangeInput [interface]
     readonly issuer: string | null
     readonly nonce: string
 github [function]: (options: GitHubProviderOptions) => OAuthProvider
-GitHubProviderOptions [type] = OAuth2ProviderOptions
+GitHubProviderOptions [interface]
+    readonly apiUrl?: string
+    readonly baseUrl?: string
+    readonly clientId: string
+    readonly clientSecret: string
+    readonly id?: string
+    readonly redirectUri: string
+    readonly scopes?: readonly string[]
 google [function]: (options: GoogleProviderOptions) => OAuthProvider
 GOOGLE_ISSUER [const]: "https://accounts.google.com"
 GoogleProviderOptions [interface]
@@ -74,6 +87,7 @@ GoogleProviderOptions [interface]
     readonly clientId: string
     readonly clientSecret: string
     readonly id?: string
+    readonly issuer?: string
     readonly redirectUri: string
     readonly scopes?: readonly string[]
 ID_TOKEN_ALGORITHMS [const]: ReadonlyArray<IdTokenAlgorithm>

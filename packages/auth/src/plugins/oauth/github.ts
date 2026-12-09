@@ -14,19 +14,49 @@
  *   address that is not the primary one is not used either, so with no
  *   verified primary the address counts as unvouched and links nothing.
  * - GitHub sends no `iss` with its authorization response; one that is there
- *   must be `https://github.com`.
- *
- * GitHub Enterprise Server and GHE.com (other hosts) are not supported.
+ *   must be the issuer, `https://github.com` (or the configured `baseUrl`).
+ * - `baseUrl` and `apiUrl`, always set together, point the provider at a
+ *   GitHub Enterprise Server (`https://HOST` and `https://HOST/api/v3`) or a
+ *   local stand-in. The issuer is then `baseUrl`, so an account at one
+ *   GitHub never signs in at another: user ids are numbered per instance.
  */
+import { allowLoopbackBases, checkBaseUrl } from './base-url';
 import { OAuthError } from './errors';
 import { oauth2Provider, record, type ApiIdentity, type OAuth2ProviderOptions } from './oauth2';
 import type { OAuthProvider, ProviderContext } from './provider';
+import { AuthConfigError } from '../../shared/errors';
 
-export type GitHubProviderOptions = OAuth2ProviderOptions;
+export interface GitHubProviderOptions extends OAuth2ProviderOptions {
+  /**
+   * The web base for the authorization and token endpoints
+   * (`<baseUrl>/login/oauth/authorize`, `<baseUrl>/login/oauth/access_token`),
+   * and the issuer stored with each account and matched against a callback's
+   * `iss`. Default `https://github.com`. Set it with `apiUrl`, never alone:
+   * `https://HOST` for a GitHub Enterprise Server, or a local stand-in for
+   * end-to-end tests. Checked when the provider is created, on the parsed URL:
+   * https, or plain http only on a loopback host (`localhost`, `127.0.0.0/8`,
+   * `[::1]`); no user name, password, query, fragment, space or control
+   * character; a path is kept and trailing slashes are removed.
+   */
+  readonly baseUrl?: string;
+  /**
+   * The REST API base the identity is read from (`<apiUrl>/user`,
+   * `<apiUrl>/user/emails`) with the access token. Default
+   * `https://api.github.com`. Set it with `baseUrl`, never alone:
+   * `https://HOST/api/v3` for a GitHub Enterprise Server. Checked like
+   * `baseUrl`.
+   */
+  readonly apiUrl?: string;
+}
 
-const API = 'https://api.github.com';
+const GITHUB_WEB = 'https://github.com';
+const GITHUB_API = 'https://api.github.com';
 
-async function identify(accessToken: string, context: ProviderContext): Promise<ApiIdentity> {
+async function identify(
+  api: string,
+  accessToken: string,
+  context: ProviderContext,
+): Promise<ApiIdentity> {
   const headers = {
     accept: 'application/vnd.github+json',
     authorization: `Bearer ${accessToken}`,
@@ -35,13 +65,13 @@ async function identify(accessToken: string, context: ProviderContext): Promise<
     'user-agent': 'noctcore-auth',
   };
 
-  const user = await context.http.getJson(`${API}/user`, headers);
+  const user = await context.http.getJson(`${api}/user`, headers);
   const id = user['id'];
 
   if (typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0)
     throw new OAuthError('github_user_id');
 
-  const emails = await context.http.getJsonList(`${API}/user/emails`, headers);
+  const emails = await context.http.getJsonList(`${api}/user/emails`, headers);
   const primaries = emails.map(record).filter((entry) => entry?.['primary'] === true);
   // Exactly one primary, or none is trusted.
   const primary = primaries.length === 1 ? primaries[0] : null;
@@ -56,20 +86,32 @@ async function identify(accessToken: string, context: ProviderContext): Promise<
 
 /** GitHub sign-in. Default scopes `['read:user', 'user:email']`; `user:email` (or `user`) is required. */
 export function github(options: GitHubProviderOptions): OAuthProvider {
-  return oauth2Provider(
+  const { baseUrl, apiUrl, ...credentials } = options;
+  const id = options.id ?? 'github';
+
+  // Tokens from one host sent to another's API, or one GitHub's ids read as another's: both or neither.
+  if ((baseUrl === undefined) !== (apiUrl === undefined))
+    throw new AuthConfigError(`github ${id}: baseUrl and apiUrl must be set together`);
+
+  const web = baseUrl === undefined ? GITHUB_WEB : checkBaseUrl(`github ${id}: baseUrl`, baseUrl);
+  const api = apiUrl === undefined ? GITHUB_API : checkBaseUrl(`github ${id}: apiUrl`, apiUrl);
+
+  const provider = oauth2Provider(
     {
       name: 'github',
-      issuer: 'https://github.com',
-      authorizationEndpoint: 'https://github.com/login/oauth/authorize',
-      tokenEndpoint: 'https://github.com/login/oauth/access_token',
+      issuer: web,
+      authorizationEndpoint: `${web}/login/oauth/authorize`,
+      tokenEndpoint: `${web}/login/oauth/access_token`,
       defaultScopes: ['read:user', 'user:email'],
       scopeProblem: (scopes) =>
         scopes.includes('user:email') || scopes.includes('user')
           ? null
           : "scopes must include 'user:email' (or 'user'): the address comes from the emails API",
       sendsIssuer: false,
-      identify,
+      identify: (accessToken, context) => identify(api, accessToken, context),
     },
-    options,
+    credentials,
   );
+
+  return allowLoopbackBases(provider, [web, api]);
 }

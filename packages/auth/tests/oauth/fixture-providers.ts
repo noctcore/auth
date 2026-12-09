@@ -157,16 +157,29 @@ function plainServer<U>(spec: PlainServerSpec<U>) {
   };
 }
 
-/** GitHub: the subject is the numeric id; `approve` takes it as a string. */
-export function fakeGitHub() {
+/**
+ * GitHub: the subject is the numeric id; `approve` takes it as a string.
+ * `bases` moves it to another host (a GitHub Enterprise Server, a stand-in):
+ * `web` for the OAuth endpoints, `api` for the REST API.
+ */
+export function fakeGitHub(
+  bases: { readonly web: string; readonly api: string } = {
+    web: 'https://github.com',
+    api: 'https://api.github.com',
+  },
+) {
+  const apiPath = new URL(bases.api).pathname.replace(/\/+$/u, '');
+
   return plainServer<GitHubUser>({
-    authorizationEndpoint: 'https://github.com/login/oauth/authorize',
-    tokenEndpoint: 'https://github.com/login/oauth/access_token',
+    authorizationEndpoint: `${bases.web}/login/oauth/authorize`,
+    tokenEndpoint: `${bases.web}/login/oauth/access_token`,
     errorStatus: 200,
     tokenType: 'bearer',
     issuer: null,
-    apiOrigin: 'https://api.github.com',
-    api: (path, user) => {
+    apiOrigin: bases.api,
+    api: (fullPath, user) => {
+      const path = fullPath.slice(apiPath.length);
+
       if (path === '/user')
         return { id: user.id, login: user.login ?? 'octocat', email: user.email ?? null };
       if (path !== '/user/emails') return null;
@@ -177,16 +190,19 @@ export function fakeGitHub() {
   });
 }
 
-export function fakeDiscord() {
+/** Discord; `base` moves every endpoint and the `iss` it sends to another host (a stand-in). */
+export function fakeDiscord(base = 'https://discord.com') {
+  const basePath = new URL(base).pathname.replace(/\/+$/u, '');
+
   return plainServer<DiscordUser>({
-    authorizationEndpoint: 'https://discord.com/oauth2/authorize',
-    tokenEndpoint: 'https://discord.com/api/oauth2/token',
+    authorizationEndpoint: `${base}/oauth2/authorize`,
+    tokenEndpoint: `${base}/api/oauth2/token`,
     errorStatus: 400,
     tokenType: 'Bearer',
-    issuer: 'https://discord.com',
-    apiOrigin: 'https://discord.com/api/v10',
+    issuer: base,
+    apiOrigin: `${base}/api/v10`,
     api: (path, user) =>
-      path === '/api/v10/users/@me'
+      path === `${basePath}/api/v10/users/@me`
         ? {
             id: user.id,
             username: user.username ?? 'wumpus',

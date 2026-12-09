@@ -3,7 +3,7 @@
  * checked once when the plugin is created. Where published guidance
  * disagrees on a default, the stricter value wins.
  */
-import { createHttp, type OAuthHttp } from './http';
+import { createHttp, type HttpSettings, type OAuthHttp } from './http';
 import type { OAuthProvider } from './provider';
 import { checkAllowedPath } from './return-to';
 import type { ProviderAccountStore } from '../../ports/provider-accounts';
@@ -72,6 +72,8 @@ export interface OAuthSettings {
   readonly autoLink: boolean;
   readonly cipher: SecretCipher | null;
   readonly http: OAuthHttp;
+  /** What `http` was made from, for a provider's client that may also call its loopback bases. */
+  readonly httpSettings: HttpSettings;
   readonly perIp: AttemptRule;
   readonly perAccount: AttemptRule;
 }
@@ -176,17 +178,20 @@ export function resolveSettings(options: OAuthOptions): OAuthSettings {
 
   assertCount('oauth: http.maxResponseBytes', options.http?.maxResponseBytes);
 
+  const httpSettings: HttpSettings = {
+    fetch: options.http?.fetch ?? ((input, init) => globalThis.fetch(input, init)),
+    timeoutMs,
+    maxResponseBytes: options.http?.maxResponseBytes ?? 64 * 1024,
+  };
+
   return {
     providers: resolveProviders(options.providers),
     allowed,
     fallback,
     autoLink: options.autoLink ?? true,
     cipher: resolveCipher(options.tokens),
-    http: createHttp({
-      fetch: options.http?.fetch ?? ((input, init) => globalThis.fetch(input, init)),
-      timeoutMs,
-      maxResponseBytes: options.http?.maxResponseBytes ?? 64 * 1024,
-    }),
+    http: createHttp(httpSettings),
+    httpSettings,
     perIp: rule('perIp', options.perIp, { limit: 10, window: '1m' }),
     perAccount: rule('perAccount', options.perAccount, { limit: 5, window: '1m' }),
   };
