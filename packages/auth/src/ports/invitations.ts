@@ -22,7 +22,7 @@ export interface StoredInvitation {
   /**
    * SHA-256 of the token (lowercase hex), under no key, so it survives a
    * rotation of the server secret. Rows written before 0.6 hold an HMAC under
-   * a key derived from the secret; the plugin still finds those. Opaque to the store.
+   * a key derived from the secret; the plugin no longer finds those. Opaque to the store.
    */
   readonly hash: string;
   /** The app's scope id: a tenant, organisation or team. */

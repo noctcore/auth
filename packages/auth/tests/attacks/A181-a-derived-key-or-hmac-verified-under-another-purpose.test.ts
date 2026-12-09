@@ -28,7 +28,12 @@ import type { AuthUser } from '../../src';
 import type { AuthCore } from '../../src/core/auth-core';
 import { hmacSha256Base64url, hmacSha256Hex } from '../../src/crypto/hash';
 import { deriveKey } from '../../src/crypto/keys';
-import { KEYED_HASH_PURPOSE, ROOT_KEY_PURPOSE, TOKEN_PURPOSE } from '../../src/crypto/purposes';
+import {
+  KEYED_HASH_PURPOSE,
+  RETIRED_PURPOSE,
+  ROOT_KEY_PURPOSE,
+  TOKEN_PURPOSE,
+} from '../../src/crypto/purposes';
 import { createCsrfToken, verifyCsrfToken } from '../../src/http/csrf';
 import { createDeviceToken } from '../../src/throttle/device-token';
 import { meta, twoFactorApp } from '../two-factor/setup';
@@ -52,7 +57,8 @@ const KEYS: Record<string, (secret: Uint8Array) => Uint8Array> = {
     ]),
   ),
   ...Object.fromEntries(
-    Object.values(KEYED_HASH_PURPOSE).map((purpose) => [
+    // A retired purpose stays a key: a key under it must forge nothing at a live door.
+    [...Object.values(KEYED_HASH_PURPOSE), ...Object.values(RETIRED_PURPOSE)].map((purpose) => [
       `keyed:${purpose}`,
       (secret: Uint8Array) => deriveKey(deriveKey(secret, ROOT_KEY_PURPOSE.plugins), purpose),
     ]),

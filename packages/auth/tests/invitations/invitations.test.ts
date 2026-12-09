@@ -795,8 +795,8 @@ describe('invitations accept', () => {
     expect(t.onAccept).toHaveBeenCalledTimes(1);
   });
 
-  it('still accepts an invitation stored under the keyed hash used before 0.6', async () => {
-    const t = invitationApp();
+  it('refuses a row stored under the keyed hash used before 0.6 like any unknown token', async () => {
+    const t = invitationApp({ perIp: { limit: 3, window: '1m' } });
     const inviter = await t.user({ canInvite: true });
     const bob = await t.user({ email: 'bob@example.com' });
     const raw = 'e'.repeat(64);
@@ -804,6 +804,7 @@ describe('invitations accept', () => {
     await t.store.create(
       {
         id: 'legacy',
+        // The purpose string 0.5 used, written out: nothing in src names it any more.
         hash: t.auth.context.keyedHash('invitation', raw),
         scope: SCOPE,
         email: 'bob@example.com',
@@ -815,14 +816,38 @@ describe('invitations accept', () => {
       t.clock.now(),
     );
 
-    expect(
-      await t.auth.invitations.accept({ session: bob.session, token: raw, meta: meta() }),
-    ).toMatchObject({ ok: true, value: { id: 'legacy' } });
+    const accept = (token: string) =>
+      t.auth.invitations.accept({ session: bob.session, token, meta: meta() });
 
-    expect(await t.store.listByScope(SCOPE, t.clock.now())).toEqual([]);
+    const refusals = () => t.audit.events.filter((e) => e.type === 'invitation.refused');
+
+    expect(await accept('a'.repeat(64))).toEqual({
+      ok: false,
+      code: 'invalid_token',
+      reason: 'unknown_token',
+    });
+
+    const unknown = refusals().at(-1);
+
+    expect(await accept(raw)).toEqual({
+      ok: false,
+      code: 'invalid_token',
+      reason: 'unknown_token',
+    });
+
+    // The same audit row as a token nobody issued.
+    expect(refusals()).toHaveLength(2);
+    expect(refusals().at(-1)).toEqual(unknown);
+
+    // It spent a per-IP hit like any other: the third accept in the window is the limited one.
+    expect(await accept(raw)).toMatchObject({ reason: 'unknown_token' });
+    expect(await accept(raw)).toMatchObject({ reason: 'rate_limited:invitation-ip' });
+
+    expect(t.onAccept).not.toHaveBeenCalled();
+    expect(await t.store.listByScope(SCOPE, t.clock.now())).toHaveLength(1);
   });
 
-  it('finds a pre-0.6 row under a previous secret while previousSecret is set', async () => {
+  it('refuses a pre-0.6 row under a previous secret too', async () => {
     const t = invitationApp();
     const inviter = await t.user({ canInvite: true });
     const bob = await t.user({ email: 'bob@example.com' });
@@ -842,31 +867,26 @@ describe('invitations accept', () => {
       t.clock.now(),
     );
 
-    const rotated = (previousSecret?: string) =>
-      createAuth({
-        stores: t.stores,
-        password: { hasher: plainHasher(), breachCheck: false },
-        secret: 'a-rotated-secret-that-is-also-32-bytes-or-more',
-        ...(previousSecret === undefined ? {} : { previousSecret }),
-        urls: {
-          resetPassword: (x) => `https://app.example/reset#${x}`,
-          verifyEmail: (x) => `https://app.example/verify#${x}`,
-        },
-        mailer: t.mailer,
-        audit: t.audit,
-        clock: t.clock,
-        plugins: [
-          invitations({ store: t.store, authorize: t.authorize, onAccept: t.onAccept, url }),
-        ],
-      });
+    const rotated = createAuth({
+      stores: t.stores,
+      password: { hasher: plainHasher(), breachCheck: false },
+      secret: 'a-rotated-secret-that-is-also-32-bytes-or-more',
+      previousSecret: SECRET,
+      urls: {
+        resetPassword: (x) => `https://app.example/reset#${x}`,
+        verifyEmail: (x) => `https://app.example/verify#${x}`,
+      },
+      mailer: t.mailer,
+      audit: t.audit,
+      clock: t.clock,
+      plugins: [invitations({ store: t.store, authorize: t.authorize, onAccept: t.onAccept, url })],
+    });
 
     expect(
-      await rotated().invitations.accept({ session: bob.session, token: raw, meta: meta() }),
-    ).toMatchObject({ ok: false, code: 'invalid_token' });
+      await rotated.invitations.accept({ session: bob.session, token: raw, meta: meta() }),
+    ).toEqual({ ok: false, code: 'invalid_token', reason: 'unknown_token' });
 
-    expect(
-      await rotated(SECRET).invitations.accept({ session: bob.session, token: raw, meta: meta() }),
-    ).toMatchObject({ ok: true, value: { id: 'legacy-rotated' } });
+    expect(t.onAccept).not.toHaveBeenCalled();
   });
 
   it('accepts an account that already belongs to another scope, leaving the move to onAccept', async () => {

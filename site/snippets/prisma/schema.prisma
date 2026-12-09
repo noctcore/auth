@@ -106,7 +106,7 @@ model AuthMemberScope {
 }
 
 // The invitations plugin (@noctcore/auth/invitations). Only a SHA-256 of
-// the token is stored (rows from before 0.6 hold an HMAC, still accepted). The unique (scope, email) index holds one invitation
+// the token is stored (a row from before 0.6 holds an HMAC and is no longer found). The unique (scope, email) index holds one invitation
 // per scope and address; consume is a delete by the unique hash.
 
 model AuthInvitation {

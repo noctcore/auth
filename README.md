@@ -89,7 +89,7 @@ the stricter value wins.
 ## Rotating the server secret
 
 `secret` keys the one-time codes, the trusted-device cookies, the session handles and the
-plugins' keyed hashes (the two-factor recovery codes, and the invitations created before 0.6).
+plugins' keyed hashes (the two-factor recovery codes).
 Sessions never depend on it. To rotate it without voiding those values at once, keep the old one
 as `previousSecret` for a grace window:
 
@@ -116,8 +116,7 @@ createAuth({
 3. **Two-factor recovery codes never expire**, so a set made before the rotation works only while
    the old secret stays configured. Before you remove it, ask users with a factor to make a new
    set (`regenerateRecoveryCodes`) once every instance runs the new `secret` (a set made during the first deploy of a rolling deploy is made under the old secret and stops working when you remove it), or accept that their old codes stop working. Invitations
-   created before 0.6 are the same: they stay readable through `previousSecret` until they
-   expire, and a rotation without it voids them.
+   do not depend on the secret: their tokens are stored as a SHA-256, under no key.
 4. **Remove `previousSecret`.** From then on a value made under the old secret is refused, exactly
    as after a rotation without a grace window. Delete the variable or leave it unset: an empty
    `AUTH_SECRET_PREVIOUS=` reaches `createAuth` as an empty string, which is not "unset" and
