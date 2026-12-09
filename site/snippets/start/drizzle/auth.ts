@@ -32,8 +32,9 @@ export const auth = createAuth({
   },
   password: { hasher: argon2id() },
   secret,
-  // The __Host- session cookie needs HTTPS: plain-HTTP development turns it off.
-  session: { cookie: { secure: process.env.NODE_ENV === 'production' } },
+  // On unless SECURE_COOKIES is exactly 'false'. The __Host- session cookie needs
+  // HTTPS, so only local plain-HTTP development sets it.
+  session: { cookie: { secure: process.env.SECURE_COOKIES !== 'false' } },
   // Password reset is a link by default, so the flow needs to know where it points.
   urls: { resetPassword: (token) => `https://app.example/reset-password#${token}` },
   // Mail events go to your own templates and queue. Printing them is enough to start.
@@ -43,3 +44,5 @@ export const auth = createAuth({
     },
   },
 });
+
+export type AppAuth = typeof auth;

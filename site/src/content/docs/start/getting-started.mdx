@@ -88,8 +88,7 @@ npm install @noctcore/auth @node-rs/argon2
 
 <Tabs syncKey="framework">
   <TabItem label="node:http">
-    Nothing more. Run it with `npx tsx`, or compile it yourself; the samples use top-level `await`, so
-    the project is ESM (`"type": "module"`).
+    Nothing more. Run it with `npx tsx`, or compile it yourself.
   </TabItem>
   <TabItem label="Next.js">
     In an App Router app (`npx create-next-app@latest`), Next.js 16.4.5 or newer within 16 and React
@@ -100,7 +99,7 @@ npm install @noctcore/auth @node-rs/argon2
     ```
   </TabItem>
   <TabItem label="NestJS">
-    In a Nest 11 or 12 app on Express, with `experimentalDecorators` on in `tsconfig.json`:
+    In a Nest 11 or 12 app on Express. `@noctcore/auth-nestjs` is an ES module only, so make the project ESM: `"type": "module"` in `package.json`, and in `tsconfig.json` `"module": "ESNext"`, `"moduleResolution": "Bundler"` and `"experimentalDecorators": true` (a CommonJS Nest project needs the options on the [NestJS guide](/auth/build/nestjs/)).
 
     ```sh
     npm install @noctcore/auth-nestjs
@@ -116,8 +115,8 @@ npm install @noctcore/auth @node-rs/argon2
 <Tabs syncKey="orm">
   <TabItem label="Prisma">
     ```sh
-    npm install @noctcore/auth-prisma @noctcore/auth-redis ioredis @prisma/client @prisma/adapter-pg
-    npm install -D prisma
+    npm install @noctcore/auth-prisma @noctcore/auth-redis ioredis @prisma/client@7 @prisma/adapter-pg@7
+    npm install -D prisma@7
     ```
   </TabItem>
   <TabItem label="Drizzle">
@@ -129,10 +128,17 @@ npm install @noctcore/auth @node-rs/argon2
 </Tabs>
 
 - `@node-rs/argon2` is an optional peer of `@noctcore/auth`, needed only by the `@noctcore/auth/argon2` entry point. Skip it if you bring your own `PasswordHasher`.
+- Prisma is pinned to 7 on purpose: `@noctcore/auth-prisma` takes `@prisma/client` 7.x only, and a plain `npm install prisma` would fetch a newer major.
 - `ioredis` (5.4 or newer, below 7) is a peer of `@noctcore/auth-redis`, `@prisma/client` (7.x) of `@noctcore/auth-prisma`, and `drizzle-orm` (0.44.4 up to, not including, 1.0) of `@noctcore/auth-drizzle`.
 - `@prisma/adapter-pg` brings the `pg` driver with it. Any other Prisma 7 driver adapter works the same way.
 
 ## 3. Create the tables
+
+Set the database address first: the migration tools below read it, and so does the app. Use your own user, password and database name:
+
+```sh
+export DATABASE_URL=postgresql://user:password@localhost:5432/app
+```
 
 The stores keep users in your own user table and one-time tokens (verification codes, reset links) in a table that ships with the package.
 
@@ -142,7 +148,7 @@ The stores keep users in your own user table and one-time tokens (verification c
 
     1. Copy the `AuthToken` model from `node_modules/@noctcore/auth-prisma/prisma/auth.prisma` into your `schema.prisma`. With a multi-file schema folder, copy the whole file into the folder instead.
     2. Make sure your user model has what the store reads: an id, a unique `email`, a boolean `emailVerified` and a nullable `passwordHash`. A nullable `deletedAt` turns on soft deletion; leave it out and pass `fields: { deletedAt: null }`. Columns with other names are mapped with `fields`, as in the [package README](https://github.com/noctcore/auth/tree/main/packages/auth-prisma).
-    3. Generate the client and migrate: `prisma migrate dev --name auth`.
+    3. Migrate, then generate the client: `prisma migrate dev --name auth`, then `prisma generate` (`migrate dev` does not run it in Prisma 7).
 
     The model to copy, read from the package itself:
 
@@ -170,7 +176,16 @@ The stores keep users in your own user table and one-time tokens (verification c
     }
     ```
 
-    Prisma 7 reads the database URL from `prisma.config.ts`, not from the schema; see the Prisma docs for that file.
+    Prisma 7 reads the database URL from `prisma.config.ts`, not from the schema:
+
+    ```ts title="prisma.config.ts"
+    import { defineConfig } from 'prisma/config';
+
+    export default defineConfig({
+      schema: 'prisma/schema.prisma',
+      datasource: { url: process.env['DATABASE_URL'] },
+    });
+    ```
 
     That path is stable: a later release changes the file in place. To upgrade, copy the models you use again from the new version, replacing the old copies, and run `prisma migrate dev`.
   </TabItem>
@@ -215,7 +230,7 @@ The starter kits under `examples/` follow the same step: a test in the repositor
 
     <Code code={authTs} lang="ts" title="src/auth.ts" />
 
-    - Redis holds sessions and counters, so it must run with `maxmemory-policy noeviction` (see the [Redis package](https://github.com/noctcore/auth/tree/main/packages/auth-redis#run-redis-with-noeviction)). The client is bounded and waited for before the app serves, so an outage fails requests in milliseconds.
+    - Redis holds sessions and counters, so it must run with `maxmemory-policy noeviction` (see the [Redis package](https://github.com/noctcore/auth/tree/main/packages/auth-redis#run-redis-with-noeviction)). The client is bounded (a command waits at most one second, a connection attempt two), so an outage fails requests in milliseconds.
   </TabItem>
   <TabItem label="Drizzle">
     <Code code={drizzleAuthTs} lang="ts" title="src/auth.ts" />
@@ -224,7 +239,7 @@ The starter kits under `examples/` follow the same step: a test in the repositor
   </TabItem>
 </Tabs>
 
-- `session: { cookie: { secure: ... } }` is on in production and off in development. The session cookie is `__Host-session` (HttpOnly, Secure, `SameSite=Lax`) and the `__Host-` prefix makes the browser accept it only over HTTPS, so plain-HTTP local development turns `secure` off. That also drops the prefix. Never ship it off.
+- `session.cookie.secure` is on unless `SECURE_COOKIES` is exactly `false`, so a deploy that sets nothing keeps it on. The session cookie is then `__Host-session` (HttpOnly, Secure, `SameSite=Lax`), and the `__Host-` prefix makes the browser accept it only over HTTPS. Only the local run step below sets `SECURE_COOKIES=false`, for plain HTTP on localhost, which also drops the prefix. Never set it anywhere else.
 - The mailer here only prints. In production `send` must put the mail on a queue rather than talk to SMTP inline; [Mail into your templates and queue](/auth/build/mail/) shows how.
 - `password.breachCheck: pwnedPasswords()` (Prisma sample) refuses passwords found in known breaches through the Have I Been Pwned range API. Leave it out and no check runs. It fails open: an outage never blocks a sign-up. Add it to the Drizzle sample the same way.
 - Every option and its default is on the [configuration reference](/auth/reference/configuration/).
@@ -282,17 +297,17 @@ The flows return results instead of throwing, and never touch HTTP: your framewo
 
 ## 6. Run it
 
-Set the secrets and addresses in the environment. `openssl rand -hex 32` makes a secret; the CSRF secret must differ from the auth secret. The `node:http` sample reads no CSRF secret.
+Set the secrets and addresses in the environment, next to the `DATABASE_URL` from step 3. `openssl rand -hex 32` makes a secret; the CSRF secret must differ from the auth secret. The `node:http` sample reads no CSRF secret.
 
 ```sh
 export AUTH_SECRET=$(openssl rand -hex 32)
 export CSRF_SECRET=$(openssl rand -hex 32)
-export DATABASE_URL=postgresql://user:password@localhost:5432/app
+export SECURE_COOKIES=false                # plain HTTP on localhost only
 export REDIS_URL=redis://localhost:6379   # Prisma path only
 export APP_ORIGIN=http://localhost:3000
 ```
 
-`APP_ORIGIN` is the app's own origin, the only one allowed to send unsafe requests. Then start the server (leave `NODE_ENV` unset, so the cookies work over plain HTTP):
+`APP_ORIGIN` is the app's own origin, the only one allowed to send unsafe requests. `SECURE_COOKIES=false` lets the cookies work over plain HTTP on localhost. Then start the server:
 
 <Tabs syncKey="framework">
   <TabItem label="node:http">
@@ -342,7 +357,7 @@ Keep the cookies in a jar file, as a browser would. The password is a long passp
 {"error":{"code":"session_expired"}} 401
 {"status":"check-your-email"} 202
 {"ok":true} 200
-{"user":{"id":"cmxgeya6s00002hrxgjk4lzuu","email":"ada@example.com"}} 200
+{"user":{"id":"cmxgg1h4w000080rxguyv0iqu","email":"ada@example.com"}} 200
     ```
   </TabItem>
   <TabItem label="Next.js">
@@ -364,7 +379,7 @@ Keep the cookies in a jar file, as a browser would. The password is a long passp
 {"user":null} 200
 {"status":"check-your-email"} 202
 {"ok":true} 200
-{"user":{"id":"cmxgeywxu0000derxcivmmif7","email":"ada@example.com"}} 200
+{"user":{"id":"cmxgg336n0000d6rxrras5j4n","email":"ada@example.com"}} 200
     ```
   </TabItem>
   <TabItem label="NestJS">
@@ -385,8 +400,8 @@ Keep the cookies in a jar file, as a browser would. The password is a long passp
     ```text title="Output"
 {"user":null} 200
 {"status":"check-your-email"} 201
-{"csrfToken":"f91294d208331511eb62896e2f4c4298.8297912818e6f0b2501b1e19b534750b21e6115f8b0edc557ad23d31b3004a5a"} 201
-{"user":{"id":"cmxgeyi8900008irx5d7n7fet","email":"ada@example.com"}} 200
+{"csrfToken":"d4dd966225db6ce168ce5dd80b4dfa59.8b0449fe59b9e31eb50e798e970bc1a3b456dc8b575e479921191a7cfcffe6de"} 201
+{"user":{"id":"cmxgg3pbx0000dorxybgs1jxm","email":"ada@example.com"}} 200
     ```
   </TabItem>
   <TabItem label="tRPC">
@@ -407,8 +422,8 @@ Keep the cookies in a jar file, as a browser would. The password is a long passp
     ```text title="Output"
 {"result":{"data":{"signedIn":false}}} 200
 {"result":{"data":{"status":"accepted"}}} 200
-{"result":{"data":{"kind":"session","csrfToken":"6c86bcf44646be6c124742c7e6e52a6a.ace4264c75d8b6ed80d005d50149d60e46202dc7b64a8b595d9be98db8720c77"}}} 200
-{"result":{"data":{"id":"cmxgeyo5g000078rxnd4k8i73","email":"ada@example.com","emailVerified":false}}} 200
+{"result":{"data":{"kind":"session","csrfToken":"1ec51034ebfd929f7183813c0dafc3e3.a64cd3abee0dc0c8846aa678874a965fbdae9b3cb5073b7a0a36fb1330f0b760"}}} 200
+{"result":{"data":{"id":"cmxgg2k19000069rxkosc32o2","email":"ada@example.com","emailVerified":false}}} 200
     ```
   </TabItem>
 </Tabs>
