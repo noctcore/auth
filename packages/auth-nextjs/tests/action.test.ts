@@ -391,6 +391,54 @@ describe('action()', () => {
 
     expect(() => next.action(async () => 'x', { role: 'admin' })).toThrow(AuthConfigError);
   });
+
+  it('throws an AuthConfigError for an own or inherited apiKey option without invoking prototype getters', async () => {
+    const { next } = setup();
+    const browser = await visited(next);
+
+    // An own `apiKey: undefined` counts as unset, matching route().
+    const unset = next.action(async (_ctx, _form: FormData) => 'ok', {
+      session: 'optional',
+      apiKey: undefined,
+    });
+
+    expect(await browser.act(unset, [browser.form()] as const)).toBe('ok');
+
+    expect(() => next.action(async () => 'x', { apiKey: { scope: 'repo:read' } } as never)).toThrow(
+      AuthConfigError,
+    );
+
+    expect(() =>
+      next.action(async () => 'x', Object.create({ apiKey: { scope: 'repo:read' } }) as never),
+    ).toThrow(AuthConfigError);
+
+    expect(() =>
+      next.action(async () => 'x', Object.create({ apiKey: undefined }) as never),
+    ).toThrow(AuthConfigError);
+
+    const getter = vi.fn(() => ({ scope: 'repo:read' }));
+    const proto = Object.defineProperty({}, 'apiKey', { get: getter, configurable: true });
+
+    expect(() => next.action(async () => 'x', Object.create(proto) as never)).toThrow(
+      AuthConfigError,
+    );
+
+    expect(getter).not.toHaveBeenCalled();
+
+    // Polluted Object.prototype fails loudly at definition; a pre-defined action stays unaffected.
+    const preexisting = next.action(async (_ctx, _form: FormData) => 'preexisting', {
+      session: 'optional',
+    });
+
+    Reflect.set(Object.prototype, 'apiKey', { scope: 'repo:read' });
+
+    try {
+      expect(() => next.action(async () => 'x')).toThrow(AuthConfigError);
+      expect(await browser.act(preexisting, [browser.form()] as const)).toBe('preexisting');
+    } finally {
+      Reflect.deleteProperty(Object.prototype, 'apiKey');
+    }
+  });
 });
 
 describe('the Server Component scope', () => {

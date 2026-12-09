@@ -165,7 +165,7 @@ export function entryContext(
  */
 export function assertEntryOptions(entry: EntryOptions, options: ResolvedOptions): void {
   // An action has no Authorization header to read a key from: only route() takes one.
-  if (Object.hasOwn(entry, 'apiKey') && entry.apiKey !== undefined)
+  if (Object.hasOwn(entry, 'apiKey') ? entry.apiKey !== undefined : 'apiKey' in entry)
     throw new AuthConfigError('apiKey is a route() option: a Server Action cannot take an API key');
 
   assertGuardOptions(entry, options);

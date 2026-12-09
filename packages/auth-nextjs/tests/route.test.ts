@@ -707,12 +707,15 @@ describe('route() with an API key', () => {
       );
 
     try {
-      pollute('apiKey', { scope: 'repo:read' });
-
-      // A plain route stays a session route: no Origin, no key accepted.
+      // A plain route defined before pollution stays a session route: no Origin, no key accepted.
       const plain = next.route(() => new Response('ran'));
 
+      pollute('apiKey', { scope: 'repo:read' });
+
       expect((await call(plain, bearer(token))).status).toBe(403);
+
+      // Defining a route while Object.prototype carries apiKey fails loudly instead of becoming a key route.
+      expect(() => next.route(() => new Response('ran'))).toThrow(AuthConfigError);
 
       clean();
       pollute('scope', 'repo:read');
@@ -733,6 +736,48 @@ describe('route() with an API key', () => {
     } finally {
       clean();
     }
+  });
+
+  it('throws an AuthConfigError when apiKey is inherited rather than an own property', async () => {
+    const { next, keyFor } = keySetup();
+    const { token } = await keyFor();
+    const handler = () => new Response('ran');
+
+    const inherited = Object.create({ apiKey: { scope: 'repo:read' } }) as object;
+    const inheritedUndefined = Object.create({ apiKey: undefined }) as object;
+
+    expect(() => next.route(handler, inherited as never)).toThrow(AuthConfigError);
+    expect(() => next.route(handler, inheritedUndefined as never)).toThrow(AuthConfigError);
+
+    const getter = vi.fn(() => ({ scope: 'repo:read' }));
+    const getterProto = Object.defineProperty({}, 'apiKey', { get: getter, configurable: true });
+    const fromGetter = Object.create(getterProto) as object;
+
+    expect(() => next.route(handler, fromGetter as never)).toThrow(AuthConfigError);
+    expect(getter).not.toHaveBeenCalled();
+
+    const classGetter = vi.fn(() => ({ scope: 'repo:read' }));
+
+    class InheritedOptions {
+      get apiKey() {
+        return classGetter();
+      }
+    }
+
+    expect(() => next.route(handler, new InheritedOptions() as never)).toThrow(AuthConfigError);
+    expect(classGetter).not.toHaveBeenCalled();
+
+    // Null-prototype objects still work cleanly in both modes.
+    const plainNullProto = next.route(handler, Object.create(null) as never);
+
+    expect((await call(plainNullProto, bearer(token))).status).toBe(403);
+
+    const keyNullProto = next.route(
+      handler,
+      Object.assign(Object.create(null) as object, { apiKey: { scope: 'repo:read' } }) as never,
+    );
+
+    expect(await (await call(keyNullProto, bearer(token))).text()).toBe('ran');
   });
 
   it('copies the scope at definition: changing the options object later has no effect', async () => {
