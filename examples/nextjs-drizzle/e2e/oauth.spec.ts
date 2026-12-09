@@ -196,9 +196,21 @@ test('the server refuses to link GitHub for an unconfirmed address or a stale pa
   expect(stale.status()).toBe(200);
   expect(stale.headers()['location']).toBeUndefined();
 
-  // The control: a fresh proof, and the same post is sent on to GitHub.
+  // Submitting the Link GitHub form on the account page with the stale proof
+  // renders the fresh-auth sentence, so a CSRF refusal cannot pass for it.
   await page.goto('/account');
 
+  const linkForm = page.getByRole('form', { name: 'Link GitHub' });
+
+  await linkForm.getByRole('button', { name: 'Link GitHub' }).click();
+
+  await expect(linkForm.getByRole('alert')).toHaveText(
+    'Confirm your password first, then try again.',
+  );
+
+  await expect(page).toHaveURL('/account');
+
+  // The control: a fresh proof, and the same post is sent on to GitHub.
   const proof = page.getByRole('form', { name: 'Confirm your password' });
 
   await proof.getByLabel('Password', { exact: true }).fill(PASSWORD);
@@ -209,5 +221,8 @@ test('the server refuses to link GitHub for an unconfirmed address or a stale pa
 
   expect(fresh.status()).toBe(303);
   expect(fresh.headers()['location']).toMatch(/^https:\/\/github\.com\/login\/oauth\/authorize\?/u);
+
+  // Reload to read the server's state after the direct posts: nothing was linked.
+  await page.reload();
   await expect(page.getByTestId('github-status')).toHaveText('Not linked');
 });
