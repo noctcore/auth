@@ -25,6 +25,11 @@ describe('readConfig', () => {
     expect(config.totpKey).toHaveLength(32);
   });
 
+  it('reads LISTEN_HOST and ignores an ambient HOST variable', () => {
+    expect(readConfig({ ...BASE, HOST: '0.0.0.0' }).host).toBe('127.0.0.1');
+    expect(readConfig({ ...BASE, HOST: '0.0.0.0', LISTEN_HOST: '0.0.0.0' }).host).toBe('0.0.0.0');
+  });
+
   it('refuses missing or shared secrets and a short TOTP key', () => {
     expect(() => readConfig({ ...BASE, CSRF_SECRET: undefined })).toThrow(/CSRF_SECRET/u);
     expect(() => readConfig({ ...BASE, CSRF_SECRET: BASE.AUTH_SECRET })).toThrow(/separate/u);

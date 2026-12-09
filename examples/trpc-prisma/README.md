@@ -54,7 +54,7 @@ npm run dev                   # http://localhost:3200, with Vite in the same ser
 
 Bun works the same way (`bun install`, `bun run db:push`, `bun run dev`). The `.devcontainer` folder opens the kit in a dev container with the database next to it. For production, `npm run build` writes the client to `dist/client` and `npm start` serves it and the API from one process.
 
-Mail is printed to stdout, links and codes included, so the flows work on your machine. `SECURE_COOKIES=false` (set in `.env.example`) is for plain HTTP on localhost only: in production the cookies are `__Host-` prefixed and need HTTPS. `TRUST_PROXY` is the number of reverse proxies in front of the server that append to `X-Forwarded-For`; with `NODE_ENV=production` the server refuses to start without it. `APP_ORIGIN` (default `http://localhost:3200`) is the one origin allowed to send mutations. `EMAIL_VERIFICATION` picks how a new address proves itself: `link` (the default) or `code`.
+Mail is printed to stdout, links and codes included, so the flows work on your machine. `SECURE_COOKIES=false` (set in `.env.example`) is for plain HTTP on localhost only: in production the cookies are `__Host-` prefixed and need HTTPS. `TRUST_PROXY` is the number of reverse proxies in front of the server that append to `X-Forwarded-For`; with `NODE_ENV=production` the server refuses to start without it. `APP_ORIGIN` (default `http://localhost:3200`) is the one origin allowed to send mutations. `LISTEN_HOST` (default `127.0.0.1`) sets the interface the server listens on (use `0.0.0.0` in a container). `EMAIL_VERIFICATION` picks how a new address proves itself: `link` (the default) or `code`.
 
 ## What it shows
 
