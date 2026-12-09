@@ -10,6 +10,7 @@ import { describe, expect, it } from 'vitest';
 import { createAuth, type AuthUser } from '../../src';
 import type { AuthCore } from '../../src/core/auth-core';
 import { deriveKey, deriveKeys } from '../../src/crypto/keys';
+import * as purposes from '../../src/crypto/purposes';
 import {
   apiKeyGrantPurpose,
   KEYED_HASH_PURPOSE,
@@ -151,12 +152,16 @@ describe('the purpose registry', () => {
   });
 
   it('keeps every retired purpose out of every live registry', () => {
-    const live = [
-      ...Object.values(TOKEN_PURPOSE),
-      ...Object.values(KEYED_HASH_PURPOSE),
-      ...Object.values(ROOT_KEY_PURPOSE),
-      ...Object.values(SEALED_PURPOSE),
-    ];
+    // Every exported purpose object but the retired list, so a new registry is covered unnamed.
+    const registries = Object.entries(purposes).filter(
+      ([name, value]) => name !== 'RETIRED_PURPOSE' && typeof value === 'object' && value !== null,
+    );
+
+    expect(registries.length).toBeGreaterThan(0);
+
+    const live = registries.flatMap(([, registry]) =>
+      Object.values(registry as Record<string, unknown>),
+    );
 
     for (const retired of Object.values(RETIRED_PURPOSE)) expect(live).not.toContain(retired);
   });
