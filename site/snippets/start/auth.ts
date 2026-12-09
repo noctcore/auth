@@ -10,7 +10,7 @@ const secret = process.env.AUTH_SECRET;
 if (!secret) throw new Error('Set AUTH_SECRET to 32 random bytes or more');
 
 // Users and one-time tokens live in Postgres, sessions and counters in Redis.
-const { users, tokens } = prismaStores({
+export const { users, tokens } = prismaStores({
   delegate: prisma.user,
   tokenDelegate: prisma.authToken,
 });
@@ -46,6 +46,8 @@ export const auth = createAuth({
   stores: { users, tokens, sessions, counters },
   password: { hasher: argon2id(), breachCheck: pwnedPasswords() },
   secret,
+  // The __Host- session cookie needs HTTPS: plain-HTTP development turns it off.
+  session: { cookie: { secure: process.env.NODE_ENV === 'production' } },
   // Password reset is a link by default, so the flow needs to know where it points.
   urls: { resetPassword: (token) => `https://app.example/reset-password#${token}` },
   // Mail events go to your own templates and queue. Printing them is enough to start.
