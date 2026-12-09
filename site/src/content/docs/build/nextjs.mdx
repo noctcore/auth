@@ -246,7 +246,7 @@ Enrolling is two actions: the first (behind a fresh password) returns the key an
 
 ### GitHub
 
-Linking needs a fresh password, and only an account with a confirmed address may link (`forbidden` otherwise). The action writes the plugin's state cookie and redirects to GitHub.
+Linking needs a fresh password, and only an account with a confirmed address may link (`email_unverified` otherwise). The action writes the plugin's state cookie and redirects to GitHub.
 
 <KitCode kit="nextjs-prisma" file="src/app/account/github/actions.ts" region="link" />
 

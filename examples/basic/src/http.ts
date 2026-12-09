@@ -17,6 +17,7 @@ const STATUS: Record<string, number> = {
   account_locked: 423,
   fresh_auth_required: 403,
   forbidden: 403,
+  email_unverified: 403,
   oauth_account_in_use: 409,
   last_sign_in_method: 409,
   self_target: 403,
