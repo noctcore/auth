@@ -37,6 +37,15 @@ on:
       - 'package.json'
       - 'bun.lock'
       - '.github/workflows/docs.yml'
+  # Rebuild once a release has pushed its tag: the version-packages merge
+  # deploys the site before the publish job tags it, so the "View in kit"
+  # links would name main until the next docs change. Read-only: the jobs
+  # check out the default branch, never the triggering run's head, and the
+  # build runs only when that run tagged a release.
+  workflow_run:
+    workflows: [release]
+    types: [completed]
+    branches: [main]
   workflow_dispatch: {}
 
 permissions:
@@ -48,8 +57,33 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # After a release run: did it tag a release (a v* tag on the commit it ran on)?
+  release-tag:
+    name: release tagged
+    if: github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    outputs:
+      tagged: ${{ steps.tag.outputs.tagged }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: tag
+        env:
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          if git tag --points-at "$HEAD_SHA" | grep -q '^v'; then
+            echo "tagged=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "tagged=false" >> "$GITHUB_OUTPUT"
+          fi
+
   build:
     name: build site
+    needs: release-tag
+    # Every push, pull request and manual run; after a release run, only when it tagged one.
+    if: ${{ !cancelled() && (github.event_name != 'workflow_run' || needs.release-tag.outputs.tagged == 'true') }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
