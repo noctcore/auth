@@ -65,6 +65,10 @@ A reset link, code or ticket stores the address it was mailed to and is refused 
 - The packages ship production session stores on Redis (`@noctcore/auth-redis`) and on PostgreSQL (`PrismaSessionStore` in `@noctcore/auth-prisma`, see [Running without Redis](/auth/build/without-redis/), and `DrizzleSessionStore` in `@noctcore/auth-drizzle`, see [Drizzle](/auth/build/drizzle/)). The in-memory store under `@noctcore/auth/testing` is for tests only.
 - Sign-in through an identity provider is an opt-in plugin (`@noctcore/auth/oauth`), and so are API keys and device-code login. Each is covered in its own section above, and none is on unless you pass it to `createAuth`.
 
+## What cannot happen here
+
+Some attack classes have no code path in the library: it owns no routes, signs no session cookie and is not an identity provider. [Attack classes that cannot occur here](/auth/security/absent-attack-classes/) lists each one with the test or the code behind it.
+
 ## How to report
 
 Report vulnerabilities privately, following [SECURITY.md](https://github.com/noctcore/auth/blob/main/SECURITY.md).
