@@ -166,11 +166,14 @@ export default defineConfig({
         { label: 'Pick your stack', link: '/start/choose-a-stack/' },
         { label: 'Runtime support', link: '/start/runtime-support/' },
         { label: 'Use with AI assistants', link: '/start/ai-assistants/' },
+        { label: 'Troubleshooting', link: '/start/troubleshooting/' },
+        { label: 'Going to production', link: '/start/going-to-production/' },
         {
           label: 'Learn',
           items: [
             { label: 'Topics', link: '/learn/' },
             { label: 'Design choices', link: '/learn/design-choices/' },
+            { label: 'The request lifecycle', link: '/learn/request-lifecycle/' },
             { label: 'Sessions and expiry', link: '/learn/sessions-and-expiry/' },
             { label: 'Revocation races and the epoch fence', link: '/learn/revocation-races/' },
             { label: 'Passwords', link: '/learn/passwords/' },
@@ -189,6 +192,7 @@ export default defineConfig({
             { label: 'Why tokens are hashed', link: '/learn/why-tokens-are-hashed/' },
             { label: 'Captcha', link: '/learn/captcha/' },
             { label: 'Trust proxy and client IPs', link: '/learn/trust-proxy-and-client-ips/' },
+            { label: 'When a store is down', link: '/learn/when-a-store-is-down/' },
             { label: 'Cookies and desktop shells', link: '/learn/cookies-and-desktop-shells/' },
           ],
         },
@@ -204,6 +208,7 @@ export default defineConfig({
             { label: 'Use with Next.js', link: '/build/nextjs/' },
             { label: 'Use with tRPC', link: '/build/trpc/' },
             { label: 'A browser app on tRPC', link: '/build/trpc-spa/' },
+            { label: 'One app on several hostnames', link: '/build/several-hostnames/' },
             { label: 'Writing a store adapter', link: '/build/store-adapter/' },
             { label: 'Two-factor', link: '/build/two-factor/' },
             { label: 'Email change', link: '/build/email-change/' },
@@ -220,10 +225,20 @@ export default defineConfig({
           ],
         },
         {
+          label: 'Migrate',
+          items: [
+            { label: 'Overview', link: '/migrate/' },
+            { label: 'From your own users table', link: '/migrate/own-users-table/' },
+            { label: 'From a hosted identity provider', link: '/migrate/hosted-identity-providers/' },
+            { label: 'From another TypeScript auth library', link: '/migrate/other-typescript-libraries/' },
+          ],
+        },
+        {
           label: 'Reference',
           items: [
             { label: 'Reference', link: '/reference/' },
             { label: 'Configuration', link: '/reference/configuration/' },
+            { label: 'Hooks', link: '/reference/hooks/' },
             authApiGroup,
             redisApiGroup,
             prismaApiGroup,
@@ -239,6 +254,7 @@ export default defineConfig({
           items: [
             { label: 'Security defaults', link: '/security/' },
             { label: 'Threat model', link: '/security/threat-model/' },
+            { label: 'Attack classes that cannot occur here', link: '/security/absent-attack-classes/' },
             { label: 'How this library is tested', link: '/security/testing/' },
           ],
         },
