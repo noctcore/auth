@@ -28,6 +28,14 @@
 //   function that declares or assigns them and the functions inside it, so
 //   an `o` of another function is not read, while a same-named `o` in an
 //   enclosing scope is (shadowing is not modelled);
+// - the same through a callee bound to another name in the same file: a plain
+//   alias (`const s = seal`, `let s = vault.seal`, `s = seal`, a chain of
+//   them, `seal.bind(null)`), a destructured one (`const { seal: s } = vault`,
+//   `({ seal: s } = vault)`), or an import rename (`import { seal as s }`), a
+//   `new` expression (`new Seal({ purpose: 'x' })`) and a tagged template whose
+//   tag is one of these, with the options object in a substitution
+//   (``seal`${{ purpose: 'x' }}` ``); an alias is matched by name anywhere in
+//   the file, so shadowing is not modelled (it catches more, not less);
 // - one given as a renamed destructuring assignment default in a
 //   destructuring target (`({ purpose: kind = 'x' } = o)`, nested in an
 //   object or array target, or in `for...of` / `for...in`), or anywhere inside
@@ -62,6 +70,11 @@
 // - any other string method or call shape: `'x'.at(0)`, a chain through
 //   `split`, `'x'['trim']()`, `globalThis.String('x')`,
 //   `String.raw({ raw: ['x'] })`;
+// - an alias bound in another file (`import { s } from './alias'; s({ purpose:
+//   'x' })`), through a conditional (`const s = flag ? seal : other`), an index
+//   or a member of an object (`[seal][0]`, `o.s = seal; o.s(...)`), or called
+//   through `Reflect.apply(seal, ...)`, `seal.call(...)` or `seal.apply(...)`;
+//   a name stays an alias after a later reassignment (it catches more, not less);
 // - `this` as the options object (`this.purpose = 'x'; seal(this)`);
 // - an options object assigned inside a nested function and sealed outside it.
 import { readdirSync, readFileSync } from 'node:fs';
@@ -369,16 +382,30 @@ function isDestructuringTarget(node: ts.Node): boolean {
   return false;
 }
 
-/** Whether `node` sits anywhere inside an argument of a call matching `SEALING`. */
-function isInsideSealingCallArgument(node: ts.Node): boolean {
+/**
+ * Whether `node` sits anywhere inside an argument of a sealing call: a call or
+ * `new` expression of a sealing callee, or a tagged template whose tag is one.
+ */
+function isInsideSealingCallArgument(
+  node: ts.Node,
+  isSealingCallee: (callee: ts.Expression) => boolean,
+): boolean {
   for (let current = node; current.parent !== undefined; current = current.parent) {
     const { parent } = current;
 
-    if (ts.isCallExpression(parent) && parent.arguments.some((argument) => argument === current)) {
-      const name = calleeName(parent.expression);
+    if (
+      (ts.isCallExpression(parent) || ts.isNewExpression(parent)) &&
+      (parent.arguments ?? []).some((argument) => argument === current) &&
+      isSealingCallee(parent.expression)
+    )
+      return true;
 
-      if (name !== null && SEALING.test(name)) return true;
-    }
+    if (
+      ts.isTaggedTemplateExpression(parent) &&
+      parent.template === current &&
+      isSealingCallee(parent.tag)
+    )
+      return true;
   }
 
   return false;
@@ -462,6 +489,109 @@ function purposeLiterals(code: string, file = 'file.ts'): string[] {
 
   collect(source);
 
+  // The names bound to a sealing callee: `const s = seal`, `let s = vault.seal`,
+  // `s = seal`, `const s = seal.bind(null)`, `const { seal: s } = vault`,
+  // `({ seal: s } = vault)`, and chains of them. Matched by name anywhere in
+  // the file (shadowing and scope are not modelled, so a reassignment later
+  // does not remove one).
+  const aliases = new Set<string>();
+
+  const isSealingCallee = (callee: ts.Expression): boolean => {
+    const node = unwrap(callee);
+    const name = calleeName(node);
+
+    if (name !== null && SEALING.test(name)) return true;
+
+    return ts.isIdentifier(node) && aliases.has(node.text);
+  };
+
+  /** The callee an expression evaluates to, through `.bind(...)`. */
+  const boundCallee = (expression: ts.Expression): ts.Expression => {
+    const node = unwrap(expression);
+
+    return ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      node.expression.name.text === 'bind'
+      ? boundCallee(node.expression.expression)
+      : node;
+  };
+
+  const aliasesIn = (node: ts.Node): [string, ts.Expression][] => {
+    const found: [string, ts.Expression][] = [];
+
+    const walk = (current: ts.Node): void => {
+      if (ts.isVariableDeclaration(current) && ts.isIdentifier(current.name) && current.initializer)
+        found.push([current.name.text, current.initializer]);
+
+      if (
+        ts.isBinaryExpression(current) &&
+        current.operatorToken.kind === ts.SyntaxKind.EqualsToken
+      ) {
+        const target = unwrap(current.left);
+
+        if (ts.isIdentifier(target)) found.push([target.text, current.right]);
+      }
+
+      // `const { seal: s } = vault`: the property name is the callee.
+      if (
+        ts.isBindingElement(current) &&
+        ts.isIdentifier(current.name) &&
+        current.propertyName !== undefined &&
+        (ts.isIdentifier(current.propertyName) || ts.isStringLiteral(current.propertyName))
+      )
+        found.push([current.name.text, ts.factory.createIdentifier(current.propertyName.text)]);
+
+      // `import { seal as s } from './x'`.
+      if (ts.isImportSpecifier(current) && current.propertyName !== undefined)
+        found.push([current.name.text, ts.factory.createIdentifier(current.propertyName.text)]);
+
+      // `({ seal: s } = vault)`, also with a default (`{ seal: s = f }`).
+      if (ts.isPropertyAssignment(current) && isDestructuringTarget(current.parent)) {
+        const key = propertyName(current.name);
+        const value = unwrap(current.initializer);
+
+        const target =
+          ts.isBinaryExpression(value) && value.operatorToken.kind === ts.SyntaxKind.EqualsToken
+            ? unwrap(value.left)
+            : value;
+
+        if (key !== null && ts.isIdentifier(target))
+          found.push([target.text, ts.factory.createIdentifier(key)]);
+      }
+
+      ts.forEachChild(current, walk);
+    };
+
+    walk(node);
+
+    return found;
+  };
+
+  // A work list, so a long chain resolves in one pass whatever its order: a
+  // value that names a sealing callee seeds an alias, one that names another
+  // name waits on it.
+  const waiting = new Map<string, string[]>();
+  const queue: string[] = [];
+
+  for (const [alias, value] of aliasesIn(source)) {
+    const callee = boundCallee(value);
+
+    if (isSealingCallee(callee)) queue.push(alias);
+    else if (ts.isIdentifier(callee)) {
+      const dependents = waiting.get(callee.text) ?? [];
+
+      dependents.push(alias);
+      waiting.set(callee.text, dependents);
+    }
+  }
+
+  for (let alias = queue.pop(); alias !== undefined; alias = queue.pop()) {
+    if (aliases.has(alias)) continue;
+
+    aliases.add(alias);
+    queue.push(...(waiting.get(alias) ?? []));
+  }
+
   /** The literals that can be the `purpose` of an options object given to a seal call. */
   const optionsPurposes = (
     argument: ts.Expression,
@@ -530,9 +660,20 @@ function purposeLiterals(code: string, file = 'file.ts'): string[] {
 
       if (index !== undefined) report(literalsIn(node.arguments[index]));
       if (name === PURPOSE_LIST) report(literalsIn(node.arguments[1]));
+    }
 
-      if (name !== null && SEALING.test(name)) {
-        for (const argument of node.arguments) report(optionsPurposes(argument, node));
+    // A sealing call, a `new` of a sealing constructor or a tagged template of
+    // a sealing tag, by name or through an alias.
+    if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
+      if (isSealingCallee(node.expression)) {
+        for (const argument of node.arguments ?? []) report(optionsPurposes(argument, node));
+      }
+    }
+
+    if (ts.isTaggedTemplateExpression(node) && isSealingCallee(node.tag)) {
+      if (ts.isTemplateExpression(node.template)) {
+        for (const span of node.template.templateSpans)
+          report(optionsPurposes(span.expression, node));
       }
     }
 
@@ -567,7 +708,7 @@ function purposeLiterals(code: string, file = 'file.ts'): string[] {
     if (
       ts.isPropertyAssignment(node) &&
       ts.isObjectLiteralExpression(node.parent) &&
-      (isDestructuringTarget(node.parent) || isInsideSealingCallArgument(node)) &&
+      (isDestructuringTarget(node.parent) || isInsideSealingCallArgument(node, isSealingCallee)) &&
       NAMED_VARIABLE.test(propertyName(node.name) ?? '') &&
       ts.isBinaryExpression(node.initializer) &&
       node.initializer.operatorToken.kind === ts.SyntaxKind.EqualsToken
@@ -711,6 +852,45 @@ describe('the purpose literal guard', () => {
     [
       'a for-of iterable with a plain object assignment expression',
       "for (const x of [{ purpose: kind = 'x' }]) {}",
+    ],
+    ['a sealing constructor with no arguments', 'new Seal();'],
+    ['a non-sealing constructor', "new Foo({ purpose: 'x' });"],
+    ['a non-sealing member constructor', "new vault.Foo({ purpose: 'x' });"],
+    ['a non-sealing constructor with an assignment', "new Foo({ purpose: kind = 'x' });"],
+    ['a non-sealing alias', "const f = foo; f({ purpose: 'x' });"],
+    ['a non-sealing alias of a store call', "const p = store.put; p({ purpose: 'x' });"],
+    ['a non-sealing destructured alias', "const { put: p } = store; p({ purpose: 'x' });"],
+    ['a non-sealing import rename', "import { put as p } from './x'; p({ purpose: 'x' });"],
+    ['a non-sealing alias with an assignment', "const f = foo; f({ purpose: kind = 'x' });"],
+    ['a non-sealing tagged template', "foo`${{ purpose: 'x' }}`;"],
+    ['a non-sealing tagged template of an alias', "const f = foo; f`${{ purpose: 'x' }}`;"],
+    ['a sealing tag with no object', 'seal`purpose x`;'],
+    ['a sealing tag with a registry purpose', 'seal`${{ purpose: SEALED_PURPOSE.x }}`;'],
+    [
+      'an alias of a sealing callee with a registry purpose',
+      'const s = seal; s({ purpose: SEALED_PURPOSE.x });',
+    ],
+    ['a new sealing callee with a registry purpose', 'new Seal({ purpose: SEALED_PURPOSE.x });'],
+    [
+      'a stored row put through a store alias',
+      "const s = store; s.put({ purpose: 'conformance' });",
+    ],
+    [
+      'an alias across modules (a documented limit)',
+      "import { s } from './alias'; s({ purpose: 'x' });",
+    ],
+    [
+      'an alias through a conditional (a documented limit)',
+      "const s = flag ? seal : other; s({ purpose: 'x' });",
+    ],
+    ['an alias through an index (a documented limit)', "const s = [seal][0]; s({ purpose: 'x' });"],
+    [
+      'an alias held in an object (a documented limit)',
+      "const o = { s: seal }; o.s({ purpose: 'x' });",
+    ],
+    [
+      'a call through Reflect.apply (a documented limit)',
+      "Reflect.apply(seal, null, [{ purpose: 'x' }]);",
     ],
   ])('allows %s', (_, code) => {
     expect(purposeLiterals(code)).toEqual([]);
@@ -874,6 +1054,55 @@ describe('the purpose literal guard', () => {
     ['a wrapper in a seal options object', "seal({ purpose: String('x') });"],
     ['a wrapper in a revoke list', "tokens.revokeAll(id, [String('email-change')]);"],
     ['a conditional inside a wrapper', "tokens.redeemLink(String(flag ? 'a' : B), t);"],
+    ['a plain alias of a sealing callee', "const s = seal; s({ purpose: 'x' });"],
+    ['a let alias of a sealing callee', "let s = seal; s({ purpose: 'x' });"],
+    ['an alias of a member sealing callee', "const s = vault.seal; s({ purpose: 'x' });"],
+    ['an alias of a parenthesised sealing callee', "const s = (seal as F); s({ purpose: 'x' });"],
+    ['an alias chain', "const a = seal; const b = a; b({ purpose: 'x' });"],
+    ['an alias assigned later', "let s; s = seal; s({ purpose: 'x' });"],
+    ['an alias of a bound sealing callee', "const s = seal.bind(null); s({ purpose: 'x' });"],
+    ['a destructured alias', "const { seal: s } = vault; s({ purpose: 'x' });"],
+    ['a destructured alias with a string key', "const { 'seal': s } = vault; s({ purpose: 'x' });"],
+    [
+      'a destructured alias with a default',
+      "const { seal: s = fallback } = vault; s({ purpose: 'x' });",
+    ],
+    ['a destructured assignment alias', "let s; ({ seal: s } = vault); s({ purpose: 'x' });"],
+    ['an import rename alias', "import { seal as s } from './x'; s({ purpose: 'x' });"],
+    ['an alias reassigned later', "let s = seal; s({ purpose: 'x' }); s = other;"],
+    ['a prebuilt object given to an alias', "const s = seal; const o = { purpose: 'x' }; s(o);"],
+    [
+      'a conditional object given to an alias',
+      "const s = seal; s(flag ? { purpose: 'x' } : base);",
+    ],
+    [
+      'an alias in a nested function',
+      "const s = seal; function f() { return s({ purpose: 'x' }); }",
+    ],
+    ['an assignment purpose given to an alias', "const s = seal; s({ purpose: kind = 'x' });"],
+    [
+      'a wrapped assignment purpose given to an alias',
+      "const s = seal; s(f({ purpose: k = 'x' }));",
+    ],
+    ['a constructed sealing callee', "new Seal({ purpose: 'x' });"],
+    ['a constructed member sealing callee', "new vault.Sealer({ purpose: 'x' });"],
+    ['a constructed encrypting callee', "new Encryptor({ purpose: 'x' });"],
+    ['a constructed alias', "const S = Seal; new S({ purpose: 'x' });"],
+    ['a constructed callee with a prebuilt object', "const o = { purpose: 'x' }; new Seal(o);"],
+    ['a constructed callee with an assignment purpose', "new Seal({ purpose: kind = 'x' });"],
+    ['a constructed callee with a wrapped assignment', "new Seal(f({ purpose: k = 'x' }));"],
+    [
+      'a constructed alias with an assignment purpose',
+      "const S = Seal; new S({ purpose: kind = 'x' });",
+    ],
+    ['a tagged template of a sealing callee', "seal`${{ purpose: 'x' }}`;"],
+    ['a tagged template of a member sealing callee', "vault.seal`${{ purpose: 'x' }}`;"],
+    ['a tagged template of a sealing alias', "const s = seal; s`${{ purpose: 'x' }}`;"],
+    ['a tagged template with text around the object', "seal`a ${{ purpose: 'x' }} b`;"],
+    ['a tagged template with an assignment purpose', "seal`${{ purpose: kind = 'x' }}`;"],
+    ['a tagged template with a wrapped assignment', "seal`${f({ purpose: k = 'x' })}`;"],
+    ['a tagged template with a prebuilt object', "const o = { purpose: 'x' }; seal`${o}`;"],
+    ['a tagged template with a conditional object', "seal`${flag ? { purpose: 'x' } : base}`;"],
   ])('refuses %s', (_, code) => {
     expect(purposeLiterals(code)).toHaveLength(1);
   });
@@ -920,5 +1149,14 @@ describe('the purpose literal guard', () => {
     ],
   ])('refuses every literal in %s', (_, code, count) => {
     expect(purposeLiterals(code)).toHaveLength(count);
+  });
+
+  it('resolves a long chain of aliases declared in reverse order in bounded time', () => {
+    const chain = Array.from({ length: 1000 }, (_, i) => `const a${i + 1} = a${i};`).reverse();
+    const code = [...chain, 'const a0 = seal;', "a1000({ purpose: 'x' });"].join('\n');
+    const started = performance.now();
+
+    expect(purposeLiterals(code)).toHaveLength(1);
+    expect(performance.now() - started).toBeLessThan(5000);
   });
 });
