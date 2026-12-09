@@ -116,9 +116,9 @@ async function toRequest(req: IncomingMessage, origin: string): Promise<Request>
 async function send(res: ServerResponse, response: Response): Promise<void> {
   res.statusCode = response.status;
 
-  response.headers.forEach((value, name) => {
+  for (const [name, value] of response.headers) {
     if (name !== 'set-cookie') res.setHeader(name, value);
-  });
+  }
 
   // Each cookie is its own header line; joining them would break them.
   const cookies = response.headers.getSetCookie();
