@@ -51,7 +51,7 @@ export default defineConfig({
     {
       // The package scripts put node_modules/.bin on PATH, so this runs the
       // same under npm, Bun and pnpm.
-      command: 'next build && next start --hostname 127.0.0.1 --port 3100',
+      command: 'next build && next start --hostname 127.0.0.1 --port 3300',
       cwd: here,
       url: `${APP_ORIGIN}/login`,
       env: appEnv,

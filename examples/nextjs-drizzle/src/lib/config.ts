@@ -74,7 +74,7 @@ export function readConfig(vars: Readonly<Record<string, string | undefined>>): 
   if (hops !== undefined && !/^\d+$/u.test(hops.trim()))
     throw new Error('TRUST_PROXY must be a whole number of proxies (0 when none)');
 
-  const origin = vars['APP_ORIGIN'] ?? 'http://localhost:3100';
+  const origin = vars['APP_ORIGIN'] ?? 'http://localhost:3300';
   const clientId = vars['GITHUB_CLIENT_ID'];
   const clientSecret = vars['GITHUB_CLIENT_SECRET'];
 

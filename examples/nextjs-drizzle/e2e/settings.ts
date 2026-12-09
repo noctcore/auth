@@ -1,11 +1,11 @@
 // Shared by the Playwright config, the specs and the foreign-origin server.
 import { fileURLToPath } from 'node:url';
 
-export const APP_ORIGIN = 'http://localhost:3100';
+export const APP_ORIGIN = 'http://localhost:3300';
 /** Same site as the app (localhost), another origin: the case `Sec-Fetch-Site: same-site` covers. */
-export const FOREIGN_ORIGIN = 'http://localhost:3101';
+export const FOREIGN_ORIGIN = 'http://localhost:3301';
 /** The stand-in for github.com and api.github.com, served by the suite itself (e2e/github.ts). */
-export const GITHUB_ORIGIN = 'http://localhost:3102';
+export const GITHUB_ORIGIN = 'http://localhost:3302';
 /** The JSON-lines file the app's mailer appends to in the suite. */
 export const OUTBOX = fileURLToPath(new URL('../.e2e/outbox.jsonl', import.meta.url));
 

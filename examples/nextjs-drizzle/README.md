@@ -45,12 +45,12 @@ cp .env.example .env          # then set AUTH_SECRET and CSRF_SECRET: openssl ra
 docker compose up -d --wait   # PostgreSQL from docker-compose.yml, nothing else
 npm install
 npm run db:migrate            # applies drizzle/ to the public schema
-npm run dev                   # http://localhost:3100
+npm run dev                   # http://localhost:3300
 ```
 
 Bun works the same way (`bun install`, `bun run db:migrate`, `bun run dev`). The `.devcontainer` folder opens the kit in a dev container with PostgreSQL next to it.
 
-`SECURE_COOKIES=false` (set in `.env.example`) is for plain HTTP on localhost only: in production the cookies are `__Host-` prefixed and need HTTPS. `next build` needs the two secrets too, since the actions are wrapped when their modules load. Mail is printed to stdout. `TRUST_PROXY` is the number of reverse proxies in front of Next.js that append to `X-Forwarded-For`; with `NODE_ENV=production` the app refuses to start without it (unless `APP_ENV=test`, which the end-to-end suite sets). `APP_ORIGIN` (default `http://localhost:3100`) is the one origin allowed to post. GitHub sign-in is off until you set `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` (an OAuth app registered at GitHub with the callback URL `<APP_ORIGIN>/auth/oauth/github/callback`); until then its routes answer 404 and the pages show no GitHub button.
+`SECURE_COOKIES=false` (set in `.env.example`) is for plain HTTP on localhost only: in production the cookies are `__Host-` prefixed and need HTTPS. `next build` needs the two secrets too, since the actions are wrapped when their modules load. Mail is printed to stdout. `TRUST_PROXY` is the number of reverse proxies in front of Next.js that append to `X-Forwarded-For`; with `NODE_ENV=production` the app refuses to start without it (unless `APP_ENV=test`, which the end-to-end suite sets). `APP_ORIGIN` (default `http://localhost:3300`) is the one origin allowed to post. GitHub sign-in is off until you set `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` (an OAuth app registered at GitHub with the callback URL `<APP_ORIGIN>/auth/oauth/github/callback`); until then its routes answer 404 and the pages show no GitHub button.
 
 ## What it shows
 
@@ -114,7 +114,7 @@ The [Drizzle stores](https://noctcore.github.io/auth/build/drizzle/#what-the-pac
 ## Tests and updating
 
 - `npm test` runs the unit tests: the config rules, the security headers, the database URL handling, and GitHub's routes answering 404 while it has no credentials.
-- `npm run test:integration` migrates the database in `DATABASE_URL`, downloads Chromium for Playwright, builds the app with `next build` and runs the Playwright suite against `next start`: the flows (`e2e/flows.spec.ts`), GitHub sign-up, sign-in, linking and unlinking against a GitHub stand-in served by the test process (`e2e/oauth.spec.ts`), and the adapter's attacks A123 to A126 plus the headers (`e2e/attacks.spec.ts`), with a second origin on port 3101 for the cross-origin Server Action. The app talks to the stand-in only with `APP_ENV=test` and `E2E_GITHUB_ORIGIN` on localhost (`src/lib/config.ts`).
+- `npm run test:integration` migrates the database in `DATABASE_URL`, downloads Chromium for Playwright, builds the app with `next build` and runs the Playwright suite against `next start`: the flows (`e2e/flows.spec.ts`), GitHub sign-up, sign-in, linking and unlinking against a GitHub stand-in served by the test process (`e2e/oauth.spec.ts`), and the adapter's attacks A123 to A126 plus the headers (`e2e/attacks.spec.ts`), with a second origin on port 3301 for the cross-origin Server Action. The app talks to the stand-in only with `APP_ENV=test` and `E2E_GITHUB_ORIGIN` on localhost (`src/lib/config.ts`).
 - `npm run test:e2e` runs the suite again once the tables and Chromium are there.
 - `npm run db:check` runs `auth-drizzle-check-migrations drizzle/ --user-table users`, which refuses a migration that would break or empty the library's tables or the user store's columns. The repository's CI runs it on every change to the kit; run it in yours before you migrate.
 

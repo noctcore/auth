@@ -4,8 +4,8 @@
 // browser: the attack in A124.
 import { createServer } from 'node:http';
 
-const foreign = new URL(process.env['FOREIGN_ORIGIN'] ?? 'http://localhost:3101');
-const app = process.env['APP_ORIGIN'] ?? 'http://localhost:3100';
+const foreign = new URL(process.env['FOREIGN_ORIGIN'] ?? 'http://localhost:3301');
+const app = process.env['APP_ORIGIN'] ?? 'http://localhost:3300';
 
 const escape = (value: string): string =>
   value.replace(/[&<>"']/gu, (char) => `&#${char.charCodeAt(0)};`);

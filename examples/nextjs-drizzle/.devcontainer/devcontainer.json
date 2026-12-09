@@ -6,5 +6,5 @@
   "service": "app",
   "workspaceFolder": "/workspace",
   "postCreateCommand": "npm install && npm run db:migrate",
-  "forwardPorts": [3100]
+  "forwardPorts": [3300]
 }
