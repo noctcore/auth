@@ -1,5 +1,9 @@
 # @noctcore/auth
 
+## 0.16.1
+
+No changes of its own: every `@noctcore/auth*` package is released together. See the [0.16.1 release notes](https://github.com/noctcore/auth/releases/tag/v0.16.1).
+
 ## 0.16.0
 
 Release notes for every `@noctcore/auth*` package in 0.16.0, with the full text of each entry: [v0.16.0](https://github.com/noctcore/auth/releases/tag/v0.16.0).

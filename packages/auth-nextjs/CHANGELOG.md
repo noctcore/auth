@@ -1,5 +1,15 @@
 # @noctcore/auth-nextjs
 
+## 0.16.1
+
+Release notes for every `@noctcore/auth*` package in 0.16.1, with the full text of each entry: [v0.16.1](https://github.com/noctcore/auth/releases/tag/v0.16.1).
+
+### Patch Changes
+
+- `presenceProxy(...).forward()` now refuses `next-hmr-refresh`, and `route()` and `action()` now throw `AuthConfigError` for an inherited `apiKey`. ([#489](https://github.com/noctcore/auth/pull/489), [docs](https://noctcore.github.io/auth/build/nextjs/))
+
+  **Behaviour change:** `route()` and `action()` now throw `AuthConfigError` at definition for an inherited `apiKey` (including a polluted `Object.prototype.apiKey`), and `forward()` refuses `next-hmr-refresh`.
+
 ## 0.16.0
 
 Release notes for every `@noctcore/auth*` package in 0.16.0, with the full text of each entry: [v0.16.0](https://github.com/noctcore/auth/releases/tag/v0.16.0).

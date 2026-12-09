@@ -1,6 +1,38 @@
 {
   "versions": [
     {
+      "version": "0.16.1",
+      "date": "2026-12-09",
+      "entries": [
+        {
+          "kind": "behaviour",
+          "packages": ["@noctcore/auth-nextjs"],
+          "bump": "patch",
+          "summary": "`presenceProxy(...).forward()` now refuses `next-hmr-refresh`, and `route()` and `action()` now throw `AuthConfigError` for an inherited `apiKey`.",
+          "behaviourChange": "`route()` and `action()` now throw `AuthConfigError` at definition for an inherited `apiKey` (including a polluted `Object.prototype.apiKey`), and `forward()` refuses `next-hmr-refresh`.",
+          "actionNeeded": null,
+          "docs": "/build/nextjs/",
+          "body": "Added `next-hmr-refresh` to the `presenceProxy(...).forward()` header denylist alongside the other Next.js routing headers, with a test against the installed Next.js `INTERNAL_HEADERS` list to catch future additions. `route(handler, options)` and `action(body, options)` now throw an `AuthConfigError` at definition when `'apiKey' in options` is true for an inherited property or prototype getter instead of silently ignoring it.",
+          "pr": 489,
+          "issues": [439, 488],
+          "commit": "3d20196df508647b2a4bd4f144c4178ec44f0529"
+        },
+        {
+          "kind": "fix",
+          "packages": ["@noctcore/auth-nestjs"],
+          "bump": "patch",
+          "summary": "Note in the README that importing `@noctcore/auth-nestjs` from CommonJS under `module: nodenext` needs TypeScript 5.8 or later.",
+          "behaviourChange": null,
+          "actionNeeded": null,
+          "docs": null,
+          "body": "",
+          "pr": 491,
+          "issues": [438, 441, 442],
+          "commit": "10ec12df386176d33d8445332c748a511c8ffc0c"
+        }
+      ]
+    },
+    {
       "version": "0.16.0",
       "date": "2026-12-09",
       "entries": [

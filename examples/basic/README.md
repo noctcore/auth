@@ -2,7 +2,7 @@
 
 The all-plugins reference API on `@noctcore/auth` with no framework: sign-up, sign-in, verify the address by code or link, password reset, two-factor, provider sign-in, API keys, device codes, organisations, invitations, email change and CSRF, each in its own file under `src/` so you can copy one.
 
-> Tested against @noctcore/auth 0.16.0 in CI. [Report a problem](https://github.com/noctcore/auth/issues/new?labels=area%3A+example)
+> Tested against @noctcore/auth 0.16.1 in CI. [Report a problem](https://github.com/noctcore/auth/issues/new?labels=area%3A+example)
 
 ## Stack
 
@@ -10,9 +10,9 @@ The all-plugins reference API on `@noctcore/auth` with no framework: sign-up, si
 | Package | Version |
 | --- | --- |
 | Node.js | >=22.12 |
-| @noctcore/auth | ^0.16.0 |
-| @noctcore/auth-prisma | ^0.16.0 |
-| @noctcore/auth-redis | ^0.16.0 |
+| @noctcore/auth | ^0.16.1 |
+| @noctcore/auth-prisma | ^0.16.1 |
+| @noctcore/auth-redis | ^0.16.1 |
 | @node-rs/argon2 | 2.2.2 |
 | @playwright/test | 1.65.2 |
 | @prisma/adapter-pg | 7.10.1 |
