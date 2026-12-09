@@ -1,0 +1,106 @@
+---
+title: From another TypeScript auth library
+description: Mapping the tables of another TypeScript auth library onto the user store, the provider account store and the plugin stores, what has no equivalent, and the cutover and rollback.
+---
+
+import { Aside, Code } from '@astrojs/starlight/components';
+import GuideSummary from '../../../components/docs/GuideSummary.astro';
+import importUsersTs from '../../../../snippets/migrate/import-users.ts?raw';
+import importProviderAccountsTs from '../../../../snippets/migrate/import-provider-accounts.ts?raw';
+
+<GuideSummary>
+  <Fragment slot="build">
+    The user, account, session and verification tables of another library mapped onto this
+    library's stores, linked provider accounts imported with their issuer, and a cutover that
+    leaves the old tables as the way back.
+  </Fragment>
+  <Fragment slot="needs">
+    [Migrating an existing app](/auth/build/migrating-an-app/), the stores you use, and read access
+    to the old library's tables.
+  </Fragment>
+  <Fragment slot="check">
+    `import.test.ts` passes: a provider account links once per subject and once per user and
+    provider, keeps the issuer you give it, and holds no tokens.
+  </Fragment>
+</GuideSummary>
+
+Another TypeScript auth library keeps its data in your database, so unlike a hosted provider you can read all of it. Libraries of this kind use a similar set of tables, and this guide maps them by role, not by product. Check the names and columns against your own schema: they differ between libraries and between versions.
+
+## What two libraries document
+
+Two public pages say a little about their tables. This guide relies on no more than they say.
+
+<div class="nc-stack">
+
+| Library | What the documentation says | Source |
+| ------- | --------------------------- | ------ |
+| Auth.js | A first sign-in through OAuth saves the user's `id`, `name`, `email` and `image` by default, and one through an email link saves `id`, `email` and `emailVerified`. An account row saves `access_token`, `expires_at`, `refresh_token`, `id_token`, `token_type`, `scope` and `session_state` by default. A session has an `expires` field. A verification token is single use and lasts one day by default. | [Database models](https://authjs.dev/concepts/database-models) |
+| Better Auth | The core tables are `user`, `session`, `account` and `verification`. A credential account uses the `credential` provider id and the linked user's `id` as the `accountId`. The page does not list the columns of a table. | [Database](https://www.better-auth.com/docs/concepts/database) |
+
+</div>
+
+Neither page says where the password hash is stored or in which format. Read it from your own table and your own library's documentation before you plan the password.
+
+## Map the tables
+
+<div class="nc-stack">
+
+| The old library has | Here | Note |
+| ------------------- | ---- | ---- |
+| A user table: id, email, verified flag | The user table | Import with `planImport` and `importUsers`, or map your table with `fields` or `columns`. See [From your own users table](/auth/migrate/own-users-table/). |
+| A password hash, in the user table or in a credential account row | `passwordHash` on the user | The hasher seam reads the old format. A credential account row is not a provider account: take its hash, and do not link it. |
+| Account rows that name an OAuth provider and the provider's id for the person | `AuthProviderAccount`: `provider`, `subject`, `userId`, `issuer` | See [Linked provider accounts](#linked-provider-accounts). |
+| Stored OAuth tokens: access, refresh, ID token, scope, expiry | Not imported | See below. |
+| Session rows | Not imported | A forced re-login, or `adoptLegacySessions`. |
+| Verification rows, reset and magic link tokens | Not imported | They die at the switch. |
+| Second-factor tables | The two-factor store | Only a secret you can read in the clear. See [Second factors](/auth/migrate/own-users-table/#second-factors). |
+| Organisations, teams and member roles | The membership store: `scope`, `userId`, `role` | If you use the membership plugin. Roles are your own strings. Write them through the store with `addMember`, not SQL: the store owns the scope's version. |
+| Anything else (a feature with no row here and no plugin in the Build section) | Nothing | There is no equivalent: do not write that data into a table of ours. |
+
+</div>
+
+## Users
+
+Run the dry run and the import of the user table exactly as in the other guides. The old library's user id is the key every other old row points at, so keep the map from the old id to the new one:
+
+<Code code={importUsersTs} lang="ts" title="src/migrate/import-users.ts" />
+
+Carry `emailVerified` only when it was true and the old library proved the mailbox. An address you cannot vouch for is imported unverified: that matters in the next section, because a provider sign-in joins an existing account only when its address is verified.
+
+## Linked provider accounts
+
+A provider account is identified by the provider and the provider's own stable id for the person (`subject`), never by the address. Take the subject from the old account row. For an OpenID Connect provider it is the `sub` claim of the ID token, and for GitHub and Discord it is the provider's numeric user id as a string, as the plugin stores it. If the old row holds a different value (an id of the old library's own, for example), it is not the subject: do not import that account, and let the user sign in with the provider again, which links by verified address under the [linking rules](/auth/learn/account-linking/#the-rule).
+
+<Code code={importProviderAccountsTs} lang="ts" title="src/migrate/import-provider-accounts.ts" />
+
+- **`provider` is the id you give the plugin.** An account stored under another id is never found. Use the id in your `oauth()` setup (`google`, `acme-oidc`).
+- **`issuer` must equal the provider's configured issuer.** The plugin refuses a sign-in whose stored issuer differs (`issuer_changed`), and a null issuer matches only a provider that has none. Copy the `issuer` property of the provider object you pass to `oauth()`: `google()` and `oidc()` carry their issuer URL, and the named GitHub and Discord providers a fixed one.
+- **A subject links once and a user holds one account per provider.** `link` answers false otherwise and writes nothing. A user with two accounts at one provider in the old library keeps one.
+- **Tokens are not carried.** The token columns hold what your `SecretCipher` wrote, bound to the user, the provider, the subject and the field, so a token copied from another table would not open. Import with the three token fields null. When the plugin has a cipher, each provider sign-in writes the tokens again. The old library's ID token, scope, token type and session state have no column.
+- **Taking the account back removes the links.** A password reset or an email revert removes every provider link, and so does a password change or a sign out everywhere for an account that has a password. A user who has done one of these on the new side must link again.
+
+## Cutover
+
+1. Import users, then provider accounts, then second factors and memberships. The old library still serves every request.
+2. Deploy the slices in the order of [Migrating an existing app](/auth/build/migrating-an-app/#build-it-slice-by-slice). Sessions and login first, with the hasher that reads the old format.
+3. Users who sign in through a provider find their imported link and sign in. Users with a password sign in with the old password once, and are rewritten as Argon2id.
+4. After the window, email the accounts that never signed in a reset, delete the old branch of the hasher, remove the session wrapper if you used one, and drop the old tables.
+
+## Rollback
+
+On paper, against the shipped stores:
+
+<div class="nc-stack">
+
+| What you did | What a rollback needs |
+| ------------ | --------------------- |
+| Imported users | The old tables were only read. Users registered on the new side exist only there: copy them back, or ask them to register again. |
+| Rewrote hashes | A user who signed in has an Argon2id hash, which the old library cannot verify unless it supports Argon2id. Keep the old hash column, and restore it for users who have not changed their password since. The others reset. |
+| Imported provider accounts | The old account rows are untouched. A link made on the new side after the switch, or removed by a password change, does not exist there. |
+| Imported second factors | Keep the old rows. A factor enrolled on the new side exists only there: reset it with `auth.twoFactor.reset`. |
+| Imported memberships | A role change made on the new side is not in the old table: read the current rows from the membership store before you roll back. |
+| Switched sessions | Users sign in again. |
+
+</div>
+
+The one rule under every row is the one in [Migrating an existing app](/auth/build/migrating-an-app/#rollback-slice-by-slice): a revocation has to reach both sides for as long as both can authenticate a request.

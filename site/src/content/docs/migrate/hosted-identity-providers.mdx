@@ -1,0 +1,112 @@
+---
+title: From a hosted identity provider
+description: Moving users off a hosted identity provider, what its export can and cannot carry, what to do when password hashes are not exportable, importing second factors, and the cutover and rollback.
+---
+
+import { Aside, Code } from '@astrojs/starlight/components';
+import GuideSummary from '../../../components/docs/GuideSummary.astro';
+import importUsersTs from '../../../../snippets/migrate/import-users.ts?raw';
+
+<GuideSummary>
+  <Fragment slot="build">
+    Users imported from a hosted provider's export, a decision per user for the password (a hash
+    your hasher reads, or a reset), and a cutover that keeps the provider as the way back.
+  </Fragment>
+  <Fragment slot="needs">
+    [Migrating an existing app](/auth/build/migrating-an-app/), a user store, and an export from the
+    provider.
+  </Fragment>
+  <Fragment slot="check">
+    `import.test.ts` passes: the dry run sorts every row, a user with no hash is imported with a
+    null hash, and a taken address is skipped.
+  </Fragment>
+</GuideSummary>
+
+A hosted provider holds your users in its own system. What you can move is whatever it lets you export, and the export decides most of this guide. Read the provider's documentation for the export first, and plan the password around what it says.
+
+## What an export gives you
+
+The claims below come from each provider's public documentation. What a page does not say, this guide does not say either.
+
+<div class="nc-stack">
+
+| Provider | What the documentation says | Source |
+| -------- | --------------------------- | ------ |
+| Firebase Authentication | `auth:export` only exports passwords hashed with the scrypt algorithm that the Firebase backend uses. Accounts with another algorithm are exported with empty `passwordHash` and `salt` fields. The scrypt is Firebase's own modified version, and the hash and salt are standard Base64. | [Firebase CLI: auth](https://firebase.google.com/docs/cli/auth) |
+| Auth0 | A bulk user export comes as NDJSON or CSV. A CSV export is limited to 30 fields and cannot hold `app_metadata` or `user_metadata` as one object. Password hashes are not available through the API: they can be requested through a support ticket, and not on the Free tier. That page does not state the hash format. | [Bulk user exports](https://auth0.com/docs/manage-users/user-migration/bulk-user-exports), [Export data](https://auth0.com/docs/troubleshoot/customer-support/manage-subscriptions/export-data) |
+
+</div>
+
+For any other provider, check the same four things in its documentation before you plan: whether password hashes can be exported at all, in which algorithm and encoding, whether second-factor secrets can be exported, and whether the export names the provider's own id for each linked social account.
+
+## Map the data
+
+<div class="nc-stack">
+
+| The export holds | Goes to | Note |
+| ---------------- | ------- | ---- |
+| An id, an email, an email verified flag | `id` (new), `email`, `emailVerified` | The store issues new ids: keep the map from the provider's id to the new one. See [Import into a new table](/auth/migrate/own-users-table/#import-into-a-new-table). |
+| A password hash | `passwordHash`, as exported | Only if your hasher reads that format. See below. |
+| No hash, or an empty one | `passwordHash` null | The user resets, or signs in another way. |
+| A second-factor secret | The two-factor store | Only a secret you can read in the clear. See below. |
+| A linked social account | The provider account store | Only with the social provider's own stable id for the person. See [Linked provider accounts](/auth/migrate/other-typescript-libraries/#linked-provider-accounts). |
+| Profile fields (name, picture, metadata) | Your own columns | The user store reads only the four auth columns. Everything else is yours: `select` and `toUser` read it back. |
+
+</div>
+
+The column rules, and how the dry run and the import work, are in [From your own users table](/auth/migrate/own-users-table/). The same `planImport` and `importUsers` apply:
+
+<Code code={importUsersTs} lang="ts" title="src/migrate/import-users.ts" />
+
+## Passwords
+
+This guide covers what ships today: the hasher seam, and the rewrite on the next correct sign-in. Built-in verifiers for the formats providers export are planned, tracked in [#498](https://github.com/noctcore/auth/issues/498). Until they exist you write the verifier of the format yourself.
+
+Three cases:
+
+1. **The export has hashes and you can verify the format.** Import them as they are and write a hasher that reads that format next to Argon2id, as in [Existing password hashes](/auth/build/migrating-an-app/#existing-password-hashes). A user who signs in with the old password is rewritten as Argon2id. Check the provider's page for the parameters and the encoding before you write the compare, and test the hasher against a hash from your own export.
+2. **The export has no hashes** (the provider does not release them, or the export leaves them empty). Import the user with a null hash and have them reset. The library verifies a null hash against a throwaway hash, so a password attempt fails at the cost of a wrong one, and the reset flow, through their address, sets the first password.
+3. **Hashes for some users only.** Firebase's page above says exactly this: users on other algorithms come with empty fields. Treat each row by case 1 or case 2.
+
+<Aside type="caution" title="Plan the reset mail">
+  A reset needs a verified address and a working mailer, and every user in case 2 gets one. Send
+  the resets in batches you can support, and say in the mail why. Until a user resets, the account
+  has no password.
+</Aside>
+
+The four limits of an old format ([the caution in the generic guide](/auth/build/migrating-an-app/#existing-password-hashes)) apply to a hash from a provider as well.
+
+## Second factors
+
+A TOTP secret moves only when the export gives it in the clear. Then import it as in [Moving existing TOTP users over](/auth/build/two-factor/#moving-existing-totp-users-over): encrypt it with your `SecretCipher`, store it confirmed, and the user's authenticator keeps working. If the export does not carry second-factor secrets, those users enrol again after their first sign-in. Until they do, the password is all that protects the account.
+
+Recovery codes carry over only when your provider stored each one the same way every time, and you know how. Otherwise they get a new set. The rules are in [Carrying recovery codes over](/auth/build/two-factor/#carrying-recovery-codes-over).
+
+## Sessions
+
+A hosted provider's sessions are not readable by the library. Everyone signs in once on the first visit after the cutover. `adoptLegacySessions` applies only when the old cookie carries a token the package accepts and your own store can look it up, which is not the case for a session the provider holds.
+
+## Cutover
+
+1. Import the users and any second factors. The provider still serves every sign-in.
+2. Deploy the slices in the order of [Migrating an existing app](/auth/build/migrating-an-app/#build-it-slice-by-slice). Tell users about the one sign-in, and about the reset if they are in case 2.
+3. Watch your audit sink for refused sign-ins on imported accounts: a user whose hash your hasher cannot read looks the same as a wrong password. Keep the provider's user directory until the window ends.
+4. After the window, email the accounts that never signed in a reset, delete the old branch of the hasher, and close the provider account.
+
+## Rollback
+
+On paper, against the shipped stores:
+
+<div class="nc-stack">
+
+| What you did | What a rollback needs |
+| ------------ | --------------------- |
+| Imported users | Nothing: the provider's directory was never written. Users created on the packages after the switch (a sign-up) do not exist at the provider: recreate them there, or tell them to register again. |
+| Kept an imported hash | A user who signed in now has an Argon2id hash. The provider can verify it only if its documentation says it imports hashes in that format, so check that first. Otherwise those users reset at the provider. |
+| Imported a null hash | The user reset on the new side. After a rollback they reset at the provider. |
+| Imported second factors | The provider still holds its copy. A factor enrolled on the new side exists only there: reset it with `auth.twoFactor.reset`. |
+| Switched sessions | Everyone signs in once more at the provider. |
+
+</div>
+
+Write down the date after which you will not roll back, and keep the provider account until then.
