@@ -3,18 +3,30 @@
  * so this reads the emitted HTML: the overview exists, every root-relative
  * href/src sits under /auth/ and resolves to an emitted file, and every
  * `#fragment` names an id on its target page. The checks are in link-check.ts.
+ * It also reads back the machine-readable files (llms.txt, llms-full.txt,
+ * llms-small.txt and a Markdown copy of every page: llms-checks.ts) and the agent
+ * skill's links (skill-checks.ts).
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { builtPages, markdownPathFor } from '../src/integrations/page-markdown-paths';
 import { changelogProblems } from './changelog-checks';
 import { checkSite, type Page } from './link-check';
+import {
+  generatedFileProblems,
+  LLMS_FILES,
+  llmsIndexProblems,
+  type GeneratedFile,
+} from './llms-checks';
+import { copyProblems, skillProblems } from './skill-checks';
 
 const BASE = '/auth';
 const SITE = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const DIST = join(SITE, 'dist');
 const HOOKS_SOURCE = join(SITE, '..', 'packages/auth/src/core/hooks.ts');
 const HOOKS_PAGE = join(SITE, 'src/content/docs/reference/hooks.mdx');
+const REPO = resolve(SITE, '..');
 
 function walk(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
@@ -102,7 +114,64 @@ failures.push(
   ...hookProblems(readFileSync(HOOKS_SOURCE, 'utf8'), readFileSync(HOOKS_PAGE, 'utf8')),
 );
 
-console.log(`check-build: ${pages.length} HTML pages, ${checked} references checked`);
+// The llms files and a Markdown copy of every page exist, hold text and carry no em or en dash.
+const readOptional = (file: string): string | null =>
+  existsSync(file) ? readFileSync(file, 'utf8') : null;
+
+const markdownFiles: GeneratedFile[] = builtPages(DIST).map((html) => {
+  const file = markdownPathFor(DIST, html);
+
+  return { name: relative(DIST, file).split(sep).join('/'), text: readOptional(file) };
+});
+
+const llmsFiles: GeneratedFile[] = LLMS_FILES.map((name) => ({
+  name,
+  text: readOptional(join(DIST, name)),
+}));
+
+failures.push(...generatedFileProblems([...llmsFiles, ...markdownFiles]));
+
+const llmsIndex = llmsFiles.find((f) => f.name === 'llms.txt')?.text;
+
+if (llmsIndex) failures.push(...llmsIndexProblems(llmsIndex));
+
+// The skill's docs links resolve in dist, its kit paths on disk, and the rules block in every
+// kit README is the skill's own.
+const skill = readOptional(join(REPO, 'skills', 'noctcore-auth', 'SKILL.md'));
+
+if (skill === null) {
+  failures.push('skills/noctcore-auth/SKILL.md is missing');
+} else {
+  failures.push(
+    ...skillProblems(skill, {
+      pageExists: (path) => emitted(`${BASE}/${path}`),
+      repoPathExists: (path) => existsSync(join(REPO, path)),
+    }),
+  );
+
+  const kits = (
+    JSON.parse(readFileSync(join(REPO, 'examples', 'kits.json'), 'utf8')) as {
+      kits: { directory: string }[];
+    }
+  ).kits;
+
+  failures.push(
+    ...copyProblems(
+      skill,
+      Object.fromEntries(
+        kits.map(({ directory }) => {
+          const file = `examples/${directory}/README.md`;
+
+          return [file, readOptional(join(REPO, file)) ?? ''];
+        }),
+      ),
+    ),
+  );
+}
+
+console.log(
+  `check-build: ${pages.length} HTML pages, ${checked} references checked, ${LLMS_FILES.length} llms files and ${markdownFiles.length} Markdown copies read`,
+);
 
 if (failures.length > 0) {
   const unique = [...new Set(failures)];

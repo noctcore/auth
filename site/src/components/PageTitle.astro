@@ -1,0 +1,66 @@
+---
+/**
+ * Starlight's page title, plus a "Copy as Markdown" button and a link to the page's
+ * Markdown file (written at build time by integrations/page-markdown.ts). The button
+ * fetches the file when it is pressed; without JavaScript the link still works.
+ */
+import Default from '@astrojs/starlight/components/PageTitle.astro';
+
+const path = Astro.url.pathname.replace(/\/$/, '');
+const markdownUrl = `${path === '' ? '/index' : path}.md`;
+---
+
+<Default {...Astro.props}><slot /></Default>
+<div class="nc-page-md">
+  <button type="button" class="nc-page-md__copy" data-markdown-url={markdownUrl}>
+    Copy as Markdown
+  </button>
+  <a class="nc-page-md__link" href={markdownUrl}>View as Markdown</a>
+  <span class="nc-page-md__status" role="status"></span>
+</div>
+
+<script>
+  document.querySelectorAll<HTMLButtonElement>('.nc-page-md__copy').forEach((button) => {
+    const status = button.parentElement?.querySelector<HTMLElement>('.nc-page-md__status');
+    const say = (message: string) => {
+      if (status) status.textContent = message;
+    };
+
+    button.addEventListener('click', async () => {
+      try {
+        const response = await fetch(button.dataset.markdownUrl ?? '');
+        if (!response.ok) throw new Error(String(response.status));
+        await navigator.clipboard.writeText(await response.text());
+        say('Copied');
+      } catch {
+        say('Could not copy, use the link');
+      }
+    });
+  });
+</script>
+
+<style>
+  .nc-page-md {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 1rem;
+    margin-top: 0.75rem;
+    font-size: var(--sl-text-sm);
+  }
+  .nc-page-md__copy {
+    padding: 0.2rem 0.65rem;
+    border: 1px solid var(--nc-line-soft);
+    border-radius: var(--nc-radius);
+    background: var(--nc-bg-raised);
+    color: var(--sl-color-text);
+    font: inherit;
+    cursor: pointer;
+  }
+  .nc-page-md__copy:hover {
+    border-color: var(--nc-accent);
+  }
+  .nc-page-md__status {
+    color: var(--sl-color-gray-3);
+  }
+</style>
