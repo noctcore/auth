@@ -22,13 +22,15 @@
 //   the object is written in the call, spread into it, or built before it in
 //   a variable (`const o = { purpose: 'x' }; seal(o)`, also `let o; o = {
 //   purpose: 'x' }`, an object picked by a conditional, `??`, `||` or `&&`
-//   (in the call, in a spread or in a variable), a `purpose` getter, or
-//   `o.purpose = 'x'`). Variables are matched by name within the
+//   (in the call, in a spread or in a variable), a `purpose` getter, an
+//   inline assignment (`seal({ purpose: kind = 'x' })`, `seal(o = { purpose:
+//   'x' })`), or `o.purpose = 'x'`). Variables are matched by name within the
 //   function that declares or assigns them and the functions inside it, so
 //   an `o` of another function is not read, while a same-named `o` in an
 //   enclosing scope is (shadowing is not modelled);
-// - one given as a renamed destructuring assignment default
-//   (`({ purpose: kind = 'x' } = o)`).
+// - one given as a renamed destructuring assignment default in a
+//   destructuring target (`({ purpose: kind = 'x' } = o)`, nested in an
+//   object or array target, or in `for...of` / `for...in`).
 // "Can reach" walks both branches of a conditional, the operands of `??`,
 // `||`, `&&` and `+`, parentheses and type assertions, the elements and
 // values of array and object literals (a purpose list or map), the value a
@@ -133,9 +135,11 @@ const PICKS = new Set([
  * The literals an expression can evaluate to or carry: the expression itself,
  * either branch of a conditional, the operands of `??`, `||`, `&&`, `+` and
  * `,`, through parentheses, `as`, `satisfies` and `!`, and the elements and
- * property values of array and object literals (a purpose list or map).
+ * property values of array and object literals (a purpose list or map). When
+ * `readAssignments` is set (for seal options), the right side of an assignment
+ * (`kind = 'x'`) is read as its value too.
  */
-function literalsIn(node: ts.Expression | undefined): ts.Expression[] {
+function literalsIn(node: ts.Expression | undefined, readAssignments = false): ts.Expression[] {
   if (node === undefined) return [];
   if (isLiteral(node)) return [node];
 
@@ -146,28 +150,37 @@ function literalsIn(node: ts.Expression | undefined): ts.Expression[] {
     ts.isNonNullExpression(node) ||
     ts.isTypeAssertionExpression(node)
   )
-    return literalsIn(node.expression);
+    return literalsIn(node.expression, readAssignments);
 
   if (ts.isConditionalExpression(node))
-    return [...literalsIn(node.whenTrue), ...literalsIn(node.whenFalse)];
+    return [
+      ...literalsIn(node.whenTrue, readAssignments),
+      ...literalsIn(node.whenFalse, readAssignments),
+    ];
 
   if (ts.isBinaryExpression(node) && PASS_THROUGH.has(node.operatorToken.kind))
-    return [...literalsIn(node.left), ...literalsIn(node.right)];
+    return [...literalsIn(node.left, readAssignments), ...literalsIn(node.right, readAssignments)];
+
+  if (readAssignments && ts.isBinaryExpression(node) && ASSIGNMENT.has(node.operatorToken.kind))
+    return literalsIn(node.right, readAssignments);
 
   if (ts.isArrayLiteralExpression(node))
     return node.elements.flatMap((element) =>
-      literalsIn(ts.isSpreadElement(element) ? element.expression : element),
+      literalsIn(ts.isSpreadElement(element) ? element.expression : element, readAssignments),
     );
 
   if (ts.isObjectLiteralExpression(node))
     return node.properties.flatMap((property) => {
-      if (ts.isPropertyAssignment(property)) return literalsIn(property.initializer);
-      if (ts.isGetAccessor(property)) return returned(property.body).flatMap(literalsIn);
+      if (ts.isPropertyAssignment(property))
+        return literalsIn(property.initializer, readAssignments);
+
+      if (ts.isGetAccessor(property))
+        return returned(property.body).flatMap((value) => literalsIn(value, readAssignments));
 
       return [];
     });
 
-  return wrapped(node);
+  return wrapped(node, readAssignments);
 }
 
 /** The string wrappers: calls whose result is the string they are given. */
@@ -222,7 +235,7 @@ function returned(body: ts.Node | undefined): ts.Expression[] {
 }
 
 /** The literals a string wrapper carries: `String('x')`, `'x'.trim()`, ``String.raw`x` ``, `['a'].join(':')`. */
-function wrapped(node: ts.Expression): ts.Expression[] {
+function wrapped(node: ts.Expression, readAssignments = false): ts.Expression[] {
   if (ts.isTaggedTemplateExpression(node)) {
     const { tag } = node;
 
@@ -239,7 +252,7 @@ function wrapped(node: ts.Expression): ts.Expression[] {
   const args = [...(node.arguments ?? [])];
 
   if (ts.isIdentifier(node.expression) && STRING_WRAPPERS.has(node.expression.text))
-    return args.flatMap((argument) => literalsIn(argument));
+    return args.flatMap((argument) => literalsIn(argument, readAssignments));
 
   if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
     const { name, expression } = node.expression;
@@ -247,8 +260,10 @@ function wrapped(node: ts.Expression): ts.Expression[] {
     if (!STRING_METHODS.has(name.text)) return [];
 
     return [
-      ...literalsIn(expression),
-      ...(name.text === 'concat' ? args.flatMap((argument) => literalsIn(argument)) : []),
+      ...literalsIn(expression, readAssignments),
+      ...(name.text === 'concat'
+        ? args.flatMap((argument) => literalsIn(argument, readAssignments))
+        : []),
     ];
   }
 
@@ -323,6 +338,44 @@ function targetOf(target: ts.Expression): Target | null {
     : null;
 }
 
+/** Whether `node` sits in the target of a destructuring assignment or a `for...of`/`for...in` loop. */
+function isDestructuringTarget(node: ts.Node): boolean {
+  for (let current = node; current.parent !== undefined; current = current.parent) {
+    const { parent } = current;
+
+    if (
+      ts.isBinaryExpression(parent) &&
+      parent.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+      parent.left === current
+    )
+      return true;
+
+    if (
+      (ts.isForOfStatement(parent) || ts.isForInStatement(parent)) &&
+      parent.initializer === current
+    )
+      return true;
+
+    // A nested pattern inside an enclosing object or array destructuring target.
+    if (ts.isPropertyAssignment(parent) && parent.initializer === current) continue;
+    if (ts.isObjectLiteralExpression(parent) || ts.isArrayLiteralExpression(parent)) continue;
+    if (ts.isSpreadElement(parent) && parent.expression === current) continue;
+
+    if (
+      ts.isParenthesizedExpression(parent) ||
+      ts.isAsExpression(parent) ||
+      ts.isSatisfiesExpression(parent) ||
+      ts.isNonNullExpression(parent) ||
+      ts.isTypeAssertionExpression(parent)
+    )
+      continue;
+
+    return false;
+  }
+
+  return false;
+}
+
 /** Every purpose literal outside the registry in `code`, as `line: text`. */
 function purposeLiterals(code: string, file = 'file.ts'): string[] {
   const source = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true);
@@ -359,7 +412,7 @@ function purposeLiterals(code: string, file = 'file.ts'): string[] {
     map.set(name, [...(map.get(name) ?? []), { scope: scopeOf(at), value }]);
   };
 
-  /** The object literals an expression can be: through a conditional, `??`, `||` and `&&`. */
+  /** The object literals an expression can be: through a conditional, `??`, `||`, `&&` and assignments. */
   const objectsIn = (expression: ts.Expression): ts.ObjectLiteralExpression[] => {
     const node = unwrap(expression);
 
@@ -369,6 +422,9 @@ function purposeLiterals(code: string, file = 'file.ts'): string[] {
 
     if (ts.isBinaryExpression(node) && PICKS.has(node.operatorToken.kind))
       return [...objectsIn(node.left), ...objectsIn(node.right)];
+
+    if (ts.isBinaryExpression(node) && ASSIGNMENT.has(node.operatorToken.kind))
+      return objectsIn(node.right);
 
     return [];
   };
@@ -420,13 +476,16 @@ function purposeLiterals(code: string, file = 'file.ts'): string[] {
         ...optionsPurposes(node.right, call, seen),
       ];
 
+    if (ts.isBinaryExpression(node) && ASSIGNMENT.has(node.operatorToken.kind))
+      return optionsPurposes(node.right, call, seen);
+
     if (ts.isObjectLiteralExpression(node))
       return node.properties.flatMap((property) => {
         if (ts.isPropertyAssignment(property) && propertyName(property.name) === 'purpose')
-          return literalsIn(property.initializer);
+          return literalsIn(property.initializer, true);
 
         if (ts.isGetAccessor(property) && propertyName(property.name) === 'purpose')
-          return returned(property.body).flatMap((value) => literalsIn(value));
+          return returned(property.body).flatMap((value) => literalsIn(value, true));
 
         return ts.isSpreadAssignment(property)
           ? optionsPurposes(property.expression, call, seen)
@@ -443,7 +502,7 @@ function purposeLiterals(code: string, file = 'file.ts'): string[] {
         .flatMap((held) => optionsPurposes(held.value, call, seen)),
       ...(assigned.get(node.text) ?? [])
         .filter((held) => visible(held, call))
-        .flatMap((held) => literalsIn(held.value)),
+        .flatMap((held) => literalsIn(held.value, true)),
     ];
   };
 
@@ -497,6 +556,8 @@ function purposeLiterals(code: string, file = 'file.ts'): string[] {
     // A renamed destructuring assignment default: `({ purpose: kind = 'x' } = o)`.
     if (
       ts.isPropertyAssignment(node) &&
+      ts.isObjectLiteralExpression(node.parent) &&
+      isDestructuringTarget(node.parent) &&
       NAMED_VARIABLE.test(propertyName(node.name) ?? '') &&
       ts.isBinaryExpression(node.initializer) &&
       node.initializer.operatorToken.kind === ts.SyntaxKind.EqualsToken
@@ -625,6 +686,23 @@ describe('the purpose literal guard', () => {
       'a getter whose nested function returns a literal',
       "const PURPOSE = { get reset() { return () => 'x'; } };",
     ],
+    ["a stored row's purpose with an assignment expression", "store.put({ purpose: kind = 'x' });"],
+    [
+      "a nested plain object's purpose with an assignment expression",
+      "store.put({ inner: { purpose: kind = 'x' } });",
+    ],
+    [
+      'a destructuring default value object with an assignment expression',
+      "({ a = { purpose: kind = 'x' } } = o);",
+    ],
+    [
+      'a renamed destructuring default value object with an assignment expression',
+      "({ a: b = { purpose: kind = 'x' } } = o);",
+    ],
+    [
+      'a for-of iterable with a plain object assignment expression',
+      "for (const x of [{ purpose: kind = 'x' }]) {}",
+    ],
   ])('allows %s', (_, code) => {
     expect(purposeLiterals(code)).toEqual([]);
   });
@@ -722,6 +800,34 @@ describe('the purpose literal guard', () => {
     ['a conditional options object in a decrypt call', "decrypt(flag ? { purpose: 'x' } : base);"],
     ['a parenthesised conditional in a seal call', "seal((flag ? { purpose: 'x' } : base) as O);"],
     ['a renamed destructuring assignment default', "({ purpose: kind = 'x' } = o);"],
+    [
+      'a nested renamed destructuring assignment default',
+      "({ inner: { purpose: kind = 'x' } } = o);",
+    ],
+    [
+      'a nested renamed destructuring assignment default with an object default',
+      "({ inner: { purpose: kind = 'x' } = {} } = o);",
+    ],
+    [
+      'an array-nested renamed destructuring assignment default',
+      "([{ purpose: kind = 'x' }] = list);",
+    ],
+    ['a for-of renamed destructuring default', "for ({ purpose: kind = 'x' } of list) {}"],
+    ['an assignment expression as a seal purpose', "seal({ purpose: kind = 'x' });"],
+    ['a parenthesised assignment as a seal purpose', "seal({ purpose: (kind = 'x') });"],
+    ['a chained assignment as a seal purpose', "seal({ purpose: a = b = 'x' });"],
+    ['a fallback assignment as a seal purpose', "seal({ purpose: kind ??= 'x' });"],
+    [
+      'a prebuilt options object with an assignment purpose',
+      "const o = { purpose: kind = 'x' }; seal(o);",
+    ],
+    [
+      'an assigned purpose with an inner assignment',
+      "const o = {}; o.purpose = kind = 'x'; seal(o);",
+    ],
+    ['a purpose getter returning an assignment', "seal({ get purpose() { return kind = 'x'; } });"],
+    ['an options object assigned inline in a seal call', "seal(o = { purpose: 'x' });"],
+    ['an options object assigned inline in a spread', "seal({ ...(o = { purpose: 'x' }) });"],
     ['a wrapper call', "tokens.redeemLink(String('x'), t);"],
     ['a wrapper call with a template', 'tokens.redeemLink(String(`grant:${id}`), t);'],
     ['a constructed wrapper', "tokens.redeemLink(new String('x'), t);"],
