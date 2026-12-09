@@ -27,3 +27,5 @@ Each page covers one concept: what goes wrong, the attack, the rule the package 
 - [Captcha](/auth/learn/captcha/)
 - [Trust proxy and client IPs](/auth/learn/trust-proxy-and-client-ips/)
 - [Cookies and desktop shells](/auth/learn/cookies-and-desktop-shells/)
+- [When a store is down](/auth/learn/when-a-store-is-down/): what each port's outage does, with the tests that pin it
+- [The request lifecycle](/auth/learn/request-lifecycle/): what runs in what order, and what the library never does
