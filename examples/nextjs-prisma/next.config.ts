@@ -31,6 +31,31 @@ const config: NextConfig = {
   outputFileTracingRoot: root,
   // The native Argon2 module and the database drivers run from node_modules, unbundled.
   serverExternalPackages: ['@node-rs/argon2', 'ioredis', 'pg'],
+  // Every response: no Referer to other sites, no MIME sniffing, no framing.
+  // The pages a mailed link or a redirect puts a token on (in the fragment,
+  // which no Referer carries anyway) send no Referer at all. Not every page:
+  // under `no-referrer` a browser posts a plain form with `Origin: null`, and
+  // Next.js refuses a Server Action without JavaScript then. The CSP, with
+  // its per-response nonce, comes from src/proxy.ts.
+  headers() {
+    const tokenPages = ['/verify-email', '/reset-password', '/login/second-factor'];
+
+    return Promise.resolve([
+      {
+        source: '/:path*',
+        headers: [
+          { key: 'Referrer-Policy', value: 'same-origin' },
+          { key: 'X-Content-Type-Options', value: 'nosniff' },
+          { key: 'X-Frame-Options', value: 'DENY' },
+        ],
+      },
+      // Later entries win for the same header.
+      ...tokenPages.map((source) => ({
+        source,
+        headers: [{ key: 'Referrer-Policy', value: 'no-referrer' }],
+      })),
+    ]);
+  },
   // `next dev` writes an AGENTS.md into the app unless told not to.
   agentRules: false,
   experimental: {
