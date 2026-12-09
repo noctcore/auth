@@ -188,6 +188,17 @@ function singleAddress(raw: string | readonly string[] | null | undefined): stri
  * The client IP given the socket address, the `X-Forwarded-For` header and
  * the trusted proxies. With 0 hops (or an empty list) the header is ignored.
  *
+ * With a hop count (`typeof trustedHops === 'number'`), `clientIp` picks
+ * `header[Math.max(0, header.length - trustedHops)]` from `X-Forwarded-For`
+ * (falling back to the socket address only when the header has no entries or
+ * the picked entry is not one valid IP). Setting `trustedHops` larger than
+ * the real number of proxies that append to `X-Forwarded-For` therefore
+ * steps into entries the client wrote, or clamps to the leftmost entry when
+ * the header has fewer entries than `trustedHops`, letting a client choose
+ * its own IP. No fallback can fix an oversized hop count because a client
+ * controls how many entries it sends: set `trustedHops` to the exact number
+ * of proxies that append, or trust proxies by address list instead.
+ *
  * `trustedHeader` is the value of a single-address header your edge sets,
  * such as `cf-connecting-ip`. It wins only when `trustedHops` is a proxy
  * list, the socket address is inside it and the value is exactly one valid
