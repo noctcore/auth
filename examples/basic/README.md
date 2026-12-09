@@ -4,6 +4,16 @@ The all-plugins reference API on `@noctcore/auth` with no framework: sign-up, si
 
 > Tested against @noctcore/auth 0.16.1 in CI. [Report a problem](https://github.com/noctcore/auth/issues/new?labels=area%3A+example)
 
+<!-- noctcore-auth-rules:start -->
+**Rules for code that uses @noctcore/auth**
+
+- Call `createAuth` once, at startup, in one module, and import the result. Never call it inside a request handler.
+- Close every route by default and open a route on purpose. NestJS: `AuthModule` registers `SessionGuard` globally, so mark public routes `@Public()`. Next.js: wrap actions and Route Handlers in the adapter's `action` and `route`, which need a session unless the entry says `session: 'optional'`. tRPC: there is no global guard, so build procedures on `protectedProcedure`, use `publicProcedure` only for public ones, never a bare `t.procedure`, and call `assertProceduresGuarded(router)` in a test. Do not guard only in a proxy or middleware: it can be skipped.
+- Send every state-changing request through the adapter's CSRF check. Do not turn it off, and do not exempt a route to make a client work; only a route that reads no cookie, such as a webhook that verifies a signature, may be exempt.
+- Never log a session id or cookie, a mailed token or code, an API key, an OAuth token, a two-factor secret or recovery code, a password or a server secret, not even in a debug line or an error message.
+- Set `trustedHops` to exactly the number of proxies you run in front of the app (the NestJS and tRPC adapters also take a list of their addresses). A higher count lets the client choose its own IP.
+<!-- noctcore-auth-rules:end -->
+
 ## Stack
 
 <!-- kit-stack:start -->
