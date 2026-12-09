@@ -1,5 +1,9 @@
 # @noctcore/auth-nextjs
 
+## 0.17.0
+
+No changes of its own: every `@noctcore/auth*` package is released together. See the [0.17.0 release notes](https://github.com/noctcore/auth/releases/tag/v0.17.0).
+
 ## 0.16.1
 
 Release notes for every `@noctcore/auth*` package in 0.16.1, with the full text of each entry: [v0.16.1](https://github.com/noctcore/auth/releases/tag/v0.16.1).
