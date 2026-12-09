@@ -13,6 +13,7 @@ import { deriveKey, deriveKeys } from '../../src/crypto/keys';
 import {
   apiKeyGrantPurpose,
   KEYED_HASH_PURPOSE,
+  RETIRED_PURPOSE,
   ROOT_KEY_PURPOSE,
   SEALED_PURPOSE,
   TOKEN_PURPOSE,
@@ -131,7 +132,6 @@ describe('the purpose registry', () => {
       deviceUserCode: 'device-user-code',
       twoFactorRecoveryCode: 'two-factor-recovery-code',
       twoFactorStanding: 'two-factor-standing',
-      invitationLegacyToken: 'invitation',
       invitationAddress: 'invitation-address',
     });
 
@@ -143,5 +143,21 @@ describe('the purpose registry', () => {
     });
 
     expect(SEALED_PURPOSE).toEqual({ oauthToken: 'oauth-token' });
+  });
+
+  it('pins the retired purposes, frozen', () => {
+    expect(RETIRED_PURPOSE).toEqual({ invitationToken: 'invitation' });
+    expect(Object.isFrozen(RETIRED_PURPOSE)).toBe(true);
+  });
+
+  it('keeps every retired purpose out of every live registry', () => {
+    const live = [
+      ...Object.values(TOKEN_PURPOSE),
+      ...Object.values(KEYED_HASH_PURPOSE),
+      ...Object.values(ROOT_KEY_PURPOSE),
+      ...Object.values(SEALED_PURPOSE),
+    ];
+
+    for (const retired of Object.values(RETIRED_PURPOSE)) expect(live).not.toContain(retired);
   });
 });

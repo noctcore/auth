@@ -44,7 +44,7 @@ The link proves the mailbox and nothing more, it works once, and the app decides
 
 256 bits from the CSPRNG, sent once in the mail, stored only as its SHA-256, so a leaked table holds no link: 256 random bits leave nothing to search, and the invitations live in a table of their own.
 
-**Rotating the secret leaves it working.** The hash uses no key, so rotating the server secret leaves pending invitations working. Only invitations created before 0.6 are voided by a rotation: they were stored as an HMAC under a key derived from the secret, and the plugin finds them through a fallback lookup under that old hash until they expire (30 days at most).
+**Rotating the secret leaves it working.** The hash uses no key, so rotating the server secret leaves pending invitations working. An invitation created before 0.6 was stored as an HMAC under a key derived from the secret; the plugin no longer looks for those, so each is refused as an unknown token.
 
 **It expires.** It expires after 7 days by default, never more than 30, and an expired invitation answers exactly like one that never existed.
 

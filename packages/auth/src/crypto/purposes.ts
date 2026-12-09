@@ -80,15 +80,22 @@ export const KEYED_HASH_PURPOSE = {
   twoFactorRecoveryCode: 'two-factor-recovery-code',
   /** The keyed hash of a two-factor standing stamp. */
   twoFactorStanding: 'two-factor-standing',
-  /**
-   * The purpose invitations were stored under before 0.6. Only read, never
-   * written: an invitation created before the upgrade still works. They live
-   * at most 30 days, so the fallback can go once every older one has expired.
-   */
-  invitationLegacyToken: 'invitation',
   /** The per-address throttle key of the invitations plugin, so no raw address is a counter key. */
   invitationAddress: 'invitation-address',
 } as const;
+
+/**
+ * Purposes that were live once and are retired. Nothing in `src` reads this:
+ * it only keeps the strings off the table, so no new purpose reuses one and
+ * lets an old stored value verify at a new door. Never reuse a value here.
+ */
+export const RETIRED_PURPOSE = Object.freeze({
+  /**
+   * The keyed-hash purpose of invitation tokens before 0.6, read by a fallback
+   * lookup since removed. Never reuse it.
+   */
+  invitationToken: 'invitation',
+} as const);
 
 /** The keys derived straight from the server secret, one per use. */
 export const ROOT_KEY_PURPOSE = {

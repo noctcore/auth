@@ -33,13 +33,6 @@ export function tokenHash(token: string): string {
   return sha256Hex(token);
 }
 
-/**
- * The keyed-hash purpose invitations were stored under before 0.6. Only read,
- * never written: `pending` falls back to it so an invitation created before
- * the upgrade still works. Invitations live at most 30 days, so the fallback
- * can go once every older one has expired.
- */
-export const LEGACY_TOKEN_PURPOSE = KEYED_HASH_PURPOSE.invitationLegacyToken;
 /** The keyed-hash purpose of the per-address throttle key, so no raw address is a counter key. */
 const ADDRESS_PURPOSE = KEYED_HASH_PURPOSE.invitationAddress;
 

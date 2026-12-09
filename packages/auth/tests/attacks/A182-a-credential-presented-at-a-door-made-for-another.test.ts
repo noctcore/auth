@@ -67,7 +67,6 @@ const KEYED_CARRIERS: Record<keyof typeof KEYED_HASH_PURPOSE, Carrier> = {
   deviceUserCode: 'device user code',
   twoFactorRecoveryCode: 'recovery code',
   twoFactorStanding: { none: 'a stamp the server writes and reads' },
-  invitationLegacyToken: 'invitation link',
   invitationAddress: { none: 'a throttle key' },
 };
 

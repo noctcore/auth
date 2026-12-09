@@ -110,10 +110,6 @@ const inviteWithoutSession = read(INVITE_OPTIONS, /options\.acceptWithoutSession
 const invitePerInviter = ruleDefault(INVITE_OPTIONS, 'perInviter');
 const invitePerAddress = ruleDefault(INVITE_OPTIONS, 'perAddress');
 const invitePerIp = ruleDefault(INVITE_OPTIONS, 'perIp');
-const legacyRelease = read(
-  'auth/src/plugins/invitations/accept.ts',
-  /Created before (\d+\.\d+), under the server secret/u,
-);
 
 const OAUTH_OPTIONS = 'auth/src/plugins/oauth/options.ts';
 const oauthStateTtlMs = lifetime('auth/src/plugins/oauth/state.ts', 'STATE_TTL_MS');
@@ -214,8 +210,8 @@ const PAGES: Record<string, readonly string[]> = {
   invitations: [
     `${TOKEN_BYTES * 8} bits from the CSPRNG`,
     `${TOKEN_BYTES * 8} random bits leave nothing to search`,
-    `created before ${legacyRelease}`,
-    `(${inviteMaxTtlMs / DAY} days at most)`,
+    // The release that moved invitations to an unkeyed SHA-256 (released, so it never changes).
+    'An invitation created before 0.6 was stored',
     `It expires after ${inUnit(inviteTtl, DAY)} days by default, never more than ${inviteMaxTtlMs / DAY}`,
   ],
   'account-linking': [
