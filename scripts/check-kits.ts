@@ -53,7 +53,8 @@ const STACK_END = '<!-- kit-stack:end -->';
 const TESTED_AGAINST = /^> Tested against @noctcore\/auth (\S+) in CI\./mu;
 const REPORT_LINK = /\]\(https:\/\/github\.com\/noctcore\/auth\/issues\/new[^)\s]*\)/u;
 const FIRST_RELEASE = /^\d+\.\d+\.\d+(?:-[\da-zA-Z.-]+)?$/u;
-const TAG_COPY_SENTENCE = /A tag copy works [^\n]*?\.(?=\s|$)/u;
+const TAG_COPY_SENTENCE = /A tag copy works (?:(?!\r?\n\r?\n)[\s\S])*?\.(?=\s|$)/u;
+const RETIRED_TAG_COPY = /\bfirst\s+release\s+after\s+0\.15\.0\b/u;
 
 const URL_IN_TEXT = /https:\/\/[^\s)>"']+/gu;
 const DOC_SECTIONS = new Set(['learn', 'build', 'start', 'reference', 'security']);
@@ -72,6 +73,7 @@ export interface Kit {
 interface KitPackage {
   readonly name?: string;
   readonly engines?: { readonly node?: string };
+  readonly scripts?: Record<string, string>;
   readonly dependencies?: Record<string, string>;
   readonly devDependencies?: Record<string, string>;
   readonly peerDependencies?: Record<string, string>;
@@ -430,7 +432,7 @@ export function readmeProblems(readme: string, context: KitContext): string[] {
         `"## Get it" needs the line \`npx degit noctcore/auth/examples/${kit.directory} my-app\``,
       );
 
-    if (!getIt.includes(`A tag copy works from v${kit.firstRelease} on`))
+    if (!getIt.replace(/\s+/gu, ' ').includes(`A tag copy works from v${kit.firstRelease} on`))
       add(
         `"## Get it" must keep the sentence "${tagCopySentence(kit.firstRelease)}": run \`bun scripts/check-kits.ts --write\``,
       );
@@ -539,6 +541,22 @@ export function packageProblems(
   if (manifest.name !== expected)
     problems.push(`package.json name is "${manifest.name ?? ''}", expected "${expected}"`);
 
+  const allDependencies = {
+    ...manifest.optionalDependencies,
+    ...manifest.peerDependencies,
+    ...manifest.devDependencies,
+    ...manifest.dependencies,
+  };
+
+  if (
+    '@noctcore/auth-drizzle' in allDependencies &&
+    (typeof manifest.scripts?.['db:check'] !== 'string' ||
+      manifest.scripts['db:check'].trim() === '')
+  )
+    problems.push(
+      'package.json scripts: a kit depending on @noctcore/auth-drizzle must declare a "db:check" script',
+    );
+
   return problems;
 }
 
@@ -621,12 +639,22 @@ export function matrixProblems(mdx: string, kits: readonly Kit[]): string[] {
         `site/src/content/docs/${MATRIX_PAGE}.mdx links examples/${match[1] ?? ''}, which is not in examples/kits.json`,
       );
 
-  if (mdx.includes('first release after 0.15.0'))
+  if (RETIRED_TAG_COPY.test(mdx))
     problems.push(
       `site/src/content/docs/${MATRIX_PAGE}.mdx still claims every kit works from the first release after 0.15.0: point readers at each kit's README for its first release tag`,
     );
 
   return problems;
+}
+
+/** Problems with the repository's root README.md tag-copy guidance. */
+export function rootReadmeProblems(readme: string): string[] {
+  if (RETIRED_TAG_COPY.test(readme))
+    return [
+      "README.md still claims every kit works from the first release after 0.15.0: point readers at each kit's README for its first release tag",
+    ];
+
+  return [];
 }
 
 /** Problems with a kit's guide when it shows a prose release-tag degit command. */
@@ -635,7 +663,7 @@ export function guideProblems(kit: Kit, mdx: string): string[] {
 
   if (!mdx.includes(degitTag)) return [];
 
-  if (!mdx.includes(`A tag copy works from v${kit.firstRelease} on`))
+  if (!mdx.replace(/\s+/gu, ' ').includes(`A tag copy works from v${kit.firstRelease} on`))
     return [
       `site/src/content/docs/${kit.docsPage}.mdx: shows a tag copy for examples/${kit.directory} without "${tagCopySentence(kit.firstRelease)}"`,
     ];
@@ -757,6 +785,7 @@ export function checkTree(options: { readonly stackVersions?: boolean } = {}): s
   const matrix = join(DOCS, `${MATRIX_PAGE}.mdx`);
 
   problems.push(...matrixProblems(readFileSync(matrix, 'utf8'), kits));
+  problems.push(...rootReadmeProblems(readFileSync(join(ROOT, 'README.md'), 'utf8')));
 
   return problems;
 }
