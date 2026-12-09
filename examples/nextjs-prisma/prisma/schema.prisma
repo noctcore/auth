@@ -20,7 +20,8 @@ model User {
   createdAt     DateTime  @default(now())
 }
 
-// Copied from @noctcore/auth-prisma/prisma/auth.prisma.
+// The models below are copied from @noctcore/auth-prisma/prisma/auth.prisma.
+
 model AuthToken {
   id        String   @id @default(cuid())
   purpose   String
@@ -33,5 +34,80 @@ model AuthToken {
 
   @@unique([userId, purpose])
   @@unique([purpose, hash])
+  @@index([expiresAt])
+}
+
+// Two-step sign-in: the factor (its secret encrypted by src/lib/cipher.ts),
+// the hashed recovery codes, remembered devices and step-up proofs.
+model AuthTwoFactor {
+  userId    String   @id
+  secret    String
+  confirmed Boolean  @default(false)
+  // The last accepted TOTP time step; -1 before any.
+  lastStep  Int      @default(-1)
+  createdAt DateTime
+}
+
+model AuthRecoveryCodes {
+  userId  String @id
+  // The HMACs of the unused codes, a JSON array of strings.
+  hashes  Json
+  // Bumped on every write: a code is spent by an update guarded on it.
+  version Int    @default(0)
+}
+
+model AuthTrustedDevice {
+  hash      String   @id
+  userId    String
+  epoch     Int
+  createdAt DateTime
+  expiresAt DateTime
+
+  @@index([userId, createdAt])
+  @@index([expiresAt])
+}
+
+model AuthStepUp {
+  sessionId String   @id
+  userId    String
+  expiresAt DateTime
+
+  @@index([expiresAt])
+}
+
+// GitHub accounts linked to a user, keyed on GitHub's user id.
+model AuthProviderAccount {
+  provider             String
+  subject              String
+  userId               String
+  issuer               String?
+  createdAt            DateTime
+  accessToken          String?
+  refreshToken         String?
+  accessTokenExpiresAt DateTime?
+
+  @@id([provider, subject])
+  @@unique([userId, provider])
+}
+
+model AuthProviderAccountOwner {
+  userId  String @id
+  // Bumped by every unlink of the user's accounts.
+  version Int    @default(0)
+}
+
+// API keys: only a SHA-256 of the secret, under the public key id.
+model AuthApiKey {
+  id         String    @id
+  userId     String
+  name       String
+  hash       String
+  // The granted scopes, a JSON array of strings.
+  scopes     Json
+  createdAt  DateTime
+  expiresAt  DateTime?
+  lastUsedAt DateTime?
+
+  @@index([userId])
   @@index([expiresAt])
 }
