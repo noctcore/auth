@@ -31,8 +31,12 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7
-    # Dependabot puts a dependency in the first group that matches it, so the
-    # lockstep families come first.
+    # Dependabot documents that a dependency joins the first group it matches, and
+    # the lockstep families already came first, yet typescript-eslint and the
+    # @noctcore eslint plugins still landed in dev-dependencies (#292). The docs do
+    # not explain that, so the catch-all groups now list those families in
+    # exclude-patterns (documented: a name that matches an exclude pattern is out of
+    # the group), which makes the result independent of group order.
     groups:
       # prisma and @prisma/* share an engine and must stay on one version.
       prisma:
@@ -49,9 +53,25 @@ updates:
       dev-dependencies:
         dependency-type: development
         update-types: [minor, patch]
+        exclude-patterns:
+          - 'prisma'
+          - '@prisma/*'
+          - '@typescript-eslint/*'
+          - 'typescript-eslint'
+          - '@noctcore/eslint-plugin-*'
+          - 'astro'
+          - '@astrojs/*'
       dependencies:
         dependency-type: production
         update-types: [minor, patch]
+        exclude-patterns:
+          - 'prisma'
+          - '@prisma/*'
+          - '@typescript-eslint/*'
+          - 'typescript-eslint'
+          - '@noctcore/eslint-plugin-*'
+          - 'astro'
+          - '@astrojs/*'
     ignore:
       # The workspace's own packages are linked locally, never pulled from npm.
       - dependency-name: '@noctcore/auth'
