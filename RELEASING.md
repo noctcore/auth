@@ -56,23 +56,30 @@ a manual dispatch is only for re-running a release from `main`.
 
 ## The release approval
 
-`release.yml` has three jobs that matter for the approval (and a fourth after them, below). `plan` (read only) picks the path. `version` (write token, no OIDC)
-opens or updates the Version Packages PR whenever changesets are pending, with no approval, so a push
-to `main` never waits on anyone. `publish` is the only job with `id-token: write` and the only one in
-`environment: release`: it runs only when no changesets are pending and a public package's version is
-not on npm (the push that merged the Version Packages PR), or on a manual dispatch from `main`, and it
-stops until the environment's required reviewer approves the run in the Actions UI (or a
-repository admin bypasses the protection: the environment keeps admin bypass on). A push that has
-nothing to publish skips the job, so nobody is asked to approve a no-op. A manual dispatch (for a
-missing GitHub release, see above) asks for the approval as well.
+`release.yml` has three jobs that matter for the approval (and a fourth after them, below). `plan`
+(read only) picks the path. `version` (write token, no OIDC) opens or updates the Version Packages
+PR whenever changesets are pending, with no approval, so a push to `main` never waits on anyone.
+`publish` is the only job with `id-token: write` and the only one in `environment: release`: it runs
+only when no changesets are pending and a public package's version is not on npm (the push that
+merged the Version Packages PR), or on a manual dispatch from `main`, and it stops until the
+environment's required reviewer approves the run in the Actions UI (or a repository admin bypasses
+the protection: the environment keeps admin bypass on). A push that has nothing to publish skips the
+job, so nobody is asked to approve a no-op. A manual dispatch (for a missing GitHub release, see
+above) asks for the approval as well.
 
 A fourth job, `kit-smoke`, runs after a `publish` that succeeded (it needs `publish`, so it never
 delays or changes it). It has a read-only token, no secrets, no `id-token` and no environment. It
 waits up to 10 minutes for npm to serve the exact version of every package, copies each kit under
-`examples/` out with `scripts/export-example.ts`, installs it from the registry with npm, checks that
-every `@noctcore/*` package it installed is the version just published, then runs `npm run typecheck`
-and `npm test` in it (the unit tests: the integration suites need services and run in `examples`
-on every push to `main`). A run of `release` can therefore end red after everything was published.
+`examples/` out with `scripts/export-example.ts`, installs it from the registry with npm (no cache,
+install scripts enabled so `postinstall` hooks such as `prisma generate` run), checks that every
+resolved `@noctcore/*` copy in `package-lock.json` (top-level and nested) is the version just
+published, then runs `npm run typecheck` and `npm test` in it (the unit tests: the integration
+suites need services and run in `examples` on every push to `main`). A run of `release` can
+therefore end red after everything was published.
+
+`kit-smoke` runs inside the release workflow's concurrency group (`cancel-in-progress: false`), so a
+push to `main` while `kit-smoke` is running queues behind it until it finishes (up to its 30 minute
+timeout).
 
 When `kit-smoke` fails, nothing is rolled back (npm cannot unpublish a version people may have
 installed). Read the failing step in the run:

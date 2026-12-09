@@ -1,7 +1,7 @@
 name: release
 
-# Changesets two-phase release, in three jobs (and a smoke test after them) so that only publishing waits for an
-# approval:
+# Changesets two-phase release, in three jobs (and a smoke test after them) so
+# that only publishing waits for an approval:
 #
 #   plan     Decides the path from the tree (`scripts/release-plan.ts`): changesets
 #            pending, or no changesets and a package version npm does not have yet,
@@ -21,9 +21,11 @@ name: release
 #            GitHub release. A push with nothing to publish skips this job, so nobody
 #            is asked to approve a no-op.
 #
-#   kit-smoke  Runs after a successful publish, never before or inside it: copies every kit
-#            out of examples/, installs it from the npm registry and typechecks and tests
-#            it (see the job). Read-only token, no secrets, no OIDC, no environment.
+#   kit-smoke
+#            Runs after a successful publish, never before or inside it: copies
+#            every kit out of examples/, installs it from the npm registry and
+#            typechecks and tests it (see the job). Read-only token, no secrets,
+#            no OIDC, no environment.
 #
 # The `release` environment (required reviewer, deployment branches limited to main)
 # is repository configuration, set by the owner; see RELEASING.md.
@@ -189,13 +191,15 @@ jobs:
           PUBLISHED_PACKAGES: ${{ steps.changesets.outputs.published-packages }}
           RELEASE_RECOVER: ${{ steps.changesets.outputs.published != 'true' }}
 
-  # Runs after a successful publish and changes nothing about it: no environment, no
-  # secrets, no id-token, a read-only token. It copies every kit out of the repository
-  # as a download of the folder would (`scripts/export-example.ts`, no flags, so each kit
-  # keeps its `^<version>` ranges), installs it from the npm registry with npm, then
-  # typechecks it and runs its unit tests, so a kit never points at a version that is not
-  # published or that does not work as published. It cannot unpublish: a red run is read
-  # in RELEASING.md.
+  # Runs after a successful publish and changes nothing about it: no environment,
+  # no secrets, no id-token, a read-only token. It copies every kit out of the
+  # repository as a download of the folder would (`scripts/export-example.ts`, no
+  # flags, so each kit keeps its `^<version>` ranges), installs it from the npm
+  # registry with npm, then typechecks it and runs its unit tests, so a kit never
+  # points at a version that is not published or that does not work as published.
+  # It runs inside the workflow's concurrency group (`cancel-in-progress: false`),
+  # so a push to `main` while it runs queues behind it for up to its 30 minute
+  # timeout. It cannot unpublish: a red run is read in RELEASING.md.
   kit-smoke:
     name: kit smoke test (published versions)
     needs: publish
@@ -209,6 +213,8 @@ jobs:
         with:
           persist-credentials: false
       # The kits run on Node 22 (their engines floor is 22.12), as in examples.yml.
+      # No npm cache: every install must fetch the just-published tarballs from the
+      # registry so a cached copy cannot hide a broken or missing publish.
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
@@ -216,8 +222,9 @@ jobs:
         with:
           bun-version: 1.4.2
           no-cache: true # no bun binary cache is restored into a release job
-      # npm can take minutes to serve a version it has just accepted: ask for each exact
-      # version, 30 tries 20 seconds apart (10 minutes), and fail when one never shows.
+      # npm can take minutes to serve a version it has just accepted: ask for each
+      # exact version, 30 tries 20 seconds apart (10 minutes), and fail when one
+      # never shows.
       - name: Wait for the registry to serve the published versions
         run: |
           bun -e "import { publishedPackages } from './scripts/package-tarballs.ts'; for (const { manifest } of publishedPackages()) console.log(manifest.name + '@' + manifest.version)" > "$RUNNER_TEMP/published.txt"
@@ -225,7 +232,10 @@ jobs:
           while read -r spec; do
             version="${spec##*@}"
             for attempt in $(seq 1 30); do
-              if [ "$(npm view "$spec" version 2>/dev/null </dev/null)" = "$version" ]; then echo "$spec is on the registry"; continue 2; fi
+              if [ "$(npm view "$spec" version 2>/dev/null </dev/null)" = "$version" ]; then
+                echo "$spec is on the registry"
+                continue 2
+              fi
               echo "$spec is not on the registry yet (try $attempt of 30)"
               sleep 20
             done
@@ -240,17 +250,48 @@ jobs:
           done
       - name: Install, typecheck and test every kit from the registry
         run: |
-          # Every command ends in `|| return 1`: `set -e` does nothing inside an `if` condition.
+          # Every command ends in `|| return 1`: `set -e` does nothing inside an `if`.
           check_kit() {
             cd "$1" || return 1
-            # A second ask covers a registry edge that has not caught up with the first.
+            # No cache (must fetch from the registry) and install scripts stay on
+            # (kits rely on postinstall, e.g. prisma generate; this job holds only
+            # a read-only token with no secrets or OIDC). A second ask covers a
+            # registry edge that has not caught up with the first.
             npm install --no-audit --no-fund || { sleep 30; npm install --no-audit --no-fund; } || return 1
-            # Every @noctcore package a kit installed must be the published version the tree names.
-            while read -r spec; do
-              name="${spec%@*}"
-              version="${spec##*@}"
-              [ ! -d "node_modules/$name" ] || [ "$(node -p "require('./node_modules/$name/package.json').version")" = "$version" ] || { echo "$name is not $version in this kit"; return 1; }
-            done < "$RUNNER_TEMP/published.txt"
+            # Every @noctcore/* copy in the resolved tree (top-level and nested)
+            # must match the published version from this commit.
+            node - "$RUNNER_TEMP/published.txt" <<'NODE' || return 1
+          const fs = require('node:fs');
+          const expected = new Map(
+            fs
+              .readFileSync(process.argv[2], 'utf8')
+              .trim()
+              .split(/\r?\n/u)
+              .filter(Boolean)
+              .map((line) => {
+                const at = line.lastIndexOf('@');
+                return [line.slice(0, at), line.slice(at + 1)];
+              }),
+          );
+          const lock = JSON.parse(fs.readFileSync('package-lock.json', 'utf8'));
+          const problems = [];
+          let checked = 0;
+          for (const [path, entry] of Object.entries(lock.packages ?? {})) {
+            const match = /(?:^|\/)node_modules\/(@noctcore\/[^/]+)$/u.exec(path);
+            if (!match) continue;
+            checked++;
+            const name = match[1];
+            const want = expected.get(name);
+            if (!want) problems.push(`${path} is not a published workspace package`);
+            else if (entry.version !== want)
+              problems.push(`${path} is ${entry.version ?? '(no version)'}, expected ${want}`);
+          }
+          if (checked === 0) problems.push('no @noctcore/* package found in package-lock.json');
+          if (problems.length > 0) {
+            console.error(problems.join('\n'));
+            process.exit(1);
+          }
+          NODE
             npm run typecheck || return 1
             npm test || return 1
           }
