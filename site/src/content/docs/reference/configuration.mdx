@@ -330,7 +330,7 @@ Source: `core/config.ts`, `flows/resolve-settings.ts`.
 
 <ConfigTable rows={urls} />
 
-Put the token in the URL fragment, never the query string, and send `Referrer-Policy: same-origin` (safe site-wide: a fragment never goes into a `Referer`, and `same-origin` sends no `Referer` to other sites). If the token is in the URL path instead, `same-origin` still sends it in the `Referer` of same-origin subresources and `fetch` calls (into access logs and proxies): send `Referrer-Policy: no-referrer` on that page only, and post its form through `fetch` (or on a server that does not check `Origin`). Do not set `no-referrer` site-wide: under `no-referrer`, a plain HTML form post sends `Origin: null`, which fails `Origin` checks such as Next.js Server Actions without JavaScript.
+Put the token in the URL fragment, never the query string, and send `Referrer-Policy: same-origin` (safe site-wide: a fragment never goes into a `Referer`, and `same-origin` sends no `Referer` to other sites). If the token is in the URL path instead, `same-origin` still sends it in the `Referer` of same-origin subresources and `fetch` calls (into access logs and proxies): send `Referrer-Policy: no-referrer` on that page and post its form through `fetch`. Site-wide `no-referrer` is fine for an app whose forms all post through `fetch`, but breaks plain HTML form posts that an `Origin` check guards (such as Next.js Server Actions without JavaScript), because those posts send `Origin: null`.
 
 ## Throttle
 
