@@ -1,0 +1,182 @@
+---
+title: A browser app on tRPC
+description: The browser side of the tRPC kit, with the CSRF token read from its cookie, mailed tokens kept in the fragment, links confirmed on a click, sessions that end in another tab, messages for each result code, the second-factor screen and the headers to serve in production.
+---
+
+import { Aside, Steps } from '@astrojs/starlight/components';
+import GuideSummary from '../../../components/docs/GuideSummary.astro';
+import KitCode from '../../../components/docs/KitCode.astro';
+import TrpcSpaWiring from '../../../components/docs/diagrams/TrpcSpaWiring.astro';
+
+<GuideSummary>
+  <Fragment slot="build">
+    A single-page app on the tRPC client that sends the CSRF token on every call, keeps mailed
+    tokens out of every request but its own POST, notices a session that ended elsewhere, and shows
+    a sentence for every public code.
+  </Fragment>
+  <Fragment slot="needs">
+    [Use with tRPC](/auth/build/trpc/), whose router and fetch adapter this page talks to, and
+    Postgres for the kit's stores.
+  </Fragment>
+  <Fragment slot="check">
+    The kit's browser suite passes: a scanner that opens a mailed link verifies nothing, every page
+    carries the CSP and `no-referrer` with no token in storage, and a sign-out in one tab or on
+    another device reaches the others.
+  </Fragment>
+</GuideSummary>
+
+[Use with tRPC](/auth/build/trpc/) builds the server: the router, the context and the client's links. This guide is the page in front of it, the browser app of the [tRPC kit](/auth/build/trpc/#starter-kit), file by file. Every block below is a region of the kit, read when the site builds, so it is the code the kit's tests run.
+
+The page never sees the session: it is an `HttpOnly` cookie. What the page does hold (the CSRF token, a mailed token, a second-factor challenge) stays in memory, never in `localStorage`, `sessionStorage` or the URL.
+
+## How the pieces fit
+
+<TrpcSpaWiring />
+
+## Build it
+
+Each step is one file of `src/client/` (and, for the headers, `src/server/`), in the order the page needs them.
+
+<Steps>
+
+1. ### The CSRF token
+
+   The adapter hands the page its CSRF token as a cookie the page can read, and the page echoes it in the `x-csrf-token` header. Read it fresh for each request, from the cookie only:
+
+   <KitCode kit="trpc-prisma" file="src/client/csrf.ts" />
+
+   - **Where it comes from.** A query hands out the token (bound to a pre-session before sign-in) and every procedure that signs in, signs out or rotates the session writes a new one (see [the context](/auth/build/trpc/#the-context)). The first query the page sends is `session`, so the token is there before the first mutation.
+   - **Why read it every time.** A rotation in another tab replaces the cookie. A token kept in a variable would be refused once the header and the cookie stop matching. [A signed double-submit token](/auth/learn/csrf/#a-signed-double-submit-token) explains the check, and [A binding before sign-in too](/auth/learn/csrf/#a-binding-before-sign-in-too) the pre-session.
+
+   The `session` query is passive, so a page that polls it still lets an idle session expire ([Background polls](/auth/learn/sessions-and-expiry/#background-polls)):
+
+   <KitCode kit="trpc-prisma" file="src/server/router.ts" region="session-query" />
+
+2. ### The client
+
+   The links are in [the tRPC guide's client step](/auth/build/trpc/#the-client): `headers` reads the token for every request, and `splitLink` sends each mutation alone through `httpLink`, so its `Set-Cookie` reaches the browser. The page adds one link of its own, which watches every answer for `session_expired`:
+
+   <KitCode kit="trpc-prisma" file="src/client/trpc.ts" region="session-link" />
+
+   `session_expired` from `login`, `secondFactor` or `verifyEmailLink` is about what the user typed or opened (a challenge that ran out, a link for another account), not about this browser's session, so those three do not sign the page out.
+
+3. ### Messages for result codes
+
+   The server sends a public code, never the reason behind it ([Errors carry two fields](/auth/learn/enumeration/#errors-carry-two-fields)), so the page picks the sentence. The map is typed on the core's `AuthErrorCode`: a code a newer release adds fails the typecheck until it has a sentence.
+
+   <KitCode kit="trpc-prisma" file="src/client/errors.ts" region="auth-messages" />
+
+   `describeError` reads the code from `data.auth` (which `authErrorFormatter` adds; see [Errors](/auth/build/trpc/#errors)), adds the wait on `rate_limited`, and names the fields of an `invalid_input`:
+
+   <KitCode kit="trpc-prisma" file="src/client/errors.ts" region="describe-error" />
+
+   - **One sentence for two causes.** `invalid_credentials` reads the same for an unknown address and a wrong password, as the server answers the same code for both. Do not add a hint that tells them apart.
+   - **No answer at all.** A `TRPCClientError` with no `data` never reached the API: the page says the server could not be reached, not that the request was refused.
+
+4. ### Sessions that end elsewhere
+
+   Tabs of the app share their cookies, so a sign-in or sign-out in one changes them all. A `BroadcastChannel` tells the others at once; it carries the event, never a token:
+
+   <KitCode kit="trpc-prisma" file="src/client/tabs.ts" />
+
+   The shell listens three ways and ends on the sign-in screen with the reason:
+
+   <KitCode kit="trpc-prisma" file="src/client/app.ts" region="session-ended" />
+
+   | Signal                       | Comes from                                                         | The page says                     |
+   | ---------------------------- | ------------------------------------------------------------------ | --------------------------------- |
+   | `onSessionEnded`             | a call answered `session_expired` (revoked elsewhere, or expired) | the session ended                 |
+   | `onOtherTab`                 | another tab signed out or in                                       | you signed out, or in, in another tab |
+   | `visibilitychange` and timer | the `session` query finds nobody signed in                         | the session ended                 |
+
+   A session revoked from another device ([Session handles](/auth/learn/sessions-and-expiry/#session-handles)) sends this tab nothing. The check on focus and every `SESSION_CHECK_MS` while visible is what lets it notice without a click, and because `session` does not count as activity, it never keeps an idle session alive.
+
+5. ### Tokens from the fragment
+
+   The kit's mail links put the token after the `#` (``urls.verifyEmail: (token) => `${config.origin}/verify-email#${token}` ``, and the same for the reset link). A browser never sends the fragment to a server, a proxy, a log or a `Referer`. The page reads it once and takes it out of the address bar and the history entry:
+
+   <KitCode kit="trpc-prisma" file="src/client/fragment.ts" />
+
+   The token then travels only in the body of a POST. Every response is served with `Referrer-Policy: no-referrer` ([the headers step](#the-security-headers)), so no link or request from the page tells another site even the path it came from ([Keep the token out of logs and referrers](/auth/learn/password-reset/#keep-the-token-out-of-logs-and-referrers)).
+
+6. ### Confirm on a click
+
+   Mail scanners and link previews open links before people do. Loading the verification page does nothing: the address is confirmed by the mutation the button sends.
+
+   <KitCode kit="trpc-prisma" file="src/client/views/verify-email.ts" region="confirm-on-click" />
+
+   <Aside type="caution" title="Never verify on page load">
+     The kit turns on `linkWithoutSession`, so any request that reaches `verifyEmailLink` with the
+     token verifies the address. A mutation is a POST (tRPC answers a GET of it with `405`), and only
+     the click sends it. See [Verify on a click, never on a
+     fetch](/auth/learn/email-verification/#verify-on-a-click-never-on-a-fetch).
+   </Aside>
+
+   The reset page is the same shape: on load it calls `inspectPasswordReset`, a mutation that checks the link without spending it ([Checking a link when the page loads](/auth/learn/password-reset/#checking-a-link-when-the-page-loads)), and only setting the new password spends it.
+
+7. ### The second-factor screen
+
+   With two-step sign-in on, `login` answers a challenge instead of a session. The page holds it in memory until the next screen uses it:
+
+   <KitCode kit="trpc-prisma" file="src/client/session.ts" region="challenge" />
+
+   <KitCode kit="trpc-prisma" file="src/client/views/sign-in.ts" region="challenge" />
+
+   The challenge screen sends the challenge back with a code from the authenticator app or a recovery code, then tells the other tabs:
+
+   <KitCode kit="trpc-prisma" file="src/client/views/second-factor.ts" region="answer" />
+
+   - **A reload starts over.** The challenge is not in the URL or in storage, so a reload drops it and the screen offers a fresh sign-in.
+   - **A code works once.** The server keeps the last accepted time step, so a code used once is refused even inside its window ([A code works once](/auth/learn/second-factors/#a-code-works-once)).
+   - **The refusal names no factor.** A wrong code is `invalid_second_factor`, shown on the code field through the form's `fieldFor` ([Refusals look alike](/auth/learn/second-factors/#refusals-look-alike)).
+
+8. ### The security headers
+
+   One function gives every response its headers, the page, its assets and the API alike:
+
+   <KitCode kit="trpc-prisma" file="src/server/security-headers.ts" />
+
+   No inline script runs anywhere, in development too, so markup injected into the page cannot run and read a token the page holds. Everything the page loads comes from its own origin.
+
+</Steps>
+
+## Headers in production
+
+`npm run build` writes the client to `dist/client`, and `npm start` serves it and the API from one process with these headers on every response (an HTTPS origin, the default `SECURE_COOKIES`):
+
+```http
+Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'
+Referrer-Policy: no-referrer
+X-Content-Type-Options: nosniff
+Cross-Origin-Opener-Policy: same-origin
+Cross-Origin-Resource-Policy: same-origin
+Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()
+Strict-Transport-Security: max-age=31536000
+```
+
+- **Behind a CDN or reverse proxy**, set the same headers there or let these pass through unchanged. A static host that serves `dist/client` on its own needs them too, on the page shell above all: the reset and verification pages hold a token in their fragment.
+- **Development differs in two places.** `npm run dev` puts Vite in the same server, so `style-src` adds `'unsafe-inline'` (Vite injects each stylesheet as a `<style>` element) and `connect-src` adds the origin's WebSocket for hot reload. Neither is in the production policy.
+- **`Strict-Transport-Security`** is sent only over HTTPS (`SECURE_COOKIES` not set to `false`).
+- **An API on another origin** needs its origin in `connect-src`, and the page cannot read the CSRF cookie there: use `ctx.auth.csrfToken()` instead (see [the context](/auth/build/trpc/#the-context)).
+
+## Check it works
+
+The unit tests need no services; the browser suite needs Postgres and downloads Chromium for Playwright. In the kit:
+
+```sh
+npm test                    # the router, the HTTP server and the flows, on in-memory stores
+npm run test:integration    # Postgres, then the client built and driven in Chromium
+```
+
+| Test                                                                                                         | Passes when                                                                                                         |
+| ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
+| `serves the shell on a client route with CSP and no referrer` (`tests/http.test.ts`)                          | a page and the API carry the headers above                                                                          |
+| `allows inline styles and the hot-reload socket only in development` (`tests/http.test.ts`)                   | the production policy has no `'unsafe-inline'` and no WebSocket                                                     |
+| `a scanner that fetches the verification link verifies nothing` (`e2e/attacks.spec.ts`)                       | a GET of the link, a GET of the procedure (`405`) and a page load without a click leave the address unconfirmed      |
+| `every page carries the CSP and no-referrer, runs no inline script, and stores no token` (`e2e/attacks.spec.ts`) | no CSP violation, both web storages empty after sign-in, the session cookie unreadable from script                  |
+| `a link cut short in the middle of an escape says it is incomplete` (`e2e/flows.spec.ts`)                     | the page says the link is incomplete and the fragment is gone from the address bar                                  |
+| `sign out other devices, and the other device says why it was signed out` (`e2e/flows.spec.ts`)               | the other device's tab, on `visibilitychange`, lands on sign-in with the reason                                     |
+| `signing out in one tab signs out the others at once` (`e2e/flows.spec.ts`)                                   | the other tab says you signed out in another tab                                                                    |
+| `turn on two-step sign-in, then answer the challenge` (`e2e/flows.spec.ts`)                                   | the sign-in answers a challenge and the code from the app signs the user in                                         |
+
+`npm run typecheck` covers the messages: it fails when the core has a code that `AUTH_ERROR_MESSAGES` has no sentence for.

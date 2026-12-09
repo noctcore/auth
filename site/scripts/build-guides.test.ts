@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'bun:test';
 import { DIAGRAMS, REPO, SITE, source } from './learn-checks';
+import { securityHeaders } from '../../examples/trpc-prisma/src/server/security-headers';
 
 const BUILD = join(SITE, 'src/content/docs/build');
 
@@ -25,6 +26,7 @@ const GUIDES = {
       'rate-limit-tiers-per-user-keys-and-exemptions',
     ],
   },
+  'trpc-spa': { diagram: 'TrpcSpaWiring', anchors: ['the-security-headers'] },
 } as const;
 
 const guide = (slug: string) => readFileSync(join(BUILD, `${slug}.mdx`), 'utf8');
@@ -196,5 +198,58 @@ describe('Next.js wiring diagram', () => {
     for (const code of ['presenceProxy', 'requireSession()', 'action(body)', 'route(handler)']) {
       expect(drawing).toContain(`code: '${code}'`);
     }
+  });
+});
+
+describe('tRPC browser app wiring diagram', () => {
+  const drawing = diagram('TrpcSpaWiring');
+  const kit = (path: string) => readFileSync(join(REPO, 'examples/trpc-prisma/src', path), 'utf8');
+  const client = kit('client/trpc.ts');
+  const app = kit('client/app.ts');
+  const middlewares = source('auth-trpc/src/middlewares.ts');
+
+  it('draws the steps of one call in the order the client runs them', () => {
+    const steps = [...drawing.matchAll(/\{ code: '([^']+)', note:/gu)].map((m) => m[1] ?? '');
+
+    expect(steps).toEqual(['readCsrfToken()', 'splitLink', '/trpc', 'sessionLink', 'describeError']);
+    expect(client).toContain("const url = '/trpc';");
+    expect(client).toContain('const headers = () => ({ [CSRF_HEADER]: readCsrfToken() });');
+    expect(ascending(positions(client, ['links: [', 'sessionLink,', 'splitLink({']))).toBe(true);
+    expect(client).toContain("authCode(error) === 'session_expired'");
+    expect(kit('client/errors.ts')).toContain('export function describeError(error: unknown)');
+  });
+
+  it('refuses where the adapter does: forbidden when the CSRF check fails', () => {
+    expect(middlewares).toContain("throw toTRPCError(fail('forbidden', 'csrf'));");
+    expect(drawing).toContain("const REFUSAL = 'forbidden';");
+  });
+
+  it('names the three ways app.ts learns the session ended, and where they land', () => {
+    for (const code of ['onSessionEnded', 'onOtherTab']) {
+      expect(drawing).toContain(`code: '${code}'`);
+      expect(app).toContain(`${code}((`);
+    }
+
+    expect(drawing).toContain("code: 'visibilitychange'");
+    expect(app).toContain("document.addEventListener('visibilitychange', check);");
+    expect(app).toContain('setInterval(check, SESSION_CHECK_MS);');
+    expect(app).toMatch(/const ended = \(\): void => \{\n\s+forgetUser\(\);/u);
+    expect(app).toContain('go(ROUTES.signIn, ENDED);');
+    expect(drawing).toContain("const END_CODE = 'go(ROUTES.signIn)';");
+  });
+
+  it("lists the production headers exactly as the kit's server sends them", () => {
+    const block = /```http\n([\s\S]*?)\n```/u.exec(guide('trpc-spa'))?.[1] ?? '';
+    const listed = Object.fromEntries(
+      block.split('\n').map((line) => {
+        const at = line.indexOf(': ');
+
+        return [line.slice(0, at).toLowerCase(), line.slice(at + 2)];
+      }),
+    );
+
+    expect(listed).toEqual(
+      securityHeaders({ dev: false, origin: 'https://app.example', https: true }),
+    );
   });
 });
