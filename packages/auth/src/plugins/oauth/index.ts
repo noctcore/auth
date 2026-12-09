@@ -45,25 +45,28 @@
 import {
   authorize,
   authorizeLink,
+  type AuthorizationRequest,
   type AuthorizeInput,
   type AuthorizeLinkInput,
 } from './authorize';
-import { callback, type CallbackInput } from './callback';
+import { callback, type CallbackInput, type CallbackResult } from './callback';
 import {
   accounts,
   dropLinks,
   providerTokens,
   unlink,
+  type LinkedAccount,
   type ProviderTokensInput,
   type UnlinkInput,
 } from './linking';
 import { resolveSettings, type OAuthOptions } from './options';
+import type { ProviderTokens } from './provider';
 import type { Context, Runtime } from './runtime';
 import { stateCookieName } from './state';
 import type { SecuringReason } from '../../core/hooks';
 import { definePlugin } from '../../core/plugins';
 import type { StoredSession } from '../../ports/stores';
-import { AuthConfigError } from '../../shared/errors';
+import { AuthConfigError, type AuthResult } from '../../shared/errors';
 
 export type { AuthorizationRequest, AuthorizeInput, AuthorizeLinkInput } from './authorize';
 export type { CallbackInput, CallbackParams, CallbackResult } from './callback';
@@ -100,6 +103,71 @@ export type {
 } from '../../ports/provider-accounts';
 
 /**
+ * The flows `oauth()` attaches to `auth.oauth`. `A` is the app's session
+ * attribute type, matching `createAuth` and `oauth<A>(...)`.
+ */
+export interface OAuthFlows<A = Record<string, never>> {
+  /** Starts a sign-in: set `cookie`, then redirect to `url`. */
+  readonly authorize: (input: AuthorizeInput) => Promise<AuthResult<AuthorizationRequest>>;
+  /** Starts linking a provider to the signed-in account. Needs fresh authentication. */
+  readonly authorizeLink: (
+    input: AuthorizeLinkInput<A>,
+  ) => Promise<AuthResult<AuthorizationRequest>>;
+  /** Finishes a flow. Set `clearStateCookie` on every answer, and the session cookies on success. */
+  readonly callback: (input: CallbackInput<A>) => Promise<CallbackResult<A>>;
+  /** Unlinks a provider. Needs fresh authentication; a passwordless account keeps one. */
+  readonly unlink: (input: UnlinkInput<A>) => Promise<AuthResult<void>>;
+  /** The signed-in user's linked providers, without tokens. */
+  readonly accounts: (session: StoredSession<A>) => Promise<AuthResult<LinkedAccount[]>>;
+  /** The kept provider tokens of the signed-in user, decrypted; null when none are kept. */
+  readonly providerTokens: (
+    input: ProviderTokensInput<A>,
+  ) => Promise<AuthResult<ProviderTokens | null>>;
+  /** The state cookie's name, for an app that reads cookies itself. */
+  readonly stateCookieName: () => string;
+}
+
+/**
+ * The part of a `createAuth` result `oauthFlows` reads to infer the session
+ * attribute type `A` and return `auth.oauth` when the plugin is installed.
+ */
+export interface OAuthCapableAuth<A = Record<string, never>> {
+  readonly requireFreshAuth: (session: StoredSession<A>) => AuthResult<void>;
+  readonly oauth?: unknown;
+}
+
+const OAUTH_FLOW_METHODS = [
+  'authorize',
+  'authorizeLink',
+  'callback',
+  'unlink',
+  'accounts',
+  'providerTokens',
+  'stateCookieName',
+] as const;
+
+function isOAuthFlows<A>(value: unknown): value is OAuthFlows<A> {
+  if (typeof value !== 'object' || value === null) return false;
+
+  const record = value as Record<string, unknown>;
+
+  return OAUTH_FLOW_METHODS.every((method) => typeof record[method] === 'function');
+}
+
+/**
+ * The OAuth plugin's flows on an `auth` instance, or null when the plugin was
+ * not installed (for example when credentials are optional at startup).
+ * Preserves the session attribute type `A` without a cast.
+ */
+export function oauthFlows<A = Record<string, never>>(
+  auth: OAuthCapableAuth<A>,
+): OAuthFlows<A> | null {
+  if (typeof auth !== 'object' || auth === null || !Object.hasOwn(auth, 'oauth')) return null;
+
+  return isOAuthFlows<A>(auth.oauth) ? auth.oauth : null;
+}
+
+/**
  * The OAuth plugin. `A` is the app's session attribute type, so the sessions
  * the flows take and issue are typed like the core's.
  */
@@ -116,7 +184,7 @@ export function oauth<A = Record<string, never>>(options: OAuthOptions) {
         if (runtime) await dropLinks(runtime, userId, reason);
       },
     },
-    flows: (context) => {
+    flows: (context): OAuthFlows<A> => {
       if (runtime) throw new AuthConfigError('oauth: one plugin instance per createAuth');
 
       const r: Runtime = { core: context as Context, store: options.store, settings };
@@ -124,19 +192,12 @@ export function oauth<A = Record<string, never>>(options: OAuthOptions) {
       runtime = r;
 
       return {
-        /** Starts a sign-in: set `cookie`, then redirect to `url`. */
-        authorize: (input: AuthorizeInput) => authorize(r, input),
-        /** Starts linking a provider to the signed-in account. Needs fresh authentication. */
-        authorizeLink: (input: AuthorizeLinkInput<A>) => authorizeLink(r, input),
-        /** Finishes a flow. Set `clearStateCookie` on every answer, and the session cookies on success. */
-        callback: (input: CallbackInput<A>) => callback<A>(r, input),
-        /** Unlinks a provider. Needs fresh authentication; a passwordless account keeps one. */
-        unlink: (input: UnlinkInput<A>) => unlink(r, input),
-        /** The signed-in user's linked providers, without tokens. */
-        accounts: (session: StoredSession<A>) => accounts(r, session),
-        /** The kept provider tokens of the signed-in user, decrypted; null when none are kept. */
-        providerTokens: (input: ProviderTokensInput<A>) => providerTokens(r, input),
-        /** The state cookie's name, for an app that reads cookies itself. */
+        authorize: (input) => authorize(r, input),
+        authorizeLink: (input) => authorizeLink(r, input),
+        callback: (input) => callback<A>(r, input),
+        unlink: (input) => unlink(r, input),
+        accounts: (session) => accounts(r, session),
+        providerTokens: (input) => providerTokens(r, input),
         stateCookieName: () => stateCookieName(r.core.cookie),
       };
     },
