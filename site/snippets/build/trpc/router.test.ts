@@ -1,12 +1,13 @@
-// Keeps the guide's own router and fetch handler (router.ts, fetch.ts) under
-// test: the page shows the kit's router test, so this file is not rendered.
+// Keeps the guide's own router (router.ts) under test, through the fetch
+// adapter: the page shows the kit's router test and the kit's fetch handler,
+// so this file is not rendered.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createAuth } from '@noctcore/auth';
 import { memoryStores, plainHasher, recordingMailer } from '@noctcore/auth/testing';
-import { assertNoSecretQueries, assertProceduresGuarded } from '@noctcore/auth-trpc';
+import { assertNoSecretQueries, assertProceduresGuarded, createAuthContext } from '@noctcore/auth-trpc';
+import { fetchRequestHandler } from '@trpc/server/adapters/fetch';
 import type { AppAuth } from '../node-server/auth.ts';
-import { createFetchHandler } from './fetch.ts';
 import { createAppRouter } from './router.ts';
 
 const ORIGIN = 'http://localhost:3000';
@@ -29,10 +30,21 @@ test('every procedure has an access rule, and no query carries a secret', () => 
 });
 
 test('a mutation without the CSRF token is refused, and passes with it', async () => {
-  const handle = createFetchHandler(auth, {
-    csrfSecret: 'test-csrf-secret-that-is-32-bytes-or-more',
-    origin: ORIGIN,
+  const authContext = createAuthContext({
+    auth,
+    trustedHops: 0,
+    csrf: { secrets: ['test-csrf-secret-that-is-32-bytes-or-more'], allowedOrigins: [ORIGIN] },
   });
+
+  const router = createAppRouter(auth);
+
+  const handle = (req: Request, remoteAddress: string) =>
+    fetchRequestHandler({
+      endpoint: '/trpc',
+      req,
+      router,
+      createContext: (opts) => authContext.fetch(opts, { remoteAddress }),
+    });
 
   // The first query hands out the pre-session and CSRF cookies.
   const first = await handle(new Request(`${ORIGIN}/trpc/session`), '127.0.0.1');

@@ -1,6 +1,7 @@
 // tRPC on the fetch adapter. A fetch Request carries no peer address, so the
 // HTTP server hands it over (src/server/http.ts); without it, and with no
 // trusted hops, every client would share one rate-limit bucket.
+// #region handler
 import { authResponseMeta, createAuthContext } from '@noctcore/auth-trpc';
 import { fetchRequestHandler } from '@trpc/server/adapters/fetch';
 import type { AppAuth } from './auth';
@@ -50,3 +51,4 @@ export function createTrpcHandler(auth: AppAuth, settings: HandlerSettings): Trp
       },
     });
 }
+// #endregion handler
