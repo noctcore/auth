@@ -163,14 +163,14 @@ function requireEsmOnlyEntries(fixture: string, esmOnly: readonly string[]): voi
         '-e',
         `const m = require(${JSON.stringify(spec)}); if (Object.keys(m).length === 0) process.exit(3); console.log(process.version);`,
       ],
-      { cwd: fixture, encoding: 'utf8' },
+      { cwd: fixture, encoding: 'utf8', timeout: CHILD_TIMEOUT_MS },
     );
 
     if (result.status === 0) {
       console.log(`require ${spec}: loads from CommonJS on node ${result.stdout.trim()}`);
     } else {
       problems.push(
-        `require('${spec}') from CommonJS failed (node exit ${result.status}): ${`${result.stdout}${result.stderr}`.trim()}`,
+        `require('${spec}') from CommonJS failed (node exit ${result.status}${result.error ? `, ${String(result.error)}` : ''}): ${`${result.stdout}${result.stderr}`.trim()}`,
       );
     }
   }
@@ -178,10 +178,21 @@ function requireEsmOnlyEntries(fixture: string, esmOnly: readonly string[]): voi
 
 /**
  * `server-only` (a dependency of the Next.js adapter) throws unless the
- * `react-server` condition is set, which is what Next.js and Vitest's server
- * projects set; without it the load fails for a reason this check is not about.
+ * `react-server` condition is set, which is how Next.js loads server code (this
+ * repo's own rsc Vitest project sets it too; Vitest does not by default). Only
+ * the adapter needs it; every other package loads under default conditions.
  */
 const SERVER_CONDITION = ['--conditions=react-server'];
+
+/** The Node flags to load one entry: the react-server condition for the Next.js adapter only. */
+function conditionsFor(spec: string): string[] {
+  return spec === '@noctcore/auth-nextjs' || spec.startsWith('@noctcore/auth-nextjs/')
+    ? SERVER_CONDITION
+    : [];
+}
+
+/** Longest a single Node child may run before the check treats it as hung. */
+const CHILD_TIMEOUT_MS = 60_000;
 
 /**
  * Loads every entry point under plain Node: `import()` from an ES module, and
@@ -198,7 +209,7 @@ function loadEntriesUnderNode(
     ...specifiers.map((spec) => ({
       label: `import ${spec}`,
       args: [
-        ...SERVER_CONDITION,
+        ...conditionsFor(spec),
         '--input-type=module',
         '-e',
         `await import(${JSON.stringify(spec)}); console.log(process.version);`,
@@ -207,7 +218,7 @@ function loadEntriesUnderNode(
     ...requirable.map((spec) => ({
       label: `require ${spec}`,
       args: [
-        ...SERVER_CONDITION,
+        ...conditionsFor(spec),
         '-e',
         `require(${JSON.stringify(spec)}); console.log(process.version);`,
       ],
@@ -216,13 +227,17 @@ function loadEntriesUnderNode(
 
   for (const { label, args } of attempts) {
     // The running process is bun; the claim is about Node, so spawn node itself.
-    const result = spawnSync('node', args, { cwd: fixture, encoding: 'utf8' });
+    const result = spawnSync('node', args, {
+      cwd: fixture,
+      encoding: 'utf8',
+      timeout: CHILD_TIMEOUT_MS,
+    });
 
     if (result.status === 0) {
       console.log(`${label}: loads on node ${result.stdout.trim()}`);
     } else {
       problems.push(
-        `${label} failed under plain Node (exit ${result.status}): ${`${result.stdout}${result.stderr}`.trim()}`,
+        `${label} failed under plain Node (exit ${result.status}${result.error ? `, ${String(result.error)}` : ''}): ${`${result.stdout}${result.stderr}`.trim()}`,
       );
     }
   }
