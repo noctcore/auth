@@ -1,7 +1,8 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { RequestMeta, StoredSession } from '@noctcore/auth';
+import type { OAuthFlows } from '@noctcore/auth/oauth';
 import type { PrismaMembershipStore } from '@noctcore/auth-prisma';
-import type { AppAuth, OAuthFlows, Users } from './auth';
+import type { AppAuth, Users } from './auth';
 import type { Csrf } from './csrf';
 import type { AppOptions } from './options';
 

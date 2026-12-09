@@ -1,10 +1,10 @@
+import { oauthFlows } from '@noctcore/auth/oauth';
 import type { Metadata } from 'next';
 import { redirect } from 'next/navigation';
-import { auth, config, githubFlows, nextAuth } from '@/lib/auth';
+import { auth, config, nextAuth } from '@/lib/auth';
 import { csrfField } from '@/lib/csrf';
 import { formatDay, timeAgo } from '@/lib/device';
 import { messageFor } from '@/lib/messages';
-import { pageMeta } from '@/lib/page-meta';
 import { ACCOUNT_SCOPES, ROUTES } from '@/lib/routes';
 import { BlockIndex } from '../ui/block';
 import { Screen } from '../ui/screen';
@@ -45,8 +45,8 @@ export default async function AccountPage({
   if (!signedIn.ok) redirect(ROUTES.signIn);
 
   const { session, user } = signedIn.value;
-  const meta = await pageMeta();
-  const flows = githubFlows();
+  const meta = await nextAuth.requestMeta();
+  const flows = oauthFlows(auth);
   const [sessions, twoFactor, keys, linked, csrf, params] = await Promise.all([
     auth.sessions.list(session),
     auth.twoFactor.status(session),

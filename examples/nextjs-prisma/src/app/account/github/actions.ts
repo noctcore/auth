@@ -1,9 +1,10 @@
 'use server';
 
+import { oauthFlows } from '@noctcore/auth/oauth';
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import type { ActionState } from '@/lib/action-state';
-import { githubFlows, nextAuth } from '@/lib/auth';
+import { auth, nextAuth } from '@/lib/auth';
 import { setCookieSpec } from '@/lib/cookies';
 import { githubAuthorizeQuery } from '@/lib/github-authorize';
 import { refused, withProof } from '@/lib/proof';
@@ -15,7 +16,7 @@ import { ROUTES } from '@/lib/routes';
 // (src/app/auth/github/callback/route.ts) finishes it with this session.
 export const linkGitHub = nextAuth.action(
   async (context, _previous: ActionState, form: FormData): Promise<ActionState> => {
-    const flows = githubFlows();
+    const flows = oauthFlows(auth);
 
     if (flows === null) return refused('github_off', null);
 
@@ -39,7 +40,7 @@ export const linkGitHub = nextAuth.action(
 // its last sign-in method (`last_sign_in_method`).
 export const unlinkGitHub = nextAuth.action(
   async (context, _previous: ActionState, form: FormData): Promise<ActionState> => {
-    const flows = githubFlows();
+    const flows = oauthFlows(auth);
 
     if (flows === null) return refused('github_off', null);
 

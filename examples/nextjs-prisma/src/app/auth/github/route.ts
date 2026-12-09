@@ -1,5 +1,6 @@
 import { serializeCookie } from '@noctcore/auth';
-import { githubFlows, nextAuth } from '@/lib/auth';
+import { oauthFlows } from '@noctcore/auth/oauth';
+import { auth, nextAuth } from '@/lib/auth';
 import { GITHUB_AUTHORIZE, githubAuthorizeQuery } from '@/lib/github-authorize';
 import { ROUTES } from '@/lib/routes';
 import { redirectWith } from '../redirect';
@@ -11,7 +12,7 @@ import { redirectWith } from '../redirect';
 // and CSRF cookies on a GET. Off (404) without GitHub credentials.
 export const GET = nextAuth.route(
   async (_request, { meta }) => {
-    const flows = githubFlows();
+    const flows = oauthFlows(auth);
 
     if (flows === null) return new Response(null, { status: 404 });
 

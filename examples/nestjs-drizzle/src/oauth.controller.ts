@@ -19,6 +19,7 @@ import {
   type SetCookieTarget,
   type StoredSession,
 } from '@noctcore/auth';
+import { oauthFlows } from '@noctcore/auth/oauth';
 import {
   AUTH,
   AuthMeta,
@@ -27,7 +28,7 @@ import {
   RequireFreshAuth,
   SessionCookies,
 } from '@noctcore/auth-nestjs';
-import { oauthFlows, type AppAuth } from './auth';
+import type { AppAuth } from './auth';
 import { refusal } from './errors';
 
 type Session = StoredSession<Record<string, never>>;
