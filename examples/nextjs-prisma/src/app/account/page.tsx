@@ -6,6 +6,7 @@ import { formatDay, timeAgo } from '@/lib/device';
 import { messageFor } from '@/lib/messages';
 import { pageMeta } from '@/lib/page-meta';
 import { ACCOUNT_SCOPES, ROUTES } from '@/lib/routes';
+import { BlockIndex } from '../ui/block';
 import { Screen } from '../ui/screen';
 import { requestEmailVerification, verifyEmailCode } from './actions';
 import { GitHubBlock, PasswordBlock, SessionsBlock } from './blocks';
@@ -105,6 +106,16 @@ export default async function AccountPage({
         },
       ]}
     >
+      <BlockIndex
+        titles={[
+          'Email address',
+          'Password',
+          'Two-step sign-in',
+          ...(flows === null ? [] : ['GitHub']),
+          'API keys',
+          'Where you are signed in',
+        ]}
+      />
       <EmailBlock
         identity={<span data-testid="email">Signed in as {user.email}</span>}
         verified={user.emailVerified}

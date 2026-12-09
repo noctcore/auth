@@ -32,11 +32,12 @@ export function EmailBlock({
   const onSent = useCallback(() => setSent(true), []);
 
   return (
-    <Block title="Email address" description="Confirming the address proves the mailbox is yours.">
-      <p className="email-line">
-        {identity}
-        <Badge ok={verified}>{verified ? 'Confirmed' : 'Not confirmed'}</Badge>
-      </p>
+    <Block
+      title="Email address"
+      description="Confirming the address proves the mailbox is yours."
+      status={<Badge ok={verified}>{verified ? 'Confirmed' : 'Not confirmed'}</Badge>}
+    >
+      <p className="email-line">{identity}</p>
       {verified ? null : (
         <>
           <ActionForm
@@ -48,9 +49,11 @@ export function EmailBlock({
             tone="secondary"
             onSuccess={onSent}
           />
-          <p className="hint">
-            In this kit the mail is printed in the server terminal (or written to MAIL_OUTBOX).
-          </p>
+          {sent ? (
+            <p className="hint">
+              In this kit the mail is printed in the server terminal (or written to MAIL_OUTBOX).
+            </p>
+          ) : null}
           {mode === 'code' && sent ? (
             <ActionForm
               action={verifyCode}

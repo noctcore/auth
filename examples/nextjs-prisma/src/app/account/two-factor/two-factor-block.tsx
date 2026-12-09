@@ -8,6 +8,7 @@ import { Badge, Block } from '../../ui/block';
 import { CopyButton } from '../../ui/copy-button';
 import { Field } from '../../ui/field';
 import { QrCode } from '../../ui/qr-code';
+import { focusOnMount } from '../../ui/focus';
 import type { Enrollment, RecoveryCodes } from './actions';
 
 type Action<T = undefined> = (previous: ActionState<T>, form: FormData) => Promise<ActionState<T>>;
@@ -60,7 +61,13 @@ export function TwoFactorBlock(props: TwoFactorBlockProps) {
           Save these recovery codes somewhere safe, away from your phone. Each one signs you in
           once. They are shown only now.
         </p>
-        <ul className="codes" aria-label="Recovery codes" data-testid="recovery-codes">
+        <ul
+          ref={focusOnMount}
+          tabIndex={-1}
+          className="codes"
+          aria-label="Recovery codes"
+          data-testid="recovery-codes"
+        >
           {codes.map((code) => (
             <li key={code}>{code}</li>
           ))}
@@ -114,6 +121,7 @@ export function TwoFactorBlock(props: TwoFactorBlockProps) {
           <ActionForm
             action={props.disableTwoFactor}
             csrf={csrf}
+            className="form secondary-form"
             label="Cancel setup"
             submit="Cancel setup"
             busy="Cancelling…"
@@ -175,17 +183,15 @@ export function TwoFactorBlock(props: TwoFactorBlockProps) {
     <Block
       title="Two-step sign-in"
       description="After your password, a code from an authenticator app. Recovery codes cover a lost phone."
+      status={<Badge ok={enabled}>{enabled ? 'On' : 'Off'}</Badge>}
     >
-      <p className="email-line">
-        <Badge ok={enabled}>{enabled ? 'On' : 'Off'}</Badge>
-        {enabled && codes === null ? (
-          <span className="hint">
-            {recoveryCodesRemaining === 1
-              ? '1 recovery code left.'
-              : `${recoveryCodesRemaining} recovery codes left.`}
-          </span>
-        ) : null}
-      </p>
+      {enabled && codes === null && enrollment === null ? (
+        <p className="hint">
+          {recoveryCodesRemaining === 1
+            ? '1 recovery code left.'
+            : `${recoveryCodesRemaining} recovery codes left.`}
+        </p>
+      ) : null}
       {body}
     </Block>
   );

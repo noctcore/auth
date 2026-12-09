@@ -57,12 +57,12 @@ export function GitHubBlock({
     <Block
       title="GitHub"
       description="A linked GitHub account signs you in here without a password. It is matched by GitHub's user id, never by the address."
-    >
-      <p className="email-line">
+      status={
         <Badge ok={linkedAt !== null}>
           {linkedAt === null ? 'Not linked' : `Linked ${formatDay(linkedAt)}`}
         </Badge>
-      </p>
+      }
+    >
       {linkedAt === null && !emailVerified ? (
         <p className="hint">
           Confirm your email address above first: only a confirmed account can link GitHub.
@@ -114,7 +114,7 @@ export function SessionsBlock({
             <div>
               <p className="session-name">
                 {deviceName(listed.userAgent)}
-                {listed.current ? <Badge ok>(this browser)</Badge> : null}
+                {listed.current ? <Badge ok>This browser</Badge> : null}
               </p>
               <p className="session-meta">
                 Active {timeAgo(listed.lastActiveAt, now)} · since {formatDay(listed.createdAt)}
