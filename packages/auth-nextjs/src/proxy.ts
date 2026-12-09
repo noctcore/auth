@@ -62,9 +62,9 @@ export interface PresenceProxy {
    * `AuthConfigError` for any name on the denylist (case-insensitive):
    * `cookie`, `origin`, `sec-fetch-site`, `host`, `authorization`,
    * `forwarded`, `x-real-ip`, `user-agent`, `next-action`, `rsc`, `next-url`,
-   * `transfer-encoding`, `connection`, `upgrade`, Next.js 16's
-   * `INTERNAL_HEADERS` (`x-middleware-rewrite`, `x-middleware-redirect`,
-   * `x-middleware-set-cookie`, `x-middleware-skip`,
+   * `next-hmr-refresh`, `transfer-encoding`, `connection`, `upgrade`,
+   * Next.js 16's `INTERNAL_HEADERS` (`x-middleware-rewrite`,
+   * `x-middleware-redirect`, `x-middleware-set-cookie`, `x-middleware-skip`,
    * `x-middleware-override-headers`, `x-middleware-next`,
    * `x-now-route-matches`, `x-matched-path`, `x-nextjs-data`,
    * `x-next-internal-go-token`, `x-nextjs-switchyard-connection`,
@@ -81,7 +81,7 @@ export interface PresenceProxy {
  * `next/dist/server/lib/server-ipc/utils.js` (`INTERNAL_HEADERS`), kept as
  * plain strings so the adapter never imports Next.js internals.
  */
-const NEXT_INTERNAL_HEADERS = [
+export const NEXT_INTERNAL_HEADERS = [
   'x-middleware-rewrite',
   'x-middleware-redirect',
   'x-middleware-set-cookie',
@@ -110,6 +110,7 @@ const RESERVED_REQUEST_HEADERS = new Set<string>([
   'next-action',
   'rsc',
   'next-url',
+  'next-hmr-refresh',
   'transfer-encoding',
   'connection',
   'upgrade',
