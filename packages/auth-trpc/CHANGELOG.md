@@ -1,5 +1,17 @@
 # @noctcore/auth-trpc
 
+## 0.16.0
+
+Release notes for every `@noctcore/auth*` package in 0.16.0, with the full text of each entry: [v0.16.0](https://github.com/noctcore/auth/releases/tag/v0.16.0).
+
+### Minor Changes
+
+- Add the `email_unverified` public code for OAuth linking from an unverified account, and export `OAuthFlows` and `oauthFlows(auth)` from `@noctcore/auth/oauth`. ([#481](https://github.com/noctcore/auth/pull/481), [docs](https://noctcore.github.io/auth/learn/account-linking/))
+
+  **Behaviour change:** `auth.oauth.authorizeLink` and the OAuth link callback now answer `email_unverified` instead of `forbidden` when the signed-in account's own address is not verified.
+
+  **Action needed:** `AuthErrorCode` gains `email_unverified`, so exhaustive `Record<AuthErrorCode, ...>` maps and `never` switches need an entry for it, status maps that fall back for unknown codes should map `email_unverified` like `forbidden` (`403`), and clients matching `forbidden` for this refusal should match `email_unverified`. `auth.oauth` is now typed through `OAuthFlows` with `readonly` members, so code assigning to a property on `auth.oauth` (such as `auth.oauth.callback = ...`) no longer compiles.
+
 ## 0.15.2
 
 Release notes for every `@noctcore/auth*` package in 0.15.2, with the full text of each entry: [v0.15.2](https://github.com/noctcore/auth/releases/tag/v0.15.2).

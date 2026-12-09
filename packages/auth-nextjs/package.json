@@ -1,6 +1,6 @@
 {
   "name": "@noctcore/auth-nextjs",
-  "version": "0.15.2",
+  "version": "0.16.0",
   "description": "Next.js App Router helpers for @noctcore/auth: sessions in Server Components, guarded Server Actions and Route Handlers with CSRF, cookie writes and a presence-only proxy.",
   "license": "MIT",
   "type": "module",
@@ -56,7 +56,7 @@
     "test:mutation": "stryker run"
   },
   "dependencies": {
-    "@noctcore/auth": "0.15.2",
+    "@noctcore/auth": "0.16.0",
     "server-only": "0.0.1"
   },
   "devDependencies": {

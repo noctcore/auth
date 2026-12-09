@@ -2,7 +2,7 @@
 
 A tRPC 11 server on the fetch adapter with `@noctcore/auth-trpc`, and a small browser client (plain TypeScript and Vite, no UI library) for every flow: register, sign in, two-step sign-in, email verification, password reset, password change and the session list. Every store is on Postgres through Prisma: no Redis.
 
-> Tested against @noctcore/auth 0.15.2 in CI. [Report a problem](https://github.com/noctcore/auth/issues/new?labels=area%3A+example)
+> Tested against @noctcore/auth 0.16.0 in CI. [Report a problem](https://github.com/noctcore/auth/issues/new?labels=area%3A+example)
 
 ## Stack
 
@@ -12,9 +12,9 @@ A tRPC 11 server on the fetch adapter with `@noctcore/auth-trpc`, and a small br
 | Node.js | >=22.12 |
 | @fontsource-variable/manrope | 5.3.0 |
 | @fontsource/dm-mono | 5.3.0 |
-| @noctcore/auth | ^0.15.2 |
-| @noctcore/auth-prisma | ^0.15.2 |
-| @noctcore/auth-trpc | ^0.15.2 |
+| @noctcore/auth | ^0.16.0 |
+| @noctcore/auth-prisma | ^0.16.0 |
+| @noctcore/auth-trpc | ^0.16.0 |
 | @node-rs/argon2 | 2.2.2 |
 | @playwright/test | 1.65.2 |
 | @prisma/adapter-pg | 7.10.1 |
