@@ -702,13 +702,6 @@ main {
   color: var(--text-strong);
 }
 
-.method-note {
-  max-width: 16rem;
-  font-size: 0.9375rem;
-  color: var(--text-soft);
-  text-align: right;
-}
-
 .method-meta {
   margin-top: 0.125rem;
   font-family: var(--mono);

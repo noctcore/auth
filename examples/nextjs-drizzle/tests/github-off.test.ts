@@ -12,9 +12,10 @@ describe('GitHub sign-in without credentials', () => {
   });
 
   it('has no OAuth flows', async () => {
-    const { oauthFlows } = await import('../src/lib/auth');
+    const { oauthFlows } = await import('@noctcore/auth/oauth');
+    const { auth } = await import('../src/lib/auth');
 
-    expect(oauthFlows()).toBeNull();
+    expect(oauthFlows(auth)).toBeNull();
   });
 
   it('answers 404 on the start and callback routes', async () => {

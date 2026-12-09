@@ -130,8 +130,18 @@ test('links GitHub to a password account, signs in with it, and unlinks it', asy
   github.person(who, atGitHub);
   await github.consentAs(page, who);
 
-  // GitHub links only to an account whose address is confirmed.
-  await expect(page.getByText('Confirm your address to link GitHub.')).toBeVisible();
+  // GitHub links only to an account whose address is confirmed: clicking Link
+  // shows the `email_unverified` refusal and keeps the user on /account.
+  const linkForm = page.getByRole('form', { name: 'Link GitHub' });
+
+  await linkForm.getByRole('button', { name: 'Link GitHub' }).click();
+
+  await expect(linkForm.getByRole('alert')).toHaveText(
+    'Confirm your email address first, then try again.',
+  );
+
+  await expect(page).toHaveURL('/account');
+
   await verifyAddress(page, email);
   await page.goto('/account');
   await expect(page.getByTestId('github-status')).toHaveText('Not linked');
@@ -180,8 +190,18 @@ test('the server refuses to link GitHub for an unconfirmed address or a stale pa
   const link = (): ReturnType<typeof postAction> =>
     postAction(page, 'src/app/account/actions.ts', 'linkGitHub');
 
-  // No Link button for an unconfirmed address, and posting the action anyway
-  // starts no flow: the page renders again, no redirect to GitHub.
+  // An unconfirmed account sees the `email_unverified` refusal when clicking Link,
+  // and posting the action directly starts no flow either (no redirect to GitHub).
+  const unconfirmedForm = page.getByRole('form', { name: 'Link GitHub' });
+
+  await unconfirmedForm.getByRole('button', { name: 'Link GitHub' }).click();
+
+  await expect(unconfirmedForm.getByRole('alert')).toHaveText(
+    'Confirm your email address first, then try again.',
+  );
+
+  await expect(page).toHaveURL('/account');
+
   const unconfirmed = await link();
 
   expect(unconfirmed.status()).toBe(200);

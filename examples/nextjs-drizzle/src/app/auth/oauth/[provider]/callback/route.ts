@@ -1,4 +1,5 @@
-import { nextAuth, oauthFlows } from '@/lib/auth';
+import { oauthFlows } from '@noctcore/auth/oauth';
+import { auth, nextAuth } from '@/lib/auth';
 import { notFound, redirectWith } from '@/lib/redirect';
 
 // GET /auth/oauth/github/callback, where GitHub sends the browser back. A
@@ -11,7 +12,7 @@ export const GET = nextAuth.route(
     { signedIn, setSession, meta },
     segment: { params: Promise<{ provider: string }> },
   ) => {
-    const flows = oauthFlows();
+    const flows = oauthFlows(auth);
 
     if (!flows) return notFound();
 

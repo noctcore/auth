@@ -1,4 +1,5 @@
-import { nextAuth, oauthFlows } from '@/lib/auth';
+import { oauthFlows } from '@noctcore/auth/oauth';
+import { auth, nextAuth } from '@/lib/auth';
 import { githubAuthorizeQuery, notFound, redirectWith } from '@/lib/redirect';
 
 // GET /auth/oauth/github: sends the browser to GitHub. It needs no session
@@ -9,7 +10,7 @@ import { githubAuthorizeQuery, notFound, redirectWith } from '@/lib/redirect';
 // from the request. 404 while GitHub sign-in is off.
 export const GET = nextAuth.route(
   async (_request, { meta }, segment: { params: Promise<{ provider: string }> }) => {
-    const flows = oauthFlows();
+    const flows = oauthFlows(auth);
 
     if (!flows) return notFound();
 
