@@ -181,6 +181,8 @@ test.describe('Headers on every page', () => {
     expect(policy).not.toContain('unsafe-inline');
     expect(policy).not.toContain('unsafe-eval');
     expect(policy).toContain("frame-ancestors 'none'");
+    // GitHub is on in the suite: a form without JavaScript may be sent on to it.
+    expect(policy).toContain("form-action 'self' https://github.com;");
     // A fresh nonce per response.
     expect(second.headers()['content-security-policy']).not.toBe(policy);
     expect(first.headers()['referrer-policy']).toBe('same-origin');

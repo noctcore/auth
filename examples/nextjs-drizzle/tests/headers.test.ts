@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { messageFor, noticeFor } from '../src/lib/messages';
 import { standInUrl } from '../src/lib/oauth-fetch';
 import { githubAuthorizeQuery } from '../src/lib/redirect';
-import { contentSecurityPolicy, newNonce } from '../src/lib/security-headers';
+import { contentSecurityPolicy, formTargets, newNonce } from '../src/lib/security-headers';
 
 describe('contentSecurityPolicy', () => {
   it('allows inline scripts only by nonce in production', () => {
@@ -17,8 +17,19 @@ describe('contentSecurityPolicy', () => {
     expect(policy).toContain("form-action 'self'");
   });
 
-  it("adds 'unsafe-eval' for the dev server only", () => {
+  it("adds 'unsafe-eval' and inline styles for the dev server only", () => {
     expect(contentSecurityPolicy('abc', true)).toContain("'unsafe-eval'");
+    expect(contentSecurityPolicy('abc', true)).toContain("style-src 'self' 'unsafe-inline'");
+  });
+
+  it('lets a form send the browser on to GitHub only while GitHub sign-in is on', () => {
+    expect(contentSecurityPolicy('abc', false, formTargets(false))).toContain(
+      "form-action 'self';",
+    );
+
+    expect(contentSecurityPolicy('abc', false, formTargets(true))).toContain(
+      "form-action 'self' https://github.com;",
+    );
   });
 
   it('makes a different nonce each time', () => {
