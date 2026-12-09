@@ -1,5 +1,13 @@
 # @noctcore/auth-nestjs
 
+## 0.16.1
+
+Release notes for every `@noctcore/auth*` package in 0.16.1, with the full text of each entry: [v0.16.1](https://github.com/noctcore/auth/releases/tag/v0.16.1).
+
+### Patch Changes
+
+- Note in the README that importing `@noctcore/auth-nestjs` from CommonJS under `module: nodenext` needs TypeScript 5.8 or later. ([#491](https://github.com/noctcore/auth/pull/491))
+
 ## 0.16.0
 
 No changes of its own: every `@noctcore/auth*` package is released together. See the [0.16.0 release notes](https://github.com/noctcore/auth/releases/tag/v0.16.0).

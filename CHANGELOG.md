@@ -7,6 +7,24 @@ Every `@noctcore/auth*` package shares one version, so one section covers all of
 > [!WARNING]
 > Early 0.x releases are not meant for production apps yet. The API may have breaking changes before 1.0.
 
+## 0.16.1 (2026-12-09)
+
+### Behaviour changes and actions needed
+
+- `@noctcore/auth-nextjs`: `presenceProxy(...).forward()` now refuses `next-hmr-refresh`, and `route()` and `action()` now throw `AuthConfigError` for an inherited `apiKey`. ([#489](https://github.com/noctcore/auth/pull/489), [docs](https://noctcore.github.io/auth/build/nextjs/))
+
+  **Behaviour change:** `route()` and `action()` now throw `AuthConfigError` at definition for an inherited `apiKey` (including a polluted `Object.prototype.apiKey`), and `forward()` refuses `next-hmr-refresh`.
+
+  <details><summary>Details</summary>
+
+  Added `next-hmr-refresh` to the `presenceProxy(...).forward()` header denylist alongside the other Next.js routing headers, with a test against the installed Next.js `INTERNAL_HEADERS` list to catch future additions. `route(handler, options)` and `action(body, options)` now throw an `AuthConfigError` at definition when `'apiKey' in options` is true for an inherited property or prototype getter instead of silently ignoring it.
+
+  </details>
+
+### Fixes
+
+- `@noctcore/auth-nestjs`: Note in the README that importing `@noctcore/auth-nestjs` from CommonJS under `module: nodenext` needs TypeScript 5.8 or later. ([#491](https://github.com/noctcore/auth/pull/491))
+
 ## 0.16.0 (2026-12-09)
 
 ### Behaviour changes and actions needed
