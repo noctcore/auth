@@ -40,6 +40,8 @@ export function llmsIndexProblems(index: string): string[] {
  * A Markdown copy must keep at least this share of the characters its page shows as text.
  * Measured on the 658 built pages: the lowest is 0.75 (build/several-hostnames), the median
  * 1.34. 0.65 leaves a margin under the lowest, and fails learn/csrf.md cut to 35% (0.52).
+ * A page whose copy runs above about 1.86 times its text (174 of the 658 have a ratio of 1.857
+ * or more) still passes a 35% cut, so this check catches a gutted copy, not every loss.
  */
 export const MIN_BODY_RATIO = 0.65;
 
