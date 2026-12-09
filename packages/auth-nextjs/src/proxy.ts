@@ -46,8 +46,75 @@ export interface PresenceProxyOptions {
   readonly signIn: string;
 }
 
-/** A Next.js proxy function, as `proxy.ts` exports it. */
-export type PresenceProxy = (request: NextRequest) => NextResponse;
+/**
+ * A Next.js proxy function, as `proxy.ts` exports it. Call it directly for
+ * the standard pass-through, or call `forward(request, headers)` to add extra
+ * request headers (such as a per-request nonce CSP) without touching the
+ * request body or overriding headers the adapter relies on.
+ */
+export interface PresenceProxy {
+  (request: NextRequest): NextResponse;
+  /**
+   * Runs the proxy and adds `requestHeaders` to the forwarded request (for
+   * example a per-request `content-security-policy` carrying a fresh nonce
+   * for Next.js to read while rendering). Never reads or clones the request
+   * body, leaves redirects and `Set-Cookie` answers unchanged, and refuses
+   * headers the adapter or Next.js relies on (`cookie`, `origin`,
+   * `sec-fetch-site`, `host`, `authorization`, `forwarded`, `x-real-ip`,
+   * `x-forwarded-*`, `x-middleware-*` and the configured CSRF header).
+   */
+  forward(request: NextRequest, requestHeaders: HeadersInit): NextResponse;
+}
+
+const RESERVED_REQUEST_HEADERS = new Set([
+  'cookie',
+  'origin',
+  'sec-fetch-site',
+  'host',
+  'authorization',
+  'forwarded',
+  'x-real-ip',
+]);
+
+function isReservedRequestHeader(name: string, csrfHeaderName: string): boolean {
+  return (
+    RESERVED_REQUEST_HEADERS.has(name) ||
+    name === csrfHeaderName ||
+    name.startsWith('x-forwarded-') ||
+    name.startsWith('x-middleware-')
+  );
+}
+
+/** Validates caller-supplied extra request headers as `[name, value]` entries. */
+function readExtraHeaders(
+  input: HeadersInit,
+  csrfHeaderName: string,
+): readonly (readonly [string, string])[] {
+  if (typeof input !== 'object' || input === null)
+    throw new AuthConfigError('requestHeaders must be a Headers instance, a record or a pair list');
+
+  let parsed: Headers;
+
+  try {
+    parsed = new Headers(input);
+  } catch {
+    throw new AuthConfigError('requestHeaders contains an invalid header name or value');
+  }
+
+  const entries: [string, string][] = [];
+
+  parsed.forEach((value, name) => {
+    if (isReservedRequestHeader(name, csrfHeaderName)) {
+      throw new AuthConfigError(
+        `presenceProxy cannot override the reserved request header "${name}"`,
+      );
+    }
+
+    entries.push([name, value]);
+  });
+
+  return entries;
+}
 
 function matches(rules: readonly (string | RegExp)[], path: string): boolean {
   return rules.some((rule) =>
@@ -102,8 +169,9 @@ export function createPresenceProxy(
 
   const signIn = config.signIn;
   const rules = [...(protect as readonly (string | RegExp)[])];
+  const csrfHeaderName = options.csrf.headerName.toLowerCase();
 
-  return (request) => {
+  function run(request: NextRequest, extra: readonly (readonly [string, string])[]): NextResponse {
     const cookieHeader = request.headers.get('cookie');
     const token = options.auth.readSessionToken(cookieHeader);
     const path = request.nextUrl.pathname;
@@ -129,25 +197,38 @@ export function createPresenceProxy(
       return redirect;
     }
 
-    if (!isSafeMethod(request.method)) return NextResponse.next();
+    const handout = isSafeMethod(request.method)
+      ? handOut(
+          { header: (name: string) => request.headers.get(name) ?? undefined, cookieHeader },
+          options,
+          token,
+        )
+      : null;
 
-    const read = { header: (name: string) => request.headers.get(name) ?? undefined, cookieHeader };
-    const handout = handOut(read, options, token);
+    const cookies = handout?.cookies ?? [];
 
-    if (handout.cookies.length === 0) return NextResponse.next();
+    if (cookies.length === 0 && extra.length === 0) return NextResponse.next();
 
     const headers = new Headers(request.headers);
 
-    headers.set('cookie', forwardedCookies(cookieHeader, handout.cookies));
+    for (const [name, value] of extra) headers.set(name, value);
+
+    if (cookies.length > 0) headers.set('cookie', forwardedCookies(cookieHeader, cookies));
 
     const response = NextResponse.next({ request: { headers } });
 
-    // A shared cache that kept this response would hand every visitor the same pre-session.
-    markNoStore(response.headers);
+    if (cookies.length > 0) {
+      // A shared cache that kept this response would hand every visitor the same pre-session.
+      markNoStore(response.headers);
 
-    for (const cookie of handout.cookies)
-      response.headers.append('set-cookie', serializeCookie(cookie));
+      for (const cookie of cookies) response.headers.append('set-cookie', serializeCookie(cookie));
+    }
 
     return response;
-  };
+  }
+
+  return Object.assign((request: NextRequest) => run(request, []), {
+    forward: (request: NextRequest, requestHeaders: HeadersInit) =>
+      run(request, readExtraHeaders(requestHeaders, csrfHeaderName)),
+  });
 }

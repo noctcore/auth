@@ -7,12 +7,20 @@ import {
   createAuth,
   type AuthUser,
   type IssuedSession,
+  type RequestMeta,
   type ValidatedSession,
 } from '@noctcore/auth';
 import type { TrustedDevice } from '@noctcore/auth/two-factor';
 import { manualClock, memoryStores, plainHasher, recordingMailer } from '@noctcore/auth/testing';
+import type { NextProxy } from 'next/server';
 import { describe, expect, expectTypeOf, it } from 'vitest';
-import { createNextAuth, type ApiKeyContext, type SessionExtras, type SignedIn } from '../src';
+import {
+  createNextAuth,
+  type ApiKeyContext,
+  type PresenceProxy,
+  type SessionExtras,
+  type SignedIn,
+} from '../src';
 import { onRequest } from './next-request';
 import { AUTH_SECRET, CSRF_SECRET, EMAIL, keySetup, META, ORIGIN, PASSWORD } from './support';
 
@@ -167,5 +175,17 @@ describe('API key route types', () => {
     ];
 
     for (const define of mixed) expect(define).toThrow(AuthConfigError);
+  });
+});
+
+describe('requestMeta and presenceProxy types', () => {
+  it('returns RequestMeta from requestMeta() and keeps PresenceProxy assignable to NextProxy', () => {
+    const auth = createAuth(coreOptions());
+    const next = build(auth);
+    const proxy = next.presenceProxy({ protect: ['/account'], signIn: '/login' });
+
+    expectTypeOf(next.requestMeta).returns.resolves.toEqualTypeOf<RequestMeta>();
+    expectTypeOf(proxy).toEqualTypeOf<PresenceProxy>();
+    expectTypeOf(proxy).toExtend<NextProxy>();
   });
 });
