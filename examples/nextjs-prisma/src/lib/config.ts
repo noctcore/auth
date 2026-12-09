@@ -50,7 +50,7 @@ export function readConfig(vars: Readonly<Record<string, string | undefined>>): 
     trustedHops: Number(hops?.trim() ?? '0'),
     // Plain HTTP on localhost in the test; `__Host-` cookies need HTTPS.
     secureCookies: vars['SECURE_COOKIES'] !== 'false',
-    redisPrefix: vars['REDIS_PREFIX'] ?? 'example-nextjs:',
+    redisPrefix: vars['REDIS_PREFIX'] ?? 'example-nextjs-prisma:',
     mailOutbox: vars['MAIL_OUTBOX'],
   };
 }

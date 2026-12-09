@@ -25,7 +25,7 @@ import { fileURLToPath } from 'node:url';
 export const EXAMPLE_SCHEMAS = {
   basic: 'example',
   'nestjs-drizzle': 'example_nestjs_drizzle',
-  nextjs: 'example_nextjs',
+  'nextjs-prisma': 'example_nextjs_prisma',
   'trpc-prisma': 'example_trpc_prisma',
   'nextjs-drizzle': 'example_nextjs_drizzle',
 } as const;
