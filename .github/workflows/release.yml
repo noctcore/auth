@@ -154,7 +154,7 @@ jobs:
           no-cache: true # no bun binary cache is restored into a release job
       # Node 24 ships npm 11. Trusted publishing needs npm 11.5.1 or later; there is
       # no npm token to fall back to.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           registry-url: 'https://registry.npmjs.org'
@@ -215,7 +215,7 @@ jobs:
       # The kits run on Node 22 (their engines floor is 22.12), as in examples.yml.
       # No npm cache: every install must fetch the just-published tarballs from the
       # registry so a cached copy cannot hide a broken or missing publish.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           package-manager-cache: false
