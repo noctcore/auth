@@ -83,7 +83,7 @@ describe.skipIf(!servicesUp)('two-factor', () => {
     // The secret is stored as ciphertext, never in the clear.
     const stored = await app.prisma.authTwoFactor.findUnique({ where: { userId: ada.id } });
 
-    expect(stored?.secret).toMatch(/^k1\./u);
+    expect(stored?.secret).toMatch(/^v1\.k1\./u);
     expect(stored?.secret).not.toContain(secret);
 
     // Sign-in answers a challenge and no session.

@@ -27,7 +27,10 @@ mkdirSync(dirname(OUTBOX), { recursive: true });
 const appEnv = {
   AUTH_SECRET: 'e2e-auth-secret-that-is-at-least-32-bytes-long',
   CSRF_SECRET: 'e2e-csrf-secret-that-is-at-least-32-bytes-long',
-  TOTP_KEY: Buffer.alloc(32, 'e2e-totp-key').toString('base64'),
+  // 32 distinct bytes: aesGcmCipher refuses a key of repeated or printable text.
+  TOTP_KEY: Buffer.from(Array.from({ length: 32 }, (_, i) => (i * 73 + 19) % 256)).toString(
+    'base64',
+  ),
   APP_ORIGIN,
   APP_ENV: 'test',
   // One proxy that sets X-Forwarded-For: the suite plays it (e2e/fixtures.ts).

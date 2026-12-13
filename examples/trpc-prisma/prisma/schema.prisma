@@ -41,7 +41,7 @@ model AuthToken {
 }
 
 // The two-factor plugin (PrismaTwoFactorStore). The TOTP secret is the
-// ciphertext src/server/cipher.ts wrote, never the secret itself.
+// ciphertext aesGcmCipher (src/server/auth.ts) wrote, never the secret itself.
 
 model AuthTwoFactor {
   userId    String   @id

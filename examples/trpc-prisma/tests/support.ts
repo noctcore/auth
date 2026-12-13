@@ -18,7 +18,8 @@ export const PASSWORD = 'correct horse battery staple';
 export const SETTINGS = {
   authSecret: 'test-auth-secret-that-is-32-bytes-or-more',
   csrfSecret: 'test-csrf-secret-that-is-32-bytes-or-more',
-  totpKey: new Uint8Array(32).fill(7),
+  // 32 distinct bytes: aesGcmCipher refuses a key of one repeated byte.
+  totpKey: new Uint8Array(Array.from({ length: 32 }, (_, i) => (i * 73 + 19) % 256)),
   origin: ORIGIN,
   secureCookies: false,
   trustedHops: 0,

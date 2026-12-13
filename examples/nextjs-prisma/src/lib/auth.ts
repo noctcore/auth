@@ -5,6 +5,7 @@
 import { createAuth, type AuthUser } from '@noctcore/auth';
 import { apiKeys, NO_DISABLED_ACCOUNTS } from '@noctcore/auth/api-keys';
 import { argon2id } from '@noctcore/auth/argon2';
+import { aesGcmCipher } from '@noctcore/auth/cipher';
 import { github, oauth } from '@noctcore/auth/oauth';
 import { twoFactor } from '@noctcore/auth/two-factor';
 import { createNextAuth } from '@noctcore/auth-nextjs';
@@ -16,7 +17,6 @@ import {
 } from '@noctcore/auth-prisma';
 import { redisStores } from '@noctcore/auth-redis';
 import { Redis } from 'ioredis';
-import { aesGcmCipher } from './cipher';
 import { readConfig } from './config';
 import { createPrisma } from './db';
 import { githubFetch } from './github-fetch';
@@ -114,7 +114,7 @@ export const auth = createAuth({
         trustedDevice: prisma.authTrustedDevice,
         stepUp: prisma.authStepUp,
       }),
-      cipher: aesGcmCipher(new Map([['k1', config.totpKey]]), 'k1'),
+      cipher: aesGcmCipher({ keys: { k1: config.totpKey }, current: 'k1' }),
       issuer: 'noctcore Next.js kit',
       // "Remember this device" for 30 days: the adapter writes its cookie
       // with the session (setSession(..., { trustedDevice })).

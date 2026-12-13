@@ -10,8 +10,13 @@ import { recordingMailer, type RecordingMailer } from '@noctcore/auth/testing';
 import { createApp, type AppOptions } from '../src/app';
 import { createPrisma } from '../src/db';
 
-/** A fixed 32-byte key for the TOTP cipher: tests only. */
-export const TEST_TWO_FACTOR_KEY = Buffer.alloc(32, 7).toString('base64');
+/**
+ * A fixed 32-byte key for the TOTP cipher: tests only. 32 distinct bytes, as
+ * `aesGcmCipher` refuses a key of one repeated byte.
+ */
+export const TEST_TWO_FACTOR_KEY = Buffer.from(
+  Array.from({ length: 32 }, (_, i) => (i * 73 + 19) % 256),
+).toString('base64');
 
 export const ORIGIN = 'http://app.test';
 export const PASSWORD = 'correct horse battery staple';
