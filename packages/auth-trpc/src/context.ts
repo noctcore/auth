@@ -79,6 +79,7 @@ import {
   type RequestMeta,
   type ValidatedSession,
 } from '@noctcore/auth';
+import type { TrustedDevice } from '@noctcore/auth/two-factor';
 import { internalError } from './errors';
 import { resolveOptions, type AuthContextOptions, type ResolvedOptions } from './options';
 import {
@@ -147,6 +148,20 @@ export interface AuthState<U extends AuthUser = AuthUser, A = unknown> {
   csrfToken(): { csrfToken: string };
 }
 
+/** What `setSession` takes: any `IssuedSession` from a sign-in or a rotation. */
+export type SessionToWrite = Pick<IssuedSession<unknown>, 'cookie' | 'deviceCookie' | 'session'>;
+
+/** What else `setSession` writes with the session. */
+export interface SessionExtras {
+  /**
+   * The device a two-factor challenge just remembered
+   * (`verifyChallenge(...).trustedDevice`, null when none): its cookie is
+   * written with the session's. Only the plugin's result fits the type, so
+   * an issued session passed by mistake does not compile.
+   */
+  readonly trustedDevice?: TrustedDevice | null;
+}
+
 /**
  * `ctx.auth` in a procedure marked `writesCookies` (`WritesCookiesMiddleware`
  * on nestjs-trpc). In any other procedure these three do not exist on the
@@ -155,12 +170,16 @@ export interface AuthState<U extends AuthUser = AuthUser, A = unknown> {
  */
 export interface AuthWriter<U extends AuthUser = AuthUser, A = unknown> extends AuthState<U, A> {
   /**
-   * Writes an issued session's cookie and its trusted-device cookie, plus a
-   * CSRF cookie bound to the new session. Call it on sign-in and on every
-   * rotation (re-authentication, a password change, revoking the other
+   * Writes an issued session's cookie and its device cookie, plus a CSRF
+   * cookie bound to the new session. After a two-factor challenge, pass the
+   * remembered device too: `{ trustedDevice }`. Call it on sign-in and on
+   * every rotation (re-authentication, a password change, revoking the other
    * sessions, verifying an address). The token is returned for the response.
    */
-  setSession(issued: Pick<IssuedSession<unknown>, 'cookie' | 'deviceCookie' | 'session'>): {
+  setSession(
+    issued: SessionToWrite,
+    extras?: SessionExtras,
+  ): {
     csrfToken: string;
   };
   /**
@@ -505,14 +524,37 @@ async function resolveState(
   };
 
   const writers: Writers = {
-    setSession: (issued) => {
-      once();
+    setSession: (issued, extras) => {
+      if (written) once();
 
       // The CSRF cookie goes wherever the session cookie goes.
       const next = bindCsrfToSession(options, issued.session, issued.cookie.attributes.sameSite);
+      const remembered = extras?.trustedDevice?.cookie;
+
+      // Checked before any write: a cookie under one of these names would
+      // overwrite the session, the device or the CSRF state it goes with.
+      if (remembered !== undefined) {
+        const taken = [
+          issued.cookie.name,
+          issued.deviceCookie.name,
+          next.cookie.name,
+          options.csrf.preSessionCookieName,
+        ];
+
+        if (taken.includes(remembered.name)) {
+          throw new AuthConfigError(
+            `The remembered device cookie cannot be named ${remembered.name}: it would overwrite another auth cookie`,
+          );
+        }
+      }
+
+      once();
 
       write(issued.cookie);
       write(issued.deviceCookie);
+
+      if (remembered !== undefined) write(remembered);
+
       write(next.cookie);
 
       return { csrfToken: next.token };

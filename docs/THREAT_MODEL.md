@@ -208,6 +208,7 @@ The library defends against: guessing passwords and codes (through login, and th
 | A tRPC procedure left open because nobody marked it | Stopped by auth-trpc: `describe-procedures.ts`, `middlewares.ts` | A034 |
 | Reading a submitted secret back out of a validation error | Stopped by auth-trpc: `errors.ts` | A035 |
 | Minting a session no browser holds with two cookie writers in one tRPC batch | Stopped by auth-trpc: `middlewares.ts`, `context.ts` | A064 |
+| Overwriting another auth cookie or writing a two-factor trusted-device cookie on a refused path through tRPC | Stopped by auth-trpc: `context.ts` (`setSession` refuses any `trustedDevice.cookie.name` colliding with the session, device, CSRF or pre-session cookie before writing anything; `once()` stops a second write; `refusingWriters` refuses unmarked procedures), `middlewares.ts` (`writesCookies` enforces CSRF before the procedure runs) | A203 |
 | Reading a password, its hash or the hash prefix out of what the breach check reports | Stopped by `password/breach.ts`, `ports/provider-outcome.ts` | A088 |
 | Outliving a two-factor grace window without ever setting a factor up | Stopped by `plugins/two-factor/enforcement.ts`, `flows/session-validation.ts`, `core/hooks.ts` | A091 |
 | Winning back the account-wide lockout budget without a completed sign-in (`countSuccesses: false`) | `loginSucceeded` records the slot as owed, a new account-wide window clears it, and `refundSuccess` hands back at most what is owed in the current window, one claim at a time; only a completed sign-in counts | A110 |

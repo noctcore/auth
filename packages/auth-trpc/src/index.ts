@@ -26,6 +26,8 @@ export {
   type AuthContextFactory,
   type AuthState,
   type AuthWriter,
+  type SessionExtras,
+  type SessionToWrite,
 } from './context';
 export {
   createAuthMiddlewares,
