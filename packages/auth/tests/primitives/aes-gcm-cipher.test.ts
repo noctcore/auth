@@ -1,6 +1,6 @@
 // The shipped AES-GCM SecretCipher: its fixed format, its key input rules and
 // rotation. The attacks on it (moved, tampered, truncated, downgraded or
-// orphaned ciphertexts, IV reuse, key leaks) are A205.
+// orphaned ciphertexts, IV reuse, key leaks) are A206.
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 
