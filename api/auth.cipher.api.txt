@@ -1,0 +1,32 @@
+# @noctcore/auth /cipher
+
+## runtime exports
+SecretCipherError
+aesGcmCipher
+
+## declarations
+aesGcmCipher [function]: (options: AesGcmCipherOptions) => SecretCipher
+AesGcmCipherOptions [interface]
+    readonly current: string
+    readonly keys: Readonly<Record<string, AesGcmKey>> | ReadonlyMap<string, AesGcmKey>
+AesGcmKey [type] = Uint8Array | string
+SecretCipherError [class]
+    (new) (): SecretCipherError
+    cause?: unknown
+    message: string
+    readonly name = "SecretCipherError"
+    stack?: string
+    static captureStackTrace(targetObject: object, constructorOpt?: Function): void
+    static prepareStackTrace(err: Error, stackTraces: NodeJS.CallSite[]): any
+    static stackTraceLimit: number
+
+## types reached through the exports (not exported by name)
+SecretCipher [interface]
+    decrypt(ciphertext: string, context: SecretCipherContext): Promise<Uint8Array>
+    encrypt(secret: Uint8Array, context: SecretCipherContext): Promise<string>
+SecretCipherContext [interface]
+    readonly field?: string
+    readonly provider?: string
+    readonly purpose?: string
+    readonly subject?: string
+    readonly userId: string
