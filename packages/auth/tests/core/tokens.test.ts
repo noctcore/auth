@@ -51,6 +51,63 @@ describe('links', () => {
   });
 });
 
+describe('a code and a link as one token', () => {
+  it('redeems by either, once, and hands back the data without the code HMAC', async () => {
+    const byCode = await tokens.issueCodeAndLink('verify', 'u1', 60_000, 8, { email: 'a@x' });
+    const codeWin = await tokens.redeemCode('verify', 'u1', byCode.code, 5);
+
+    expect(codeWin).toEqual({
+      status: 'valid',
+      userId: 'u1',
+      data: { email: 'a@x' },
+      expiresAt: byCode.expiresAt,
+    });
+
+    expect((await tokens.redeemLink('verify', byCode.token)).status).toBe('unknown');
+
+    const byLink = await tokens.issueCodeAndLink('verify', 'u1', 60_000, 8, { email: 'a@x' });
+
+    expect(await tokens.peekLink('verify', byLink.token)).toMatchObject({ data: { email: 'a@x' } });
+    expect(await tokens.findLive('verify', 'u1')).toMatchObject({ data: { email: 'a@x' } });
+
+    expect(await tokens.redeemLink('verify', byLink.token)).toMatchObject({
+      status: 'valid',
+      data: { email: 'a@x' },
+    });
+
+    expect((await tokens.redeemCode('verify', 'u1', byLink.code, 5)).status).toBe('unknown');
+  });
+
+  it('holds the link hash and the code HMAC, never either secret', async () => {
+    const { code, token } = await tokens.issueCodeAndLink('verify', 'u1', 60_000, 8);
+    const row = JSON.stringify(await store.findByUser('verify', 'u1'));
+
+    expect(row).not.toContain(token);
+    expect(row).not.toContain(`"${code}"`);
+  });
+
+  it('checks the code under a previous key of a rotation', async () => {
+    const old = new TextEncoder().encode('old-secret-old-secret-old-secret');
+    const before = new OneTimeTokens(store, clock, cryptoRandom, old);
+    const { code } = await before.issueCodeAndLink('verify', 'u1', 60_000, 8);
+    const rotated = new OneTimeTokens(store, clock, cryptoRandom, [secret, old]);
+
+    expect((await rotated.redeemCode('verify', 'u1', code, 5)).status).toBe('valid');
+  });
+
+  it.each([
+    ['issueLink', () => tokens.issueLink('p', 'u1', 1, { 'paired-code-hmac': 'x' })],
+    ['issueCode', () => tokens.issueCode('p', 'u1', 1, 6, { 'paired-code-hmac': 'x' })],
+    [
+      'issueCodeAndLink',
+      () => tokens.issueCodeAndLink('p', 'u1', 1, 6, { 'paired-code-hmac': 'x' }),
+    ],
+    ['putKeyed', () => tokens.putKeyed('p', 'u1', 'k', 1, { 'paired-code-hmac': 'x' })],
+  ])('refuses caller data under the reserved field (%s)', async (_name, issue) => {
+    await expect(issue()).rejects.toThrow('reserved field');
+  });
+});
+
 describe('codes', () => {
   it('redeems a correct code once', async () => {
     const { code } = await tokens.issueCode('reset-code', 'u1', 60_000, 6);

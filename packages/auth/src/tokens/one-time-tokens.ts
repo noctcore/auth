@@ -12,6 +12,10 @@
  *   an atomic increment BEFORE the comparison, so parallel guesses cannot
  *   exceed it. A correct code is exchanged for a short-lived link-style ticket,
  *   so the code itself is never what authorises the password write.
+ * - A code and a link may be issued as one token (`issueCodeAndLink`): one
+ *   row, filed under the link's SHA-256 with the code's HMAC in its data, so
+ *   spending either consumes the row and the other with it, the code's
+ *   attempts count on that row, and both share its expiry.
  * - One live token per user and purpose: issuing a new one replaces the old.
  * - Consumption is atomic: of many concurrent redemptions, exactly one wins.
  *
@@ -49,6 +53,30 @@ export type TokenRedemption =
 
 const CODE_PATTERN = /^\d{6,9}$/u;
 
+/**
+ * The data field of a row issued by `issueCodeAndLink` that holds the code's
+ * HMAC. Reserved: no caller may store data under it, and no redemption hands
+ * it back.
+ */
+const PAIRED_CODE = 'paired-code-hmac';
+
+/** The caller's data, refused when it names the reserved field. */
+function callerData(data: Record<string, string>): Record<string, string> {
+  if (Object.hasOwn(data, PAIRED_CODE))
+    throw new Error(`Token data may not use the reserved field ${PAIRED_CODE}`);
+
+  return data;
+}
+
+/** The row's data as a redemption hands it back: without the code's HMAC. */
+function publicData(data: Readonly<Record<string, string>>): Readonly<Record<string, string>> {
+  if (!Object.hasOwn(data, PAIRED_CODE)) return data;
+
+  const { [PAIRED_CODE]: _paired, ...rest } = data;
+
+  return rest;
+}
+
 export class OneTimeTokens {
   /** Current first; codes are stored under the first only. */
   private readonly keys: readonly Uint8Array[];
@@ -81,9 +109,49 @@ export class OneTimeTokens {
     const token = generateToken(this.random);
     const expiresAt = this.clock.now() + ttlMs;
 
-    await this.store.put({ purpose, userId, hash: sha256Hex(token), expiresAt, attempts: 0, data });
+    await this.store.put({
+      purpose,
+      userId,
+      hash: sha256Hex(token),
+      expiresAt,
+      attempts: 0,
+      data: callerData(data),
+    });
 
     return { token, expiresAt };
+  }
+
+  /**
+   * Issues a link and a code as one token: either one redeems it (`redeemLink`
+   * with the token, `redeemCode` with the code) and spends the other with it.
+   * The row is filed under the link's SHA-256, as a link is, and holds the
+   * code's HMAC (as `issueCode` stores it) in its data, so a leaked row gives
+   * neither secret away. The code's attempts count on this row: exhausting
+   * them removes it, link and all, and nothing the link does adds to them.
+   * Issuing again replaces both. The two are drawn independently, so neither
+   * says anything about the other.
+   */
+  async issueCodeAndLink(
+    purpose: string,
+    userId: string,
+    ttlMs: number,
+    digits: number,
+    data: Record<string, string> = {},
+  ): Promise<{ code: string; token: string; expiresAt: number }> {
+    const token = generateToken(this.random);
+    const code = generateNumericCode(digits, this.random);
+    const expiresAt = this.clock.now() + ttlMs;
+
+    await this.store.put({
+      purpose,
+      userId,
+      hash: sha256Hex(token),
+      expiresAt,
+      attempts: 0,
+      data: { ...callerData(data), [PAIRED_CODE]: this.codeHash(purpose, userId, code) },
+    });
+
+    return { code, token, expiresAt };
   }
 
   /**
@@ -108,7 +176,7 @@ export class OneTimeTokens {
 
     const expiresAt = this.clock.now() + ttlMs;
 
-    await this.store.put({ purpose, userId, hash, expiresAt, attempts: 0, data });
+    await this.store.put({ purpose, userId, hash, expiresAt, attempts: 0, data: callerData(data) });
 
     return { expiresAt };
   }
@@ -150,7 +218,7 @@ export class OneTimeTokens {
     return {
       status: 'valid',
       userId: consumed.userId,
-      data: consumed.data,
+      data: publicData(consumed.data),
       expiresAt: consumed.expiresAt,
     };
   }
@@ -171,7 +239,7 @@ export class OneTimeTokens {
       hash: this.codeHash(purpose, userId, code),
       expiresAt,
       attempts: 0,
-      data,
+      data: callerData(data),
     });
 
     return { code, expiresAt };
@@ -226,8 +294,12 @@ export class OneTimeTokens {
       return { status: exhausted ? 'exhausted' : 'consumed', namedUserId: userId };
     }
 
+    // A code issued with a link is held in the data; the row's own hash is
+    // then the link's. One lookup either way, so the work is the same.
+    const stored = found.data[PAIRED_CODE] ?? found.hash;
+
     // Every candidate is compared, so the time does not say which key matched.
-    const matches = [expected, ...previous].map((hash) => hexDigestsEqual(found.hash, hash));
+    const matches = [expected, ...previous].map((hash) => hexDigestsEqual(stored, hash));
 
     if (!matches.includes(true)) {
       if (attempt >= maxAttempts) await this.store.consume(purpose, found.hash);
@@ -239,7 +311,12 @@ export class OneTimeTokens {
 
     if (!consumed) return { status: 'consumed', namedUserId: userId };
 
-    return { status: 'valid', userId, data: consumed.data, expiresAt: consumed.expiresAt };
+    return {
+      status: 'valid',
+      userId,
+      data: publicData(consumed.data),
+      expiresAt: consumed.expiresAt,
+    };
   }
 
   /**
@@ -274,7 +351,7 @@ export class OneTimeTokens {
 
     if (!found || found.expiresAt <= this.clock.now()) return null;
 
-    return { data: found.data, expiresAt: found.expiresAt };
+    return { data: publicData(found.data), expiresAt: found.expiresAt };
   }
 
   /**
@@ -300,7 +377,7 @@ export class OneTimeTokens {
       hash,
       expiresAt: this.clock.now() + ttlMs,
       attempts: 0,
-      data,
+      data: callerData(data),
     });
   }
 
@@ -313,7 +390,7 @@ export class OneTimeTokens {
 
     if (!found || found.expiresAt <= this.clock.now()) return null;
 
-    return { userId: found.userId, data: found.data };
+    return { userId: found.userId, data: publicData(found.data) };
   }
 
   /**
