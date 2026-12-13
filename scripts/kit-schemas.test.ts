@@ -15,6 +15,7 @@ import {
   SHIPPED_PRISMA,
   stripComment,
   shippedMigrations,
+  shippedSnapshots,
   storeModels,
 } from './kit-schemas.js';
 
@@ -144,6 +145,42 @@ describe('migrationDrift', () => {
     expect([...shippedMigrations(ROOT).keys()]).toContain('0000_auth_tables.sql');
   });
 
+  test('the shipped snapshots are found, and the journal is not one of them', () => {
+    const names = [...shippedSnapshots(ROOT).keys()];
+
+    expect(names).toContain('meta/0000_snapshot.json');
+    expect(names).toContain('meta/0001_snapshot.json');
+    expect(names.some((name) => name.endsWith('_journal.json'))).toBe(false);
+  });
+
+  test('a copy of the SQL must hold the shipped snapshots byte for byte', () => {
+    const snapshots = new Map([
+      ['meta/0000_snapshot.json', '{}\n'],
+      ['meta/0001_snapshot.json', '{}\n'],
+    ]);
+
+    kit({ 'drizzle/0000_a.sql': 'one\n', 'drizzle/0001_b.sql': 'two\n' }, (dir, found) => {
+      expect(migrationDrift(up, dir, found, false, snapshots)).toEqual([
+        'drizzle/meta/0000_snapshot.json is missing',
+        'drizzle/meta/0001_snapshot.json is missing',
+      ]);
+    });
+
+    kit(
+      {
+        'drizzle/0000_a.sql': 'one\n',
+        'drizzle/0001_b.sql': 'two\n',
+        'drizzle/meta/0000_snapshot.json': '{}\n',
+        'drizzle/meta/0001_snapshot.json': '{ "id": 1 }\n',
+      },
+      (dir, found) => {
+        expect(migrationDrift(up, dir, found, false, snapshots)).toEqual([
+          'drizzle/meta/0001_snapshot.json differs from packages/auth-drizzle/migrations/meta/0001_snapshot.json',
+        ]);
+      },
+    );
+  });
+
   test('a required kit with no copy fails closed, whatever its own migrations are called', () => {
     kit({ 'drizzle/0000_brave_wolf.sql': 'x' }, (dir, found) => {
       const problems = migrationDrift(up, dir, found, true);
@@ -241,9 +278,20 @@ describe('kitDrift on a Drizzle kit', () => {
 
   const depends = { dependencies: { '@noctcore/auth-drizzle': '^1.0.0' } };
 
-  const copies = Object.fromEntries(
-    [...shippedMigrations(ROOT)].map(([name, text]) => [`drizzle/${name}`, text]),
-  );
+  const copies: Record<string, string> = {
+    ...Object.fromEntries(
+      [...shippedMigrations(ROOT)].map(([name, text]): [string, string] => [
+        `drizzle/${name}`,
+        text,
+      ]),
+    ),
+    ...Object.fromEntries(
+      [...shippedSnapshots(ROOT)].map(([name, text]): [string, string] => [
+        `drizzle/${name}`,
+        text,
+      ]),
+    ),
+  };
 
   test('fails a kit that only generates its own migrations', () => {
     drizzleKit(depends, { 'drizzle/0000_brave_wolf.sql': 'x' }, (dir) => {

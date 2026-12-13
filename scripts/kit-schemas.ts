@@ -24,12 +24,15 @@
  *   package source.
  * - Drizzle: a kit that depends on `@noctcore/auth-drizzle` must hold the
  *   shipped migrations, every file byte for byte (line endings aside), in some
- *   folder; a shipped `down/` file, when the kit copied one, must match too. A
- *   copy renumbered or renamed, or drizzle-kit's own generated names
- *   (`0000_brave_wolf.sql`), do not count. A kit that generates its own
- *   migrations from the exported tables instead declares a check of its own in
- *   its package.json, `"noctcoreKit": { "migrationCheck": "<script>" }`, where
- *   `<script>` is a script of that package.json that its `test` script runs
+ *   folder; a shipped `down/` file, when the kit copied one, must match too.
+ *   The same folder must hold each shipped `meta/*_snapshot.json` byte for
+ *   byte. The journal is the kit's: it lists the shipped tags and then the
+ *   kit's own, so it is not compared. A copy renumbered or renamed, or
+ *   drizzle-kit's own generated names (`0000_brave_wolf.sql`), do not count.
+ *   A kit that generates its own migrations from the exported tables instead
+ *   declares a check of its own in its package.json,
+ *   `"noctcoreKit": { "migrationCheck": "<script>" }`, where `<script>` is a
+ *   script of that package.json that its `test` script runs
  *   (`npm run <script>`), so the declaration names a check that runs.
  *
  * Kits are discovered by listing examples/, so a kit added later is covered
@@ -344,6 +347,23 @@ export function shippedMigrations(root: string = ROOT): Map<string, string> {
 }
 
 /**
+ * The shipped drizzle-kit snapshots as `path inside migrations/ -> text`
+ * (`meta/0000_snapshot.json`). The journal is left out: a kit extends it.
+ */
+export function shippedSnapshots(root: string = ROOT): Map<string, string> {
+  const migrations = join(root, SHIPPED_MIGRATIONS);
+
+  return new Map(
+    files(join(migrations, 'meta'), '.json')
+      .filter((path) => basename(path) !== '_journal.json')
+      .map((path) => [
+        relative(migrations, path).replaceAll('\\', '/'),
+        normalize(readFileSync(path, 'utf8')),
+      ]),
+  );
+}
+
+/**
  * Differences between the shipped migrations and the copies in a kit's folders,
  * empty when every copy matches. With `required`, a kit that holds no copy at
  * all (no folder with a shipped file name) fails too.
@@ -353,6 +373,7 @@ export function migrationDrift(
   kitRoot: string,
   kitSqlFiles: readonly string[],
   required = false,
+  snapshots: ReadonlyMap<string, string> = new Map(),
 ): string[] {
   const problems: string[] = [];
   const up = [...shipped.keys()].filter((name) => !name.includes('/'));
@@ -382,6 +403,15 @@ export function migrationDrift(
       } else if (normalize(readFileSync(path, 'utf8')) !== text) {
         problems.push(`${shown} differs from ${SHIPPED_MIGRATIONS}/${name}`);
       }
+    }
+
+    for (const [name, text] of snapshots) {
+      const path = join(folder, name);
+      const shown = `${shownFolder}/${name}`;
+
+      if (!existsSync(path)) problems.push(`${shown} is missing`);
+      else if (normalize(readFileSync(path, 'utf8')) !== text)
+        problems.push(`${shown} differs from ${SHIPPED_MIGRATIONS}/${name}`);
     }
   }
 
@@ -478,6 +508,7 @@ export function kitDrift(kitRoot: string, root: string = ROOT): string[] {
       kitRoot,
       files(kitRoot, '.sql'),
       depends('@noctcore/auth-drizzle') && declared.script === undefined,
+      shippedSnapshots(root),
     ),
   );
 
