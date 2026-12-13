@@ -1,5 +1,13 @@
 # @noctcore/auth-nextjs
 
+## 0.17.0
+
+Release notes for every `@noctcore/auth*` package in 0.17.0, with the full text of each entry: [v0.17.0](https://github.com/noctcore/auth/releases/tag/v0.17.0).
+
+### Minor Changes
+
+- `nextAuth.action` and `nextAuth.route` now expose `setCookie(spec)` on their context to write a core `CookieSpec` with its exact attributes. ([#519](https://github.com/noctcore/auth/pull/519), [docs](https://noctcore.github.io/auth/build/nextjs/#link-and-unlink))
+
 ## 0.16.1
 
 Release notes for every `@noctcore/auth*` package in 0.16.1, with the full text of each entry: [v0.16.1](https://github.com/noctcore/auth/releases/tag/v0.16.1).

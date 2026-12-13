@@ -2,7 +2,7 @@
 
 A Next.js 16 app on `@noctcore/auth-nextjs` and `@noctcore/auth-drizzle`, with PostgreSQL as its only service: forms post to Server Actions wrapped by `nextAuth.action`, sessions and rate-limit counters live in PostgreSQL next to your own `users` table, and GitHub sign-in links through the Drizzle provider account store.
 
-> Tested against @noctcore/auth 0.16.1 in CI. [Report a problem](https://github.com/noctcore/auth/issues/new?labels=area%3A+example)
+> Tested against @noctcore/auth 0.17.0 in CI. [Report a problem](https://github.com/noctcore/auth/issues/new?labels=area%3A+example)
 
 <!-- noctcore-auth-rules:start -->
 
@@ -25,9 +25,9 @@ Before you go live, read [Going to production](https://noctcore.github.io/auth/s
 | Node.js | >=22.12 |
 | @fontsource-variable/manrope | 5.3.0 |
 | @fontsource/dm-mono | 5.3.0 |
-| @noctcore/auth | ^0.16.1 |
-| @noctcore/auth-drizzle | ^0.16.1 |
-| @noctcore/auth-nextjs | ^0.16.1 |
+| @noctcore/auth | ^0.17.0 |
+| @noctcore/auth-drizzle | ^0.17.0 |
+| @noctcore/auth-nextjs | ^0.17.0 |
 | @node-rs/argon2 | 2.2.2 |
 | @playwright/test | 1.65.2 |
 | drizzle-orm | 0.45.4 |

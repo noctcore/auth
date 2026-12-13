@@ -1,5 +1,13 @@
 # @noctcore/auth-drizzle
 
+## 0.17.0
+
+Release notes for every `@noctcore/auth*` package in 0.17.0, with the full text of each entry: [v0.17.0](https://github.com/noctcore/auth/releases/tag/v0.17.0).
+
+### Minor Changes
+
+- `@noctcore/auth-drizzle` ships drizzle-kit snapshots in `migrations/meta`, so a copied migrations folder is one `drizzle-kit generate` can continue from. ([#522](https://github.com/noctcore/auth/pull/522), [docs](https://noctcore.github.io/auth/build/drizzle/))
+
 ## 0.16.1
 
 No changes of its own: every `@noctcore/auth*` package is released together. See the [0.16.1 release notes](https://github.com/noctcore/auth/releases/tag/v0.16.1).
