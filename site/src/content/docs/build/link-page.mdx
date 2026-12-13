@@ -1,0 +1,60 @@
+---
+title: The link page
+description: The framework-free page a mailed reset, verification, invitation or revert link opens, and the response headers that keep its token out of logs and other sites.
+---
+
+import { Code } from '@astrojs/starlight/components';
+import {
+  linkPageHeaderBlock,
+  linkPageHtml,
+  linkPageSpecBlock,
+} from '../../../../snippets/build/link-page/page';
+
+Every flow that mails a fragment link opens the same kind of page. Password reset, email verification, an invitation and an email-change revert differ in the button and the JSON they post. They share the page below, which is what [`examples/basic`](https://github.com/noctcore/auth/tree/main/examples/basic) serves (`src/pages.ts` rendered by `sendPage` in `src/http.ts`).
+
+A GET of the page spends nothing. A mail scanner that fetches the link changes nothing, because the token stays in the browser until a person clicks.
+
+## What the page does
+
+- **The token comes from the fragment.** The script reads `location.hash.slice(1)`. The link looks like `https://app.example/reset-password#<token>`. A fetch of that URL does not send the fragment, so no server, proxy or access log sees the token.
+- **The fragment is cleared before anything is posted.** `history.replaceState` drops it from the address bar and from the history entry. The token stays in memory for the click.
+- **The spend is a POST from a click.** On load, and only when a token was present, the page fetches `GET /api/csrf`. The POST that carries the token runs inside the button's click listener, with the header `x-csrf-token`.
+
+An incomplete link, one with no fragment, writes a status line and returns. It fetches nothing and posts nothing.
+
+## The four flows
+
+Point each `urls.*` callback at the page, with the token after `#`. The paths below are the ones in `examples/basic`. An app can name its own. The token still has to travel in the fragment.
+
+- **Password reset.** `GET /reset-password`, then `POST /api/password/reset` with `token`, `password` and `second_factor`.
+- **Email verification.** `GET /verify-email`, then `POST /api/verify-email/link` with `token`.
+- **Invitation.** `GET /invite`. A signed-in visitor posts `token` to `POST /api/invitations/accept`. A new account posts `token` and `password` to `POST /api/invitations/register`.
+- **Email-change revert.** `GET /revert-email-change`, then `POST /api/email/change/revert` with `token`. The revert needs no session.
+
+The sample below is the reset page. The other three are the same document with a different `#spec` block.
+
+<Code code={linkPageSpecBlock} lang="json" title="The four specs" />
+
+## The page
+
+`NONCE` stands in for the per-response nonce from the headers below. The `#spec` element is JSON. Its `redirectTo`, when you set one, has to be a path on this origin. The script checks the normalized path again before it navigates, the same rule as `sameOriginPath` in the example.
+
+<Code code={linkPageHtml} lang="html" title="link-page.html" />
+
+`GET /api/csrf` answers `{ "csrfToken": "..." }` and sets the CSRF cookie. The page sends that value back as `x-csrf-token`. When a later JSON answer includes `csrfToken`, the page keeps the new one, because a sign-in rotates the binding.
+
+## Response headers
+
+Serve the document with these headers. `NONCE` is one value for the whole response: `randomBytes(16).toString('base64')` in `sendPage`, copied into the `nonce` attributes and into the policy.
+
+<Code code={linkPageHeaderBlock} lang="text" title="Response headers" />
+
+- **`Content-Type: text/html; charset=utf-8`.** The body is a document, and the charset is declared so the browser does not guess one.
+- **`Referrer-Policy: no-referrer`.** The page posts with `fetch`, which still sends the real `Origin`. `no-referrer` sends no `Referer`, so the path of this page does not land in another site's logs or in a same-origin subresource. A fragment is already left out of a `Referer`, which is why `same-origin` is enough on a site that also posts plain HTML forms. This page posts with `fetch` only. See [Keep the token out of logs and referrers](/auth/learn/password-reset/#keep-the-token-out-of-logs-and-referrers).
+- **`Content-Security-Policy`.** `default-src 'none'` loads nothing that a later directive does not name. `script-src` and `style-src` allow only this response's nonce, so markup injected into the page cannot run. `connect-src 'self'` allows the CSRF fetch and the POST. `base-uri 'none'` stops a `<base>` tag from sending those requests to another origin. `form-action 'none'` blocks a form navigation, which would not carry `x-csrf-token`. `frame-ancestors 'none'` stops another site from framing the button.
+- **`X-Content-Type-Options: nosniff`.** The browser treats the body as the `Content-Type` says, and does not reinterpret the document as a script or an image.
+- **`Cache-Control: private, no-store`.** `sendPage` calls `enforceNoStore` before `writeHead`. The library's mark is `private, no-store` (`NO_STORE`). A shared cache must not keep a page served to one visitor. See [Caches in front of the app](/auth/learn/trust-proxy-and-client-ips/#caches-in-front-of-the-app).
+
+The document also sets `<meta name="referrer" content="no-referrer">`, the same policy for a client that ignores the response header.
+
+The guides that send a reader here are [Password reset](/auth/learn/password-reset/), [Email verification](/auth/learn/email-verification/), [Invitations](/auth/build/invitations/) and [Email change](/auth/build/email-change/).

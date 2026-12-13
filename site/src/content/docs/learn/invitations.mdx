@@ -48,7 +48,7 @@ The link proves the mailbox and nothing more, it works once, and the app decides
 
 **It expires.** It expires after 7 days by default, never more than 30, and an expired invitation answers exactly like one that never existed.
 
-**It stays out of logs.** The link carries the token in the path or the fragment, never the query string, which servers and proxies log; the plugin refuses a `url` that puts it there.
+**It stays out of logs.** The link carries the token in the path or the fragment, never the query string, which servers and proxies log; the plugin refuses a `url` that puts it there. The page that opens a fragment link is [The link page](/auth/build/link-page/): it reads the token, clears the fragment and posts on a click.
 
 ### Spending is one atomic step
 

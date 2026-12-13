@@ -11,7 +11,7 @@ The core has four flows for changing the account's email: `requestEmailChange`, 
 ## What it needs
 
 - **A user store with `changeEmail`.** `PrismaUserStore` and `MemoryUserStore` have it. The method is optional on the `UserStore` port so older adapters still compile, and the email change flows throw an `AuthConfigError` without it. A store of your own must keep the email column unique and pass the `changeEmail` cases of `userStoreConformance` (see [Writing a store adapter](/auth/build/store-adapter/)).
-- **`urls.revertEmailChange`.** The link mailed to the old address. The flows throw an `AuthConfigError` without it. Put the token in the fragment, as the node-server sample does, and send `Referrer-Policy: no-referrer`.
+- **`urls.revertEmailChange`.** The link mailed to the old address. The flows throw an `AuthConfigError` without it. Put the token in the fragment, as the node-server sample does, and serve [The link page](/auth/build/link-page/) with `Referrer-Policy: no-referrer`.
 - **Templates** for four mail events: `email-change-confirm`, `email-change-in-use`, `email-changed` and `email-change-reverted` ([Mail](/auth/build/mail/)).
 
 No new table: the code, the revert link, the hold on the old address, the block after a revert and the lockout after a refused revert are rows of the one-time token table you already have, under their own purposes. Every row is filed under a real user id, so the `user` relation that `auth.prisma` suggests for cascading deletes works; the hold is found by the SHA-256 of its address in the hash column.

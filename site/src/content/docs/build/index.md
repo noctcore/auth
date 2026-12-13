@@ -6,6 +6,7 @@ description: Guides for wiring the library into an app.
 Each guide builds on [Getting started](/auth/start/getting-started/), and its code is compiled with the site, so it matches the current API.
 
 - [A Node server with Redis and Prisma](/auth/build/node-server/): configuration from the environment, trusted proxies, all three CSRF layers, email verification and password reset routes.
+- [The link page](/auth/build/link-page/): the framework-free page a mailed reset, verification, invitation or revert link opens, and the response headers it needs.
 - [Running without Redis](/auth/build/without-redis/): sessions, revocation epochs and rate-limit counters on PostgreSQL, the cleanup job and its index, and what you give up against Redis.
 - [Drizzle stores](/auth/build/drizzle/): all four stores on Drizzle ORM and PostgreSQL, the column map for your own user table, the columns to keep out of your selects, and a check that refuses a migration dropping what the stores need.
 - [Mail into your templates and queue](/auth/build/mail/): one template per mail event, a queue in front of SMTP, and password reset jobs on your own worker.

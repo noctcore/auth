@@ -73,7 +73,7 @@ With the option on, any request that carries the token verifies the address, and
 - serve a page that shows what is being confirmed and a button, and do nothing on load;
 - on the click, POST the token from the fragment to your route, which calls `verifyEmailLink` with the request's session (or `null`); never verify on a GET.
 
-The [NestJS](/auth/build/nestjs/#verification-links) and [tRPC](/auth/build/trpc/#verification-links) guides show such a route.
+That page, shared with the reset, invitation and revert links, is [The link page](/auth/build/link-page/). The [NestJS](/auth/build/nestjs/#verification-links) and [tRPC](/auth/build/trpc/#verification-links) guides show the route it posts to.
 
 <Aside type="caution" title="The trade-off of links without a session">
   By default whoever completes verification has just proven they hold the account's password. With
