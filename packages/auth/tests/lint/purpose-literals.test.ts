@@ -6,7 +6,7 @@
 // - a string or template literal that can reach the purpose argument of a
 //   token or key helper (the first argument, the second for the key
 //   derivations): `redeemLink`, `peekLink`, `issueLink`, `issueLinkToHash`,
-//   `voidLinkByHash`, `issueCode`, `redeemCode`, `findLive`, `putKeyed`,
+//   `voidLinkByHash`, `issueCode`, `issueCodeAndLink`, `redeemCode`, `findLive`, `putKeyed`,
 //   `findKeyed`, `extendLink`, `keyedHash`, `keyedHashes`, `deriveKey`,
 //   `deriveKeys` (called by name, as a method, or by a string key), or the
 //   list passed to `revokeAll`;
@@ -99,6 +99,7 @@ const PURPOSE_ARGUMENT = new Map<string, number>(
     'issueLinkToHash',
     'voidLinkByHash',
     'issueCode',
+    'issueCodeAndLink',
     'redeemCode',
     'findLive',
     'putKeyed',
