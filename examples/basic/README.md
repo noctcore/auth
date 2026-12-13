@@ -67,7 +67,7 @@ Bun works the same way (`bun install`, `bun run db:push`, `bun run start`). The 
 | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------ | ------------------------------------------------------------------------------- |
 | Sign-up, the same answer for a new and a taken address                                                    | `src/routes/sign-up.ts`                          | [A Node server](https://noctcore.github.io/auth/build/node-server/)             |
 | Sign-in, the session list, re-authentication and sign-out                                                 | `src/routes/sign-in.ts`                          | [A Node server](https://noctcore.github.io/auth/build/node-server/)             |
-| Verify the address by code (default) or by link, a link that spends only on POST                          | `src/routes/verify-email.ts`                     | [Email verification](https://noctcore.github.io/auth/learn/email-verification/) |
+| Verify the address by code (default), by link, or either from one mail; a link spends only on POST                          | `src/routes/verify-email.ts`                     | [Email verification](https://noctcore.github.io/auth/learn/email-verification/) |
 | Password reset: a link page that reads the token from the fragment, then apply                            | `src/routes/password-reset.ts`, `src/pages.ts`   | [Password reset](https://noctcore.github.io/auth/learn/password-reset/)         |
 | Two-factor: enrol, challenge on login, recovery codes, trusted devices, step-up                           | `src/routes/two-factor.ts`, `src/cipher.ts`      | [Two-factor](https://noctcore.github.io/auth/build/two-factor/)                 |
 | Sign-in through OpenID Connect, Google, GitHub and Discord                                                | `src/routes/oauth.ts`                            | [OAuth and OIDC](https://noctcore.github.io/auth/build/oidc/)                   |
@@ -83,9 +83,11 @@ Bun works the same way (`bun install`, `bun run db:push`, `bun run start`). The 
 
 Every route file exports one function that returns the routes of its feature (`{ method, path, handler }`), and `src/app.ts` adds them to a list. To copy a feature, take its file, the plugin it needs from `src/auth.ts`, and its Prisma models from `prisma/schema.prisma`.
 
-### Verifying the address: code or link
+### Verifying the address: code, link or both
 
-The core runs one kind of email verification per app. `createApp` sends an 8-digit code by default (`POST /api/verify-email`); give it `emailVerification: 'link'` and the mail carries `<origin>/verify-email#<token>` instead. The link opens a page with a button (a GET only renders it, so a mail scanner that fetches the link spends nothing), and the button posts the token to `POST /api/verify-email/link`, which counts only from a signed-in session of the same account. `tests/verify-email-link.int.test.ts` runs the link mode.
+`createApp` sends an 8-digit code by default (`POST /api/verify-email`); give it `emailVerification: 'link'` and the mail carries `<origin>/verify-email#<token>` instead. The link opens a page with a button (a GET only renders it, so a mail scanner that fetches the link spends nothing), and the button posts the token to `POST /api/verify-email/link`, which counts only from a signed-in session of the same account. `tests/verify-email-link.int.test.ts` runs the link mode.
+
+With `emailVerification: 'both'` one mail carries the code and the link, and both routes answer. They are one verification: whichever is used first verifies the address, and the other is spent with it. `tests/verify-email-both.int.test.ts` runs that mode.
 
 ### Password reset
 
