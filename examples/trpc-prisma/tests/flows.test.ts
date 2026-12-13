@@ -231,6 +231,43 @@ describe('two-step sign-in', () => {
     expect((await browser.query('me')).status).toBe(200);
   });
 
+  it('remembers a device when rememberDevice is ticked, and skips the challenge next time', async () => {
+    const app = testApp();
+    const browser = new TestBrowser(app.handle);
+
+    await browser.signUp('ada@example.com');
+
+    const { secret } = (await browser.mutate('twoFactorEnroll')).data as { secret: string };
+
+    await browser.mutate('twoFactorConfirm', { code: totp(secret, app.clock.now()) });
+    await browser.mutate('logout');
+
+    const first = (await browser.signIn('ada@example.com')).data as {
+      kind: string;
+      challenge: string;
+    };
+
+    expect(first.kind).toBe('challenge');
+
+    const answered = await browser.mutate('secondFactor', {
+      challenge: first.challenge,
+      method: 'totp',
+      code: totp(secret, app.clock.now(), 1),
+      rememberDevice: true,
+    });
+
+    expect(answered.status).toBe(200);
+    expect((await browser.query('me')).status).toBe(200);
+
+    await browser.mutate('logout');
+
+    // The remembered device cookie passes the challenge during login.
+    const second = (await browser.signIn('ada@example.com')).data as { kind: string };
+
+    expect(second.kind).toBe('session');
+    expect((await browser.query('me')).status).toBe(200);
+  });
+
   it('accepts a recovery code once', async () => {
     const app = testApp();
     const browser = new TestBrowser(app.handle);

@@ -38,8 +38,10 @@ export function createTrpcHandler(auth: AppAuth, settings: HandlerSettings): Trp
       endpoint: TRPC_ENDPOINT,
       req,
       router,
-      createContext: (opts) =>
-        authContext.fetch(opts, remoteAddress === undefined ? {} : { remoteAddress }),
+      createContext: async (opts) => ({
+        ...(await authContext.fetch(opts, remoteAddress === undefined ? {} : { remoteAddress })),
+        cookieHeader: opts.req.headers.get('cookie'),
+      }),
       // A response that carries a session or a cookie is `private, no-store`.
       responseMeta: authResponseMeta(),
       onError: ({ error, path }) => {

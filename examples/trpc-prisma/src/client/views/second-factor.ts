@@ -44,6 +44,11 @@ export const secondFactorView: View = {
           inputmode: 'numeric',
           maxlength: 64,
         },
+        {
+          name: 'rememberDevice',
+          label: 'Remember this device for 30 days',
+          type: 'checkbox',
+        },
       ],
       submit: 'Continue',
       busy: 'Checking…',
@@ -54,6 +59,7 @@ export const secondFactorView: View = {
           challenge: pending.challenge,
           method,
           code: handle.value('code'),
+          rememberDevice: handle.checked('rememberDevice'),
         });
 
         holdChallenge(null);
@@ -64,7 +70,7 @@ export const secondFactorView: View = {
       // #endregion answer
     });
 
-    const input = form.form.querySelector('input');
+    const input = form.form.querySelector<HTMLInputElement>('input[name="code"]');
     const label = form.form.querySelector('label');
 
     const lead = h(

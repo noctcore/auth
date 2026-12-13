@@ -213,7 +213,18 @@ test.describe('flows', () => {
       .getByLabel('Code from your authenticator app')
       .fill(`${challengeCode.slice(0, 3)} ${challengeCode.slice(3)}`);
 
+    await form.getByLabel('Remember this device for 30 days').check();
+
     await form.getByRole('button', { name: 'Continue' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Your account' })).toBeVisible();
+
+    // Signing out and back in from the remembered browser skips the challenge.
+    await page
+      .getByRole('navigation', { name: 'Account' })
+      .getByRole('button', { name: 'Sign out' })
+      .click();
+
+    await fillSignIn(page, email);
     await expect(page.getByRole('heading', { level: 1, name: 'Your account' })).toBeVisible();
   });
 
