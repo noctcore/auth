@@ -800,3 +800,35 @@ describe('route() with an API key', () => {
     expect((await call(write, bearer(token))).status).toBe(403);
   });
 });
+
+describe('route() setCookie', () => {
+  it('appends a core CookieSpec written through setCookie onto the response', async () => {
+    const { auth, next } = setup({}, { secure: true });
+    const issued = await issue(auth);
+    const browser = new Browser();
+
+    browser.hold(issued);
+    await browser.fetch(next.route(() => new Response('page')));
+
+    const link = next.route((_request, { setCookie }) => {
+      setCookie({
+        name: '__Host-oauth-state',
+        value: 'state.verifier.nonce',
+        attributes: { httpOnly: true, secure: true, sameSite: 'lax', path: '/', maxAge: 600 },
+      });
+
+      return Response.json({ url: 'https://provider.example/authorize' });
+    });
+
+    const response = await browser.fetch(link, 'POST', {
+      'x-csrf-token': browser.cookie('csrf') ?? '',
+    });
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
+
+    expect(response.headers.getSetCookie()).toEqual([
+      '__Host-oauth-state=state.verifier.nonce; Path=/; Max-Age=600; HttpOnly; Secure; SameSite=Lax',
+    ]);
+  });
+});

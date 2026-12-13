@@ -153,6 +153,7 @@ describe('API key route types', () => {
         expectTypeOf(ctx).toEqualTypeOf<ApiKeyContext<AuthUser>>();
         expectTypeOf(ctx).not.toHaveProperty('signedIn');
         expectTypeOf(ctx).not.toHaveProperty('setSession');
+        expectTypeOf(ctx).not.toHaveProperty('setCookie');
         expectTypeOf(ctx).not.toHaveProperty('readDeviceToken');
 
         return new Response();

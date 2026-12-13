@@ -439,6 +439,33 @@ describe('action()', () => {
       Reflect.deleteProperty(Object.prototype, 'apiKey');
     }
   });
+
+  it('writes a core CookieSpec through setCookie and keeps it when the body redirects', async () => {
+    const { auth, next } = setup({}, { secure: true });
+    const issued = await issue(auth);
+    const browser = new Browser();
+
+    browser.hold(issued);
+    await browser.fetch(next.route(() => new Response('page')));
+
+    const redirectSignal = new Error('NEXT_REDIRECT');
+
+    const startLink = next.action(async ({ setCookie }, _form: FormData) => {
+      setCookie({
+        name: '__Host-oauth-state',
+        value: 'abc.def.ghi',
+        attributes: { httpOnly: true, secure: true, sameSite: 'lax', path: '/', maxAge: 600 },
+      });
+
+      throw redirectSignal;
+    });
+
+    await expect(browser.act(startLink, [browser.form()] as const)).rejects.toBe(redirectSignal);
+
+    expect(written()).toEqual([
+      '__Host-oauth-state=abc.def.ghi; Path=/; Max-Age=600; HttpOnly; Secure; SameSite=Lax',
+    ]);
+  });
 });
 
 describe('the Server Component scope', () => {

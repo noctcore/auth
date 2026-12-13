@@ -12,6 +12,7 @@
 import {
   AuthConfigError,
   bindCsrfToSession,
+  sessionCookieName,
   startCsrfPreSession,
   type CookieSpec,
   type IssuedSession,
@@ -43,6 +44,15 @@ export interface SessionExtras {
  */
 export interface SessionWriter {
   /**
+   * Writes a core `CookieSpec` (such as an OAuth state cookie from
+   * `authorizeLink`) with its exact attributes (`httpOnly`, `secure`,
+   * `sameSite`, `path`, `maxAge` and any `__Host-` prefix). Refuses the
+   * session, trusted-device, CSRF and pre-session cookie names with an
+   * `AuthConfigError`: use `setSession` or `signOut` for those so the CSRF
+   * binding stays in step.
+   */
+  readonly setCookie: (spec: CookieSpec) => void;
+  /**
    * Sets an issued session's cookie and its trusted-device cookie, plus a
    * CSRF cookie bound to it, and returns that token. After a two-factor
    * challenge, pass the remembered device too: `{ trustedDevice }`.
@@ -73,7 +83,25 @@ export function sessionWriter(
   options: ResolvedOptions,
   state: RequestState,
 ): SessionWriter {
+  const reserved = new Set([
+    options.auth.cookieName,
+    sessionCookieName({ name: 'device', secure: options.secure }),
+    options.csrf.cookieName,
+    options.csrf.preSessionCookieName,
+  ]);
+
   return {
+    setCookie: (spec) => {
+      const name = spec.name.trim();
+
+      if (reserved.has(name))
+        throw new AuthConfigError(
+          `setCookie cannot write ${name}: use setSession or signOut for the session, device and CSRF cookies`,
+        );
+
+      scope.setCookie(spec);
+    },
+
     setSession: (issued, extras) => {
       // The CSRF cookie goes wherever the session cookie goes.
       const csrf = bindCsrfToSession(options, issued.session, issued.cookie.attributes.sameSite);

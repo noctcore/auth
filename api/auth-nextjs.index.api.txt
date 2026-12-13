@@ -32,6 +32,7 @@ CsrfMode [type] = 'token' | 'origin'
 EntryContext [interface]<U extends AuthUser, S extends 'required' | 'optional', A = unknown>
     readonly meta: RequestMeta
     readonly readDeviceToken: () => string | null
+    readonly setCookie: (spec: CookieSpec) => void
     readonly setSession: (issued: SessionToWrite, extras?: SessionExtras) => { csrfToken: string; }
     readonly signOut: () => Promise<{ csrfToken: string; }>
     readonly signedIn: S extends 'optional' ? SignedIn<U, A> | null : SignedIn<U, A>
@@ -90,6 +91,7 @@ SessionExtras [interface]
 SessionMode [type]<O extends EntryOptions | undefined> = O extends { readonly session: 'optional'; } ? 'optional' : 'required'
 SessionToWrite [type] = Pick<IssuedSession<unknown>, 'cookie' | 'deviceCookie' | 'session'>
 SessionWriter [interface]
+    readonly setCookie: (spec: CookieSpec) => void
     readonly setSession: (issued: SessionToWrite, extras?: SessionExtras) => { csrfToken: string; }
     readonly signOut: () => Promise<{ csrfToken: string; }>
 SignedIn [interface]<U extends AuthUser = AuthUser, A = unknown>
