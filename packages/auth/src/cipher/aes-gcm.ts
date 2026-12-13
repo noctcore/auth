@@ -16,8 +16,9 @@
  *   `Uint8Array` or as base64 or base64url text, and not an obvious
  *   non-random value. No error message ever carries key material.
  * - Every decrypt failure (a wrong context, a tampered or truncated payload,
- *   an unknown version or key) rejects with the same `SecretCipherError` and
- *   the same message, so a failure tells an attacker nothing.
+ *   an unknown version or key) rejects with the same `SecretCipherError`: the
+ *   same type, the same message and no cause. A malformed ciphertext is
+ *   refused before the AES pass, so it answers sooner than a tampered one.
  *
  * Bring your own `SecretCipher` instead when the key lives in a KMS or an
  * HSM that encrypts for you: the port is two async functions.
@@ -65,11 +66,19 @@ const KEY_BYTES = 32;
 const IV_BYTES = 12;
 const TAG_BYTES = 16;
 const KEY_ID = /^[A-Za-z0-9_-]{1,32}$/u;
-const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/u;
 const BASE64URL = /^[A-Za-z0-9_-]+$/u;
 /** The longest ciphertext read: far above any TOTP secret or provider token, well below a memory problem. */
 const MAX_CIPHERTEXT = 64 * 1024;
-/** Fewer distinct byte values than this in 32 random bytes has odds below 2^-100. */
+
+/** The length of the ciphertext of an `n`-byte secret under `keyId`. */
+const sealedLength = (keyId: string, n: number): number =>
+  `${VERSION}..`.length + keyId.length + Math.ceil(((IV_BYTES + n + TAG_BYTES) * 4) / 3);
+
+/**
+ * Fewer distinct byte values than this in 32 random bytes has odds of about
+ * 2^-54.8; 32 random bytes that are all printable ASCII, about 2^-45.8. Either
+ * refusal of a real CSPRNG key is that unlikely.
+ */
 const MIN_DISTINCT_BYTES = 16;
 const AAD_LABEL = '@noctcore/auth secret cipher';
 
@@ -83,21 +92,33 @@ function invalidKey(id: string, problem: string): AuthConfigError {
   return new AuthConfigError(`aesGcmCipher: key "${id}" ${problem}`);
 }
 
+/** The decoded bytes when they re-encode to exactly `text`, else null. */
+function attempt(
+  text: string,
+  decode: (text: string) => Uint8Array,
+  encode: (bytes: Uint8Array) => string,
+): Uint8Array | null {
+  try {
+    const bytes = decode(text);
+
+    return encode(bytes) === text ? bytes : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Decodes key text without guessing: it must be canonical base64 or base64url of exactly 32 bytes. */
 function decodeKeyText(id: string, text: string): Uint8Array {
-  let bytes: Uint8Array | null = null;
+  // Either spelling may match a text with neither +, /, - nor _, so each is
+  // tried, and the result must re-encode to the exact text in that spelling.
+  const decoded = [
+    attempt(text, decodeBase64, encodeBase64),
+    attempt(text, decodeBase64urlIgnorePadding, encodeBase64urlNoPadding),
+  ];
 
-  try {
-    if (BASE64.test(text)) bytes = decodeBase64(text);
-    else if (BASE64URL.test(text)) bytes = decodeBase64urlIgnorePadding(text);
-  } catch {
-    bytes = null;
-  }
+  const bytes = text === '' ? null : (decoded.find((candidate) => candidate !== null) ?? null);
 
-  if (
-    bytes === null ||
-    (encodeBase64(bytes) !== text && encodeBase64urlNoPadding(bytes) !== text)
-  ) {
+  if (bytes === null) {
     throw invalidKey(
       id,
       'is not base64 or base64url text (no spaces or line breaks): generate one with `openssl rand -base64 32`',
@@ -205,18 +226,10 @@ function parse(ciphertext: unknown): { keyId: string; payload: Uint8Array } | nu
 
   if (version !== VERSION || !KEY_ID.test(keyId) || !BASE64URL.test(text)) return null;
 
-  let payload: Uint8Array;
-
-  try {
-    payload = decodeBase64urlIgnorePadding(text);
-  } catch {
-    return null;
-  }
-
   // One spelling per payload: no padding, no trailing bits that decode the same.
-  if (encodeBase64urlNoPadding(payload) !== text) return null;
+  const payload = attempt(text, decodeBase64urlIgnorePadding, encodeBase64urlNoPadding);
 
-  if (payload.length < IV_BYTES + TAG_BYTES) return null;
+  if (payload === null || payload.length < IV_BYTES + TAG_BYTES) return null;
 
   return { keyId, payload };
 }
@@ -273,6 +286,11 @@ export function aesGcmCipher(options: AesGcmCipherOptions): SecretCipher {
         throw new AuthConfigError('aesGcmCipher: the secret must be a Uint8Array');
 
       const additionalData = associatedData(current, context);
+
+      // decrypt refuses anything longer, so it is refused here, before it is stored.
+      if (sealedLength(current, secret.length) > MAX_CIPHERTEXT)
+        throw new AuthConfigError('aesGcmCipher: the secret is too long to encrypt');
+
       const key = await (cryptoKey(current) as Promise<CryptoKey>);
       const iv = globalThis.crypto.getRandomValues(new Uint8Array(IV_BYTES));
 
