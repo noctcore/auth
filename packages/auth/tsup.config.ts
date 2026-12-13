@@ -15,6 +15,7 @@ export default defineConfig({
   entry: {
     index: 'src/index.ts',
     argon2: 'src/password/argon2.ts',
+    'password-policy': 'src/password/policy.ts',
     testing: 'src/testing/index.ts',
     'two-factor': 'src/plugins/two-factor/index.ts',
     membership: 'src/plugins/membership/index.ts',

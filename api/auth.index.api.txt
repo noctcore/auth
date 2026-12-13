@@ -22,6 +22,16 @@
       "default": "./dist/argon2.cjs"
     }
   },
+  "./password-policy": {
+    "import": {
+      "types": "./dist/password-policy.d.ts",
+      "default": "./dist/password-policy.js"
+    },
+    "require": {
+      "types": "./dist/password-policy.d.cts",
+      "default": "./dist/password-policy.cjs"
+    }
+  },
   "./testing": {
     "import": {
       "types": "./dist/testing.d.ts",
