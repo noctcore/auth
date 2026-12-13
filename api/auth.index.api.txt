@@ -32,6 +32,16 @@
       "default": "./dist/password-policy.cjs"
     }
   },
+  "./cipher": {
+    "import": {
+      "types": "./dist/cipher.d.ts",
+      "default": "./dist/cipher.js"
+    },
+    "require": {
+      "types": "./dist/cipher.d.cts",
+      "default": "./dist/cipher.cjs"
+    }
+  },
   "./testing": {
     "import": {
       "types": "./dist/testing.d.ts",

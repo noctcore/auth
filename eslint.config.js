@@ -104,6 +104,9 @@ const LAYERS = {
   testing: ['shared', 'crypto', 'ports', 'password', 'session'],
   // Data only, its own entry point: nothing else imports it, so the core stays small.
   'disposable-domains': [],
+  // The shipped SecretCipher, its own entry point (`@noctcore/auth/cipher`):
+  // it implements a port and nothing in the core imports it.
+  cipher: ['shared', 'crypto', 'ports'],
 };
 
 function layerBoundaries() {
