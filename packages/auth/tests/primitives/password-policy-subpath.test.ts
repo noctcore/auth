@@ -40,6 +40,7 @@ async function bundleForBrowser(entryPoint: string): Promise<{
   bytes: number;
   code: string;
   inputs: string[];
+  sources: string[];
   externals: string[];
 }> {
   const { build } = await import('esbuild');
@@ -47,6 +48,7 @@ async function bundleForBrowser(entryPoint: string): Promise<{
 
   const result = await build({
     entryPoints: [entryPoint],
+    absWorkingDir: PKG_DIR,
     bundle: true,
     write: false,
     minify: true,
@@ -83,10 +85,27 @@ async function bundleForBrowser(entryPoint: string): Promise<{
 
   if (!output) throw new Error(`esbuild produced no output for ${entryPoint}`);
 
+  const inputs = Object.keys(result.metafile.inputs).map((p) => p.replaceAll('\\', '/'));
+  const sources = new Set<string>();
+
+  for (const input of inputs) {
+    sources.add(input);
+    const mapPath = join(PKG_DIR, `${input}.map`);
+
+    if (!existsSync(mapPath)) continue;
+
+    const map = JSON.parse(readFileSync(mapPath, 'utf8')) as { sources?: readonly string[] };
+
+    for (const source of map.sources ?? []) {
+      sources.add(source.replaceAll('\\', '/'));
+    }
+  }
+
   return {
     bytes: output.contents.byteLength,
     code: output.text,
-    inputs: Object.keys(result.metafile.inputs).map((p) => p.replaceAll('\\', '/')),
+    inputs,
+    sources: [...sources].sort(),
     externals: [...externals].sort(),
   };
 }
@@ -133,17 +152,18 @@ describe('@noctcore/auth/password-policy subpath', () => {
     },
   );
 
-  it.skipIf(!hasLocalFilesAndSockets)(
+  // `ci.yml` builds before testing, while `runtimes.yml` and unbuilt local runs
+  // do not; skip explicitly when `dist/` is absent so the test reports skipped
+  // rather than passed.
+  it.skipIf(!hasLocalFilesAndSockets || !existsSync(DIST_ESM))(
     'bundles the built dist/password-policy.js under the byte budget with no Node or server code',
     async () => {
-      // `bun run test` in CI runs before `bun run build`; when dist/ is present
-      // (after a build or in local verification), check the emitted bundle too
-      // so tsup code-splitting cannot pull a server chunk into the subpath.
-      if (!existsSync(DIST_ESM)) return;
-
       const bundle = await bundleForBrowser(DIST_ESM);
 
       expect(bundle.externals).toEqual([]);
+      expect(bundle.sources.some((id) => id.endsWith('src/password/policy.ts'))).toBe(true);
+      expect(bundle.inputs.filter((id) => SERVER_INPUT_PATTERN.test(id))).toEqual([]);
+      expect(bundle.sources.filter((id) => SERVER_INPUT_PATTERN.test(id))).toEqual([]);
       expect(bundle.bytes).toBeLessThanOrEqual(MAX_MINIFIED_BYTES);
 
       for (const marker of SERVER_CODE_MARKERS) {
