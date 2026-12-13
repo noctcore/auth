@@ -345,9 +345,16 @@ describe.each(['fetch', 'node'] as const)('two-factor sign-in through tRPC (%s)'
       rememberDevice: true,
     });
 
-    const remembered = harness
-      .lastSetCookies()
-      .find((line) => line.startsWith('__Host-two-factor-device='));
+    const setCookies = harness.lastSetCookies();
+
+    expect(setCookies.map((line) => line.split('=')[0])).toEqual([
+      '__Host-session',
+      '__Host-device',
+      '__Host-two-factor-device',
+      '__Host-csrf',
+    ]);
+
+    const remembered = setCookies.find((line) => line.startsWith('__Host-two-factor-device='));
 
     expect(remembered).toMatch(/; Path=\/; Max-Age=\d+; HttpOnly; Secure; SameSite=Lax$/u);
     expect(harness.lastCacheControl()).toBe('private, no-store');
