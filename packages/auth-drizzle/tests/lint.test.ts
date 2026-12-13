@@ -101,17 +101,22 @@ describe('the raw SQL lint rule', () => {
     expect(errors(code)).toContain(MESSAGE);
   });
 
-  it('finds no raw SQL in the package source, nor in the guide samples the site lint skips', () => {
-    const folders = [
-      new URL('../src/', import.meta.url),
-      new URL('../../../site/snippets/build/drizzle/', import.meta.url),
-    ];
+  // ESLint over the package source and the guide samples takes longer than 5s on Windows CI.
+  it(
+    'finds no raw SQL in the package source, nor in the guide samples the site lint skips',
+    { timeout: 30_000 },
+    () => {
+      const folders = [
+        new URL('../src/', import.meta.url),
+        new URL('../../../site/snippets/build/drizzle/', import.meta.url),
+      ];
 
-    for (const dir of folders)
-      for (const name of readdirSync(dir).filter((n) => n.endsWith('.ts'))) {
-        const text = readFileSync(new URL(name, dir), 'utf8');
+      for (const dir of folders)
+        for (const name of readdirSync(dir).filter((n) => n.endsWith('.ts'))) {
+          const text = readFileSync(new URL(name, dir), 'utf8');
 
-        expect(linter.verify(text, config, name), name).toEqual([]);
-      }
-  });
+          expect(linter.verify(text, config, name), name).toEqual([]);
+        }
+    },
+  );
 });
