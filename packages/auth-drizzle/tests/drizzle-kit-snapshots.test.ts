@@ -64,9 +64,12 @@ function writeSchema(dir: string, from: string): string {
   return path;
 }
 
-/** drizzle-kit prefixes `out` with `./`, so an absolute path becomes `.//Users/...` and the read misses. */
+/**
+ * drizzle-kit prefixes `out` with `./`, so an absolute path becomes `.//Users/...` and the read misses.
+ * It also compiles the path as a glob, so a Windows `\` is an escape (`\schema.ts` loses the `.ts`).
+ */
 function fromPackage(path: string): string {
-  const rel = relative(PACKAGE, path);
+  const rel = relative(PACKAGE, path).replaceAll('\\', '/');
 
   return rel.startsWith('.') ? rel : `./${rel}`;
 }
@@ -140,6 +143,8 @@ describe('drizzle-kit snapshots shipped with the migrations', () => {
   });
 
   // The example kits add their own users table on top of the shipped snapshots.
+  // Copied in: the peer-floor job does not build the example, so its
+  // node_modules copy of this package has no dist. The import points at src/tables.ts.
   it.each([
     ['examples/nestjs-drizzle/src/schema.ts', 'examples/nestjs-drizzle/drizzle'],
     ['examples/nextjs-drizzle/src/lib/schema.ts', 'examples/nextjs-drizzle/drizzle'],
@@ -149,10 +154,22 @@ describe('drizzle-kit snapshots shipped with the migrations', () => {
     scratch.push(dir);
     cpSync(join(PACKAGE, '..', '..', drizzle), join(dir, 'migrations'), { recursive: true });
 
+    const spec = relative(dir, TABLES).replaceAll('\\', '/');
+    const copied = join(dir, 'schema.ts');
+
+    writeFileSync(
+      copied,
+      readFileSync(join(PACKAGE, '..', '..', schema), 'utf8').replaceAll(
+        "from '@noctcore/auth-drizzle'",
+        `from ${JSON.stringify(spec.startsWith('.') ? spec : `./${spec}`)}`,
+      ),
+    );
+
     const before = sqlText(join(dir, 'migrations'));
-    const output = generate(dir, join(PACKAGE, '..', '..', schema), 'should_not_write');
+    const output = generate(dir, copied, 'should_not_write');
 
     expect(output).toContain('No schema changes, nothing to migrate');
+
     expect(sqlText(join(dir, 'migrations'))).toEqual(before);
   });
 
@@ -173,7 +190,7 @@ describe('drizzle-kit snapshots shipped with the migrations', () => {
 
     const tarball = packed.stdout.trim();
     const listed = spawnSync('tar', ['-tzf', tarball], { encoding: 'utf8' });
-    const names = listed.stdout.split('\n');
+    const names = listed.stdout.split(/\r?\n/).map((line) => line.replaceAll('\r', ''));
 
     expect(names).toEqual(
       expect.arrayContaining([
