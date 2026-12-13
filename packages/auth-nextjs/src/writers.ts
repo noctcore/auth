@@ -80,12 +80,23 @@ export function blankSessionCookie(options: ResolvedOptions, sameSite: SameSite)
 }
 
 const COOKIE_NAME = /^(?:__(?:Host|Secure)-)?[A-Za-z0-9][A-Za-z0-9_-]*$/u;
+const SAME_SITE: readonly unknown[] = ['lax', 'strict', 'none'];
 
 function hasControl(text: string): boolean {
   for (let i = 0; i < text.length; i += 1) {
     const code = text.charCodeAt(i);
 
     if (code < 0x20 || code === 0x7f) return true;
+  }
+
+  return false;
+}
+
+function hasNonPrintableAscii(text: string): boolean {
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+
+    if (code < 0x20 || code > 0x7e) return true;
   }
 
   return false;
@@ -117,12 +128,18 @@ export function sessionWriter(
           `setCookie cannot write ${spec.name}: use setSession or signOut for the session, device and CSRF cookies`,
         );
 
-      const { path } = spec.attributes;
+      const { path, sameSite, maxAge } = spec.attributes;
 
-      if (!path.startsWith('/') || path.includes(';') || hasControl(path))
+      if (!path.startsWith('/') || path.includes(';') || hasNonPrintableAscii(path))
         throw new AuthConfigError(
-          'setCookie cookie path must start with `/` and contain no `;` or control characters',
+          'setCookie cookie path must start with `/` and contain only printable ASCII characters without `;`',
         );
+
+      if (!SAME_SITE.includes(sameSite))
+        throw new AuthConfigError(`setCookie sameSite must be 'lax', 'strict' or 'none'`);
+
+      if (maxAge !== undefined && !Number.isInteger(maxAge))
+        throw new AuthConfigError('setCookie maxAge must be a finite integer');
 
       if (spec.value.includes(';') || hasControl(spec.value))
         throw new AuthConfigError(

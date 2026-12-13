@@ -136,14 +136,64 @@ describe('A203: overwriting auth cookies or injecting Set-Cookie attributes thro
       crafted('__Host-two-factor-device=evil; x', true),
       crafted('', true),
       crafted('oauth state', true),
+      crafted('oauth,state', true),
+      crafted('oauth(state', true),
+      crafted('oauth"state', true),
       crafted('oauth\r\nSet-Cookie: __Host-session=evil', true),
-      // Injecting Set-Cookie attributes via `attributes.path`.
+      // Injecting Set-Cookie attributes or non-ASCII bytes via `attributes.path`.
       crafted('__Host-oauth-state', true, '/; Domain=evil.example'),
       crafted('__Host-oauth-state', true, '/\r\nSet-Cookie: __Host-session=evil'),
       crafted('__Host-oauth-state', true, '/\nSet-Cookie: __Host-session=evil'),
       crafted('__Host-oauth-state', true, '/\x00'),
       crafted('__Host-oauth-state', true, '/\x7f'),
+      crafted('__Host-oauth-state', true, '/\u0080'),
+      crafted('__Host-oauth-state', true, '/\u0100'),
       crafted('__Host-oauth-state', true, 'no-leading-slash'),
+      // Injecting attributes via cast `sameSite` or non-integer `maxAge` at runtime.
+      {
+        name: '__Host-oauth-state',
+        value: 'ok',
+        attributes: {
+          httpOnly: true,
+          secure: true,
+          sameSite: 'lax; Domain=evil.example' as unknown as 'lax',
+          path: '/',
+          maxAge: 600,
+        },
+      },
+      {
+        name: '__Host-oauth-state',
+        value: 'ok',
+        attributes: {
+          httpOnly: true,
+          secure: true,
+          sameSite: 'lax',
+          path: '/',
+          maxAge: '600; Domain=evil.example' as unknown as number,
+        },
+      },
+      {
+        name: '__Host-oauth-state',
+        value: 'ok',
+        attributes: {
+          httpOnly: true,
+          secure: true,
+          sameSite: 'lax',
+          path: '/',
+          maxAge: Number.POSITIVE_INFINITY,
+        },
+      },
+      {
+        name: '__Host-oauth-state',
+        value: 'ok',
+        attributes: {
+          httpOnly: true,
+          secure: true,
+          sameSite: 'lax',
+          path: '/',
+          maxAge: 1.5,
+        },
+      },
       // Injecting attributes or headers via `spec.value`.
       crafted('__Host-oauth-state', true, '/', 'ok; Domain=evil.example'),
       crafted('__Host-oauth-state', true, '/', 'ok\r\nSet-Cookie: __Host-session=evil'),
