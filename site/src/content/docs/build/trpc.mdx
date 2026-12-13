@@ -13,6 +13,7 @@ import TrpcWiring from '../../../components/docs/diagrams/TrpcWiring.astro';
 import pluginsTs from '../../../../snippets/build/trpc/plugins.ts?raw';
 import routerTs from '../../../../snippets/build/trpc/router.ts?raw';
 import serverTs from '../../../../snippets/build/trpc/server.ts?raw';
+import twoFactorTs from '../../../../snippets/build/trpc/two-factor.ts?raw';
 import wsTs from '../../../../snippets/build/trpc/ws.ts?raw';
 
 <GuideSummary>
@@ -165,7 +166,7 @@ This guide builds on [A Node server with Redis and Prisma](/auth/build/node-serv
 
 ## Cookies on sign-in and rotation
 
-Every flow that issues a session hands it to `ctx.auth.setSession(issued)`, in a procedure marked `writesCookies`, which writes the session cookie, the trusted-device cookie and a CSRF cookie bound to the new session, and returns the token for the response. That covers sign-in and every rotation: `reauthenticate`, `changePassword`, `sessions.revokeOthers` and the email verification flows. A token from before the rotation stops verifying the moment the new cookie lands. `ctx.auth.signOut()` signs out through the core and starts a fresh pre-session; after `sessions.revokeAll`, pass its blank cookie to `ctx.auth.clearSession(cookie)`.
+Every flow that issues a session hands it to `ctx.auth.setSession(issued)`, in a procedure marked `writesCookies`, which writes the session cookie, the device cookie and a CSRF cookie bound to the new session, and returns the token for the response. After a two-factor challenge, pass the remembered device too: `ctx.auth.setSession(issued, { trustedDevice })` writes its cookie (`two-factor-device`, `__Host-` when secure) alongside the others. That covers sign-in and every rotation: `reauthenticate`, `changePassword`, `sessions.revokeOthers` and the email verification flows. A token from before the rotation stops verifying the moment the new cookie lands. `ctx.auth.signOut()` signs out through the core and starts a fresh pre-session; after `sessions.revokeAll`, pass its blank cookie to `ctx.auth.clearSession(cookie)`.
 
 <Aside type="caution" title="One procedure per HTTP request writes cookies">
   If two session-writing procedures shared a batch (two sign-ins, or a sign-in and a rotation),
@@ -220,6 +221,16 @@ logout: publicProcedure.use(writesCookies).meta({ rateLimit: 'exempt' }).mutatio
   button, and call the mutation on the click. See [Email
   verification](/auth/learn/email-verification/) for the trade-off.
 </Aside>
+
+## Two-factor sign-in and remembered devices
+
+With the [two-factor plugin](/auth/build/two-factor/) installed, `auth.login` answers a challenge instead of a session for enrolled users. Pass the request's `Cookie` header into your tRPC context alongside `authContext.fetch` or `authContext.node` (`cookieHeader: opts.req.headers.get('cookie')` on fetch, `opts.req.headers.cookie ?? null` on Node) so `login` can check for a remembered device before sending the user to the code screen, and pass `{ trustedDevice: result.value.trustedDevice }` to `ctx.auth.setSession` when `secondFactor` verifies a code with `rememberDevice`:
+
+<Code code={twoFactorTs} lang="ts" title="src/two-factor.ts" />
+
+- **Remembering a device.** When `rememberDevice` is `true`, `verifyChallenge` returns a `trustedDevice` whose cookie `ctx.auth.setSession(result.value.session, { trustedDevice: result.value.trustedDevice })` writes with the session, device and CSRF cookies, keeping the core's attributes (`__Host-two-factor-device`, `HttpOnly`, `Secure`, `SameSite`, `Path=/`). When `rememberDevice` is `false` (or `trustedDevice` is `null`), only the session, device and CSRF cookies are written.
+- **Skipping the code next time.** On the next sign-in, `auth.twoFactor.readTrustedDeviceToken(ctx.cookieHeader)` reads the cookie on the server and `verifyChallenge` checks it as `{ kind: 'trusted-device', token }`. A missing, expired or revoked device leaves the challenge usable so the user falls back to typing a code. A remembered device only skips the sign-in challenge, never the password and never a step-up.
+- **Name collisions refused.** `setSession` checks the remembered-device cookie's name before writing any cookie: a cookie named like the session, device, CSRF or pre-session cookie throws an `AuthConfigError` and writes nothing.
 
 ## OAuth, API keys and device codes
 
