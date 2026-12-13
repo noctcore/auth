@@ -39,18 +39,44 @@ export interface MailRequestMeta {
   readonly userAgent?: string;
 }
 
-export type AuthMailEvent =
+/**
+ * The `verify-email` mail, by `emailVerification.kind`. Check for `url` and
+ * `code` together first: a template that tests for one of them alone also
+ * matches the mail that carries both, and drops the other.
+ */
+export type VerifyEmailMail = {
+  readonly type: 'verify-email';
+  readonly to: string;
+  readonly userId: string;
+  readonly expiresAt: Date;
+  readonly dedupeKey: string;
+} & (
   | {
-      readonly type: 'verify-email';
-      readonly to: string;
-      readonly userId: string;
-      /** Set for link verification. */
-      readonly url?: string;
-      /** Set for code verification. */
-      readonly code?: string;
-      readonly expiresAt: Date;
-      readonly dedupeKey: string;
+      /** `code`: the digits to type. */
+      readonly code: string;
+      readonly url?: never;
     }
+  | {
+      /** `link`: the link to open. */
+      readonly url: string;
+      readonly code?: never;
+    }
+  | {
+      /** `both`: the digits to type, the same verification as `url`. */
+      readonly code: string;
+      /** `both`: the link to open, the same verification as `code`. */
+      readonly url: string;
+    }
+);
+
+export type AuthMailEvent =
+  /**
+   * The address proof after a sign-up or on request. Which secrets it carries
+   * follows `emailVerification.kind`: `code` only, `url` only (`link`), or
+   * both (`both`), and a mail never carries a secret its kind does not send.
+   * With both, render both: they are one verification, and either spends it.
+   */
+  | VerifyEmailMail
   | {
       readonly type: 'password-reset';
       readonly to: string;
