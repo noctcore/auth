@@ -344,6 +344,54 @@ describe('migrationDrift', () => {
       },
     );
 
+    // One byte off the package file, even under the journal tag, is not a copy.
+    kit(
+      {
+        'drizzle/0000_a.sql': 'one\n',
+        'drizzle/0001_b.sql': 'two\n',
+        'drizzle/0003_foo.sql': 'create fop\n',
+        'drizzle/meta/_journal.json': journal([
+          { idx: 0, tag: '0000_a' },
+          { idx: 1, tag: '0001_b' },
+          { idx: 3, tag: '0003_foo' },
+        ]),
+        'drizzle/meta/0000_snapshot.json': '{ "zero": true }\n',
+        'drizzle/meta/0001_snapshot.json': '{ "one": true }\n',
+        'drizzle/meta/0003_snapshot.json': '{ "foo and users": true }\n',
+      },
+      (dir, found) => {
+        expect(migrationDrift(later, dir, found, true, snapshots)).toEqual([
+          'drizzle/0002_foo.sql is missing',
+        ]);
+      },
+    );
+
+    // 0002_foo.sql has the same bytes as the shipped 0000_a.sql. Only the guard
+    // that skips shipped names stops that file from standing in for 0002.
+    const sameAsShipped = new Map([
+      ['0000_a.sql', 'one\n'],
+      ['0001_b.sql', 'two\n'],
+      ['0002_foo.sql', 'one\n'],
+    ]);
+
+    kit(
+      {
+        'drizzle/0000_a.sql': 'one\n',
+        'drizzle/0001_b.sql': 'two\n',
+        'drizzle/meta/_journal.json': journal([
+          { idx: 0, tag: '0000_a' },
+          { idx: 1, tag: '0001_b' },
+        ]),
+        'drizzle/meta/0000_snapshot.json': '{ "zero": true }\n',
+        'drizzle/meta/0001_snapshot.json': '{ "one": true }\n',
+      },
+      (dir, found) => {
+        expect(migrationDrift(sameAsShipped, dir, found, true, snapshots)).toEqual([
+          'drizzle/0002_foo.sql is missing',
+        ]);
+      },
+    );
+
     // Keeping the package tag at the kit's next index still compares that snapshot.
     kit(
       {
