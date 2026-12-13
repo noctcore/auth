@@ -1,4 +1,4 @@
-// A203: overwriting the session, device, two-factor device or CSRF cookie
+// A204: overwriting the session, device, two-factor device or CSRF cookie
 // through setCookie, or injecting Set-Cookie attributes via name, path or value.
 //
 // `setCookie(spec)` lets a guarded Server Action or Route Handler write a
@@ -45,7 +45,7 @@ function crafted(name: string, secure: boolean, path = '/', value = 'forged-valu
   };
 }
 
-describe('A203: overwriting auth cookies or injecting Set-Cookie attributes through setCookie', () => {
+describe('A204: overwriting auth cookies or injecting Set-Cookie attributes through setCookie', () => {
   it.each([
     {
       label: 'secure (__Host-) cookies',
