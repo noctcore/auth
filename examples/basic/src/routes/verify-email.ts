@@ -1,6 +1,7 @@
-// Verifying the address, by code or by link. The core runs one kind per app
-// (`emailVerification.kind`, set from `AppOptions.emailVerification`): the code
-// route answers in the default mode, the link routes in `link` mode.
+// Verifying the address, by code, by link, or by either (`emailVerification.kind`,
+// set from `AppOptions.emailVerification`): the code route answers in the
+// default `code` mode, the link routes in `link` mode, and both in `both` mode,
+// where the mail carries a code and a link that are one verification.
 //
 // The link's token sits in the URL fragment. Opening the link (a GET) only
 // renders a page with a button; the token is spent by the POST the button
@@ -14,7 +15,7 @@ export { VERIFY_PAGE };
 
 export function verifyEmailRoutes({ auth, csrf }: App): Route[] {
   return [
-    // Code mode: the 8-digit code from the mail, typed by the signed-in user.
+    // Code (and both) mode: the 8-digit code from the mail, typed by the signed-in user.
     {
       method: 'POST',
       path: '/api/verify-email',
@@ -47,14 +48,14 @@ export function verifyEmailRoutes({ auth, csrf }: App): Route[] {
       },
     },
 
-    // Link mode, step 1: the page the mailed link opens. A GET never spends the token.
+    // Link (and both) mode, step 1: the page the mailed link opens. A GET never spends the token.
     {
       method: 'GET',
       path: '/verify-email',
       handler: ({ res }) => sendPage(res, (nonce) => renderPage(VERIFY_PAGE, nonce)),
     },
 
-    // Link mode, step 2: the button's POST spends the token. Without a session
+    // Link (and both) mode, step 2: the button's POST spends the token. Without a session
     // of the same account the link stays unspent (the default).
     {
       method: 'POST',

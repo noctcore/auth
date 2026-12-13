@@ -20,10 +20,11 @@ export interface AppOptions {
   readonly redisPrefix?: string;
   /**
    * How a new address proves its mailbox: an 8-digit code typed into
-   * `POST /api/verify-email` (the default), or a link whose page posts to
-   * `POST /api/verify-email/link`. The core runs one of the two per app.
+   * `POST /api/verify-email` (the default), a link whose page posts to
+   * `POST /api/verify-email/link`, or `both` in one mail, where either one
+   * verifies and spends the other.
    */
-  readonly emailVerification?: 'code' | 'link';
+  readonly emailVerification?: 'code' | 'link' | 'both';
   /**
    * How many proxies sit between the internet and this app. 0 (the default) is
    * none: the socket's address is the client and `X-Forwarded-For` is ignored.

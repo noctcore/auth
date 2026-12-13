@@ -97,16 +97,17 @@ export function buildAuth(options: AppOptions) {
     isActive: 'no-disabled-accounts',
   });
 
-  const linkVerification = options.emailVerification === 'link';
-
   const auth = createAuth({
     stores: { users, tokens, sessions, counters },
     password: { hasher: argon2id(), breachCheck: false },
     session: { cookie: { secure: options.secureCookies } },
     secret,
     ...(options.clock ? { clock: options.clock } : {}),
-    // The core runs one verification kind per app: an 8-digit code (default) or a link.
-    ...(linkVerification ? { emailVerification: { kind: 'link' as const } } : {}),
+    // An 8-digit code (default), a link, or both in one mail: either one
+    // verifies, and spending one spends the other.
+    ...(options.emailVerification
+      ? { emailVerification: { kind: options.emailVerification } }
+      : {}),
     // Every link carries its token in the fragment, never a query string: the
     // browser sends a fragment to no server, log or Referer header.
     urls: {
