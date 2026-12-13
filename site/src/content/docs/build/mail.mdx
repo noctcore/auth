@@ -38,7 +38,7 @@ Timeouts and drops are counted on your `metrics` as `auth_background_task`, with
 
 | `type` | Sent when | Fields beyond `to`, `userId` and `dedupeKey` |
 | --- | --- | --- |
-| `verify-email` | a new account registers, or a signed-in user asks for another | `code` (code mode) or `url` (link mode), `expiresAt` |
+| `verify-email` | a new account registers, or a signed-in user asks for another | `code` (code mode), `url` (link mode), or both (`kind: 'both'`, render both), `expiresAt` |
 | `password-reset` | a reset is requested for a known address, link mode | `url`, `expiresAt` |
 | `password-reset-code` | the same, code mode | `code`, `expiresAt` |
 | `password-changed` | a password was changed or reset | `at` |

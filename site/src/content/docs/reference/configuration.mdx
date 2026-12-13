@@ -300,7 +300,7 @@ Source: `flows/resolve-settings.ts`. Why these defaults: [Email verification](/a
 
 <ConfigTable rows={emailVerification} />
 
-**`linkWithoutSession`** verifies the address and revokes every session, but signs nobody in. A session of another account is still refused. It is refused at startup with codes, and anything but `true` or `false` is refused. See [Email verification](/auth/learn/email-verification/) for the trade-off.
+**`linkWithoutSession`** verifies the address and revokes every session, but signs nobody in. A session of another account is still refused. It is refused at startup with `kind: 'code'`, and anything but `true` or `false` is refused. See [Email verification](/auth/learn/email-verification/) for the trade-off.
 
 <Aside type="caution" title="Mail scanners open links">
 With `linkWithoutSession`, put the token in the URL fragment and verify only on a POST from a click, never on a GET or on page load, or a mail scanner verifies the account by fetching the link.
@@ -586,10 +586,10 @@ Source: `plugins/device-code/options.ts`. Guide: [Device-code login](/auth/build
 - `registration.revealExisting`, `registration.autoLogin` or `passwordReset.markEmailVerified` is not `true` or `false`;
 - `session.requireFreshAuth` is not an object (`false` would otherwise read as "nothing set" and keep both checks on), or `revokeSession` or `revokeOtherSessions` under it is not `true` or `false`;
 - `registration.autoLogin` is set without `revealExisting`;
-- `emailVerification.kind`, `passwordReset.kind` or `emailChange.kind` is not `'code'` or `'link'` (a typo such as `'Link'` used to read as the other kind);
+- `emailVerification.kind` is not `'code'`, `'link'` or `'both'`, or `passwordReset.kind` or `emailChange.kind` is not `'code'` or `'link'` (a typo such as `'Link'` used to read as the other kind);
 - a `urls` entry or `passwordReset.enqueue` is not a function, or link verification, link reset or link email change is chosen without its `urls` function;
 - a duration option does not parse (`'15 min'`, `NaN`, a negative number): every `ttl`, `passwordReset.ticketTtl`, `emailChange.revertTtl` and `blockAfterRevert`, `session.freshAuthAge`, `absoluteTtl`, `rememberMeTtl`, `touchInterval` and a fixed `idleTimeout`, the `throttle.lockout` durations and rule windows, and `background.timeout`. The error names the key;
-- `emailVerification.linkWithoutSession` is set without `kind: 'link'`, or is not `true` or `false`;
+- `emailVerification.linkWithoutSession` is set without `kind: 'link'` or `kind: 'both'`, or is not `true` or `false`;
 - `emailVerification.digits`, `passwordReset.digits` or `emailChange.digits` is outside 6 to 9;
 - `emailVerification.maxAttempts`, `passwordReset.maxAttempts` or `emailChange.maxAttempts` is not a whole number of at least 1;
 - `emailChange.revertTtl` is shorter than 7 days;
