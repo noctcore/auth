@@ -1,9 +1,7 @@
 'use server';
 
-import type { CookieSpec } from '@noctcore/auth';
 import { oauthFlows } from '@noctcore/auth/oauth';
 import { revalidatePath } from 'next/cache';
-import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import type { ActionState } from '@/app/ui/action-form';
 import { auth, nextAuth } from '@/lib/auth';
@@ -78,21 +76,12 @@ export const reauthenticate = nextAuth.action(
   },
 );
 
-/** A core cookie written through `cookies().set`, attributes as the core specifies them. */
-async function writeCookie(cookie: CookieSpec): Promise<void> {
-  const { httpOnly, secure, sameSite, path, maxAge } = cookie.attributes;
-
-  (await cookies()).set(cookie.name, cookie.value, {
-    httpOnly,
-    secure,
-    sameSite,
-    path,
-    ...(maxAge === undefined ? {} : { maxAge }),
-  });
-}
-
 export const linkGitHub = nextAuth.action(
-  async ({ signedIn, meta }, _previous: ActionState, _form: FormData): Promise<ActionState> => {
+  async (
+    { signedIn, setCookie, meta },
+    _previous: ActionState,
+    _form: FormData,
+  ): Promise<ActionState> => {
     const flows = oauthFlows(auth);
 
     if (!flows) return { ok: false, code: 'forbidden' };
@@ -108,7 +97,7 @@ export const linkGitHub = nextAuth.action(
 
     // The state cookie binds the flow to this browser; then on to GitHub,
     // whose callback (src/app/auth/oauth/[provider]/callback) finishes it.
-    await writeCookie(result.value.cookie);
+    setCookie(result.value.cookie);
     redirect(`https://github.com/login/oauth/authorize${githubAuthorizeQuery(result.value.url)}`);
   },
   { freshAuth: true },
