@@ -107,6 +107,18 @@ describe('secure cookies through the Next.js serializer', () => {
         value: 'state.verifier.nonce',
         attributes: { httpOnly: true, secure: true, sameSite: 'lax', path: '/', maxAge: 600 },
       },
+      // __Secure- prefix with custom path: accepted with all attributes intact.
+      {
+        name: '__Secure-oauth-state',
+        value: 'secure.verifier.nonce',
+        attributes: {
+          httpOnly: true,
+          secure: true,
+          sameSite: 'lax',
+          path: '/auth',
+          maxAge: 300,
+        },
+      },
       // Clearing a cookie: Max-Age=0.
       {
         name: '__Host-oauth-clear',
@@ -154,6 +166,7 @@ describe('secure cookies through the Next.js serializer', () => {
       '__Host-browser-only',
       '__Host-oauth-clear',
       '__Host-oauth-state',
+      '__Secure-oauth-state',
       'oauth-state',
     ]);
 
@@ -166,6 +179,16 @@ describe('secure cookies through the Next.js serializer', () => {
     expect(state?.attributes.get('path')).toBe('/');
     expect(state?.attributes.get('max-age')).toBe('600');
     expect(state?.attributes.has('domain')).toBe(false);
+
+    const securePrefixed = byName.get('__Secure-oauth-state');
+
+    expect(securePrefixed?.line).toContain('__Secure-oauth-state=secure.verifier.nonce');
+    expect(securePrefixed?.attributes.has('httponly')).toBe(true);
+    expect(securePrefixed?.attributes.has('secure')).toBe(true);
+    expect(securePrefixed?.attributes.get('samesite')).toBe('lax');
+    expect(securePrefixed?.attributes.get('path')).toBe('/auth');
+    expect(securePrefixed?.attributes.get('max-age')).toBe('300');
+    expect(securePrefixed?.attributes.has('domain')).toBe(false);
 
     const cleared = byName.get('__Host-oauth-clear');
 
