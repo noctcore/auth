@@ -7,6 +7,88 @@ Every `@noctcore/auth*` package shares one version, so one section covers all of
 > [!WARNING]
 > Early 0.x releases are not meant for production apps yet. The API may have breaking changes before 1.0.
 
+## 0.17.0 (2026-12-13)
+
+### Behaviour changes and actions needed
+
+- `@noctcore/auth`, `@noctcore/auth-prisma`: Invitations created before 0.6.0 are no longer accepted: the keyed-hash fallback lookup is removed. ([#507](https://github.com/noctcore/auth/pull/507))
+
+  **Behaviour change:** an invitation created before 0.6.0 (stored under an HMAC of the server secret) now answers `invalid_token`, with `unknown_token` in the audit trail, and spends a per-IP hit like any unknown token. An invitation lives at most 30 days from the day it was created, so an app that upgraded to 0.6 on release (2026-11-19) has none left after 2026-12-19. An app still on 0.5.x that upgrades straight to this release loses its pending pre-0.6 invitations at deploy.
+
+  **Action needed:** revoke and invite again for every invitation created before 0.6.0 that is still pending. `previousSecret` no longer covers them: the 0.7.0 notes said it would, and it does not. Invitations created since 0.6.0 are stored as a plain SHA-256 and are not affected.
+
+  <details><summary>Details</summary>
+
+  The comment on the `AuthInvitation` model in the shipped Prisma schema no longer says old rows are accepted. The model itself is unchanged.
+
+  </details>
+
+- `@noctcore/auth`: `emailVerification.kind: 'both'` mails a code and a link in one verification mail; either one verifies, and spending one spends the other. ([#524](https://github.com/noctcore/auth/pull/524), [docs](https://noctcore.github.io/auth/learn/email-verification/))
+
+  **Behaviour change:** the `verify-email` mail event type (`VerifyEmailMail`) is now a stricter union, so code that builds these events itself (test fixtures, template previews, wrapper mailers) must set `code`, `url` or both; an event with neither, or with `code: string | undefined`, no longer compiles, while code that only reads `event.code` and `event.url` is unaffected. The `email.verification_sent` audit event's `data.kind` can now be `'both'`. A plugin that stores token data under the field `paired-code-hmac` through `tokens` is now refused, and the startup errors for `emailVerification.kind` and `linkWithoutSession` name `'both'` as well.
+
+  <details><summary>Details</summary>
+
+  The code and the link are one stored token: filed under the link's SHA-256 with the code's HMAC in its data, so one atomic consume spends both and of a code and a link sent together exactly one verifies. The code keeps its attempt budget (running out of it ends the link too) and nothing the link does adds to it; a resend replaces both; both expire together, 15 minutes by default, the code's lifetime. The code is checked as with `code`, in the signed-in session, and the link as with `link`, `linkWithoutSession` included. `both` needs `urls.verifyEmail`. The `verify-email` mail then carries `code` and `url` together; its type, now exported as `VerifyEmailMail`, is a union of the three shapes, so a mail in `code` mode never has a `url` and one in `link` mode never a `code`. `code` and `link` behave as before.
+
+  </details>
+
+### New
+
+- `@noctcore/auth`: Point the built-in OAuth providers at another base: `baseUrl` and `apiUrl` on `github()` (GitHub Enterprise Server, test stand-ins), `baseUrl` on `discord()` and `issuer` on `google()`. ([#508](https://github.com/noctcore/auth/pull/508), [docs](https://noctcore.github.io/auth/build/github/))
+
+  <details><summary>Details</summary>
+
+  Each base is checked when the provider is created, on the parsed URL: `https:`, or plain `http:` only on a loopback host (`localhost`, `127.0.0.0/8` or `[::1]`), with no user name, password, query, fragment, space or control character. Anything else throws `AuthConfigError`, so a production config cannot send the code exchange or an access token over plain http. A path is kept (an Enterprise Server API lives at `/api/v3`) and trailing slashes are removed. The plugin's HTTP client calls plain http only on the exact loopback origins of the provider in hand: another provider, a discovery document or a custom provider cannot use them.
+
+  The issuer follows the base. Accounts made through an Enterprise Server or a stand-in store its base as their issuer, so they never sign in through the public provider (`issuer_changed`), a callback's `iss` must name the configured base, and a Google stand-in's ID token must carry the configured issuer exactly, without the `accounts.google.com` spelling. `github()` refuses a half-set `baseUrl` and `apiUrl` pair; the two are not checked against each other, so they must name the same instance.
+
+  With none of these options, every endpoint, issuer and API URL is the same as before. An end-to-end suite can drop its `http.fetch` rewrite of the provider hosts and set the base instead.
+
+  </details>
+
+- `@noctcore/auth`: Added the `@noctcore/auth/password-policy` subpath export for browser clients that only need the password policy check. ([#518](https://github.com/noctcore/auth/pull/518), [docs](https://noctcore.github.io/auth/learn/passwords/#check-length-not-composition))
+
+  <details><summary>Details</summary>
+
+  The subpath exports `checkPasswordPolicy`, `DEFAULT_PASSWORD_POLICY`, `normalizePassword`, `PasswordPolicy` and `PasswordPolicyVerdict` in ESM and CommonJS with declarations, without pulling in any server modules or Node built-ins. The root `@noctcore/auth` entry continues to export the same names.
+
+  </details>
+
+- `@noctcore/auth-trpc`: `ctx.auth.setSession` now takes an optional `{ trustedDevice }` second argument to write the two-factor plugin's remembered-device cookie alongside the session, device and CSRF cookies. ([#520](https://github.com/noctcore/auth/pull/520), [docs](https://noctcore.github.io/auth/build/trpc/#two-factor-sign-in-and-remembered-devices))
+
+  <details><summary>Details</summary>
+
+  Mirrors `@noctcore/auth-nextjs` by exporting `SessionToWrite` and `SessionExtras`, accepting only `TrustedDevice | null | undefined` from `@noctcore/auth/two-factor`. Refuses any remembered-device cookie whose name collides with the session, device, CSRF or pre-session cookie with an `AuthConfigError` before writing any cookie, and keeps the one-write-per-request backstop intact.
+
+  </details>
+
+- `@noctcore/auth-nextjs`: `nextAuth.action` and `nextAuth.route` now expose `setCookie(spec)` on their context to write a core `CookieSpec` with its exact attributes. ([#519](https://github.com/noctcore/auth/pull/519), [docs](https://noctcore.github.io/auth/build/nextjs/#link-and-unlink))
+
+  <details><summary>Details</summary>
+
+  Apps starting an OAuth link flow from a Server Action (such as `flows.authorizeLink`) can pass `result.value.cookie` straight to `setCookie` instead of mapping `httpOnly`, `secure`, `sameSite`, `path`, `maxAge` and `__Host-` onto `cookies().set` by hand. As a guard rail against app mistakes (not a security boundary, since an app can always call `cookies().set` itself), `setCookie` refuses malformed names, paths or values and the session, trusted-device, two-factor remembered-device, CSRF and pre-session cookie names with an `AuthConfigError`, so those cookies continue to go through `setSession` or `signOut`.
+
+  </details>
+
+- `@noctcore/auth-drizzle`: `@noctcore/auth-drizzle` ships drizzle-kit snapshots in `migrations/meta`, so a copied migrations folder is one `drizzle-kit generate` can continue from. ([#522](https://github.com/noctcore/auth/pull/522), [docs](https://noctcore.github.io/auth/build/drizzle/))
+
+  <details><summary>Details</summary>
+
+  Copy `migrations/` with its `meta/` folder (`_journal.json`, `0000_snapshot.json`, `0001_snapshot.json`) into a fresh migrations folder. Copying over an existing `drizzle/meta` overwrites the app's own snapshots and journal. The schema file then exports every table the latest snapshot holds, the two OAuth tables included. An app without OAuth that skips `0001_provider_accounts.sql` also removes that journal tag and deletes `0001_snapshot.json`. A schema that leaves a snapshotted table out makes `drizzle-kit generate` write `DROP TABLE ... CASCADE`. The SQL files are unchanged.
+
+  </details>
+
+- `@noctcore/auth`: Added `aesGcmCipher` on the new server-only subpath `@noctcore/auth/cipher`: a tested AES-256-GCM `SecretCipher` for TOTP secrets and provider tokens. ([#525](https://github.com/noctcore/auth/pull/525), [docs](https://noctcore.github.io/auth/build/two-factor/#the-store-and-the-cipher))
+
+  <details><summary>Details</summary>
+
+  It runs on WebCrypto (Node 22 and later, Bun, Deno, edge runtimes) with no new dependency. Every encryption draws a fresh 96-bit IV; every field of the context the plugins pass, the format version and the key id are bound as associated data, so a ciphertext moved to another user, provider, subject or field does not decrypt. The output is `v1.<key id>.<payload>`: new rows use the `current` key and any listed key decrypts, so keys rotate without re-encrypting. Keys are checked when the cipher is built (exactly 32 bytes, as bytes or canonical base64 or base64url text, no repeated or obviously non-random material) and never appear in an error. A secret whose ciphertext would pass the 64 KiB decrypt limit is refused at encrypt. Every refused ciphertext rejects with the same `SecretCipherError`.
+
+  The example kits and the Two-factor guide now use it instead of a hand-written cipher. An app that copied the guide's earlier cipher keeps it working as before; its ciphertexts are in another format, so read them with the old function and write them again with `aesGcmCipher` (the guide shows how).
+
+  </details>
+
 ## 0.16.1 (2026-12-09)
 
 ### Behaviour changes and actions needed

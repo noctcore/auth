@@ -1,5 +1,13 @@
 # @noctcore/auth-trpc
 
+## 0.17.0
+
+Release notes for every `@noctcore/auth*` package in 0.17.0, with the full text of each entry: [v0.17.0](https://github.com/noctcore/auth/releases/tag/v0.17.0).
+
+### Minor Changes
+
+- `ctx.auth.setSession` now takes an optional `{ trustedDevice }` second argument to write the two-factor plugin's remembered-device cookie alongside the session, device and CSRF cookies. ([#520](https://github.com/noctcore/auth/pull/520), [docs](https://noctcore.github.io/auth/build/trpc/#two-factor-sign-in-and-remembered-devices))
+
 ## 0.16.1
 
 No changes of its own: every `@noctcore/auth*` package is released together. See the [0.16.1 release notes](https://github.com/noctcore/auth/releases/tag/v0.16.1).
