@@ -16,7 +16,7 @@ import oauthLibAuthTs from '../../../../snippets/build/nextjs/oauth/lib/auth.ts?
 import oauthStartTs from '../../../../snippets/build/nextjs/oauth/app/auth/[provider]/route.ts?raw';
 import oauthCallbackTs from '../../../../snippets/build/nextjs/oauth/app/auth/[provider]/callback/route.ts?raw';
 import oauthLinkTs from '../../../../snippets/build/nextjs/oauth/app/account/providers/link/route.ts?raw';
-import oauthUnlinkTs from '../../../../snippets/build/nextjs/oauth/app/account/providers/actions.ts?raw';
+import oauthProvidersActionsTs from '../../../../snippets/build/nextjs/oauth/app/account/providers/actions.ts?raw';
 import deviceLibAuthTs from '../../../../snippets/build/nextjs/device-code/lib/auth.ts?raw';
 import deviceStartTs from '../../../../snippets/build/nextjs/device-code/app/api/device/code/route.ts?raw';
 import deviceTokenTs from '../../../../snippets/build/nextjs/device-code/app/api/device/token/route.ts?raw';
@@ -205,36 +205,15 @@ A `challenge` outcome means the account has a second factor: send the browser to
 
 ### Link and unlink
 
-Both link and unlink ask for `freshAuth`. To write a core `CookieSpec` (such as `authorizeLink`'s state cookie) from a Server Action or a Route Handler without mapping its attributes by hand, call `setCookie(spec)` on the context:
+Both link and unlink ask for `freshAuth`. To write a core `CookieSpec` (such as `authorizeLink`'s state cookie) from a Server Action or a Route Handler without mapping its attributes by hand, call `setCookie(spec)` on the context. Unlinking sets no cookie and answers `last_sign_in_method` when the account has no password and no other provider.
 
-```ts title="app/account/providers/actions.ts"
-export const linkProvider = nextAuth.action(
-  async ({ signedIn, setCookie, meta }, _previous: unknown, form: FormData) => {
-    const result = await auth.oauth.authorizeLink({
-      session: signedIn.session,
-      provider: String(form.get('provider') ?? ''),
-      meta,
-    });
+<Code code={oauthProvidersActionsTs} lang="ts" title="app/account/providers/actions.ts" />
 
-    if (!result.ok) return { ok: false as const, code: result.code };
-
-    // Writes the state cookie with the core's exact attributes (__Host-, Secure, HttpOnly, SameSite, Path, Max-Age).
-    setCookie(result.value.cookie);
-    redirect(result.value.url);
-  },
-  { freshAuth: true },
-);
-```
-
-`setCookie` refuses the session, trusted-device, CSRF and pre-session cookie names with an `AuthConfigError`: those must go through `setSession` or `signOut` so the CSRF binding stays in step.
+As a guard rail against app mistakes (not a security boundary, since an app can always call `cookies().set` itself), `setCookie` refuses malformed names, paths or values and the session, trusted-device, two-factor remembered-device, CSRF and pre-session cookie names with an `AuthConfigError`: those must go through `setSession` or `signOut` so the CSRF binding stays in step.
 
 If your account page starts the link with `fetch` instead of a form, you can use a Route Handler with the CSRF header and send the browser to the returned `url`:
 
 <Code code={oauthLinkTs} lang="ts" title="app/account/providers/link/route.ts" />
-
-Unlinking sets no cookie, so it is a Server Action. It answers `last_sign_in_method` when the account has no password and no other provider.
-
-<Code code={oauthUnlinkTs} lang="ts" title="app/account/providers/actions.ts" />
 
 ### Device codes
 
