@@ -21,7 +21,7 @@ A whole app on these stores and nothing else, NestJS on PostgreSQL with the colu
 
 ## Set it up
 
-1. **Add the tables.** Export the library's tables from your schema file and run `drizzle-kit generate` as usual; the new migration only creates tables. Without drizzle-kit, apply the files in `node_modules/@noctcore/auth-drizzle/migrations/` in order (every statement is `IF NOT EXISTS`); `0001_provider_accounts.sql` is only for the OAuth plugin. `authTables` (every table the package owns) includes the two OAuth tables, so an app without OAuth that spreads it migrates them too: export the tables one by one, as below, to leave them out. Keep the tables on the connection's `search_path`: the stores name them unqualified.
+1. **Add the tables.** Export the library's tables from your schema file and run `drizzle-kit generate` as usual; the new migration only creates tables. Without drizzle-kit, apply the files in `node_modules/@noctcore/auth-drizzle/migrations/` in order (every statement is `IF NOT EXISTS`); `0001_provider_accounts.sql` is only for the OAuth plugin. That folder also ships drizzle-kit's `meta/` (`_journal.json`, `0000_snapshot.json`, `0001_snapshot.json`). Copy the SQL and the meta files together: `drizzle-kit generate` then continues from those tables instead of creating them again. The snapshots are what generate diffs against. The SQL you apply stays the shipped `IF NOT EXISTS` files. `authTables` (every table the package owns) includes the two OAuth tables, so an app without OAuth that spreads it migrates them too: export the tables one by one, as below, to leave them out. Keep the tables on the connection's `search_path`: the stores name them unqualified.
 
 <Code code={schemaTs} lang="ts" title="src/schema.ts" />
 

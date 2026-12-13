@@ -62,6 +62,7 @@
     "@types/node": "^22.20.7",
     "@types/pg": "8.23.1",
     "@vitest/coverage-v8": "^5.1.2",
+    "drizzle-kit": "0.31.11",
     "drizzle-orm": "0.45.4",
     "pg": "8.23.1",
     "postgres": "3.4.9",

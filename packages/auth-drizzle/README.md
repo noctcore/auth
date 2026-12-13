@@ -4,7 +4,7 @@
 
 [Drizzle ORM](https://orm.drizzle.team/) user and one-time token stores for [`@noctcore/auth`](https://github.com/noctcore/auth), PostgreSQL session and counter stores for apps without Redis, and the OAuth plugin's provider account store. `drizzleStores` returns the `DrizzleUserStore` and `DrizzleTokenStore`. PostgreSQL only, on node-postgres or postgres.js. Drizzle `>=0.44.4 <1` is a peer dependency.
 
-1. Export the library's tables from your schema file and migrate (drizzle-kit picks them up), or apply the files in `node_modules/@noctcore/auth-drizzle/migrations/` in order:
+1. Export the library's tables from your schema file and migrate (drizzle-kit picks them up), or copy `node_modules/@noctcore/auth-drizzle/migrations/` and apply the `.sql` files in order. The copy includes `meta/` (`_journal.json` and a snapshot per file), so a later `drizzle-kit generate` continues from those tables:
 
 ```ts
 // db/schema.ts
@@ -79,7 +79,7 @@ const providerAccounts = new DrizzleProviderAccountStore({ db });
 
 ## Migrations
 
-`migrations/0000_auth_tables.sql` creates the token, session and counter tables and `migrations/0001_provider_accounts.sql` the OAuth tables (new tables only, every statement `IF NOT EXISTS`); the files in `migrations/down/` remove them (kept out of `migrations/`, so a runner that applies every `.sql` file there never runs them). A later release only adds. Check your own migrations in CI, to catch one that would break or empty the library's tables by mistake:
+`migrations/0000_auth_tables.sql` creates the token, session and counter tables and `migrations/0001_provider_accounts.sql` the OAuth tables (new tables only, every statement `IF NOT EXISTS`); the files in `migrations/down/` remove them (kept out of `migrations/`, so a runner that applies every `.sql` file there never runs them). `migrations/meta/` is the drizzle-kit journal and the snapshot of each of those files, generated from the package schema, so `drizzle-kit generate` can continue from a copy of the folder. A later release only adds. Check your own migrations in CI, to catch one that would break or empty the library's tables by mistake:
 
 ```sh
 npx auth-drizzle-check-migrations drizzle/ --user-table users
