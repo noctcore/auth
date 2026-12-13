@@ -320,14 +320,14 @@ export const registration: readonly ConfigRow[] = [
 export const emailVerification: readonly ConfigRow[] = [
   {
     key: 'emailVerification.kind',
-    type: "'code' | 'link'",
+    type: "'code' | 'link' | 'both'",
     default: "`'code'`",
-    does: "A code typed by the signed-in user ties the proof to that account's session. `'link'` needs `urls.verifyEmail`.",
+    does: "A code typed by the signed-in user ties the proof to that account's session. `'link'` mails a link instead; `'both'` mails a code and a link that are one verification, so spending either spends both. `'link'` and `'both'` need `urls.verifyEmail`.",
   },
   {
     key: 'emailVerification.ttl',
     type: 'Duration',
-    default: "`'15m'` for codes, `'24h'` for links",
+    default: "`'15m'` for codes and `'both'`, `'24h'` for links",
     does: 'A short code is guessable over time, so it lives briefly; a 32-byte link is not, so it can wait in an inbox.',
   },
   {
@@ -346,7 +346,7 @@ export const emailVerification: readonly ConfigRow[] = [
     key: 'emailVerification.linkWithoutSession',
     type: 'boolean',
     default: '`false`',
-    does: 'Link verification only. Also accepts a valid link opened with no session, and signs nobody in.',
+    does: "Link verification only (`'link'` or `'both'`). Also accepts a valid link opened with no session, and signs nobody in.",
   },
 ];
 

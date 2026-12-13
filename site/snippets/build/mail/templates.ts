@@ -8,9 +8,13 @@ export function renderAuthMail(event: AuthMailEvent): OutgoingMail {
       return {
         to: event.to,
         subject: 'Confirm your email address',
-        text: event.code
-          ? `Your code is ${event.code}. It expires at ${event.expiresAt.toISOString()}.`
-          : `Confirm your address: ${event.url ?? ''}`,
+        // Check for both first (`kind: 'both'`): either one verifies.
+        text:
+          event.code && event.url
+            ? `Your code is ${event.code}, or open ${event.url}. It expires at ${event.expiresAt.toISOString()}.`
+            : event.code
+              ? `Your code is ${event.code}. It expires at ${event.expiresAt.toISOString()}.`
+              : `Confirm your address: ${event.url ?? ''}`,
       };
 
     case 'password-reset':

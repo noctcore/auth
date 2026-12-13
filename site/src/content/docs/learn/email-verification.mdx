@@ -57,6 +57,12 @@ A completed password reset does the same, and also marks the address verified, s
 
 The link only verifies when it is opened in a signed-in session of the same account; opened anywhere else, it is refused and left unspent, so the user can sign in and open it again. That keeps the pre-hijacking defence: a squatter's session can never be the one that completes verification.
 
+### A code and a link in one mail
+
+`emailVerification.kind: 'both'` mails a code and a link together, for apps whose users read mail on one device and type on another. They are one verification, not two: both live in the same stored token (filed under the link's SHA-256, with the code's HMAC beside it), so spending either deletes it and the other stops working at once. Of a code and a link sent together, exactly one verifies ([A205](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A205-spending-a-verification-through-its-code-and-its-link.test.ts)).
+
+Neither widens the other. The code keeps its attempt budget, and running out of it ends the link too; a refused link spends none of it and adds none to it. A new mail replaces both, and both expire together, after the code's lifetime. The code is checked as any code is, in the signed-in session; the link as any link is, `linkWithoutSession` included. A mail in code mode never carries a link, and one in link mode never a code. Render both in your template: a template that looks only for `code` drops the link.
+
 ### Links without a session, if you opt in
 
 Users often open the mail on another device, or after their session expired. `emailVerification.linkWithoutSession: true` also accepts a valid link opened with no session ([A083](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A083-verification-link-outside-a-session.test.ts)).
@@ -114,6 +120,7 @@ The defaults written out, and a link route that verifies only on a click.
 | [A014](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A014-verification-proof-for-another-account.test.ts) | Verifying an address with a proof meant for another account or address | `flows/email-verification.ts` |
 | [A083](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A083-verification-link-outside-a-session.test.ts) | Using a verification link opened outside a session (`linkWithoutSession`) | `flows/email-verification.ts`, `flows/resolve-settings.ts` |
 | [A133](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A133-pre-hijacking-an-account-through-a-provider.test.ts) | Pre-hijacking an account through a provider | `plugins/oauth/linking.ts`, `plugins/oauth/authorize.ts` |
+| [A205](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A205-spending-a-verification-through-its-code-and-its-link.test.ts) | Spending one verification twice through its code and its link (`kind: 'both'`) | `tokens/one-time-tokens.ts`, `flows/email-verification.ts` |
 
 </div>
 
