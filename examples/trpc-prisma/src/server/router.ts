@@ -31,8 +31,9 @@ import { initTRPC } from '@trpc/server';
 import { z } from 'zod';
 import type { AppAuth } from './auth';
 
-// ctx.auth from createAuthContext, typed by the createAuth result.
-export type Context = AuthContextOf<AppAuth>;
+// ctx.auth from createAuthContext, typed by the createAuth result, plus the
+// Cookie header so login can read the two-factor trusted-device cookie.
+export type Context = AuthContextOf<AppAuth> & { readonly cookieHeader: string | null };
 
 // The formatter keeps stacks, submitted values and internal messages out of
 // every error; the meta type lets a procedure say `touch: false`.
@@ -60,6 +61,7 @@ const secondFactorInput = z.object({
   challenge: z.string().min(1).max(512),
   method: z.enum(['totp', 'recovery-code']),
   code,
+  rememberDevice: z.boolean().exactOptional(),
 });
 
 const secondFactorOutput = z.object({
@@ -125,12 +127,29 @@ export function createAppRouter(auth: AppAuth, settings: { emailVerification: 'c
         });
 
         if (!result.ok) throw toTRPCError(result);
-        if (result.value.kind === 'challenge') return result.value;
+
+        if (result.value.kind === 'challenge') {
+          const trustedToken = auth.twoFactor.readTrustedDeviceToken(ctx.cookieHeader);
+
+          if (trustedToken !== null) {
+            const passed = await auth.twoFactor.verifyChallenge({
+              challenge: result.value.challenge,
+              proof: { kind: 'trusted-device', token: trustedToken },
+              meta: ctx.auth.meta,
+            });
+
+            if (passed.ok) {
+              return { kind: 'session' as const, ...ctx.auth.setSession(passed.value.session) };
+            }
+          }
+
+          return result.value;
+        }
 
         return { kind: 'session' as const, ...ctx.auth.setSession(result.value.session) };
       }),
 
-    // The challenge screen: an authenticator code or a recovery code.
+    // The challenge screen: an authenticator code or a recovery code, with optional device trust.
     secondFactor: publicProcedure
       .use(writesCookies)
       .input(secondFactorInput)
@@ -139,13 +158,16 @@ export function createAppRouter(auth: AppAuth, settings: { emailVerification: 'c
         const result = await auth.twoFactor.verifyChallenge({
           challenge: input.challenge,
           proof: { kind: input.method, code: input.code },
+          rememberDevice: input.rememberDevice === true,
           meta: ctx.auth.meta,
         });
 
         if (!result.ok) throw toTRPCError(result);
 
         return {
-          ...ctx.auth.setSession(result.value.session),
+          ...ctx.auth.setSession(result.value.session, {
+            trustedDevice: result.value.trustedDevice,
+          }),
           recoveryCodes: result.value.recoveryCodes,
         };
       }),
