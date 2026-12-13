@@ -119,7 +119,7 @@ AuthWriter [interface]<U extends AuthUser = AuthUser, A = unknown>
     readonly deviceToken: string | null
     readonly meta: RequestMeta
     readonly session: ValidatedSession<A> | null
-    setSession(issued: Pick<IssuedSession<unknown>, 'cookie' | 'deviceCookie' | 'session'>): { csrfToken: string; }
+    setSession(issued: SessionToWrite, extras?: SessionExtras): { csrfToken: string; }
     signOut(): Promise<{ csrfToken: string; }>
     user(): Promise<U | null>
 changePasswordInput [const]: z.ZodObject<{ currentPassword: z.ZodString; newPassword: z.ZodString; secondFactor: z.ZodExactOptional<z.ZodString>; }, z.core.$strip>
@@ -189,8 +189,11 @@ SecretQueryFinding [interface]
     readonly keys: readonly string[]
     readonly path: string
     readonly problem: 'secret_in_query' | 'unreadable_input' | 'lazy_router'
+SessionExtras [interface]
+    readonly trustedDevice?: TrustedDevice | null
 sessionListOutput [const]: z.ZodArray<z.ZodObject<{ handle: z.ZodString; current: z.ZodBoolean; createdAt: z.ZodNumber; lastActiveAt: z.ZodNumber; expiresAt: z.ZodNumber; ip: z.ZodString; userAgent: z.ZodString; }, z.core.$strip>>
 sessionSummaryOutput [const]: z.ZodObject<{ handle: z.ZodString; current: z.ZodBoolean; createdAt: z.ZodNumber; lastActiveAt: z.ZodNumber; expiresAt: z.ZodNumber; ip: z.ZodString; userAgent: z.ZodString; }, z.core.$strip>
+SessionToWrite [type] = Pick<IssuedSession<unknown>, 'cookie' | 'deviceCookie' | 'session'>
 toTRPCError [function]: (failure: Pick<AuthFailure, "code" | "retryAfterSeconds">) => AuthTRPCError
 TrpcAuth [interface]<U extends AuthUser = AuthUser, A = unknown>
     logout(input: { token: string | null | undefined; meta: RequestMeta; }): Promise<{ cookie: CookieSpec; }>

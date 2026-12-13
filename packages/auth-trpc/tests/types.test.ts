@@ -1,6 +1,7 @@
 // Type tests: what tRPC infers through the adapter's procedures and schemas.
 // `bun run typecheck` checks them; the runtime part only keeps Vitest happy.
-import type { AuthUser, ValidatedSession } from '@noctcore/auth';
+import type { AuthUser, IssuedSession, ValidatedSession } from '@noctcore/auth';
+import type { TrustedDevice } from '@noctcore/auth/two-factor';
 import { initTRPC, type inferRouterInputs, type inferRouterOutputs } from '@trpc/server';
 import { describe, expectTypeOf, it } from 'vitest';
 import type { userOutput } from '../src';
@@ -11,6 +12,7 @@ import {
   loginOutput,
   type AuthContextOf,
   type AuthState,
+  type SessionExtras,
 } from '../src';
 import { makeAuth, type AppRouter } from './support';
 
@@ -139,5 +141,13 @@ describe('inferred types', () => {
     plain.rateLimited.bind(null, 'export', 'strict');
     // @ts-expect-error: keyBy is ip or user
     plain.rateLimited.bind(null, 'export', { limit: 1, window: '1m', keyBy: 'email' });
+  });
+
+  it("takes only the two-factor plugin's remembered device in setSession extras, never an issued session", () => {
+    expectTypeOf<NonNullable<SessionExtras['trustedDevice']>>().toEqualTypeOf<TrustedDevice>();
+
+    expectTypeOf<IssuedSession<unknown>>().not.toExtend<
+      NonNullable<SessionExtras['trustedDevice']>
+    >();
   });
 });
