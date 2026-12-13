@@ -3,11 +3,17 @@
 // response headers are read back out of that example, so a change on either
 // side fails here.
 import { readFileSync } from 'node:fs';
+import { ServerResponse } from 'node:http';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Script, runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'bun:test';
 import { renderPage } from '../../examples/basic/src/pages';
+import { emailChangeRoutes } from '../../examples/basic/src/routes/email-change';
+import { invitationRoutes } from '../../examples/basic/src/routes/invitations';
+import { passwordResetRoutes } from '../../examples/basic/src/routes/password-reset';
+import { verifyEmailRoutes } from '../../examples/basic/src/routes/verify-email';
+import type { App, Handler, Route, Session } from '../../examples/basic/src/types';
 import {
   LINK_PAGE_NONCE,
   linkPageHeaderBlock,
@@ -98,7 +104,16 @@ interface LoadedPage {
   readonly status: string;
 }
 
-async function loadPage(script: string, specJson: string, hash: string): Promise<LoadedPage> {
+type CsrfMode = 'ok' | 'reject' | 'http';
+
+const CSRF_STATUS = 'The page could not load its security token. Reload it and try again.';
+
+async function loadPage(
+  script: string,
+  specJson: string,
+  hash: string,
+  csrfMode: CsrfMode = 'ok',
+): Promise<LoadedPage> {
   const fetches: FetchCall[] = [];
   const clicks: (() => Promise<void>)[] = [];
   let replaced = '';
@@ -159,6 +174,16 @@ async function loadPage(script: string, specJson: string, hash: string): Promise
         body: init?.body,
       });
 
+      if (url === '/api/csrf' && csrfMode === 'reject') return Promise.reject(new Error('down'));
+
+      if (url === '/api/csrf' && csrfMode === 'http') {
+        return Promise.resolve({
+          ok: false,
+          status: 503,
+          json: () => Promise.resolve({}),
+        });
+      }
+
       const token = url === '/api/csrf' ? 'csrf-1' : undefined;
 
       return Promise.resolve({
@@ -176,12 +201,78 @@ async function loadPage(script: string, specJson: string, hash: string): Promise
   return { fetches, replaced, clicks, status: status.textContent };
 }
 
+function routeBy(routes: readonly Route[], method: Route['method'], path: string): Route {
+  const route = routes.find((item) => item.method === method && item.path === path);
+
+  if (!route) throw new Error(`missing ${method} ${path}`);
+
+  return route;
+}
+
+/** The HTML `sendPage` writes for a GET handler, nonce and all. */
+function htmlFrom(handler: Handler): string {
+  const res = new ServerResponse({ method: 'GET', headers: {} } as never);
+  let html = '';
+
+  res.end = ((chunk?: unknown) => {
+    html = typeof chunk === 'string' ? chunk : '';
+
+    return res;
+  }) as typeof res.end;
+
+  void handler({ res } as never, []);
+
+  return html;
+}
+
+function stoppingAuth(): { readonly seen: unknown[]; readonly auth: App['auth'] } {
+  const seen: unknown[] = [];
+
+  const stop = async (input: unknown) => {
+    seen.push(input);
+
+    throw new Error('stop-after-read');
+  };
+
+  return {
+    seen,
+    auth: {
+      resetPassword: stop,
+      verifyEmailLink: stop,
+      revertEmailChange: stop,
+      invitations: { accept: stop, register: stop },
+    } as unknown as App['auth'],
+  };
+}
+
+async function postedBodies(html: string): Promise<Record<string, unknown>[]> {
+  const loaded = await loadPage(scriptOf(html), specJsonOf(html), '#sekret');
+  const bodies: Record<string, unknown>[] = [];
+
+  for (const click of loaded.clicks) {
+    await click();
+
+    const post = loaded.fetches.at(-1);
+
+    if (post?.body === undefined) throw new Error('missing post');
+
+    bodies.push(JSON.parse(post.body) as Record<string, unknown>);
+  }
+
+  return bodies;
+}
+
 describe('the link page the guides show', () => {
   const shown = linkPageHtml;
-  const served = renderPage(linkPages.reset, LINK_PAGE_NONCE);
 
-  it('is the reset page examples/basic renders', () => {
-    expect(shown).toBe(served);
+  it('is the reset page the example route serves', () => {
+    const get = routeBy(passwordResetRoutes({ auth: {} } as App), 'GET', '/reset-password');
+    const html = htmlFrom(get.handler);
+    const nonce = /<style nonce="([^"]*)"/u.exec(html)?.[1];
+
+    if (nonce === undefined || nonce === '') throw new Error('missing nonce');
+
+    expect(html.replaceAll(nonce, LINK_PAGE_NONCE)).toBe(shown);
     expect(shown).toContain('<meta name="referrer" content="no-referrer">');
     expect(shown).toContain(`<style nonce="${LINK_PAGE_NONCE}">`);
     expect(shown).toContain(`<script nonce="${LINK_PAGE_NONCE}">`);
@@ -191,7 +282,6 @@ describe('the link page the guides show', () => {
     const script = scriptOf(shown);
 
     assertScriptRules(script);
-    assertScriptRules(scriptOf(served));
 
     const spec = specJsonOf(shown);
     const loaded = await loadPage(script, spec, '#sekret');
@@ -231,6 +321,88 @@ describe('the link page the guides show', () => {
     expect(loaded.clicks).toEqual([]);
     expect(loaded.status).toBe('This link is incomplete. Open it again from the email.');
   });
+
+  it('writes a status line when the CSRF fetch fails, and posts nothing', async () => {
+    for (const mode of ['reject', 'http'] as const) {
+      const loaded = await loadPage(scriptOf(shown), specJsonOf(shown), '#sekret', mode);
+
+      expect(loaded.status).toBe(CSRF_STATUS);
+      expect(loaded.clicks).toEqual([]);
+      expect(loaded.fetches.map((call) => call.url)).toEqual(['/api/csrf']);
+      expect(loaded.replaced).toBe('/reset-password?from=mail');
+    }
+  });
+
+  it('gives each route handler the body the page posted, under the same keys', async () => {
+    const { seen, auth } = stoppingAuth();
+    const app = { auth } as App;
+    const session = { id: 'sess' } as Session;
+    const meta = {};
+
+    const read = async (handler: Handler, body: unknown, withSession: Session | null) => {
+      const before = seen.length;
+
+      await expect(handler({ body, meta, session: withSession } as never, [])).rejects.toThrow(
+        'stop-after-read',
+      );
+
+      return seen[before];
+    };
+
+    const [resetBody] = await postedBodies(shown);
+
+    expect(
+      await read(
+        routeBy(passwordResetRoutes(app), 'POST', '/api/password/reset').handler,
+        resetBody,
+        null,
+      ),
+    ).toEqual({
+      token: 'sekret',
+      password: 'typed-value',
+      secondFactor: 'typed-value',
+      meta,
+    });
+
+    const [verifyBody] = await postedBodies(renderPage(linkPages.verify, LINK_PAGE_NONCE));
+
+    expect(
+      await read(
+        routeBy(verifyEmailRoutes(app), 'POST', '/api/verify-email/link').handler,
+        verifyBody,
+        session,
+      ),
+    ).toEqual({ token: 'sekret', session, meta });
+
+    const [acceptBody, registerBody] = await postedBodies(
+      renderPage(linkPages.invite, LINK_PAGE_NONCE),
+    );
+
+    expect(
+      await read(
+        routeBy(invitationRoutes(app), 'POST', '/api/invitations/accept').handler,
+        acceptBody,
+        session,
+      ),
+    ).toEqual({ session, token: 'sekret', meta });
+    expect(
+      await read(
+        routeBy(invitationRoutes(app), 'POST', '/api/invitations/register').handler,
+        registerBody,
+        null,
+      ),
+    ).toEqual({ token: 'sekret', password: 'typed-value', meta });
+
+    const [revertBody] = await postedBodies(renderPage(linkPages.revert, LINK_PAGE_NONCE));
+
+    expect(
+      await read(
+        routeBy(emailChangeRoutes(app), 'POST', '/api/email/change/revert').handler,
+        revertBody,
+        null,
+      ),
+    ).toEqual({ token: 'sekret', meta });
+  });
 });
 
 describe('the link page headers', () => {
@@ -257,6 +429,7 @@ describe('the link page headers', () => {
     expect(/'referrer-policy': '([^']*)'/u.exec(body)?.[1]).toBe(
       linkPageHeaders['referrer-policy'],
     );
+    expect(/'x-frame-options': '([^']*)'/u.exec(body)?.[1]).toBe(linkPageHeaders['x-frame-options']);
     expect(/'x-content-type-options': '([^']*)'/u.exec(body)?.[1]).toBe(
       linkPageHeaders['x-content-type-options'],
     );
@@ -268,6 +441,9 @@ describe('the link page headers', () => {
     );
     expect(linkPageHeaderBlock).toContain(
       `Content-Security-Policy: ${linkPageHeaders['content-security-policy']}`,
+    );
+    expect(linkPageHeaderBlock).toContain(
+      `X-Frame-Options: ${linkPageHeaders['x-frame-options']}`,
     );
     expect(linkPageHeaderBlock).toContain(
       `X-Content-Type-Options: ${linkPageHeaders['x-content-type-options']}`,
@@ -294,21 +470,34 @@ describe('the guides that describe a mailed link page', () => {
     expect(page).toContain('Content-Type');
     expect(page).toContain('Referrer-Policy');
     expect(page).toContain('Content-Security-Policy');
+    expect(page).toContain('X-Frame-Options');
     expect(page).toContain('X-Content-Type-Options');
     expect(page).toContain('Cache-Control');
+    expect(page).toContain(
+      "The clear removes the token from the tab's history entry but not from the mail client or saved global history.",
+    );
+    expect(page).toContain(
+      'No third-party or analytics script may load before the clear (it could read `location.href`).',
+    );
 
     for (const [name, source] of Object.entries(routes)) {
       const spec = linkPages[name as keyof typeof linkPages];
 
-      expect(source).toContain(`'${spec.title}'`);
+      expect(source).toContain('body[LINK_TOKEN_KEY]');
 
       for (const action of spec.actions) {
         expect(source).toContain(`'${action.endpoint}'`);
         expect(page).toContain(action.endpoint);
       }
-
-      for (const field of spec.fields) expect(source).toContain(`'${field.name}'`);
     }
+
+    expect(routes.reset).toContain('body[PASSWORD_FIELD]');
+    expect(routes.reset).toContain('body[SECOND_FACTOR_FIELD]');
+    expect(routes.invite).toContain('body[PASSWORD_FIELD]');
+    expect(routes.reset).toContain('renderPage(RESET_PAGE');
+    expect(routes.verify).toContain('renderPage(VERIFY_PAGE');
+    expect(routes.invite).toContain('renderPage(INVITE_PAGE');
+    expect(routes.revert).toContain('renderPage(REVERT_PAGE');
 
     expect(page).toContain('/reset-password');
     expect(page).toContain('/verify-email');

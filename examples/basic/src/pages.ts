@@ -88,7 +88,8 @@ const SCRIPT = `
   const status = document.getElementById('status');
   const token = location.hash.slice(1);
 
-  // Out of the address bar and the history entry; kept in memory for the click.
+  // Out of the address bar and this tab's history entry. The mail client and
+  // a saved global history still have the link. The token stays in memory.
   history.replaceState(null, '', location.pathname + location.search);
 
   if (!token) {
@@ -96,10 +97,21 @@ const SCRIPT = `
     return;
   }
 
-  const csrf = async () =>
-    (await (await fetch('/api/csrf', { credentials: 'same-origin' })).json()).csrfToken;
+  let csrfToken;
 
-  let csrfToken = await csrf();
+  try {
+    const csrfResponse = await fetch('/api/csrf', { credentials: 'same-origin' });
+
+    if (!csrfResponse.ok) throw new Error('csrf');
+
+    csrfToken = (await csrfResponse.json()).csrfToken;
+
+    if (typeof csrfToken !== 'string' || csrfToken === '') throw new Error('csrf');
+  } catch {
+    status.textContent = 'The page could not load its security token. Reload it and try again.';
+
+    return;
+  }
 
   // The same rule as sameOriginPath in src/pages.ts, checked on the normalized path.
   const target = () => {

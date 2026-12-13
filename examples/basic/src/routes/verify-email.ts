@@ -6,16 +6,11 @@
 // renders a page with a button; the token is spent by the POST the button
 // sends, so a mail scanner that fetches the link spends nothing.
 import { failure, noSession, send, sendPage, str } from '../http';
-import { renderPage, type PageSpec } from '../pages';
+import { renderPage } from '../pages';
 import type { App, Route } from '../types';
+import { LINK_TOKEN_KEY, VERIFY_PAGE } from './link-pages';
 
-const VERIFY_PAGE: PageSpec = {
-  title: 'Verify your email address',
-  intro: 'Press the button to confirm this address. You must be signed in to the account.',
-  fields: [],
-  actions: [{ label: 'Verify my address', endpoint: '/api/verify-email/link', fields: [] }],
-  done: 'Your address is verified.',
-};
+export { VERIFY_PAGE };
 
 export function verifyEmailRoutes({ auth, csrf }: App): Route[] {
   return [
@@ -65,7 +60,11 @@ export function verifyEmailRoutes({ auth, csrf }: App): Route[] {
       method: 'POST',
       path: '/api/verify-email/link',
       handler: async ({ res, session, body, meta }) => {
-        const result = await auth.verifyEmailLink({ token: str(body['token']), session, meta });
+        const result = await auth.verifyEmailLink({
+          token: str(body[LINK_TOKEN_KEY]),
+          session,
+          meta,
+        });
 
         if (!result.ok) return failure(res, result);
         if (!result.value.session) return send(res, 200, { verified: true });

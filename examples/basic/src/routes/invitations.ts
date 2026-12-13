@@ -12,37 +12,17 @@
 // invite are decided in src/auth.ts. The link's token is in the fragment, so
 // no server log or Referer header sees it.
 import { decodeSegment, failure, noSession, send, sendPage, str } from '../http';
-import { renderPage, type PageSpec } from '../pages';
+import { renderPage } from '../pages';
 import type { App, Route } from '../types';
+import { INVITE_PAGE, LINK_TOKEN_KEY, PASSWORD_FIELD } from './link-pages';
+
+export { INVITE_PAGE };
 
 /** /api/orgs/:org/invitations */
 const COLLECTION = /^\/api\/orgs\/([0-9a-f]{16})\/invitations$/u;
 
 /** /api/orgs/:org/invitations/:id */
 const ONE = /^\/api\/orgs\/([0-9a-f]{16})\/invitations\/([^/]+)$/u;
-
-const INVITE_PAGE: PageSpec = {
-  title: 'Join the organisation',
-  intro:
-    'If you are signed in with the invited address, join with it. Otherwise choose a password to create the account.',
-  fields: [
-    {
-      name: 'password',
-      label: 'Password (new accounts)',
-      type: 'password',
-      autocomplete: 'new-password',
-    },
-  ],
-  actions: [
-    { label: 'Join with my account', endpoint: '/api/invitations/accept', fields: [] },
-    {
-      label: 'Create an account and join',
-      endpoint: '/api/invitations/register',
-      fields: ['password'],
-    },
-  ],
-  done: 'You joined the organisation.',
-};
 
 export function invitationRoutes({ auth, csrf }: App): Route[] {
   return [
@@ -108,7 +88,11 @@ export function invitationRoutes({ auth, csrf }: App): Route[] {
       handler: async ({ res, session, body, meta }) => {
         if (!session) return noSession(res);
 
-        const result = await auth.invitations.accept({ session, token: str(body['token']), meta });
+        const result = await auth.invitations.accept({
+          session,
+          token: str(body[LINK_TOKEN_KEY]),
+          meta,
+        });
 
         return result.ok ? send(res, 200, { scope: result.value.scope }) : failure(res, result);
       },
@@ -121,8 +105,8 @@ export function invitationRoutes({ auth, csrf }: App): Route[] {
       path: '/api/invitations/register',
       handler: async ({ res, body, meta }) => {
         const result = await auth.invitations.register({
-          token: str(body['token']),
-          password: str(body['password']),
+          token: str(body[LINK_TOKEN_KEY]),
+          password: str(body[PASSWORD_FIELD]),
           meta,
         });
 

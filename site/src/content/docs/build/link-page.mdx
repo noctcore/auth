@@ -17,7 +17,7 @@ A GET of the page spends nothing. A mail scanner that fetches the link changes n
 ## What the page does
 
 - **The token comes from the fragment.** The script reads `location.hash.slice(1)`. The link looks like `https://app.example/reset-password#<token>`. A fetch of that URL does not send the fragment, so no server, proxy or access log sees the token.
-- **The fragment is cleared before anything is posted.** `history.replaceState` drops it from the address bar and from the history entry. The token stays in memory for the click.
+- **The fragment is cleared before anything is posted.** `history.replaceState` drops it from the address bar. The clear removes the token from the tab's history entry but not from the mail client or saved global history. No third-party or analytics script may load before the clear (it could read `location.href`). The token stays in memory for the click.
 - **The spend is a POST from a click.** On load, and only when a token was present, the page fetches `GET /api/csrf`. The POST that carries the token runs inside the button's click listener, with the header `x-csrf-token`.
 
 An incomplete link, one with no fragment, writes a status line and returns. It fetches nothing and posts nothing.
@@ -52,7 +52,8 @@ Serve the document with these headers. `NONCE` is one value for the whole respon
 - **`Content-Type: text/html; charset=utf-8`.** The body is a document, and the charset is declared so the browser does not guess one.
 - **`Referrer-Policy: no-referrer`.** The page posts with `fetch`, which still sends the real `Origin`. `no-referrer` sends no `Referer`, so the path of this page does not land in another site's logs or in a same-origin subresource. A fragment is already left out of a `Referer`, which is why `same-origin` is enough on a site that also posts plain HTML forms. This page posts with `fetch` only. See [Keep the token out of logs and referrers](/auth/learn/password-reset/#keep-the-token-out-of-logs-and-referrers).
 - **`Content-Security-Policy`.** `default-src 'none'` loads nothing that a later directive does not name. `script-src` and `style-src` allow only this response's nonce, so markup injected into the page cannot run. `connect-src 'self'` allows the CSRF fetch and the POST. `base-uri 'none'` stops a `<base>` tag from sending those requests to another origin. `form-action 'none'` blocks a form navigation, which would not carry `x-csrf-token`. `frame-ancestors 'none'` stops another site from framing the button.
-- **`X-Content-Type-Options: nosniff`.** The browser treats the body as the `Content-Type` says, and does not reinterpret the document as a script or an image.
+- **`X-Frame-Options: DENY`.** The fallback for a browser that ignores `frame-ancestors`. `DENY` refuses every frame, the same rule as `frame-ancestors 'none'`.
+- **`X-Content-Type-Options: nosniff`.** Turns MIME sniffing off. The browser keeps the declared `Content-Type` and does not guess a script, a stylesheet or an image from the bytes, so another page cannot load this URL as a script and run the document.
 - **`Cache-Control: private, no-store`.** `sendPage` calls `enforceNoStore` before `writeHead`. The library's mark is `private, no-store` (`NO_STORE`). A shared cache must not keep a page served to one visitor. See [Caches in front of the app](/auth/learn/trust-proxy-and-client-ips/#caches-in-front-of-the-app).
 
 The document also sets `<meta name="referrer" content="no-referrer">`, the same policy for a client that ignores the response header.
