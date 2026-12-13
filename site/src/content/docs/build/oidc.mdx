@@ -63,7 +63,7 @@ Every `authorize` writes the flow's state to the token store, also for visitors 
 | `providers` | required | `oidc({ ... })`, `google({ ... })`, `github({ ... })`, `discord({ ... })`, or your own `OAuthProvider`. Ids must be unique. |
 | `returnTo` | `{ fallback: '/' }` | `allowed` lists app paths: exact paths, or prefixes ending in `/` (so `/` lets every path through). Anything else becomes `fallback`, which is never a prefix. |
 | `autoLink` | `true` | Link a provider sign-in to an existing account with the same address, under the [linking rules](/auth/learn/account-linking/#the-rule). `false`: existing accounts link only from inside their own session. |
-| `tokens` | `false` | `{ cipher }` keeps the provider's access and refresh tokens, encrypted. |
+| `tokens` | `false` | `{ cipher }` keeps the provider's access and refresh tokens, encrypted. `aesGcmCipher` from `@noctcore/auth/cipher` is the shipped one; see [the cipher](/auth/build/two-factor/#the-store-and-the-cipher). |
 | `http.fetch` | global `fetch` | |
 | `http.timeout` | `'5s'` | Per request, at most a minute. |
 | `http.maxResponseBytes` | 64 KiB | The largest response body read. |

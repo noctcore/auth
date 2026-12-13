@@ -2,6 +2,7 @@ import { createAuth, type Mailer } from '@noctcore/auth';
 import { argon2id } from '@noctcore/auth/argon2';
 import { oauth, oidc } from '@noctcore/auth/oauth';
 import { twoFactor } from '@noctcore/auth/two-factor';
+import { aesGcmCipher } from '@noctcore/auth/cipher';
 import {
   PrismaProviderAccountStore,
   prismaStores,
@@ -10,14 +11,10 @@ import {
 import { redisStores } from '@noctcore/auth-redis';
 import { Redis } from 'ioredis';
 import { prisma } from '../node-server/db';
-import { aesGcmCipher } from '../two-factor/cipher';
 
 const redis = new Redis(process.env.REDIS_URL ?? 'redis://localhost:6379');
 
-const cipher = aesGcmCipher(
-  new Map([['k1', Buffer.from(process.env.SECRET_KEY_K1 ?? '', 'base64')]]),
-  'k1',
-);
+const cipher = aesGcmCipher({ keys: { k1: process.env.SECRET_KEY_K1 ?? '' }, current: 'k1' });
 
 /** The provider accounts: keep this instance to call `unlinkAll` when you delete a user. */
 export const providerAccounts = new PrismaProviderAccountStore({

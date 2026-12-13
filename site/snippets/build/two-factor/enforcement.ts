@@ -4,15 +4,10 @@ import { prismaStores, PrismaTwoFactorStore } from '@noctcore/auth-prisma';
 import { redisStores } from '@noctcore/auth-redis';
 import { twoFactor, type TwoFactorPolicy } from '@noctcore/auth/two-factor';
 import { Redis } from 'ioredis';
-import { aesGcmCipher } from './cipher';
+import { cipher } from './cipher';
 import { prisma } from '../node-server/db';
 
 const redis = new Redis(process.env.REDIS_URL ?? 'redis://localhost:6379');
-
-const cipher = aesGcmCipher(
-  new Map([['k1', Buffer.from(process.env.TOTP_KEY_K1 ?? '', 'base64')]]),
-  'k1',
-);
 
 /** Your tenant's rule: since when it requires a factor, and how long existing members get. */
 export interface TenantRule {

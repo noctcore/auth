@@ -3,11 +3,11 @@ import { apiKeys, NO_DISABLED_ACCOUNTS } from '@noctcore/auth/api-keys';
 import { argon2id } from '@noctcore/auth/argon2';
 import { deviceCode } from '@noctcore/auth/device-code';
 import { twoFactor } from '@noctcore/auth/two-factor';
+import { aesGcmCipher } from '@noctcore/auth/cipher';
 import { PrismaApiKeyStore, prismaStores, PrismaTwoFactorStore } from '@noctcore/auth-prisma';
 import { redisStores } from '@noctcore/auth-redis';
 import { Redis } from 'ioredis';
 import { prisma } from '../node-server/db';
-import { aesGcmCipher } from '../two-factor/cipher';
 
 const redis = new Redis(process.env.REDIS_URL ?? 'redis://localhost:6379');
 
@@ -46,10 +46,7 @@ export function buildAuth(mailer: Mailer) {
           trustedDevice: prisma.authTrustedDevice,
           stepUp: prisma.authStepUp,
         }),
-        cipher: aesGcmCipher(
-          new Map([['k1', Buffer.from(process.env.TOTP_KEY_K1 ?? '', 'base64')]]),
-          'k1',
-        ),
+        cipher: aesGcmCipher({ keys: { k1: process.env.TOTP_KEY_K1 ?? '' }, current: 'k1' }),
         issuer: 'Acme',
       }),
       // Listed before deviceCode: the same createAuth, in this order.

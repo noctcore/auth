@@ -4,8 +4,8 @@ description: Adding TOTP with recovery codes and trusted devices to an app, with
 ---
 
 import { Code } from '@astrojs/starlight/components';
-import KitCode from '../../../components/docs/KitCode.astro';
 import authTs from '../../../../snippets/build/two-factor/auth.ts?raw';
+import cipherTs from '../../../../snippets/build/two-factor/cipher.ts?raw';
 import enforcementTs from '../../../../snippets/build/two-factor/enforcement.ts?raw';
 import loginTs from '../../../../snippets/build/two-factor/login.ts?raw';
 import migrateTs from '../../../../snippets/build/two-factor/migrate.ts?raw';
@@ -18,11 +18,15 @@ The two-factor plugin, `@noctcore/auth/two-factor`, adds a TOTP second factor wi
 The plugin needs a `TwoFactorStore` and a `SecretCipher`.
 
 - **Store.** `PrismaTwoFactorStore` from `@noctcore/auth-prisma` (copy the four two-factor models from its `prisma/auth.prisma` and migrate) or `RedisTwoFactorStore` from `@noctcore/auth-redis`. The factor and the recovery codes are account data, so on Redis keep them only with persistence on. `MemoryTwoFactorStore` from `@noctcore/auth/testing` is for tests. Your own store must pass `twoFactorStoreConformance` (see [Writing a store adapter](/auth/build/store-adapter/)).
-- **Cipher.** The plugin never sees a key. TOTP secrets are encrypted by the cipher you hand it, and only its output is stored. This one uses AES-256-GCM with the user id as associated data, and names its key in each ciphertext so you can rotate:
+- **Cipher.** The plugin never sees a key. TOTP secrets are encrypted by the cipher you hand it, and only its output is stored. `aesGcmCipher` from `@noctcore/auth/cipher` is the one the package ships and tests: AES-256-GCM through WebCrypto (Node, Bun, Deno and edge runtimes), a fresh random IV for every secret, the user id (and for an OAuth token its provider, subject and field) bound as associated data so a ciphertext copied onto another row does not decrypt, and the key id written into each ciphertext so you can rotate:
 
-<KitCode kit="basic" file="src/cipher.ts" region="cipher" />
+<Code code={cipherTs} lang="ts" title="src/cipher.ts" />
 
-Generate each key with `openssl rand -base64 32` and keep it with your other secrets, not in the database the ciphertexts live in. To rotate, add a key, make it current, and the old rows keep decrypting with the old one.
+Generate each key with `openssl rand -base64 32` and keep it with your other secrets, not in the database the ciphertexts live in. A key is base64 or base64url text of exactly 32 bytes, or the bytes themselves; a short, long, padded-with-whitespace, repeated or obviously non-random key is refused when the cipher is built, and no error ever shows the key. To rotate, add a key, make it current, and the old rows keep decrypting with the old one for as long as it stays listed. Every refused ciphertext (moved, tampered, cut short, under a removed key) rejects with the same `SecretCipherError`.
+
+**Copied the cipher this guide used to show?** Its ciphertexts (`<key id>.<iv>.<body>.<tag>`, the user id alone as associated data) are not in the shipped format, and `aesGcmCipher` refuses them. Keep the old function for reading: decrypt each stored secret with it and encrypt it again with `aesGcmCipher` under the same user id, or wrap the two so that encrypt uses the new one and decrypt tries the new one, then the old one, until every row has been written again.
+
+**Bring your own cipher** when the key lives in a KMS or an HSM that encrypts for you: `SecretCipher` is two async functions, `encrypt(secret, context)` and `decrypt(ciphertext, context)`. Bind every field of the context as associated data (or its equivalent, such as an encryption context), so a ciphertext moved to another user does not decrypt.
 
 ## Wiring the plugin
 
