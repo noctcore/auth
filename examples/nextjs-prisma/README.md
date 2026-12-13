@@ -98,7 +98,7 @@ To call the API with a key: make one on the account page, then run `API_KEY=nxk_
 
 - `src/lib/config.ts`: every setting, read and checked once at startup.
 - `src/lib/auth.ts`: the core, its stores (Prisma for users, tokens and the plugins' tables, Redis for sessions and counters), the two-step, API key and GitHub plugins, and `createNextAuth`.
-- `src/lib/cipher.ts`: AES-GCM for the TOTP secrets at rest, under `TOTP_KEY`.
+- `src/lib/auth.ts`: `aesGcmCipher` from `@noctcore/auth/cipher` encrypts the TOTP secrets at rest, under `TOTP_KEY`.
 - `src/lib/proof.ts`: the password-then-code proof one request carries before a sensitive change (`withProof`).
 - `src/lib/two-factor.ts`: passing a sign-in challenge with this browser's remembered-device cookie.
 - `src/lib/github-fetch.ts`: the fetch the GitHub plugin uses; the end-to-end suite points it at a stand-in.
@@ -141,7 +141,7 @@ To call the API with a key: make one on the account page, then run `API_KEY=nxk_
 - Changing the email address, passkeys, and providers other than GitHub (the plugins exist: see the docs).
 - Requiring two-step sign-in for a role (`enforcement`), and an admin screen.
 - Rate limits of its own on the API key route beyond the core's.
-- Key rotation for `TOTP_KEY`: the cipher takes a map of keys, the kit uses one.
+- Key rotation for `TOTP_KEY`: `aesGcmCipher` takes several keys by id, the kit uses one.
 
 ## Tests and updating
 

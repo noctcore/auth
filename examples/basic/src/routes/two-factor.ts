@@ -1,6 +1,6 @@
 // Two-factor (TOTP, recovery codes, trusted devices, step-up), through
 // `auth.twoFactor` (the plugin, src/auth.ts) with `PrismaTwoFactorStore` and an
-// AES-256-GCM cipher for the secrets (src/cipher.ts).
+// AES-256-GCM cipher for the secrets (`aesGcmCipher`, src/auth.ts).
 //
 //   enroll, then confirm      settings: a QR code or secret, then the first code
 //   login challenge           a password login answers `challenge`; the second

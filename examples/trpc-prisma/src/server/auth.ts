@@ -11,6 +11,7 @@ import {
   type UserStore,
 } from '@noctcore/auth';
 import { argon2id } from '@noctcore/auth/argon2';
+import { aesGcmCipher } from '@noctcore/auth/cipher';
 import { twoFactor, type TwoFactorStore } from '@noctcore/auth/two-factor';
 import {
   PrismaCounterStore,
@@ -18,7 +19,6 @@ import {
   PrismaTwoFactorStore,
   prismaStores,
 } from '@noctcore/auth-prisma';
-import { aesGcmCipher } from './cipher';
 import type { AppConfig } from './config';
 import type { Prisma } from './db';
 
@@ -88,7 +88,7 @@ export function buildAuth({ stores, config, mailer, hasher, clock }: BuildAuthOp
     plugins: [
       twoFactor({
         store: twoFactorStore,
-        cipher: aesGcmCipher(new Map([['k1', config.totpKey]]), 'k1'),
+        cipher: aesGcmCipher({ keys: { k1: config.totpKey }, current: 'k1' }),
         issuer: 'noctcore kit',
         // A code proved in the session counts as long as a password proof does.
         stepUpWindow: config.freshAuthAge,

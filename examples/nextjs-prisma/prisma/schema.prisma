@@ -37,7 +37,7 @@ model AuthToken {
   @@index([expiresAt])
 }
 
-// Two-step sign-in: the factor (its secret encrypted by src/lib/cipher.ts),
+// Two-step sign-in: the factor (its secret encrypted by aesGcmCipher, src/lib/auth.ts),
 // the hashed recovery codes, remembered devices and step-up proofs.
 model AuthTwoFactor {
   userId    String   @id

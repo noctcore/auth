@@ -3,6 +3,7 @@
 import { createAuth } from '@noctcore/auth';
 import { apiKeys } from '@noctcore/auth/api-keys';
 import { argon2id } from '@noctcore/auth/argon2';
+import { aesGcmCipher } from '@noctcore/auth/cipher';
 import { deviceCode } from '@noctcore/auth/device-code';
 import { invitations } from '@noctcore/auth/invitations';
 import { membership } from '@noctcore/auth/membership';
@@ -25,7 +26,6 @@ import {
   prismaStores,
 } from '@noctcore/auth-prisma';
 import { redisStores } from '@noctcore/auth-redis';
-import { aesGcmCipher } from './cipher';
 import type { AppOptions } from './options';
 import { mayManage, ROLES } from './roles';
 
@@ -126,7 +126,8 @@ export function buildAuth(options: AppOptions) {
           trustedDevice: options.prisma.authTrustedDevice,
           stepUp: options.prisma.authStepUp,
         }),
-        cipher: aesGcmCipher(new Map([['k1', Buffer.from(options.twoFactorKey, 'base64')]]), 'k1'),
+        // AES-256-GCM bound to the user id; to rotate, add a key and make it current.
+        cipher: aesGcmCipher({ keys: { k1: options.twoFactorKey }, current: 'k1' }),
         issuer: 'Example',
       }),
       membership({
