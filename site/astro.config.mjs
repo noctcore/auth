@@ -103,6 +103,7 @@ export default defineConfig({
             './typedoc/entries/auth.ts',
             './typedoc/entries/argon2.ts',
             './typedoc/entries/password-policy.ts',
+            './typedoc/entries/cipher.ts',
             './typedoc/entries/testing.ts',
             './typedoc/entries/two-factor.ts',
             './typedoc/entries/membership.ts',

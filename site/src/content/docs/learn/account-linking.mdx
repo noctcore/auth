@@ -128,7 +128,7 @@ The plugin's defaults written out. How to wire it, routes included: [Generic OID
 
 **Remove an account whose link failed.** A sign-up creates the account, marks it verified and runs your `afterRegister` hooks before it writes the link. If the link then fails (the subject linked by a concurrent flow, a store error), an ordinary verified account without a password stays behind, and its owner gets in through a password reset. The user store has no delete, so the plugin does not remove it.
 
-**Keep provider tokens unless asked.** Access and refresh tokens are dropped by default. With `tokens: { cipher }` they are kept encrypted, bound to the user, the provider, the subject and the field, inside the plaintext as well as in the cipher's context, so a ciphertext moved to another row, field or table does not open, even with a cipher that binds only the user id.
+**Keep provider tokens unless asked.** Access and refresh tokens are dropped by default. With `tokens: { cipher }` they are kept encrypted, bound to the user, the provider, the subject and the field, inside the plaintext as well as in the cipher's context, so a ciphertext moved to another row, field or table does not open, even with a cipher that binds only the user id. The shipped `aesGcmCipher` (`@noctcore/auth/cipher`) binds every one of those fields as associated data as well.
 
 ## Attack tests
 
