@@ -1,8 +1,11 @@
 import { boolean, pgTable, text, timestamp } from 'drizzle-orm/pg-core';
 import { authUserColumns } from '@noctcore/auth-drizzle';
 
-// The library's tables, exported from your schema so drizzle-kit migrates
-// them with yours. Keep their names: the stores write these tables.
+// The library's tables. A copied migrations/meta holds every one of these in
+// the latest snapshot, so this file exports all six. Leave the two OAuth
+// tables out only when 0001_provider_accounts.sql, meta/0001_snapshot.json
+// and that journal entry are left out together. Keep their names: the stores
+// write these tables.
 export {
   authCounters,
   authSessionEpochs,
@@ -10,7 +13,7 @@ export {
   authTokens,
 } from '@noctcore/auth-drizzle';
 
-// Only with the OAuth plugin: the provider account store's tables.
+// The OAuth tables. Required when the copied meta/ still has 0001.
 export { authProviderAccountOwners, authProviderAccounts } from '@noctcore/auth-drizzle';
 
 // A new user table: the auth columns (id, email, email_verified,
