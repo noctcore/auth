@@ -1,7 +1,8 @@
 // The shipped migrations folder is a drizzle-kit folder: meta/ was generated
 // from src/tables.ts, so generate against that schema writes nothing, and a
-// new column writes one statement that only adds it. The hand-written SQL
-// stays (IF NOT EXISTS, comments); generate diffs the snapshots, not the SQL.
+// new column writes one statement that only adds it. A schema that leaves the
+// OAuth tables out writes DROP TABLE ... CASCADE for them. The hand-written
+// SQL stays (IF NOT EXISTS, comments); generate diffs the snapshots, not the SQL.
 import { spawnSync } from 'node:child_process';
 import {
   cpSync,
@@ -31,6 +32,8 @@ const TABLE_EXPORTS = [
   'authTokens',
 ];
 
+const WITHOUT_OAUTH = ['authCounters', 'authSessionEpochs', 'authSessions', 'authTokens'];
+
 const scratch: string[] = [];
 
 afterEach(() => {
@@ -56,12 +59,121 @@ function copyMigrations(): string {
   return dir;
 }
 
-function writeSchema(dir: string, from: string): string {
+function writeSchema(dir: string, from: string, names: readonly string[] = TABLE_EXPORTS): string {
   const path = join(dir, 'schema.ts');
 
-  writeFileSync(path, `export { ${TABLE_EXPORTS.join(', ')} } from ${JSON.stringify(from)};\n`);
+  writeFileSync(path, `export { ${names.join(', ')} } from ${JSON.stringify(from)};\n`);
 
   return path;
+}
+
+interface JournalRow {
+  idx: number;
+  version: string;
+  when: number;
+  tag: string;
+}
+
+function record(value: unknown): Record<string, unknown> | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
+
+  return value as Record<string, unknown>;
+}
+
+function journalRow(value: unknown): JournalRow | undefined {
+  const row = record(value);
+  const idx = row?.['idx'];
+  const version = row?.['version'];
+  const when = row?.['when'];
+  const tag = row?.['tag'];
+
+  if (
+    typeof idx !== 'number' ||
+    typeof version !== 'string' ||
+    typeof when !== 'number' ||
+    typeof tag !== 'string'
+  ) {
+    return undefined;
+  }
+
+  return { idx, version, when, tag };
+}
+
+/** Tags match the sql basenames in order, idx is 0..n, when increases, dialect and versions agree. */
+function journalProblems(migrations: string): string[] {
+  const parsed: unknown = JSON.parse(
+    readFileSync(join(migrations, 'meta', '_journal.json'), 'utf8'),
+  );
+
+  if (
+    typeof parsed !== 'object' ||
+    parsed === null ||
+    !('version' in parsed) ||
+    !('dialect' in parsed) ||
+    !('entries' in parsed) ||
+    typeof parsed.version !== 'string' ||
+    typeof parsed.dialect !== 'string' ||
+    !Array.isArray(parsed.entries)
+  ) {
+    return ['meta/_journal.json is not a drizzle-kit journal'];
+  }
+
+  const problems: string[] = [];
+
+  const sqlTags = readdirSync(migrations)
+    .filter((name) => name.endsWith('.sql'))
+    .sort()
+    .map((name) => name.slice(0, -'.sql'.length));
+
+  if (parsed.dialect !== 'postgresql') problems.push(`dialect is ${parsed.dialect}`);
+
+  const tags: string[] = [];
+  let previousWhen = Number.NEGATIVE_INFINITY;
+
+  for (const [index, entry] of parsed.entries.entries()) {
+    const row = journalRow(entry);
+
+    if (row === undefined) {
+      problems.push(`entry ${index} is not a journal entry`);
+      continue;
+    }
+
+    tags.push(row.tag);
+
+    if (row.idx !== index) problems.push(`${row.tag} idx is ${row.idx}, not ${index}`);
+
+    if (!(row.when > previousWhen)) problems.push(`${row.tag} when does not increase`);
+
+    previousWhen = row.when;
+
+    if (row.version !== parsed.version) {
+      problems.push(`${row.tag} version ${row.version} is not journal version ${parsed.version}`);
+    }
+
+    const snapshotName = `${String(row.idx).padStart(4, '0')}_snapshot.json`;
+    const snapshotPath = join(migrations, 'meta', snapshotName);
+
+    if (!existsSync(snapshotPath)) {
+      problems.push(`${row.tag} snapshot ${snapshotName} is missing`);
+      continue;
+    }
+
+    const snapshot = record(JSON.parse(readFileSync(snapshotPath, 'utf8')) as unknown);
+    const version = snapshot?.['version'];
+    const dialect = snapshot?.['dialect'];
+
+    if (version !== parsed.version) {
+      problems.push(`${row.tag} snapshot version does not match journal version ${parsed.version}`);
+    }
+
+    if (dialect !== 'postgresql') problems.push(`${row.tag} snapshot dialect is not postgresql`);
+  }
+
+  if (tags.join('\n') !== sqlTags.join('\n')) {
+    problems.push(`tags ${tags.join(', ')} are not the sql files ${sqlTags.join(', ')}`);
+  }
+
+  return problems;
 }
 
 /**
@@ -108,6 +220,8 @@ describe('drizzle-kit snapshots shipped with the migrations', () => {
     const dir = copyMigrations();
     const before = sqlText(join(dir, 'migrations'));
 
+    expect(journalProblems(join(dir, 'migrations'))).toEqual([]);
+
     const output = generate(dir, writeSchema(dir, TABLES), 'should_not_write');
 
     expect(output).toContain('No schema changes, nothing to migrate');
@@ -140,6 +254,51 @@ describe('drizzle-kit snapshots shipped with the migrations', () => {
     expect(after['0002_note_column.sql']?.trim()).toBe(
       'ALTER TABLE "auth_token" ADD COLUMN "note" text;',
     );
+  });
+
+  it(
+    'writes DROP TABLE CASCADE when the schema omits the OAuth tables',
+    { timeout: 60_000 },
+    () => {
+      const dir = copyMigrations();
+      const before = sqlText(join(dir, 'migrations'));
+
+      generate(dir, writeSchema(dir, TABLES, WITHOUT_OAUTH), 'drop_oauth');
+
+      const after = sqlText(join(dir, 'migrations'));
+
+      for (const name of Object.keys(before)) expect(after[name]).toBe(before[name]);
+
+      const created = Object.keys(after).filter((name) => !(name in before));
+
+      expect(created).toHaveLength(1);
+
+      const written = created.map((name) => after[name] ?? '').join('\n');
+
+      expect(written).toContain('DROP TABLE "auth_provider_account_owner" CASCADE;');
+      expect(written).toContain('DROP TABLE "auth_provider_account" CASCADE;');
+    },
+  );
+
+  it('rejects a journal tag that is not the sql basename', () => {
+    const dir = copyMigrations();
+    const journalPath = join(dir, 'migrations', 'meta', '_journal.json');
+    const parsed: unknown = JSON.parse(readFileSync(journalPath, 'utf8'));
+
+    if (typeof parsed !== 'object' || parsed === null || !('entries' in parsed)) {
+      throw new Error('shipped journal has no entries');
+    }
+
+    if (!Array.isArray(parsed.entries)) throw new Error('shipped journal entries are not a list');
+
+    const first = record((parsed.entries as unknown[])[0]);
+
+    if (first === undefined) throw new Error('shipped journal entry has no tag');
+
+    first['tag'] = '0000_renamed';
+    writeFileSync(journalPath, `${JSON.stringify(parsed, null, 2)}\n`);
+
+    expect(journalProblems(join(dir, 'migrations')).join('\n')).toContain('0000_renamed');
   });
 
   // The example kits add their own users table on top of the shipped snapshots.

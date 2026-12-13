@@ -21,7 +21,21 @@ A whole app on these stores and nothing else, NestJS on PostgreSQL with the colu
 
 ## Set it up
 
-1. **Add the tables.** Export the library's tables from your schema file and run `drizzle-kit generate` as usual; the new migration only creates tables. Without drizzle-kit, apply the files in `node_modules/@noctcore/auth-drizzle/migrations/` in order (every statement is `IF NOT EXISTS`); `0001_provider_accounts.sql` is only for the OAuth plugin. That folder also ships drizzle-kit's `meta/` (`_journal.json`, `0000_snapshot.json`, `0001_snapshot.json`). Copy the SQL and the meta files together: `drizzle-kit generate` then continues from those tables instead of creating them again. The snapshots are what generate diffs against. The SQL you apply stays the shipped `IF NOT EXISTS` files. `authTables` (every table the package owns) includes the two OAuth tables, so an app without OAuth that spreads it migrates them too: export the tables one by one, as below, to leave them out. Keep the tables on the connection's `search_path`: the stores name them unqualified.
+1. **Add the tables.** Export the library's tables from your schema file and run `drizzle-kit generate` as usual; the new migration only creates tables. Without drizzle-kit, apply the files in `node_modules/@noctcore/auth-drizzle/migrations/` in order (every statement is `IF NOT EXISTS`). `0001_provider_accounts.sql` is only for the OAuth plugin when you apply the SQL by hand and do not copy `meta/`. That folder also ships drizzle-kit's `meta/` (`_journal.json`, `0000_snapshot.json`, `0001_snapshot.json`). Copy the SQL and the meta files together into a fresh migrations folder: `drizzle-kit generate` then continues from those tables instead of creating them again. The snapshots are what generate diffs against. The SQL you apply stays the shipped `IF NOT EXISTS` files. Keep the tables on the connection's `search_path`: the stores name them unqualified.
+
+<Aside type="caution" title="Copying meta/ drops tables your schema does not export">
+  Copy `migrations/` only into a fresh folder. Copying over an existing `drizzle/meta` overwrites the app's own snapshots and journal.
+
+  The latest snapshot holds every library table. After you copy `meta/`, the schema file exports all of them:
+
+  `export { authCounters, authProviderAccountOwners, authProviderAccounts, authSessionEpochs, authSessions, authTokens } from '@noctcore/auth-drizzle';`
+
+  An app without OAuth either still exports `authProviderAccounts` and `authProviderAccountOwners`, or removes the `0001_provider_accounts` entry from `_journal.json` and deletes `0001_snapshot.json` together with `0001_provider_accounts.sql`. The shipped journal lists `0001`, so `migrate()` fails when that SQL was skipped and the entry remains. A schema that leaves the OAuth tables out while the snapshot still holds them makes `drizzle-kit generate` write `DROP TABLE "auth_provider_account_owner" CASCADE;` and `DROP TABLE "auth_provider_account" CASCADE;`. A schema that exports only the app's own table drops all six auth tables after the rename prompt.
+
+  `packages/auth-drizzle/tests/drizzle-kit-snapshots.test.ts` proves both: a schema that exports every table generates nothing, and a schema that leaves the two OAuth tables out generates those `DROP TABLE ... CASCADE` statements.
+</Aside>
+
+`authTables` is every table the package owns, the two OAuth tables included, so spreading it is the full export the copied snapshot expects. Exporting only the four non-OAuth tables is safe when `0001_provider_accounts.sql`, `meta/0001_snapshot.json` and that journal entry were left out together.
 
 <Code code={schemaTs} lang="ts" title="src/schema.ts" />
 

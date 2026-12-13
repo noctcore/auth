@@ -25,9 +25,15 @@
  * - Drizzle: a kit that depends on `@noctcore/auth-drizzle` must hold the
  *   shipped migrations, every file byte for byte (line endings aside), in some
  *   folder; a shipped `down/` file, when the kit copied one, must match too.
- *   The same folder must hold each shipped `meta/*_snapshot.json` byte for
- *   byte. The journal is the kit's: it lists the shipped tags and then the
- *   kit's own, so it is not compared. A copy renumbered or renamed, or
+ *   A snapshot is compared only for a journal entry whose tag is a shipped
+ *   tag, and the file compared is the kit's own index
+ *   (`meta/0000_snapshot.json` for idx 0), not the package's index. A kit tag
+ *   that is not a package tag (`0002_users`) is not compared, and a package
+ *   tag the kit journal does not list is not required. A later package file
+ *   that shares an index with the kit's own table is therefore not that
+ *   snapshot: the kit copies the new SQL as its next number and regenerates
+ *   the snapshot with drizzle-kit. The journal's `when` values are the kit's
+ *   and are not compared. A copy of an up file renumbered or renamed, or
  *   drizzle-kit's own generated names (`0000_brave_wolf.sql`), do not count.
  *   A kit that generates its own migrations from the exported tables instead
  *   declares a check of its own in its package.json,
@@ -363,10 +369,72 @@ export function shippedSnapshots(root: string = ROOT): Map<string, string> {
   );
 }
 
+/** One drizzle-kit journal entry the snapshot check can match on. */
+interface SnapshotTag {
+  idx: number;
+  tag: string;
+}
+
+function record(value: unknown): Record<string, unknown> | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
+
+  return value as Record<string, unknown>;
+}
+
+/** Journal entries with a numeric `idx` and a string `tag`, or undefined when the file is not a journal. */
+function snapshotTags(value: unknown): SnapshotTag[] | undefined {
+  const raw = record(value)?.['entries'];
+
+  if (!Array.isArray(raw)) return undefined;
+
+  const tags: SnapshotTag[] = [];
+
+  for (const entry of raw as unknown[]) {
+    const row = record(entry);
+    const idx = row?.['idx'];
+    const tag = row?.['tag'];
+
+    if (typeof idx !== 'number' || typeof tag !== 'string') return undefined;
+
+    tags.push({ idx, tag });
+  }
+
+  return tags;
+}
+
+/**
+ * The shipped snapshots as `journal tag -> text`. The bytes come from the
+ * package journal's own index. A kit then looks up the same tag at its index.
+ */
+export function shippedSnapshotByTag(root: string = ROOT): Map<string, string> {
+  const snapshots = shippedSnapshots(root);
+  const journalPath = join(root, SHIPPED_MIGRATIONS, 'meta', '_journal.json');
+  const tags = snapshotTags(JSON.parse(readFileSync(journalPath, 'utf8')) as unknown);
+
+  if (tags === undefined) {
+    throw new Error(`${SHIPPED_MIGRATIONS}/meta/_journal.json is not a drizzle-kit journal`);
+  }
+
+  const byTag = new Map<string, string>();
+
+  for (const { idx, tag } of tags) {
+    const name = `meta/${String(idx).padStart(4, '0')}_snapshot.json`;
+    const text = snapshots.get(name);
+
+    if (text === undefined) throw new Error(`${SHIPPED_MIGRATIONS}/${name} is missing for ${tag}`);
+
+    byTag.set(tag, text);
+  }
+
+  return byTag;
+}
+
 /**
  * Differences between the shipped migrations and the copies in a kit's folders,
  * empty when every copy matches. With `required`, a kit that holds no copy at
- * all (no folder with a shipped file name) fails too.
+ * all (no folder with a shipped file name) fails too. `snapshots` is
+ * `journal tag -> snapshot text`: each kit journal entry whose tag is in the
+ * map must hold that text at the kit's own index. An empty map skips the journal.
  */
 export function migrationDrift(
   shipped: ReadonlyMap<string, string>,
@@ -405,13 +473,44 @@ export function migrationDrift(
       }
     }
 
-    for (const [name, text] of snapshots) {
+    if (snapshots.size === 0) continue;
+
+    const journalPath = join(folder, 'meta', '_journal.json');
+    const shownJournal = `${shownFolder}/meta/_journal.json`;
+
+    if (!existsSync(journalPath)) {
+      problems.push(`${shownJournal} is missing`);
+      continue;
+    }
+
+    let parsed: unknown;
+
+    try {
+      parsed = JSON.parse(readFileSync(journalPath, 'utf8')) as unknown;
+    } catch {
+      parsed = undefined;
+    }
+
+    const tags = snapshotTags(parsed);
+
+    if (tags === undefined) {
+      problems.push(`${shownJournal} is not a drizzle-kit journal`);
+      continue;
+    }
+
+    for (const { idx, tag } of tags) {
+      const text = snapshots.get(tag);
+
+      if (text === undefined) continue;
+
+      const name = `meta/${String(idx).padStart(4, '0')}_snapshot.json`;
       const path = join(folder, name);
       const shown = `${shownFolder}/${name}`;
 
       if (!existsSync(path)) problems.push(`${shown} is missing`);
-      else if (normalize(readFileSync(path, 'utf8')) !== text)
-        problems.push(`${shown} differs from ${SHIPPED_MIGRATIONS}/${name}`);
+      else if (normalize(readFileSync(path, 'utf8')) !== text) {
+        problems.push(`${shown} differs from the shipped snapshot for ${tag}`);
+      }
     }
   }
 
@@ -508,7 +607,7 @@ export function kitDrift(kitRoot: string, root: string = ROOT): string[] {
       kitRoot,
       files(kitRoot, '.sql'),
       depends('@noctcore/auth-drizzle') && declared.script === undefined,
-      shippedSnapshots(root),
+      shippedSnapshotByTag(root),
     ),
   );
 

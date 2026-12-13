@@ -15,6 +15,7 @@ import {
   SHIPPED_PRISMA,
   stripComment,
   shippedMigrations,
+  shippedSnapshotByTag,
   shippedSnapshots,
   storeModels,
 } from './kit-schemas.js';
@@ -153,16 +154,30 @@ describe('migrationDrift', () => {
     expect(names.some((name) => name.endsWith('_journal.json'))).toBe(false);
   });
 
-  test('a copy of the SQL must hold the shipped snapshots byte for byte', () => {
+  test('shipped snapshots are keyed by the package journal tag', () => {
+    const byTag = shippedSnapshotByTag(ROOT);
+
+    expect(byTag.has('0000_auth_tables')).toBe(true);
+    expect(byTag.has('0001_provider_accounts')).toBe(true);
+
+    expect(byTag.get('0000_auth_tables')).toBe(
+      shippedSnapshots(ROOT).get('meta/0000_snapshot.json'),
+    );
+  });
+
+  test('a copy of the SQL compares snapshots by journal tag, at the kit index', () => {
     const snapshots = new Map([
-      ['meta/0000_snapshot.json', '{}\n'],
-      ['meta/0001_snapshot.json', '{}\n'],
+      ['0000_auth_tables', '{ "zero": true }\n'],
+      ['0001_provider_accounts', '{ "one": true }\n'],
+      ['0002_extra', '{ "package-two": true }\n'],
     ]);
+
+    const journal = (entries: { idx: number; tag: string }[]): string =>
+      `${JSON.stringify({ version: '7', dialect: 'postgresql', entries })}\n`;
 
     kit({ 'drizzle/0000_a.sql': 'one\n', 'drizzle/0001_b.sql': 'two\n' }, (dir, found) => {
       expect(migrationDrift(up, dir, found, false, snapshots)).toEqual([
-        'drizzle/meta/0000_snapshot.json is missing',
-        'drizzle/meta/0001_snapshot.json is missing',
+        'drizzle/meta/_journal.json is missing',
       ]);
     });
 
@@ -170,12 +185,77 @@ describe('migrationDrift', () => {
       {
         'drizzle/0000_a.sql': 'one\n',
         'drizzle/0001_b.sql': 'two\n',
-        'drizzle/meta/0000_snapshot.json': '{}\n',
-        'drizzle/meta/0001_snapshot.json': '{ "id": 1 }\n',
+        'drizzle/meta/_journal.json': 'not json',
       },
       (dir, found) => {
         expect(migrationDrift(up, dir, found, false, snapshots)).toEqual([
-          'drizzle/meta/0001_snapshot.json differs from packages/auth-drizzle/migrations/meta/0001_snapshot.json',
+          'drizzle/meta/_journal.json is not a drizzle-kit journal',
+        ]);
+      },
+    );
+
+    kit(
+      {
+        'drizzle/0000_a.sql': 'one\n',
+        'drizzle/0001_b.sql': 'two\n',
+        'drizzle/meta/_journal.json': journal([
+          { idx: 0, tag: '0000_auth_tables' },
+          { idx: 1, tag: '0001_provider_accounts' },
+        ]),
+        'drizzle/meta/0000_snapshot.json': '{ "zero": true }\n',
+        'drizzle/meta/0001_snapshot.json': '{ "changed": true }\n',
+      },
+      (dir, found) => {
+        expect(migrationDrift(up, dir, found, false, snapshots)).toEqual([
+          'drizzle/meta/0001_snapshot.json differs from the shipped snapshot for 0001_provider_accounts',
+        ]);
+      },
+    );
+
+    // A simulated package 0002 shares the kit's snapshot index. The kit tag
+    // 0002_users is not a package tag, so its file is not compared, and the
+    // package tag 0002_extra is not required because the journal does not list it.
+    kit(
+      {
+        'drizzle/0000_a.sql': 'one\n',
+        'drizzle/0001_b.sql': 'two\n',
+        'drizzle/meta/_journal.json': journal([
+          { idx: 0, tag: '0000_auth_tables' },
+          { idx: 1, tag: '0001_provider_accounts' },
+          { idx: 2, tag: '0002_users' },
+        ]),
+        'drizzle/meta/0000_snapshot.json': '{ "zero": true }\n',
+        'drizzle/meta/0001_snapshot.json': '{ "one": true }\n',
+        'drizzle/meta/0002_snapshot.json': '{ "users": true }\n',
+      },
+      (dir, found) => {
+        expect(migrationDrift(up, dir, found, false, snapshots)).toEqual([]);
+      },
+    );
+
+    kit(
+      {
+        'drizzle/0000_a.sql': 'one\n',
+        'drizzle/0001_b.sql': 'two\n',
+        'drizzle/meta/_journal.json': journal([{ idx: 3, tag: '0000_auth_tables' }]),
+        'drizzle/meta/0000_snapshot.json': '{ "not this file": true }\n',
+        'drizzle/meta/0003_snapshot.json': '{ "zero": true }\n',
+      },
+      (dir, found) => {
+        expect(migrationDrift(up, dir, found, false, snapshots)).toEqual([]);
+      },
+    );
+
+    kit(
+      {
+        'drizzle/0000_a.sql': 'one\n',
+        'drizzle/0001_b.sql': 'two\n',
+        'drizzle/meta/_journal.json': journal([{ idx: 3, tag: '0000_auth_tables' }]),
+        'drizzle/meta/0000_snapshot.json': '{ "zero": true }\n',
+      },
+      (dir, found) => {
+        expect(migrationDrift(up, dir, found, false, snapshots)).toEqual([
+          'drizzle/meta/0003_snapshot.json is missing',
         ]);
       },
     );
@@ -290,6 +370,10 @@ describe('kitDrift on a Drizzle kit', () => {
         `drizzle/${name}`,
         text,
       ]),
+    ),
+    'drizzle/meta/_journal.json': readFileSync(
+      join(ROOT, 'packages/auth-drizzle/migrations/meta/_journal.json'),
+      'utf8',
     ),
   };
 

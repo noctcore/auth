@@ -4,22 +4,36 @@
 
 [Drizzle ORM](https://orm.drizzle.team/) user and one-time token stores for [`@noctcore/auth`](https://github.com/noctcore/auth), PostgreSQL session and counter stores for apps without Redis, and the OAuth plugin's provider account store. `drizzleStores` returns the `DrizzleUserStore` and `DrizzleTokenStore`. PostgreSQL only, on node-postgres or postgres.js. Drizzle `>=0.44.4 <1` is a peer dependency.
 
-1. Export the library's tables from your schema file and migrate (drizzle-kit picks them up), or copy `node_modules/@noctcore/auth-drizzle/migrations/` and apply the `.sql` files in order. The copy includes `meta/` (`_journal.json` and a snapshot per file), so a later `drizzle-kit generate` continues from those tables:
+1. Export the library's tables from your schema file and migrate (drizzle-kit picks them up), or copy `node_modules/@noctcore/auth-drizzle/migrations/` into a fresh migrations folder and apply the `.sql` files in order. Copy only into a fresh folder: copying over an existing `drizzle/meta` overwrites the app's own snapshots and journal. The copy includes `meta/` (`_journal.json` and a snapshot per file). Copying `meta/` means the schema file exports every table the latest snapshot holds:
+
+```ts
+export {
+  authCounters,
+  authProviderAccountOwners,
+  authProviderAccounts,
+  authSessionEpochs,
+  authSessions,
+  authTokens,
+} from '@noctcore/auth-drizzle';
+```
+
+An app without OAuth either still exports `authProviderAccounts` and `authProviderAccountOwners`, or deletes `0001_provider_accounts.sql` and `meta/0001_snapshot.json` and removes that tag from `_journal.json`, all three together. The shipped journal lists `0001`, so `migrate()` fails when the SQL was skipped and the entry remains. Leaving a snapshotted table out of the schema makes `drizzle-kit generate` write `DROP TABLE ... CASCADE`: omitting the OAuth tables writes `DROP TABLE "auth_provider_account_owner" CASCADE;` and `DROP TABLE "auth_provider_account" CASCADE;`, and a schema that exports only the app's own table drops all six. `packages/auth-drizzle/tests/drizzle-kit-snapshots.test.ts` proves a schema that exports every table generates nothing, and that omitting the OAuth tables generates those two `DROP TABLE` statements.
 
 ```ts
 // db/schema.ts
 import { pgTable, text } from 'drizzle-orm/pg-core';
 import { authUserColumns } from '@noctcore/auth-drizzle';
 
+// All six when meta/ was copied. Without OAuth, leave the two provider
+// exports out only together with 0001's SQL, snapshot and journal entry.
 export { authCounters, authSessionEpochs, authSessions, authTokens } from '@noctcore/auth-drizzle';
-// With the OAuth plugin:
 export { authProviderAccountOwners, authProviderAccounts } from '@noctcore/auth-drizzle';
 
 // A new user table: the auth columns next to your own.
 export const users = pgTable('users', { ...authUserColumns(), name: text('name') });
 ```
 
-`authTables` (every table the package owns) includes the two OAuth tables, so an app without OAuth that spreads it migrates them too: export the tables one by one to leave them out.
+`authTables` is every table the package owns, the two OAuth tables included. Spreading it is the full export. Exporting the four non-OAuth tables one by one is safe only when `0001` was not copied.
 
 2. Hand the stores your database:
 
@@ -79,7 +93,7 @@ const providerAccounts = new DrizzleProviderAccountStore({ db });
 
 ## Migrations
 
-`migrations/0000_auth_tables.sql` creates the token, session and counter tables and `migrations/0001_provider_accounts.sql` the OAuth tables (new tables only, every statement `IF NOT EXISTS`); the files in `migrations/down/` remove them (kept out of `migrations/`, so a runner that applies every `.sql` file there never runs them). `migrations/meta/` is the drizzle-kit journal and the snapshot of each of those files, generated from the package schema, so `drizzle-kit generate` can continue from a copy of the folder. A later release only adds. Check your own migrations in CI, to catch one that would break or empty the library's tables by mistake:
+`migrations/0000_auth_tables.sql` creates the token, session and counter tables and `migrations/0001_provider_accounts.sql` the OAuth tables (new tables only, every statement `IF NOT EXISTS`); the files in `migrations/down/` remove them (kept out of `migrations/`, so a runner that applies every `.sql` file there never runs them). `migrations/meta/` is the drizzle-kit journal and the snapshot of each of those files, generated from the package schema, so `drizzle-kit generate` can continue from a copy of the folder into a fresh migrations folder. Copying `meta/` means the schema exports every table in the latest snapshot. An app without OAuth that skips `0001_provider_accounts.sql` also removes that journal entry and deletes `0001_snapshot.json`. A schema that leaves a snapshotted table out makes generate write `DROP TABLE ... CASCADE`. Do not copy `meta/` over an existing `drizzle/meta`: that overwrites the app's own snapshots and journal. A later release only adds. Check your own migrations in CI, to catch one that would break or empty the library's tables by mistake:
 
 ```sh
 npx auth-drizzle-check-migrations drizzle/ --user-table users
