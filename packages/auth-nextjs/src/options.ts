@@ -41,6 +41,8 @@ export interface NextApiKeyFlows {
  */
 export interface NextAuthCore<U extends AuthUser = AuthUser, A = unknown> {
   readonly cookieName: string;
+  /** Name of the trusted-device cookie (`__Host-device` when secure). Missing on a hand-made stand-in: derived from `cookieName`. */
+  readonly deviceCookieName?: string;
   readSessionToken(cookieHeader: string | null | undefined): string | null;
   readDeviceToken(cookieHeader: string | null | undefined): string | null;
   validateRequest(input: {
@@ -58,6 +60,11 @@ export interface NextAuthCore<U extends AuthUser = AuthUser, A = unknown> {
    * they are missing.
    */
   readonly apiKeys?: NextApiKeyFlows;
+  /**
+   * The two-factor plugin's flows, when `createAuth` installed `twoFactor(...)`.
+   * Read only for `trustedDeviceCookieName` so `setCookie` refuses overwriting it.
+   */
+  readonly twoFactor?: { readonly trustedDeviceCookieName?: string };
   readonly context: {
     readonly users: { findById(id: string): Promise<U | null> };
     readonly clock: Clock;

@@ -46,10 +46,11 @@ export interface SessionWriter {
   /**
    * Writes a core `CookieSpec` (such as an OAuth state cookie from
    * `authorizeLink`) with its exact attributes (`httpOnly`, `secure`,
-   * `sameSite`, `path`, `maxAge` and any `__Host-` prefix). Refuses the
-   * session, trusted-device, CSRF and pre-session cookie names with an
-   * `AuthConfigError`: use `setSession` or `signOut` for those so the CSRF
-   * binding stays in step.
+   * `sameSite`, `path`, `maxAge` and any `__Host-` prefix). As a guard rail
+   * against app mistakes, refuses malformed names, paths or values and the
+   * session, trusted-device, two-factor remembered-device, CSRF and
+   * pre-session cookie names with an `AuthConfigError`: use `setSession` or
+   * `signOut` for those so the CSRF binding stays in step.
    */
   readonly setCookie: (spec: CookieSpec) => void;
   /**
@@ -78,6 +79,18 @@ export function blankSessionCookie(options: ResolvedOptions, sameSite: SameSite)
   };
 }
 
+const COOKIE_NAME = /^(?:__(?:Host|Secure)-)?[A-Za-z0-9][A-Za-z0-9_-]*$/u;
+
+function hasControl(text: string): boolean {
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+
+    if (code < 0x20 || code === 0x7f) return true;
+  }
+
+  return false;
+}
+
 export function sessionWriter(
   scope: RequestScope,
   options: ResolvedOptions,
@@ -85,18 +98,35 @@ export function sessionWriter(
 ): SessionWriter {
   const reserved = new Set([
     options.auth.cookieName,
-    sessionCookieName({ name: 'device', secure: options.secure }),
+    options.auth.deviceCookieName ?? sessionCookieName({ name: 'device', secure: options.secure }),
+    options.auth.twoFactor?.trustedDeviceCookieName ??
+      sessionCookieName({ name: 'two-factor-device', secure: options.secure }),
     options.csrf.cookieName,
     options.csrf.preSessionCookieName,
   ]);
 
   return {
     setCookie: (spec) => {
-      const name = spec.name.trim();
-
-      if (reserved.has(name))
+      if (!COOKIE_NAME.test(spec.name))
         throw new AuthConfigError(
-          `setCookie cannot write ${name}: use setSession or signOut for the session, device and CSRF cookies`,
+          'setCookie cookie name must be letters, digits, `_` and `-` with an optional `__Host-` or `__Secure-` prefix',
+        );
+
+      if (reserved.has(spec.name))
+        throw new AuthConfigError(
+          `setCookie cannot write ${spec.name}: use setSession or signOut for the session, device and CSRF cookies`,
+        );
+
+      const { path } = spec.attributes;
+
+      if (!path.startsWith('/') || path.includes(';') || hasControl(path))
+        throw new AuthConfigError(
+          'setCookie cookie path must start with `/` and contain no `;` or control characters',
+        );
+
+      if (spec.value.includes(';') || hasControl(spec.value))
+        throw new AuthConfigError(
+          'setCookie cookie value must contain no `;` or control characters',
         );
 
       scope.setCookie(spec);

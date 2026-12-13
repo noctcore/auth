@@ -61,6 +61,8 @@ NextAuthCore [interface]<U extends AuthUser = AuthUser, A = unknown>
     readonly apiKeys?: NextApiKeyFlows
     readonly context: { readonly users: { findById(id: string): Promise<U | null>; }; readonly clock: Clock; readonly logger: { error(message: string, context?: Record<string, unknown>): void; }; /** * The session cookie config. The CSRF, pre-session and blank session * cookies take their `SameSite` from it, per request `Origin`, exactly as * the session cookie does. Missing (a hand-made stand-in): `Lax`. */ readonly cookie?: SessionCookieConfig; }
     readonly cookieName: string
+    readonly deviceCookieName?: string
+    readonly twoFactor?: { readonly trustedDeviceCookieName?: string; }
     requireFreshAuth(session: StoredSession<A>): AuthResult<void>
     validateRequest(input: { token: string | null | undefined; meta?: RequestMeta; }): Promise<AuthResult<ValidatedSession<A>>>
 NextAuthOptions [interface]<U extends AuthUser = AuthUser, A = unknown>
