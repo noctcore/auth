@@ -4,7 +4,7 @@
 // stores, hashing, breach checks).
 import { existsSync, readFileSync } from 'node:fs';
 import { builtinModules } from 'node:module';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
@@ -60,10 +60,12 @@ async function bundleForBrowser(entryPoint: string): Promise<{
         name: 'record-externals',
         setup(b) {
           b.onResolve({ filter: /^[^./]/ }, (args) => {
+            if (args.kind === 'entry-point') return undefined;
+
             if (
               args.path.startsWith('node:') ||
               BUILTINS.has(args.path) ||
-              !args.path.startsWith('/')
+              !isAbsolute(args.path)
             ) {
               externals.add(args.path);
 
