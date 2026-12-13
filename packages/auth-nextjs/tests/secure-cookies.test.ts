@@ -3,6 +3,7 @@
 // object a Server Action's `cookies()` writes to), with secure cookies on.
 // The prefix only holds with `Secure`, `Path=/` and no `Domain`; a browser
 // drops a `__Host-` cookie that lacks any of them.
+import type { CookieSpec } from '@noctcore/auth';
 import { describe, expect, it } from 'vitest';
 import { writtenByNext } from './next-request';
 import { Browser, EMAIL, META, PASSWORD, setup } from './support';
@@ -94,5 +95,106 @@ describe('secure cookies through the Next.js serializer', () => {
     const cookies = hostCookies(response.headers.getSetCookie());
 
     expect([...cookies.keys()].sort()).toEqual(['__Host-csrf', '__Host-presession']);
+  });
+
+  it('writes every CookieSpec field through setCookie as the core specified', async () => {
+    const { next } = setup({}, { secure: true });
+
+    const specs: readonly CookieSpec[] = [
+      // OAuth state cookie: __Host-, HttpOnly, Secure, SameSite=Lax, Path=/, Max-Age=600.
+      {
+        name: '__Host-oauth-state',
+        value: 'state.verifier.nonce',
+        attributes: { httpOnly: true, secure: true, sameSite: 'lax', path: '/', maxAge: 600 },
+      },
+      // Clearing a cookie: Max-Age=0.
+      {
+        name: '__Host-oauth-clear',
+        value: '',
+        attributes: { httpOnly: true, secure: true, sameSite: 'strict', path: '/', maxAge: 0 },
+      },
+      // Browser-session cookie: no maxAge, so neither Max-Age nor Expires is emitted.
+      {
+        name: '__Host-browser-only',
+        value: 'ephemeral',
+        attributes: { httpOnly: false, secure: true, sameSite: 'none', path: '/' },
+      },
+      // Unprefixed non-secure cookie with a narrower path.
+      {
+        name: 'oauth-state',
+        value: 'dev-token',
+        attributes: {
+          httpOnly: true,
+          secure: false,
+          sameSite: 'lax',
+          path: '/auth/callback',
+          maxAge: 120,
+        },
+      },
+    ];
+
+    const writeAll = next.action(
+      async ({ setCookie }, _form: FormData) => {
+        for (const spec of specs) setCookie(spec);
+
+        return { ok: true as const };
+      },
+      { session: 'optional' },
+    );
+
+    const visitor = new Browser();
+
+    await visitor.fetch(next.route(() => new Response('page'), { session: 'optional' }));
+    await visitor.act(writeAll, [visitor.form()] as const);
+
+    const lines = writtenByNext();
+    const byName = new Map(lines.map((line) => [parse(line).name, { line, ...parse(line) }]));
+
+    expect([...byName.keys()].sort()).toEqual([
+      '__Host-browser-only',
+      '__Host-oauth-clear',
+      '__Host-oauth-state',
+      'oauth-state',
+    ]);
+
+    const state = byName.get('__Host-oauth-state');
+
+    expect(state?.line).toContain('__Host-oauth-state=state.verifier.nonce');
+    expect(state?.attributes.has('httponly')).toBe(true);
+    expect(state?.attributes.has('secure')).toBe(true);
+    expect(state?.attributes.get('samesite')).toBe('lax');
+    expect(state?.attributes.get('path')).toBe('/');
+    expect(state?.attributes.get('max-age')).toBe('600');
+    expect(state?.attributes.has('domain')).toBe(false);
+
+    const cleared = byName.get('__Host-oauth-clear');
+
+    expect(cleared?.attributes.has('httponly')).toBe(true);
+    expect(cleared?.attributes.has('secure')).toBe(true);
+    expect(cleared?.attributes.get('samesite')).toBe('strict');
+    expect(cleared?.attributes.get('path')).toBe('/');
+    expect(cleared?.attributes.get('max-age')).toBe('0');
+    expect(cleared?.attributes.has('domain')).toBe(false);
+
+    const ephemeral = byName.get('__Host-browser-only');
+
+    expect(ephemeral?.line).toContain('__Host-browser-only=ephemeral');
+    expect(ephemeral?.attributes.has('httponly')).toBe(false);
+    expect(ephemeral?.attributes.has('secure')).toBe(true);
+    expect(ephemeral?.attributes.get('samesite')).toBe('none');
+    expect(ephemeral?.attributes.get('path')).toBe('/');
+    expect(ephemeral?.attributes.has('max-age')).toBe(false);
+    expect(ephemeral?.attributes.has('expires')).toBe(false);
+    expect(ephemeral?.attributes.has('domain')).toBe(false);
+
+    const dev = byName.get('oauth-state');
+
+    expect(dev?.line).toContain('oauth-state=dev-token');
+    expect(dev?.attributes.has('httponly')).toBe(true);
+    expect(dev?.attributes.has('secure')).toBe(false);
+    expect(dev?.attributes.get('samesite')).toBe('lax');
+    expect(dev?.attributes.get('path')).toBe('/auth/callback');
+    expect(dev?.attributes.get('max-age')).toBe('120');
+    expect(dev?.attributes.has('domain')).toBe(false);
   });
 });
