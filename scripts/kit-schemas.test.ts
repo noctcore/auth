@@ -282,6 +282,90 @@ describe('migrationDrift', () => {
       expect(migrationDrift(up, dir, found, true)).toEqual([]);
     });
   });
+
+  test('a later shipped file may live under the kits next journal tag', () => {
+    const later = new Map([
+      ['0000_a.sql', 'one\n'],
+      ['0001_b.sql', 'two\n'],
+      ['0002_foo.sql', 'create foo\n'],
+    ]);
+
+    const snapshots = new Map([
+      ['0000_a', '{ "zero": true }\n'],
+      ['0001_b', '{ "one": true }\n'],
+      ['0002_foo', '{ "package foo, no users": true }\n'],
+    ]);
+
+    const journal = (entries: { idx: number; tag: string }[]): string =>
+      `${JSON.stringify({ version: '7', dialect: 'postgresql', entries })}\n`;
+
+    // The Nest layout after a package 0002: 0002 stays the kit's users migration,
+    // and the package SQL lives at the next number. Its snapshot is regenerated
+    // (it knows about users) and is not the package snapshot.
+    kit(
+      {
+        'drizzle/0000_a.sql': 'one\n',
+        'drizzle/0001_b.sql': 'two\n',
+        'drizzle/0002_users.sql': 'create users\n',
+        'drizzle/0003_foo.sql': 'create foo\r\n',
+        'drizzle/meta/_journal.json': journal([
+          { idx: 0, tag: '0000_a' },
+          { idx: 1, tag: '0001_b' },
+          { idx: 2, tag: '0002_users' },
+          { idx: 3, tag: '0003_foo' },
+        ]),
+        'drizzle/meta/0000_snapshot.json': '{ "zero": true }\n',
+        'drizzle/meta/0001_snapshot.json': '{ "one": true }\n',
+        'drizzle/meta/0002_snapshot.json': '{ "users": true }\n',
+        'drizzle/meta/0003_snapshot.json': '{ "foo and users": true }\n',
+      },
+      (dir, found) => {
+        expect(migrationDrift(later, dir, found, true, snapshots)).toEqual([]);
+      },
+    );
+
+    // The same bytes in a file the journal does not name still do not count.
+    kit(
+      {
+        'drizzle/0000_a.sql': 'one\n',
+        'drizzle/0001_b.sql': 'two\n',
+        'drizzle/0003_foo.sql': 'create foo\n',
+        'drizzle/meta/_journal.json': journal([
+          { idx: 0, tag: '0000_a' },
+          { idx: 1, tag: '0001_b' },
+        ]),
+        'drizzle/meta/0000_snapshot.json': '{ "zero": true }\n',
+        'drizzle/meta/0001_snapshot.json': '{ "one": true }\n',
+      },
+      (dir, found) => {
+        expect(migrationDrift(later, dir, found, true, snapshots)).toEqual([
+          'drizzle/0002_foo.sql is missing',
+        ]);
+      },
+    );
+
+    // Keeping the package tag at the kit's next index still compares that snapshot.
+    kit(
+      {
+        'drizzle/0000_a.sql': 'one\n',
+        'drizzle/0001_b.sql': 'two\n',
+        'drizzle/0002_foo.sql': 'create foo\n',
+        'drizzle/meta/_journal.json': journal([
+          { idx: 0, tag: '0000_a' },
+          { idx: 1, tag: '0001_b' },
+          { idx: 3, tag: '0002_foo' },
+        ]),
+        'drizzle/meta/0000_snapshot.json': '{ "zero": true }\n',
+        'drizzle/meta/0001_snapshot.json': '{ "one": true }\n',
+        'drizzle/meta/0003_snapshot.json': '{ "foo and users": true }\n',
+      },
+      (dir, found) => {
+        expect(migrationDrift(later, dir, found, true, snapshots)).toEqual([
+          'drizzle/meta/0003_snapshot.json differs from the shipped snapshot for 0002_foo',
+        ]);
+      },
+    );
+  });
 });
 
 describe('declaredMigrationCheck', () => {

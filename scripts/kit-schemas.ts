@@ -25,16 +25,17 @@
  * - Drizzle: a kit that depends on `@noctcore/auth-drizzle` must hold the
  *   shipped migrations, every file byte for byte (line endings aside), in some
  *   folder; a shipped `down/` file, when the kit copied one, must match too.
- *   A snapshot is compared only for a journal entry whose tag is a shipped
- *   tag, and the file compared is the kit's own index
- *   (`meta/0000_snapshot.json` for idx 0), not the package's index. A kit tag
- *   that is not a package tag (`0002_users`) is not compared, and a package
- *   tag the kit journal does not list is not required. A later package file
- *   that shares an index with the kit's own table is therefore not that
- *   snapshot: the kit copies the new SQL as its next number and regenerates
- *   the snapshot with drizzle-kit. The journal's `when` values are the kit's
- *   and are not compared. A copy of an up file renumbered or renamed, or
- *   drizzle-kit's own generated names (`0000_brave_wolf.sql`), do not count.
+ *   A snapshot is compared only when the kit journal keeps that package tag,
+ *   and the file compared is the kit's own index (`meta/0000_snapshot.json`
+ *   for idx 0). A kit tag that is not a package tag (`0002_users`, or a
+ *   renumbered `0003_foo` for a package file `0002_foo.sql`) is not compared.
+ *   A shipped up file may sit under another journal tag when that tag's `.sql`
+ *   file is the shipped bytes: generate the next migration, keep its snapshot
+ *   and journal entry, then replace the generated SQL with the package file.
+ *   The journal's `when` values are the kit's and are not compared. A copy
+ *   whose name is neither the shipped name nor a journal tag, including
+ *   drizzle-kit's own generated names (`0000_brave_wolf.sql`) with different
+ *   bytes, does not count.
  *   A kit that generates its own migrations from the exported tables instead
  *   declares a check of its own in its package.json,
  *   `"noctcoreKit": { "migrationCheck": "<script>" }`, where `<script>` is a
@@ -430,11 +431,60 @@ export function shippedSnapshotByTag(root: string = ROOT): Map<string, string> {
 }
 
 /**
+ * The tags in a kit journal, or undefined when the file is missing or not a journal.
+ * Used to accept a shipped up file copied under a different tag.
+ */
+function journalTags(folder: string): string[] | undefined {
+  const journalPath = join(folder, 'meta', '_journal.json');
+
+  if (!existsSync(journalPath)) return undefined;
+
+  try {
+    return snapshotTags(JSON.parse(readFileSync(journalPath, 'utf8')) as unknown)?.map(
+      (entry) => entry.tag,
+    );
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * True when `text` is the body of a journal tag's `.sql` file and that file is
+ * not itself a shipped up name. A renumbered package migration is that case.
+ */
+function copiedUnderAnotherTag(
+  folder: string,
+  shippedName: string,
+  text: string,
+  tags: readonly string[] | undefined,
+  shippedUp: ReadonlySet<string>,
+): boolean {
+  if (tags === undefined) return false;
+
+  for (const tag of tags) {
+    if (!/^[A-Za-z0-9_-]+$/u.test(tag)) continue;
+
+    const name = `${tag}.sql`;
+
+    if (name === shippedName || shippedUp.has(name)) continue;
+
+    const path = join(folder, name);
+
+    if (!existsSync(path)) continue;
+
+    if (normalize(readFileSync(path, 'utf8')) === text) return true;
+  }
+
+  return false;
+}
+
+/**
  * Differences between the shipped migrations and the copies in a kit's folders,
  * empty when every copy matches. With `required`, a kit that holds no copy at
- * all (no folder with a shipped file name) fails too. `snapshots` is
- * `journal tag -> snapshot text`: each kit journal entry whose tag is in the
- * map must hold that text at the kit's own index. An empty map skips the journal.
+ * all (no folder with a shipped file name) fails too. A missing up file is
+ * accepted when some other journal tag's `.sql` file is those exact bytes.
+ * `snapshots` is `journal tag -> snapshot text`: a kit entry is compared only
+ * when it uses that same tag. An empty map skips the journal.
  */
 export function migrationDrift(
   shipped: ReadonlyMap<string, string>,
@@ -460,14 +510,18 @@ export function migrationDrift(
 
   for (const folder of folders) {
     const shownFolder = relative(kitRoot, folder).replaceAll('\\', '/') || '.';
+    const sqlTags = journalTags(folder);
+    const shippedUp = new Set(up);
 
     for (const [name, text] of shipped) {
       const path = join(folder, name);
       const shown = `${shownFolder}/${name}`;
 
       if (!existsSync(path)) {
-        // A down file is optional in a kit; an up migration is not.
-        if (!name.includes('/')) problems.push(`${shown} is missing`);
+        // A down file is optional. An up file may live under another journal tag.
+        if (!name.includes('/') && !copiedUnderAnotherTag(folder, name, text, sqlTags, shippedUp)) {
+          problems.push(`${shown} is missing`);
+        }
       } else if (normalize(readFileSync(path, 'utf8')) !== text) {
         problems.push(`${shown} differs from ${SHIPPED_MIGRATIONS}/${name}`);
       }
