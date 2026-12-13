@@ -72,7 +72,7 @@ function kindTtls(kind: string): { code: string; link: string } {
 
   return { code: match?.[1] ?? '', link: match?.[2] ?? '' };
 }
-const verificationTtl = kindTtls('verificationKind');
+const verificationTtl = kindTtls('verificationTtlKind');
 const resetTtl = kindTtls('resetKind');
 const changeTtl = kindTtls('changeKind');
 const minRevertMs = setting('MIN_REVERT_TTL_MS = ([\\d* ]+);')
@@ -260,7 +260,7 @@ const EXPECTED: Record<string, Record<string, string>> = {
     'emailverification-kind': str(
       setting("verificationKind = config\\.emailVerification\\?\\.kind \\?\\? '(\\w+)'"),
     ),
-    'emailverification-ttl': `${str(verificationTtl.code)} for codes, ${str(verificationTtl.link)} for links`,
+    'emailverification-ttl': `${str(verificationTtl.code)} for codes and \`'both'\`, ${str(verificationTtl.link)} for links`,
     'emailverification-digits': lit(digits),
     'emailverification-maxattempts': lit(maxAttempts),
     'emailverification-linkwithoutsession': lit(setting('linkWithoutSession \\?\\? (\\w+);')),

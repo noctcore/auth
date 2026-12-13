@@ -211,14 +211,22 @@ export interface AuthConfig<U extends AuthUser, A, P extends readonly AuthPlugin
     readonly autoLogin?: boolean;
   };
   readonly emailVerification?: {
-    /** Default `code`: 8 digits, the auth guide's preference, bound to the address it was sent to. */
-    readonly kind?: 'code' | 'link';
-    /** Default 15 min for codes, 24 h for links. */
+    /**
+     * Default `code`: 8 digits, the auth guide's preference, bound to the
+     * address it was sent to. `link` mails a link instead. `both` mails one
+     * code and one link in the same mail (say a link for a desktop reader and
+     * the code for a phone): they are one verification, so spending either
+     * ends the other, the code keeps its attempt budget, and a resend or the
+     * shared expiry ends both. The code is checked as with `code`, the link
+     * as with `link` (`linkWithoutSession` included). Needs `urls.verifyEmail`.
+     */
+    readonly kind?: 'code' | 'link' | 'both';
+    /** Default 15 min for codes and for `both`, 24 h for links. */
     readonly ttl?: Duration;
     readonly digits?: number;
     readonly maxAttempts?: number;
     /**
-     * Link verification only. Also accept a valid link opened without a
+     * Link verification only (`link` or `both`). Also accept a valid link opened without a
      * session, such as on another device or after the session expired. It
      * verifies the address and signs everyone out, but signs nobody in. A
      * session of another account is still refused. Default false: the link

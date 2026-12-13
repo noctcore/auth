@@ -185,3 +185,60 @@ describe('email verification by link without a session (linkWithoutSession)', ()
     );
   });
 });
+
+describe('email verification by code and link together (both)', () => {
+  const mailOf = (app: ReturnType<typeof setup>) => {
+    const mail = app.mailer.last('verify-email');
+
+    return { code: mail?.code ?? '', token: (mail?.url ?? '').split('#')[1] ?? '' };
+  };
+
+  it('verifies by the link without a session when linkWithoutSession is on, and spends the code', async () => {
+    const app = setup({ emailVerification: { kind: 'both', linkWithoutSession: true } });
+    const { session } = await app.signedInUser();
+    const { code, token } = mailOf(app);
+
+    const result = await app.auth.verifyEmailLink({ token, session: null, meta: meta() });
+
+    expect(result).toEqual({ ok: true, value: { session: null } });
+
+    const late = await app.auth.verifyEmailCode({ session, code, meta: meta() });
+
+    expect(!late.ok && late.code).toBe('invalid_token');
+  });
+
+  it('refuses a link opened without a session by default, and leaves the code working', async () => {
+    const app = setup({ emailVerification: { kind: 'both' } });
+    const { session } = await app.signedInUser();
+    const { code, token } = mailOf(app);
+
+    const refused = await app.auth.verifyEmailLink({ token, session: null, meta: meta() });
+
+    expect(!refused.ok && refused.reason).toBe('verification_session_required');
+    expect((await app.auth.verifyEmailCode({ session, code, meta: meta() })).ok).toBe(true);
+  });
+
+  it('honours a configured ttl for both secrets', async () => {
+    const app = setup({ emailVerification: { kind: 'both', ttl: '1h' } });
+
+    await app.signedInUser();
+
+    expect(app.mailer.last('verify-email')?.expiresAt.getTime()).toBe(app.clock.now() + 3_600_000);
+  });
+
+  it('is refused at startup without urls.verifyEmail', () => {
+    expect(() =>
+      setup({ emailVerification: { kind: 'both' }, urls: { resetPassword: (t) => `/r#${t}` } }),
+    ).toThrow('urls.verifyEmail is required for link verification');
+  });
+
+  it('records the kind in the sent event', async () => {
+    const app = setup({ emailVerification: { kind: 'both' } });
+
+    await app.signedInUser();
+
+    expect(app.audit.events.find((e) => e.type === 'email.verification_sent')).toMatchObject({
+      data: { kind: 'both' },
+    });
+  });
+});

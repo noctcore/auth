@@ -47,7 +47,7 @@ export interface FlowSettings {
   readonly revealExisting: boolean;
   readonly autoLogin: boolean;
   readonly verification: {
-    readonly kind: 'code' | 'link';
+    readonly kind: 'code' | 'link' | 'both';
     readonly ttlMs: number;
     readonly digits: number;
     readonly maxAttempts: number;

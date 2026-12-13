@@ -2,7 +2,9 @@
  * Email verification. The default is an 8-digit code, the form the auth guide
  * prefers: it is typed on the device that started the flow, by a signed-in
  * user, so it is bound to that account's session, and it is bound to the
- * address it was sent to. Links are available for apps that need them.
+ * address it was sent to. Links are available for apps that need them, and
+ * `kind: 'both'` mails a code and a link that are one verification: one token
+ * row (`OneTimeTokens.issueCodeAndLink`), so spending either spends both.
  *
  * Verifying an address revokes every session of the account and re-issues the
  * current one. That closes account pre-hijacking: someone who registered the
@@ -25,7 +27,7 @@ import { fail, ok, type AuthResult } from '../shared/errors';
 import type { RequestMeta } from '../shared/meta';
 import type { TokenRedemption } from '../tokens/one-time-tokens';
 
-/** Issues a verification code or link for the user's current address and mails it. */
+/** Issues a verification code, link, or both for the user's current address and mails it. */
 export async function sendVerification<U extends AuthUser, A>(
   core: AuthCore<U, A>,
   settings: FlowSettings,
@@ -42,8 +44,9 @@ export async function sendVerification<U extends AuthUser, A>(
     inline ? core.deliver(event) : core.mail(event);
 
   let sent: Promise<void> | void;
+  const { kind } = settings.verification;
 
-  if (settings.verification.kind === 'code') {
+  if (kind === 'code') {
     const { code, expiresAt } = await core.tokens.issueCode(
       PURPOSE.emailVerification,
       user.id,
@@ -64,20 +67,40 @@ export async function sendVerification<U extends AuthUser, A>(
 
     if (!url) throw new Error('urls.verifyEmail is required for link verification');
 
-    const { token, expiresAt } = await core.tokens.issueLink(
-      PURPOSE.emailVerification,
-      user.id,
-      settings.verification.ttlMs,
-      data,
-    );
+    if (kind === 'both') {
+      // One token: the code and the link are the same verification.
+      const { code, token, expiresAt } = await core.tokens.issueCodeAndLink(
+        PURPOSE.emailVerification,
+        user.id,
+        settings.verification.ttlMs,
+        settings.verification.digits,
+        data,
+      );
 
-    sent = send({
-      type: 'verify-email',
-      to: user.email,
-      userId: user.id,
-      url: url(token),
-      expiresAt: new Date(expiresAt),
-    });
+      sent = send({
+        type: 'verify-email',
+        to: user.email,
+        userId: user.id,
+        code,
+        url: url(token),
+        expiresAt: new Date(expiresAt),
+      });
+    } else {
+      const { token, expiresAt } = await core.tokens.issueLink(
+        PURPOSE.emailVerification,
+        user.id,
+        settings.verification.ttlMs,
+        data,
+      );
+
+      sent = send({
+        type: 'verify-email',
+        to: user.email,
+        userId: user.id,
+        url: url(token),
+        expiresAt: new Date(expiresAt),
+      });
+    }
   }
 
   await Promise.all([
@@ -86,7 +109,7 @@ export async function sendVerification<U extends AuthUser, A>(
       {
         type: 'email.verification_sent',
         userId: user.id,
-        data: { kind: settings.verification.kind },
+        data: { kind },
       },
       meta,
     ),

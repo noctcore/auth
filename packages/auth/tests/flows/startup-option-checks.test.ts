@@ -127,19 +127,25 @@ describe('durations', () => {
 
 describe('kinds', () => {
   const kinds: [path: string, message: string][] = [
-    ['emailVerification.kind', "emailVerification.kind must be 'code' or 'link'"],
+    ['emailVerification.kind', "emailVerification.kind must be 'code' or 'link' or 'both'"],
     ['passwordReset.kind', "passwordReset.kind must be 'link' or 'code'"],
     ['emailChange.kind', "emailChange.kind must be 'code' or 'link'"],
   ];
 
   it.each(kinds)('refuses a %s that is neither kind', (path, message) => {
     // A typo would read as the other kind, since the flows compare with `=== 'link'`.
-    for (const value of ['Link', 'CODE', 'sms', 1, true])
+    for (const value of ['Link', 'CODE', 'sms', 'Both', 1, true])
       expect(() => setup(at(path, value))).toThrow(message);
 
     expect(() => setup(at(path, 'link'))).not.toThrow();
     expect(() => setup(at(path, 'code'))).not.toThrow();
     expect(() => setup(at(path, null))).not.toThrow();
+  });
+
+  it('takes both only for email verification', () => {
+    expect(() => setup(at('emailVerification.kind', 'both'))).not.toThrow();
+    expect(() => setup(at('passwordReset.kind', 'both'))).toThrow("must be 'link' or 'code'");
+    expect(() => setup(at('emailChange.kind', 'both'))).toThrow("must be 'code' or 'link'");
   });
 });
 

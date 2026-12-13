@@ -22,6 +22,8 @@ export function resolveSettings<U extends AuthUser, A, P extends readonly AuthPl
   config: AuthConfig<U, A, P>,
 ): FlowSettings {
   const verificationKind = config.emailVerification?.kind ?? 'code';
+  // `both` lives as long as a code: its link is spent with the code.
+  const verificationTtlKind = verificationKind === 'both' ? 'code' : verificationKind;
   const linkWithoutSession: unknown = config.emailVerification?.linkWithoutSession ?? false;
 
   // A string such as "false" from an env file would read as on: only a real boolean counts.
@@ -41,7 +43,7 @@ export function resolveSettings<U extends AuthUser, A, P extends readonly AuthPl
       ttlMs: configMilliseconds(
         'emailVerification.ttl',
         config.emailVerification?.ttl,
-        verificationKind === 'code' ? '15m' : '24h',
+        verificationTtlKind === 'code' ? '15m' : '24h',
       ),
       digits: config.emailVerification?.digits ?? 8,
       maxAttempts: config.emailVerification?.maxAttempts ?? 5,
@@ -114,7 +116,7 @@ function assertOptionTypes<U extends AuthUser, A, P extends readonly AuthPlugin[
   assertCount('emailVerification.maxAttempts', config.emailVerification?.maxAttempts);
   assertCount('passwordReset.maxAttempts', config.passwordReset?.maxAttempts);
   assertCount('emailChange.maxAttempts', config.emailChange?.maxAttempts);
-  assertOneOf('emailVerification.kind', config.emailVerification?.kind, ['code', 'link']);
+  assertOneOf('emailVerification.kind', config.emailVerification?.kind, ['code', 'link', 'both']);
   assertOneOf('passwordReset.kind', config.passwordReset?.kind, ['link', 'code']);
   assertOneOf('emailChange.kind', config.emailChange?.kind, ['code', 'link']);
   assertFunction('passwordReset.enqueue', config.passwordReset?.enqueue);
@@ -154,10 +156,10 @@ function assertSafeSettings(settings: FlowSettings): void {
     );
   }
 
-  if (settings.verification.kind === 'link' && !settings.urls.verifyEmail)
+  if (settings.verification.kind !== 'code' && !settings.urls.verifyEmail)
     throw new AuthConfigError('urls.verifyEmail is required for link verification');
-  if (settings.verification.linkWithoutSession && settings.verification.kind !== 'link')
-    throw new AuthConfigError('emailVerification.linkWithoutSession needs kind: link');
+  if (settings.verification.linkWithoutSession && settings.verification.kind === 'code')
+    throw new AuthConfigError('emailVerification.linkWithoutSession needs kind: link or both');
   if (settings.reset.kind === 'link' && !settings.urls.resetPassword)
     throw new AuthConfigError('urls.resetPassword is required for link resets');
 

@@ -64,7 +64,7 @@ const SETTINGS = 'auth/src/flows/resolve-settings.ts';
 const resetTtl = /config\.passwordReset\?\.ttl,\s*resetKind === 'code' \? '(\w+)' : '(\w+)'/u.exec(
   source(SETTINGS),
 );
-const verificationTtl = /config\.emailVerification\?\.ttl,\s*verificationKind === 'code' \? '(\w+)' : '(\w+)'/u.exec(
+const verificationTtl = /config\.emailVerification\?\.ttl,\s*verificationTtlKind === 'code' \? '(\w+)' : '(\w+)'/u.exec(
   source(SETTINGS),
 );
 const ticketTtl = read(SETTINGS, /ticketTtl,\s*'(\w+)'/u);
