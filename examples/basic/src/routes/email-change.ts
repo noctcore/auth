@@ -14,17 +14,11 @@
 // `fresh_auth_required`'s retry) and, for an account with a second factor, a
 // code in `second_factor` or a step-up the session holds.
 import { failure, send, sendPage, str, noSession } from '../http';
-import { renderPage, type PageSpec } from '../pages';
+import { renderPage } from '../pages';
 import type { App, Route } from '../types';
+import { LINK_TOKEN_KEY, REVERT_PAGE } from './link-pages';
 
-const REVERT_PAGE: PageSpec = {
-  title: 'Undo the email change',
-  intro:
-    'If you did not change your address, press the button. Your old address comes back and the password is removed, so reset it next.',
-  fields: [],
-  actions: [{ label: 'Undo the change', endpoint: '/api/email/change/revert', fields: [] }],
-  done: 'The change is undone and the password is removed. Ask for a password reset for this address.',
-};
+export { REVERT_PAGE };
 
 export function emailChangeRoutes({ auth, csrf }: App): Route[] {
   return [
@@ -84,7 +78,7 @@ export function emailChangeRoutes({ auth, csrf }: App): Route[] {
       method: 'POST',
       path: '/api/email/change/revert',
       handler: async ({ res, body, meta }) => {
-        const result = await auth.revertEmailChange({ token: str(body['token']), meta });
+        const result = await auth.revertEmailChange({ token: str(body[LINK_TOKEN_KEY]), meta });
 
         if (!result.ok) return failure(res, result);
 

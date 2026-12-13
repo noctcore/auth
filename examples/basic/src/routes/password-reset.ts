@@ -5,30 +5,11 @@
 // `Referrer-Policy: no-referrer` as well. Applying the reset ends every
 // session of the account. An account with a second factor must send a code.
 import { failure, send, sendPage, str } from '../http';
-import { renderPage, type PageSpec } from '../pages';
+import { renderPage } from '../pages';
 import type { App, Route } from '../types';
+import { LINK_TOKEN_KEY, PASSWORD_FIELD, RESET_PAGE, SECOND_FACTOR_FIELD } from './link-pages';
 
-const RESET_PAGE: PageSpec = {
-  title: 'Choose a new password',
-  intro: 'Enter a new password. If you use an authenticator app, enter its code too.',
-  fields: [
-    { name: 'password', label: 'New password', type: 'password', autocomplete: 'new-password' },
-    {
-      name: 'second_factor',
-      label: 'Authenticator code (only if two-factor is on)',
-      type: 'text',
-      autocomplete: 'one-time-code',
-    },
-  ],
-  actions: [
-    {
-      label: 'Set the password',
-      endpoint: '/api/password/reset',
-      fields: ['password', 'second_factor'],
-    },
-  ],
-  done: 'Your password is changed. Sign in with the new one.',
-};
+export { RESET_PAGE };
 
 export function passwordResetRoutes({ auth }: App): Route[] {
   return [
@@ -57,11 +38,11 @@ export function passwordResetRoutes({ auth }: App): Route[] {
       method: 'POST',
       path: '/api/password/reset',
       handler: async ({ res, body, meta }) => {
-        const secondFactor = str(body['second_factor']);
+        const secondFactor = str(body[SECOND_FACTOR_FIELD]);
 
         const result = await auth.resetPassword({
-          token: str(body['token']),
-          password: str(body['password']),
+          token: str(body[LINK_TOKEN_KEY]),
+          password: str(body[PASSWORD_FIELD]),
           ...(secondFactor ? { secondFactor } : {}),
           meta,
         });

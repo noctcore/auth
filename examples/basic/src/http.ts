@@ -91,7 +91,8 @@ export function found(res: ServerResponse, location: string, cookies: CookieSpec
  * An HTML page that carries a token in its URL fragment. `Referrer-Policy:
  * no-referrer` keeps the address out of any request the page makes, and the
  * content security policy allows only the page's own inline script (by nonce)
- * and requests back to the same origin.
+ * and requests back to the same origin. `X-Frame-Options: DENY` is the
+ * fallback for a browser that ignores `frame-ancestors`.
  */
 export function sendPage(res: ServerResponse, render: (nonce: string) => string) {
   const nonce = randomBytes(16).toString('base64');
@@ -110,6 +111,7 @@ export function sendPage(res: ServerResponse, render: (nonce: string) => string)
       "form-action 'none'",
       "frame-ancestors 'none'",
     ].join('; '),
+    'x-frame-options': 'DENY',
     'x-content-type-options': 'nosniff',
   });
 
