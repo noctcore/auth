@@ -24,6 +24,7 @@ import { MAX_SLOW_DOWNS, SLOW_DOWN_STEP_MS } from './options';
 import type { KeyCredential, Runtime } from './runtime';
 import type { Decision, PendingLogin } from '../../ports/device-logins';
 import type { RequestMeta } from '../../shared/meta';
+import type { DevicePollError } from '../../shared/result-codes';
 import type { ApiKeyView } from '../api-keys/runtime';
 
 export interface PollDeviceLoginInput {
@@ -49,9 +50,8 @@ export type DeviceLoginCredential =
       readonly key: ApiKeyView;
     };
 
-/** The RFC 8628 error codes a poll answers. */
-export type DevicePollError =
-  'authorization_pending' | 'slow_down' | 'access_denied' | 'expired_token';
+/** The RFC 8628 error codes a poll answers, catalogued in shared/result-codes.ts. */
+export type { DevicePollError } from '../../shared/result-codes';
 
 export type DevicePollResult =
   | { readonly ok: true; readonly value: DeviceLoginCredential }

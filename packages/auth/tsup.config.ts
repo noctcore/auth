@@ -16,6 +16,7 @@ export default defineConfig({
     index: 'src/index.ts',
     argon2: 'src/password/argon2.ts',
     'password-policy': 'src/password/policy.ts',
+    messages: 'src/messages.ts',
     cipher: 'src/cipher/aes-gcm.ts',
     // Verify-only readers of imported hashes: only apps that migrate carry them.
     'legacy-hashes': 'src/legacy-hashes/index.ts',

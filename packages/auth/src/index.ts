@@ -3,7 +3,9 @@
  *
  * Primitives in this entry point: randomness, hashing, email normalisation,
  * password policy, the hasher contract and the breached-password check,
- * cookies, CSRF, captcha, client IP resolution, durations, results and errors.
+ * cookies, CSRF, captcha, client IP resolution, durations, results and errors,
+ * and the catalogue of result codes and mail events with their default
+ * messages (also on `@noctcore/auth/messages`, sized for a browser).
  * Argon2id lives in `@noctcore/auth/argon2` so its native dependency stays
  * optional.
  */
@@ -43,6 +45,25 @@ export {
   type AuthResult,
   type AuthSuccess,
 } from './shared/errors';
+export {
+  DEFAULT_RESULT_MESSAGES,
+  DEVICE_POLL_ERRORS,
+  INTERNAL_CODE,
+  messageFor,
+  RESULT_CODES,
+  type DevicePollError,
+  type DevicePollErrorEntry,
+  type MessageForOptions,
+  type ResultCodeEntry,
+  type ResultMessages,
+} from './shared/result-codes';
+export {
+  MAIL_EVENTS,
+  type MailEventEntry,
+  type MailEventField,
+  type MailEventType,
+  type MailTemplates,
+} from './ports/mail-templates';
 export {
   checkPasswordPolicy,
   DEFAULT_PASSWORD_POLICY,
