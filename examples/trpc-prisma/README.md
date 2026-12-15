@@ -39,7 +39,7 @@ Before you go live, read [Going to production](https://noctcore.github.io/auth/s
 | tsx | 4.23.15 |
 | typescript | 5.9.3 |
 | uqr | 0.1.3 |
-| vite | 8.3.8 |
+| vite | 8.4.1 |
 | vitest | 5.1.2 |
 | zod | 4.6.7 |
 <!-- kit-stack:end -->
