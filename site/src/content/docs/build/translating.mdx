@@ -1,0 +1,52 @@
+---
+title: Translating results and mails
+description: Turning result codes into messages in your users' languages with messageFor and a map the build checks, which codes must keep one generic message, and default mail templates to copy and translate.
+---
+
+import { Aside, Code } from '@astrojs/starlight/components';
+import messagesTs from '../../../../snippets/build/translating/messages.ts?raw';
+import mailTs from '../../../../snippets/build/translating/mail.ts?raw';
+
+Flows answer with a result code, never with a sentence: `invalid_token`, `rate_limited`, `second_factor_required`. The words a user reads are yours, in their language. The package gives you the list to translate and English to start from: `RESULT_CODES` holds every code a client can see with a default message, `MAIL_EVENTS` holds every mail event with its fields and a plain default subject and body, and `messageFor` picks a message by locale. All three are on `@noctcore/auth` and on `@noctcore/auth/messages`, an entry with no server code, so a browser bundle can import it. The full tables are in [Result codes and mail events](/auth/reference/result-codes/). This guide builds on [Mail into your templates and queue](/auth/build/mail/) for the mail half.
+
+## Result messages
+
+Write one complete map per language and check it with `satisfies ResultMessages`. The type has one key per code plus `internal`, so the build fails when a map misses a code, including a code a new release adds. Pass the maps to `messageFor` with the user's locale: it looks the locale up as given (`pt-BR`), then by its language alone (`pt`), and answers the English default when neither has a map.
+
+<Code code={messagesTs} lang="ts" title="src/messages.ts" />
+
+- **Send the code, translate where it is shown.** A server answers `toPublicError(failure)`, which is `{ code }` (and `retryAfterSeconds` on `rate_limited` and a temporary `account_locked`). Translate on the client with the same map, or on the server when it renders the page. Never send `failure.reason`: it is the audit trail's.
+- **Unknown strings answer `internal`.** A string that is not a code (a code from a newer server, a typo, a reason someone passed by mistake) gets the `internal` message, never the string itself. `internal` is also what the framework adapters answer for a server fault, such as a store that is down, so give it a real sentence.
+- **Format the wait yourself.** The messages are static. When the answer carries `retryAfterSeconds`, add the wait in the user's language next to the message (`Intl.RelativeTimeFormat` does it).
+
+## Codes that must keep one message
+
+Some codes stand for causes the client must not tell apart. `invalid_credentials` is the answer to an unknown address, a wrong password, a malformed address, a locked account and an account a hook refused, so a reader cannot learn which addresses have accounts ([Enumeration](/auth/learn/enumeration/)). The catalogue marks these codes `enumerationSafe`: `invalid_credentials`, `invalid_token`, `invalid_second_factor`, `account_locked`, `forbidden` and `oauth_failed`. The maps are keyed by code, so the causes behind one code share its message by construction: there is no key to give a wrong password a message of its own.
+
+<Aside type="caution" title="Never key a message on the reason">
+  The only way around it is code of your own that reads `failure.reason` (`wrong_password`, `unknown_user`, `locked`) and picks a message from it. That sends the account state the code hides straight to the user, in their language. Translate the code and nothing else, and keep an enumeration-safe message generic in every language: "The email or password is incorrect", never "No account with this address".
+</Aside>
+
+A few codes appear only when the app opts in (`email_in_use` at sign-up with `registration.revealExisting`, `account_locked` at login with `throttle.lockout.revealLocked`); they still need a message, since the map must be complete.
+
+## Mail templates
+
+The package never renders or sends mail. Each flow hands a typed `AuthMailEvent` to your `Mailer`, and `MAIL_EVENTS` lists, per event type, when it is sent, the fields it carries and a plain English subject and body with `{field}` placeholders. Copy them into your templates and translate them, one map per language, checked with `satisfies MailTemplates` so a new event type fails the build until it has a template.
+
+<Code code={mailTs} lang="ts" title="src/mail.ts" />
+
+- **The defaults are text, not a renderer.** Fill the placeholders with your own template engine. Escape every field in an HTML mail: an address or a scope name is user input.
+- **Optional fields change the mail.** A field marked `?` may be absent. `verify-email` carries a `code`, a `url` or both, by `emailVerification.kind`, so render both when both are there; `lockout` with `permanent` holds until an admin clears it, so say that instead of printing `until`; `two-factor-disabled` with `reset` was an admin's doing. The default bodies cover the common case.
+- **Dates and counts are the reader's.** `expiresAt`, `at` and `until` are `Date` values: format them in the reader's language and time zone.
+
+The device-code plugin's `poll` answers a CLI with RFC 8628 error codes (`authorization_pending`, `slow_down`, `access_denied`, `expired_token`), not result codes. `DEVICE_POLL_ERRORS` holds a default line for each, for the CLI to print.
+
+## Check it works
+
+Typecheck your app: a language map without every code, or a mail map without every event type, fails it. In the package, `tests/primitives/result-codes.test.ts` and attack test A208 hold the guarantees this guide relies on.
+
+| Test | Passes when |
+| --- | --- |
+| `tsc` on your app | every `satisfies ResultMessages` and `satisfies MailTemplates` map is complete |
+| `result-codes.test.ts` | every code has a meaning, a message and flows that exist; `messageFor` falls back from the locale to its language to English; every mail event field is listed and every placeholder names one |
+| `A208-telling-causes-apart-through-translated-messages.test.ts` | every code a flow's result type can carry is in the catalogue; an unknown address, a wrong password, a malformed address and a locked account show one message, in English and in a translation; a reason passed where a code belongs shows the `internal` message |

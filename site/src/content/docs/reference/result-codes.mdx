@@ -1,0 +1,30 @@
+---
+title: Result codes and mail events
+description: Every result code a client can see, with its default message and the flows that return it, the device-code poll errors, and every mail event with its fields and a default template.
+---
+
+import ResultCodeTable from '../../../components/reference/ResultCodeTable.astro';
+import DevicePollTable from '../../../components/reference/DevicePollTable.astro';
+import MailEventTable from '../../../components/reference/MailEventTable.astro';
+
+Flows answer with results, never HTTP errors, and a refusal carries a `code` from a closed set: the only part of it a client may see (`toPublicError`). The tables on this page are drawn from the package source at every site build: the result codes from `RESULT_CODES` in `packages/auth/src/shared/result-codes.ts`, the poll errors from `DEVICE_POLL_ERRORS` in the same file, and the mail events from `MAIL_EVENTS` in `packages/auth/src/ports/mail-templates.ts`. The same objects are exported from `@noctcore/auth` and from the browser-sized `@noctcore/auth/messages`, with `messageFor` to pick a message by locale. How to translate them is in [Translating results and mails](/auth/build/translating/); what to do about each code when it shows up is in [Troubleshooting](/auth/start/troubleshooting/#result-codes).
+
+## Result codes
+
+A code marked enumeration-safe stands for causes the client must not tell apart: an unknown address, a wrong password and a locked account all answer `invalid_credentials`. Give it one message in every language, and never a message that names one of the causes. The internal reason behind a code (`wrong_password`, `state_mismatch`) is for the audit trail and has no message.
+
+A hook can refuse any flow with any code (`refuse(reason, code)`), so the flows listed are the ones the library itself returns the code from. The framework adapters add one code of their own, `internal`, for a server fault such as a store that is down; `messageFor` answers it too, and answers it for any string that is not a code.
+
+<ResultCodeTable view="reference" />
+
+## Device-code poll errors
+
+The device-code plugin's `poll` answers the CLI with the error codes of RFC 8628 in its `error` field, not with a result code. A CLI keeps polling on `authorization_pending` and `slow_down` and stops on the others; the default line is what it can print meanwhile.
+
+<DevicePollTable />
+
+## Mail events
+
+The library never renders or sends mail: each flow hands a typed event to your `Mailer`, and your templates turn it into a message ([Mail into your templates and queue](/auth/build/mail/)). The default subject and body are plain text to copy into your own templates. A `{field}` names a field of the event; fill it in with your template engine, escape it in an HTML mail, and format dates and counts for the reader. A field marked `?` may be left out of the event, and changes what the mail should say: a `verify-email` mail carries a `code`, a `url` or both, and a `lockout` mail with `permanent` holds until an admin clears it.
+
+<MailEventTable />

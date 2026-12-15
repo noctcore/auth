@@ -10,6 +10,7 @@ Each guide builds on [Getting started](/auth/start/getting-started/), and its co
 - [Running without Redis](/auth/build/without-redis/): sessions, revocation epochs and rate-limit counters on PostgreSQL, the cleanup job and its index, and what you give up against Redis.
 - [Drizzle stores](/auth/build/drizzle/): all four stores on Drizzle ORM and PostgreSQL, the column map for your own user table, the columns to keep out of your selects, and a check that refuses a migration dropping what the stores need.
 - [Mail into your templates and queue](/auth/build/mail/): one template per mail event, a queue in front of SMTP, and password reset jobs on your own worker.
+- [Translating results and mails](/auth/build/translating/): a message per result code in each language with `messageFor` and a map the build checks, the codes that must keep one generic message, and default mail templates to copy and translate.
 - [Use with NestJS](/auth/build/nestjs/): the module, the guard order, CSRF before any guard, the trust-proxy rule and a compile test that pins the open routes.
 - [Use with Next.js](/auth/build/nextjs/): the session in Server Components, Server Actions and Route Handlers wrapped so the CSRF check and the session guard run first, a proxy that only redirects, client IPs through `trustedHops`, caching, and a Playwright suite against a production build.
 - [Use with tRPC](/auth/build/trpc/): the session context on the Node and fetch adapters, guarded procedures, CSRF on mutations, cookies on rotation, safe error mapping and the checks to run in a test.

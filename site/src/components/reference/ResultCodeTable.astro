@@ -1,0 +1,83 @@
+---
+/**
+ * The result code catalogue as a table, one row per code, drawn from the
+ * package source (`RESULT_CODES` in packages/auth/src/shared/result-codes.ts;
+ * the site never imports the built package at run time):
+ *
+ *   <ResultCodeTable view="reference" />        code, default message, meaning and flows
+ *   <ResultCodeTable view="troubleshooting" />  code, audit reasons, cause and fix
+ *
+ * Each row carries the id `codeRowId(code)` (`#code-invalid-token`) and its
+ * code links to itself. The troubleshooting rows come from result-codes.ts
+ * beside this file.
+ */
+import { RESULT_CODES, type AuthErrorCode } from '../../../../packages/auth/src/shared/result-codes';
+import { inline } from './inline-markdown';
+import { codeRowId, troubleshooting } from './result-codes';
+
+interface Props {
+  view: 'reference' | 'troubleshooting';
+}
+
+const { view } = Astro.props;
+const codes = Object.keys(RESULT_CODES) as AuthErrorCode[];
+const reference = view === 'reference';
+
+/** The flows as code spans, a kind (`every flow that takes a session`) as words. */
+const flows = (list: readonly string[]) =>
+  list.map((flow) => (/^[a-zA-Z.]+$/u.test(flow) ? `\`${flow}\`` : flow)).join(', ');
+
+function cells(code: AuthErrorCode): [string, string] {
+  const entry = RESULT_CODES[code];
+
+  if (reference) {
+    const safe = entry.enumerationSafe
+      ? ' **Enumeration-safe:** keep the message generic in every language.'
+      : '';
+
+    return [inline(entry.message), inline(`${entry.meaning} Returned by ${flows(entry.flows)}.${safe}`)];
+  }
+
+  const row = troubleshooting[code];
+
+  return [inline(row.reasons), inline(`**Cause.** ${row.cause} **Fix.** ${row.fix}`)];
+}
+---
+
+<div class="nc-ref">
+  <table>
+    <thead>
+      <tr>
+        <th scope="col">Code</th>
+        <th scope="col">{reference ? 'Default message' : 'Audit reasons'}</th>
+        <th scope="col">{reference ? 'Meaning and flows' : 'Cause and fix'}</th>
+      </tr>
+    </thead>
+    <tbody>
+      {
+        codes.map((code) => {
+          const id = codeRowId(code);
+          const [second, third] = cells(code);
+
+          return (
+            <tr id={id}>
+              <th scope="row" class="nc-ref__key">
+                <a href={`#${id}`} class="nc-ref__anchor">
+                  <code>
+                    <span class="nc-ref__leaf">{code}</span>
+                  </code>
+                </a>
+              </th>
+              <td
+                class="nc-ref__default"
+                data-label={reference ? 'Message' : 'Reasons'}
+                set:html={second}
+              />
+              <td class="nc-ref__does" set:html={third} />
+            </tr>
+          );
+        })
+      }
+    </tbody>
+  </table>
+</div>

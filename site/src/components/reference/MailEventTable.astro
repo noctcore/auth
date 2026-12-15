@@ -1,0 +1,64 @@
+---
+/**
+ * The mail event catalogue as a table, one row per event type, drawn from
+ * the package source (`MAIL_EVENTS` in packages/auth/src/ports/mail-templates.ts):
+ * the fields it carries (`?` marks a field the event may leave out), when it
+ * is sent, and the default subject and body with their `{field}` placeholders.
+ *
+ *   <MailEventTable />
+ *
+ * Each row carries the id `mail-<type>` and its type links to itself.
+ */
+import { MAIL_EVENTS, type MailEventType } from '../../../../packages/auth/src/ports/mail-templates';
+import { escapeHtml, inline } from './inline-markdown';
+
+const types = Object.keys(MAIL_EVENTS) as MailEventType[];
+
+function template(type: MailEventType): string {
+  const { subject, body } = MAIL_EVENTS[type];
+
+  return `<strong>${escapeHtml(subject)}</strong><br />${escapeHtml(body).replace(/\n/gu, '<br />')}`;
+}
+---
+
+<div class="nc-ref">
+  <table>
+    <thead>
+      <tr>
+        <th scope="col">Type</th>
+        <th scope="col">Fields</th>
+        <th scope="col">Sent when, and the default subject and body</th>
+      </tr>
+    </thead>
+    <tbody>
+      {
+        types.map((type) => {
+          const id = `mail-${type}`;
+          const entry = MAIL_EVENTS[type];
+
+          return (
+            <tr id={id}>
+              <th scope="row" class="nc-ref__key">
+                <a href={`#${id}`} class="nc-ref__anchor">
+                  <code>
+                    <span class="nc-ref__leaf">{type}</span>
+                  </code>
+                </a>
+              </th>
+              <td
+                class="nc-ref__default"
+                data-label="Fields"
+                set:html={inline(entry.fields.map((field: string) => `\`${field}\``).join(', '))}
+              />
+              <td class="nc-ref__does">
+                <Fragment set:html={inline(entry.sentWhen)} />
+                <br />
+                <Fragment set:html={template(type)} />
+              </td>
+            </tr>
+          );
+        })
+      }
+    </tbody>
+  </table>
+</div>
