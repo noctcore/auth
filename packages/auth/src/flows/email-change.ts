@@ -269,9 +269,13 @@ export async function confirmEmailChangeCode<U extends AuthUser, A>(
 
   if (locked) return changeFailed(core, live.userId, locked, input.meta);
 
+  // In `link` mode the row holds the link's hash, so no code can match it, and
+  // a code check must not count an attempt against it (at the cap the row, and
+  // the user's mailed link, would be removed). Checked as for no account: the
+  // same work, an unknown code, the row untouched.
   const redemption = await core.tokens.redeemCode(
     PURPOSE.emailChange,
-    live.userId,
+    settings.emailChange.kind === 'link' ? null : live.userId,
     input.code,
     settings.emailChange.maxAttempts,
   );
