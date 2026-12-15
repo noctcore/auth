@@ -101,7 +101,6 @@ To call the API with a key: make one on the account page, then run `API_KEY=nxk_
 - `src/lib/auth.ts`: `aesGcmCipher` from `@noctcore/auth/cipher` encrypts the TOTP secrets at rest, under `TOTP_KEY`.
 - `src/lib/proof.ts`: the password-then-code proof one request carries before a sensitive change (`withProof`).
 - `src/lib/two-factor.ts`: passing a sign-in challenge with this browser's remembered-device cookie.
-- `src/lib/github-fetch.ts`: the fetch the GitHub plugin uses; the end-to-end suite points it at a stand-in.
 - `src/lib/csp.ts`, `src/proxy.ts`: the per-response nonce CSP, and the proxy that redirects a cookieless browser and hands out the CSRF cookie.
 - `src/lib/cookies.ts`: writing a plugin's cookie from a Server Action.
 - `src/lib/messages.ts`, `src/lib/action-state.ts`, `src/lib/routes.ts`: one sentence per refusal code, the shape every action answers with, and the fixed paths the app ever redirects to.
@@ -111,7 +110,7 @@ To call the API with a key: make one on the account page, then run `API_KEY=nxk_
 - `src/app/api/me/route.ts`, `src/app/api/v1/account/route.ts`: a session route and an API key route.
 - `src/app/ui/`: the screen frame, the form that opens the proof prompt in place, fields, the QR code and the top bar.
 - `scripts/whoami.ts`: the API key in use, from outside the browser.
-- `e2e/`: the Playwright suite, a stand-in for GitHub (`fake-github.ts`) and a page on another origin (`foreign-server.ts`).
+- `e2e/`: the Playwright suite, a stand-in for GitHub (`fake-github.ts`, given to `github()` as `baseUrl` and `apiUrl` through `E2E_GITHUB_ORIGIN`; accounts the suite makes store its address as their issuer) and a page on another origin (`foreign-server.ts`).
 
 ## Walkthrough
 

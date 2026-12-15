@@ -1,10 +1,13 @@
-// Sign-in with GitHub against the stand-in (e2e/fake-github.ts): the browser
-// is sent from GitHub's authorize URL to the stand-in's, which plays the
-// person consenting and sends it back to the callback Route Handler.
+// Sign-in with GitHub against the stand-in (e2e/fake-github.ts): the app is
+// started with E2E_GITHUB_ORIGIN, so `github()` is given the stand-in as its
+// `baseUrl` and `apiUrl`. The browser is sent to the stand-in's authorize
+// page, which plays the person consenting and sends it back to the callback
+// Route Handler. Accounts made here store the stand-in's address as their
+// issuer, so they never sign in through the real GitHub.
 import { randomInt } from 'node:crypto';
-import type { BrowserContext, Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures';
-import { APP_ORIGIN, GITHUB_ORIGIN, LINK_ORIGIN } from './settings';
+import { GITHUB_ORIGIN, LINK_ORIGIN } from './settings';
 import {
   at,
   confirmEmail,
@@ -15,38 +18,6 @@ import {
   uniqueEmail,
 } from './support';
 import { totp } from './totp';
-
-/** GitHub's authorize URL as the stand-in's; any other URL as it is. */
-function toStandIn(location: string): string {
-  const url = new URL(location, 'http://localhost');
-
-  return url.origin === 'https://github.com'
-    ? `${GITHUB_ORIGIN}${url.pathname}${url.search}`
-    : location;
-}
-
-/**
- * Sends the browser to the stand-in wherever the app sends it to GitHub. A
- * navigation to GitHub (the link action's redirect) is answered with a
- * redirect to the stand-in. A redirect the browser follows never reaches the
- * route handlers, so the 302 of /auth/github is fetched and its Location
- * rewritten instead.
- */
-async function rerouteGitHub(context: BrowserContext): Promise<void> {
-  await context.route(/^https:\/\/github\.com\//u, (route) =>
-    route.fulfill({ status: 302, headers: { location: toStandIn(route.request().url()) } }),
-  );
-
-  await context.route(`${APP_ORIGIN}/auth/github`, async (route) => {
-    const response = await route.fetch({ maxRedirects: 0 });
-    const headers = response.headers();
-
-    await route.fulfill({
-      response,
-      headers: { ...headers, location: toStandIn(headers['location'] ?? '') },
-    });
-  });
-}
 
 /** Who signs in at GitHub next: a numeric GitHub user id and its verified address. */
 async function asPerson(page: Page, email: string): Promise<string> {
@@ -62,8 +33,6 @@ async function asPerson(page: Page, email: string): Promise<string> {
 }
 
 test('signs in a new person with GitHub', async ({ context, page }) => {
-  await rerouteGitHub(context);
-
   const email = uniqueEmail('github');
 
   await asPerson(page, email);
@@ -77,9 +46,7 @@ test('signs in a new person with GitHub', async ({ context, page }) => {
   expect((await context.cookies()).map((each) => each.name)).not.toContain('oauth_state');
 });
 
-test('links GitHub from the account page, then unlinks it', async ({ context, page }) => {
-  await rerouteGitHub(context);
-
+test('links GitHub from the account page, then unlinks it', async ({ page }) => {
   const email = await newAccount(page, 'link-github');
   const block = page.getByRole('region', { name: 'GitHub' });
 
@@ -99,9 +66,7 @@ test('links GitHub from the account page, then unlinks it', async ({ context, pa
   await expect(block.getByText('Not linked')).toBeVisible();
 });
 
-test('GitHub does not stand in for the second factor', async ({ context, page }) => {
-  await rerouteGitHub(context);
-
+test('GitHub does not stand in for the second factor', async ({ page }) => {
   const email = await newAccount(page, 'github-2fa');
 
   await confirmEmail(page, email);

@@ -1,7 +1,7 @@
 import { serializeCookie } from '@noctcore/auth';
 import { oauthFlows } from '@noctcore/auth/oauth';
-import { auth, nextAuth } from '@/lib/auth';
-import { GITHUB_AUTHORIZE, githubAuthorizeQuery } from '@/lib/github-authorize';
+import { auth, config, nextAuth } from '@/lib/auth';
+import { githubAuthorizeUrl } from '@/lib/github-authorize';
 import { ROUTES } from '@/lib/routes';
 import { redirectWith } from '../redirect';
 
@@ -23,7 +23,7 @@ export const GET = nextAuth.route(
 
     // GitHub's authorize page, checked, with the plugin's query. The state
     // cookie binds the flow to this browser.
-    return redirectWith(`${GITHUB_AUTHORIZE}${githubAuthorizeQuery(result.value.url)}`, [
+    return redirectWith(githubAuthorizeUrl(result.value.url, config.githubStandIn), [
       serializeCookie(result.value.cookie),
     ]);
   },

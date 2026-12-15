@@ -336,6 +336,19 @@ export default tseslint.config(
     },
   },
   {
+    // The kit sends the browser to GitHub's authorize page, or to the end-to-end
+    // stand-in's, through githubAuthorizeUrl: it throws unless the URL the oauth
+    // plugin built is exactly that page, and builds the result from a base the
+    // function names. The rule stays on; the call is its one trusted origin.
+    files: ['examples/nextjs-prisma/src/app/account/github/actions.ts'],
+    rules: {
+      'noctcore-security/no-user-controlled-redirect': [
+        'error',
+        { trustedOrigins: ['githubAuthorizeUrl()'] },
+      ],
+    },
+  },
+  {
     // The Next.js kit's e2e helpers compute the authenticator code for the
     // current time, which is what Date.now() is for there.
     files: ['examples/nextjs-prisma/e2e/support.ts'],
