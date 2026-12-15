@@ -1,11 +1,11 @@
 // GitHub for the end-to-end suite, on localhost, so no test calls the real
-// one. The app reaches it through E2E_GITHUB_ORIGIN (src/lib/github-fetch.ts):
-// a token endpoint that checks the code, the redirect_uri, the PKCE verifier
+// one. The app reaches it through E2E_GITHUB_ORIGIN, which src/lib/auth.ts
+// gives `github()` as `baseUrl` and `apiUrl` (`<origin>/api`). It serves a
+// token endpoint that checks the code, the redirect_uri, the PKCE verifier
 // and the Basic client credentials, and the user APIs the provider reads,
-// each answering only to the access token it issued. The browser reaches the
-// authorize page because the spec reroutes GitHub's URL here; that page
-// stands in for the person signing in at GitHub and consenting, as whoever
-// the spec named with POST /next.
+// each answering only to the access token it issued. The app sends the
+// browser to its authorize page, which stands in for the person signing in
+// at GitHub and consenting, as whoever the spec named with POST /next.
 import { createHash } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 

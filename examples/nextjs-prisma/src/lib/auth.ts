@@ -19,7 +19,6 @@ import { redisStores } from '@noctcore/auth-redis';
 import { Redis } from 'ioredis';
 import { readConfig } from './config';
 import { createPrisma } from './db';
-import { githubFetch } from './github-fetch';
 import { createMailer } from './mailer';
 import { ACCOUNT_SCOPES, ROUTES } from './routes';
 
@@ -78,10 +77,21 @@ const githubSignIn = config.github
         account: prisma.authProviderAccount,
         owner: prisma.authProviderAccountOwner,
       }),
-      providers: [github(config.github)],
+      // The end-to-end suite points GitHub at a stand-in on localhost
+      // (E2E_GITHUB_ORIGIN, refused in production by src/lib/config.ts).
+      providers: [
+        github(
+          config.githubStandIn === null
+            ? config.github
+            : {
+                ...config.github,
+                baseUrl: config.githubStandIn,
+                apiUrl: `${config.githubStandIn}/api`,
+              },
+        ),
+      ],
       // Every flow lands on the account page: no return path is read from a request.
       returnTo: { allowed: [ROUTES.account], fallback: ROUTES.account },
-      http: { fetch: githubFetch(config.githubStandIn) },
     })
   : null;
 // #endregion github-plugin
