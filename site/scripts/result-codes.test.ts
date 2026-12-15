@@ -3,7 +3,7 @@
 // each audit reason a row names is one the package source writes, the pages
 // render the tables, and the translation guide names exactly the codes the
 // catalogue marks enumeration-safe.
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'bun:test';
 import { RESULT_CODES } from '../../packages/auth/src/shared/result-codes';
@@ -15,13 +15,13 @@ const doc = (path: string) => readFileSync(join(DOCS, path), 'utf8');
 
 /** The package source, test kit excluded, as one string. */
 function packageSource(dir = join(REPO, 'packages/auth/src')): string {
-  return readdirSync(dir)
-    .map((name) => {
-      const path = join(dir, name);
+  return readdirSync(dir, { withFileTypes: true })
+    .map((entry) => {
+      const path = join(dir, entry.name);
 
-      if (statSync(path).isDirectory()) return name === 'testing' ? '' : packageSource(path);
+      if (entry.isDirectory()) return entry.name === 'testing' ? '' : packageSource(path);
 
-      return name.endsWith('.ts') ? readFileSync(path, 'utf8') : '';
+      return entry.name.endsWith('.ts') ? readFileSync(path, 'utf8') : '';
     })
     .join('\n');
 }

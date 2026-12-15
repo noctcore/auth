@@ -13,7 +13,7 @@
 //   one message; `messageFor` answers `internal` for any other string, never
 //   the string itself), shared/errors.ts.
 // Learn: Enumeration (/auth/learn/enumeration/)
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, expectTypeOf, it } from 'vitest';
@@ -78,12 +78,12 @@ type Returned = CodesOf<EveryFlow>;
 // The source, read ------------------------------------------------------------
 
 function sources(dir: string): string[] {
-  return readdirSync(dir).flatMap((name) => {
-    const path = join(dir, name);
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(dir, entry.name);
 
-    if (statSync(path).isDirectory()) return name === 'testing' ? [] : sources(path);
+    if (entry.isDirectory()) return entry.name === 'testing' ? [] : sources(path);
 
-    return name.endsWith('.ts') ? [readFileSync(path, 'utf8')] : [];
+    return entry.name.endsWith('.ts') ? [readFileSync(path, 'utf8')] : [];
   });
 }
 
