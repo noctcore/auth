@@ -121,6 +121,7 @@ The defaults written out, and a link route that verifies only on a click.
 | [A083](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A083-verification-link-outside-a-session.test.ts) | Using a verification link opened outside a session (`linkWithoutSession`) | `flows/email-verification.ts`, `flows/resolve-settings.ts` |
 | [A133](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A133-pre-hijacking-an-account-through-a-provider.test.ts) | Pre-hijacking an account through a provider | `plugins/oauth/linking.ts`, `plugins/oauth/authorize.ts` |
 | [A205](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A205-spending-a-verification-through-its-code-and-its-link.test.ts) | Spending one verification twice through its code and its link (`kind: 'both'`) | `tokens/one-time-tokens.ts`, `flows/email-verification.ts` |
+| [A207](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A207-guessing-a-link-verification-through-the-code-path.test.ts) | Burning a mailed link by sending wrong codes in `kind: 'link'` mode | `flows/email-verification.ts` |
 
 </div>
 
