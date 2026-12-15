@@ -138,8 +138,8 @@ export function sessionWriter(
       if (!SAME_SITE.includes(sameSite))
         throw new AuthConfigError(`setCookie sameSite must be 'lax', 'strict' or 'none'`);
 
-      if (maxAge !== undefined && !Number.isInteger(maxAge))
-        throw new AuthConfigError('setCookie maxAge must be a finite integer');
+      if (maxAge !== undefined && !Number.isSafeInteger(maxAge))
+        throw new AuthConfigError('setCookie maxAge must be a safe integer');
 
       if (spec.value.includes(';') || hasControl(spec.value))
         throw new AuthConfigError(

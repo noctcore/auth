@@ -194,6 +194,18 @@ describe('A204: overwriting auth cookies or injecting Set-Cookie attributes thro
           maxAge: 1.5,
         },
       },
+      // Integers too large to serialize as digits (`1e+21` is no valid Max-Age).
+      {
+        name: '__Host-oauth-state',
+        value: 'ok',
+        attributes: {
+          httpOnly: true,
+          secure: true,
+          sameSite: 'lax',
+          path: '/',
+          maxAge: 1e21,
+        },
+      },
       // Injecting attributes or headers via `spec.value`.
       crafted('__Host-oauth-state', true, '/', 'ok; Domain=evil.example'),
       crafted('__Host-oauth-state', true, '/', 'ok\r\nSet-Cookie: __Host-session=evil'),
