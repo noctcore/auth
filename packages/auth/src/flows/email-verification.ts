@@ -163,9 +163,13 @@ export async function verifyEmailCode<U extends AuthUser, A>(
 
   if (locked) return locked;
 
+  // In `link` mode the row holds the link's hash, so no code can match it, and
+  // a code check must not count an attempt against it (at the cap the row, and
+  // the user's mailed link, would be removed). Checked as for no account: the
+  // same work and the same round trips, an unknown code, the row untouched.
   const redemption = await core.tokens.redeemCode(
     PURPOSE.emailVerification,
-    input.session.userId,
+    settings.verification.kind === 'link' ? null : input.session.userId,
     input.code,
     settings.verification.maxAttempts,
   );
