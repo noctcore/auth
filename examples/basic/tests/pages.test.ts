@@ -39,6 +39,65 @@ describe('the link page', () => {
   });
 });
 
+describe('the link page when its security token cannot be fetched', () => {
+  const script = /<script nonce="n">([\s\S]*?)<\/script>/u.exec(renderPage(spec, 'n'))?.[1] ?? '';
+
+  /** Runs the page script with a fake DOM and the given `/api/csrf` answer. */
+  async function load(answer: () => Promise<unknown>) {
+    const status = { textContent: '' };
+    const requests: string[] = [];
+    const listeners: string[] = [];
+
+    await (runInNewContext(script, {
+      document: {
+        getElementById: (id: string) =>
+          id === 'spec' ? { textContent: JSON.stringify(spec) } : status,
+        querySelectorAll: () => [{ addEventListener: (type: string) => listeners.push(type) }],
+      },
+      history: { replaceState: () => undefined },
+      location: { hash: '#tok', pathname: '/link', search: '', origin: ORIGIN },
+      fetch: (url: string) => {
+        requests.push(url);
+
+        return answer();
+      },
+      URL,
+    }) as Promise<void>);
+
+    return { status: status.textContent, requests, listeners };
+  }
+
+  const CSRF_FAILED = 'The page could not load its security token. Reload it and try again.';
+
+  it('shows an error, wires no button and sends nothing when the answer is not ok', async () => {
+    const page = await load(async () => ({ ok: false, json: async () => ({ csrfToken: 'x' }) }));
+
+    expect(page.status).toBe(CSRF_FAILED);
+    expect(page.requests).toEqual(['/api/csrf']);
+    expect(page.listeners).toEqual([]);
+  });
+
+  it('shows the same error when the request fails or the token is missing', async () => {
+    const failed = await load(async () => {
+      throw new Error('offline');
+    });
+
+    const empty = await load(async () => ({ ok: true, json: async () => ({ csrfToken: '' }) }));
+
+    expect(failed.status).toBe(CSRF_FAILED);
+    expect(failed.listeners).toEqual([]);
+    expect(empty.status).toBe(CSRF_FAILED);
+    expect(empty.listeners).toEqual([]);
+  });
+
+  it('wires the buttons when the answer is ok', async () => {
+    const page = await load(async () => ({ ok: true, json: async () => ({ csrfToken: 't' }) }));
+
+    expect(page.status).toBe('');
+    expect(page.listeners).toEqual(['click']);
+  });
+});
+
 const ORIGIN = 'http://app.test';
 
 const REJECTED = [
