@@ -68,9 +68,13 @@ export async function verifyPasswordResetCode<U extends AuthUser, A>(
 
   const user = await core.findCredentialByEmail(email ?? ('' as NormalizedEmail));
 
+  // In `link` mode the row holds the link's hash, so no code can match it, and
+  // a code check must not count an attempt against it (at the cap the row, and
+  // the user's mailed link, would be removed). Checked as for no account: the
+  // same work, an unknown code, the row untouched.
   const redemption = await core.tokens.redeemCode(
     PURPOSE.passwordReset,
-    user?.id ?? null,
+    settings.reset.kind === 'link' ? null : (user?.id ?? null),
     input.code,
     settings.reset.maxAttempts,
   );
