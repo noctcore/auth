@@ -1,0 +1,42 @@
+---
+/**
+ * The errors a device-code poll answers (`DEVICE_POLL_ERRORS` in
+ * packages/auth/src/shared/result-codes.ts): the RFC 8628 code, the line a
+ * CLI can print, and what it means.
+ *
+ *   <DevicePollTable />
+ */
+import { DEVICE_POLL_ERRORS, type DevicePollError } from '../../../../packages/auth/src/shared/result-codes';
+import { inline } from './inline-markdown';
+
+const errors = Object.keys(DEVICE_POLL_ERRORS) as DevicePollError[];
+---
+
+<div class="nc-ref">
+  <table>
+    <thead>
+      <tr>
+        <th scope="col">Error</th>
+        <th scope="col">Default line</th>
+        <th scope="col">Meaning</th>
+      </tr>
+    </thead>
+    <tbody>
+      {
+        errors.map((error) => (
+          <tr id={`poll-${error.replace(/_/gu, '-')}`}>
+            <th scope="row" class="nc-ref__key">
+              <code>
+                <span class="nc-ref__leaf">{error}</span>
+              </code>
+            </th>
+            <td class="nc-ref__default" data-label="Line">
+              {DEVICE_POLL_ERRORS[error].message}
+            </td>
+            <td class="nc-ref__does" set:html={inline(DEVICE_POLL_ERRORS[error].meaning)} />
+          </tr>
+        ))
+      }
+    </tbody>
+  </table>
+</div>

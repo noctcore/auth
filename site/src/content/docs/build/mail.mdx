@@ -9,7 +9,7 @@ import mailerTs from '../../../../snippets/build/mail/mailer.ts?raw';
 import queueTs from '../../../../snippets/build/mail/queue.ts?raw';
 import templatesTs from '../../../../snippets/build/mail/templates.ts?raw';
 
-The package never renders or sends mail. Each flow that needs one emits a typed `AuthMailEvent` to your `Mailer`, and your code turns it into a message in your own templates and language.
+The package never renders or sends mail. Each flow that needs one emits a typed `AuthMailEvent` to your `Mailer`, and your code turns it into a message in your own templates and language. `MAIL_EVENTS` lists every event type with its fields and a plain default subject and body to start from; [Translating results and mails](/auth/build/translating/#mail-templates) shows how to copy and translate them.
 
 ## Why `send` must enqueue
 
