@@ -4,6 +4,7 @@ description: Symptom, cause and fix for the failures you meet first, each with t
 ---
 
 import { Aside } from '@astrojs/starlight/components';
+import ResultCodeTable from '../../../components/reference/ResultCodeTable.astro';
 
 :::caution[Pre-1.0]
 The packages are on npm, but they are not ready for production yet, and the API may change until 1.0.
@@ -12,7 +13,7 @@ The packages are on npm, but they are not ready for production yet, and the API 
 Each entry gives what you see (a message, a result code or a behaviour), what causes it, how to fix it, and the page that explains the rule. Every entry has an id that does not change when its heading is reworded, so an error message or a log line can link to `/auth/start/troubleshooting/#<id>`.
 
 <Aside type="note" title="About the result codes">
-  The client-visible result codes (`invalid_credentials`, `rate_limited` and the rest of `AuthErrorCode`) will get one generated row each (client code, audit reason, common cause, fix) once the result code catalogue ([#279](https://github.com/noctcore/auth/issues/279)) lands, with a docs test that every code has a row. That work is tracked in [#497](https://github.com/noctcore/auth/issues/497). Until then this page is written by hand, and it covers the causes people hit first. The OAuth reasons below are the audit reasons the plugin writes; they never reach the client, which only sees `oauth_failed`.
+  Every client-visible result code (`invalid_credentials`, `rate_limited` and the rest of `AuthErrorCode`) has a row under [Result codes](#result-codes) at the end of this page, generated from the package's catalogue: the audit reasons behind it, the common cause and the fix. The entries above go deeper on the causes people hit first. The audit reasons never reach the client: an OAuth failure, whatever its reason, is `oauth_failed` on the wire.
 </Aside>
 
 ## Find your symptom
@@ -33,6 +34,7 @@ Each entry gives what you see (a message, a result code or a behaviour), what ca
 | `invalid_token` on a code or a link | [A code or link is refused](#invalid-token) |
 | `internal` and a Redis error in the log | [Redis is down or unreachable](#redis-down) |
 | `internal` and a table or SQLSTATE error in the log | [The tables are missing](#tables-missing) |
+| Any other result code | [Result codes](#result-codes), one row per code |
 
 ## Cookies
 
@@ -222,3 +224,9 @@ Each entry gives what you see (a message, a result code or a behaviour), what ca
 **Fix.** Apply the migration to the same database (`prisma migrate dev` or `drizzle-kit migrate`), and check the `DATABASE_URL` the app really uses. See step 3 of [Getting started](/auth/start/getting-started/#3-create-the-tables).
 
 **Why.** [Drizzle stores](/auth/build/drizzle/#set-it-up) and [Running without Redis](/auth/build/without-redis/).
+
+## Result codes
+
+One row per code a flow can return, generated from the catalogue in `packages/auth/src/shared/result-codes.ts` (each row links as `#code-<code>`, with hyphens: `#code-invalid-token`). The audit reasons are the `reason` of the failure, written to the audit trail and never sent to the client; a reason shown as `<door>` or `<action>` names the door or the action. A hook can refuse with any code and its own reason. The default message for each code, and the flows that return it, are in [Result codes and mail events](/auth/reference/result-codes/).
+
+<ResultCodeTable view="troubleshooting" />
