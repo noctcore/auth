@@ -92,7 +92,15 @@ async function bundleForBrowser(entryPoint: string): Promise<{
     sources.add(input);
     const mapPath = join(PKG_DIR, `${input}.map`);
 
-    if (!existsSync(mapPath)) continue;
+    if (!existsSync(mapPath)) {
+      // A built chunk without a source map cannot be checked for inputs outside
+      // the subpath, so it fails here instead of passing unseen. Source files
+      // (the source entry) have no map by nature.
+      if (input.startsWith('dist/'))
+        throw new Error(`built chunk ${input} has no source map ${mapPath}`);
+
+      continue;
+    }
 
     const map = JSON.parse(readFileSync(mapPath, 'utf8')) as { sources?: readonly string[] };
 
