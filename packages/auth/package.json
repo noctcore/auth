@@ -38,6 +38,16 @@
         "default": "./dist/password-policy.cjs"
       }
     },
+    "./messages": {
+      "import": {
+        "types": "./dist/messages.d.ts",
+        "default": "./dist/messages.js"
+      },
+      "require": {
+        "types": "./dist/messages.d.cts",
+        "default": "./dist/messages.cjs"
+      }
+    },
     "./cipher": {
       "import": {
         "types": "./dist/cipher.d.ts",
