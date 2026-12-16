@@ -6,7 +6,7 @@
 // a session they briefly held.
 //
 // Stopped by: plugins/two-factor/enrollment.ts (needs a fresh credential proof, read from
-//   the live session by core/auth-core.ts `requireFreshLiveSession`; the secret
+//   the live session by core/auth-core.ts `requireActingSession`; the secret
 //   stays pending until a code from it, within the drift window, is confirmed within 10
 //   minutes by a compare-and-set on that very secret; guesses spend the factor budget).
 // Learn: Second factors (/auth/learn/second-factors/)

@@ -17,7 +17,15 @@
  */
 import { CHALLENGE_PURPOSE } from './options';
 import { issueRecoveryCodes, totpStep, type ProofRefusal } from './proofs';
-import { clientTag, factorAccount, gateAttempt, limitIp, refused, type Runtime } from './runtime';
+import {
+  actingSession,
+  clientTag,
+  factorAccount,
+  gateAttempt,
+  limitIp,
+  refused,
+  type Runtime,
+} from './runtime';
 import { recordStepUp } from './step-up';
 import { encodeTotpSecret, generateTotpSecret, totpUri } from './totp';
 import { DISABLED_REASON } from '../../core/hooks';
@@ -65,15 +73,14 @@ export async function enroll<A>(
 
   if (!user) return fail('session_expired', 'user_missing');
 
-  // A disabled account sets up no factor, from a session or a challenge left
-  // over from before the disable: nothing is written for it.
-  const bySession = 'session' in input;
-
-  if (await core.isAccountDisabled(user.id))
+  // A disabled account sets up no factor from a challenge left over from
+  // before the disable (a session of one was refused above): nothing is
+  // written for it.
+  if (!('session' in input) && (await core.isAccountDisabled(user.id)))
     return refused(
       runtime,
       'two_factor.refused',
-      bySession ? 'session_expired' : 'invalid_token',
+      'invalid_token',
       DISABLED_REASON,
       user.id,
       input.meta,
@@ -120,13 +127,16 @@ export async function enroll<A>(
   });
 }
 
-/** The user an enrollment is for: a fresh session's, or an enrollment challenge's. */
+/**
+ * The user an enrollment is for: a fresh session's, of an account the app has
+ * not disabled, or an enrollment challenge's.
+ */
 async function enrollingUser<A>(
   runtime: Runtime,
   input: EnrollInput<A>,
 ): Promise<AuthResult<string>> {
   if ('session' in input) {
-    const live = await runtime.core.requireFreshLiveSession(input.session);
+    const live = await actingSession(runtime, input.session, input.meta, true);
 
     return live.ok ? ok(live.value.userId) : live;
   }
@@ -252,21 +262,11 @@ export async function confirmEnrollment<A>(
 
   // Every later step (the re-issue's authenticatedAt, the step-up proof) uses
   // the live copy, not the object the caller passed in.
-  const live = await core.requireFreshLiveSession(input.session);
+  const live = await actingSession(runtime, input.session, meta, true);
 
   if (!live.ok) return live;
 
   const session = live.value;
-
-  if (await core.isAccountDisabled(session.userId))
-    return refused(
-      runtime,
-      'two_factor.refused',
-      'session_expired',
-      DISABLED_REASON,
-      session.userId,
-      meta,
-    );
 
   const confirmed = await confirmPending(runtime, {
     userId: session.userId,

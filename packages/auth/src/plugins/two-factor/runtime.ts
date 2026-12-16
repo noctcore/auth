@@ -10,9 +10,15 @@ import type { PluginContext } from '../../core/plugin-context';
 import { sha256Hex } from '../../crypto/hash';
 import { randomBytes } from '../../crypto/random';
 import type { AuthEventType } from '../../ports/audit';
-import { NO_SUCH_USER_ID, type AuthUser } from '../../ports/stores';
+import { NO_SUCH_USER_ID, type AuthUser, type StoredSession } from '../../ports/stores';
 import type { SecretCipher, TwoFactorStore } from '../../ports/two-factor';
-import { fail, type AuthErrorCode, type AuthFailure } from '../../shared/errors';
+import {
+  fail,
+  ok,
+  type AuthErrorCode,
+  type AuthFailure,
+  type AuthResult,
+} from '../../shared/errors';
 import type { RequestMeta } from '../../shared/meta';
 
 // The plugin is written against any app's user and attribute types.
@@ -130,6 +136,26 @@ export async function refused(
   await runtime.core.emit({ type, ...(userId === null ? {} : { userId }), reason }, meta);
 
   return fail(code, reason);
+}
+
+/**
+ * The live session a write for its user acts on, read by
+ * `requireActingSession` (with `fresh`, fresh authentication too). A session
+ * of a disabled account is refused with a `two_factor.refused` row; the other
+ * refusals write none.
+ */
+export async function actingSession<A>(
+  runtime: Runtime,
+  session: StoredSession<A>,
+  meta: RequestMeta,
+  fresh: boolean,
+): Promise<AuthResult<StoredSession<A>>> {
+  const acting = await runtime.core.requireActingSession(session, { fresh });
+
+  if (acting.ok) return ok(acting.value as StoredSession<A>);
+  if (acting.reason !== DISABLED_REASON) return acting;
+
+  return refused(runtime, 'two_factor.refused', acting.code, acting.reason, session.userId, meta);
 }
 
 /**
