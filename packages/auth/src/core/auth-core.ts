@@ -57,7 +57,6 @@ type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K>
  */
 const SIGN_IN_VIAS: ReadonlySet<IssueVia> = new Set(['password', 'second-factor']);
 
-
 /** Vias that re-issue a session the user already holds: they must pass it as `inherit`. */
 const REISSUE_VIAS: ReadonlySet<IssueVia> = new Set([
   'password-change',
