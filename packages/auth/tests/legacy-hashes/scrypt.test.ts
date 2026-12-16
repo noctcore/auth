@@ -238,6 +238,35 @@ describe('scryptVerifier: options', () => {
     expect(() => scryptVerifier(options as never)).toThrow(AuthConfigError);
   });
 
+  // 2^32 + 1 and 2^32 + 2^31 read as powers of two through a 32-bit `&`.
+  const roomy = { maxMemoryBytes: Number.MAX_SAFE_INTEGER };
+
+  it.each([2 ** 32 + 1, 2 ** 32 + 2 ** 31])(
+    'never reads a Django N of %s as a power of two, whatever the memory bound',
+    (cost) => {
+      const parts = django.hash.split('$');
+
+      parts[1] = String(cost);
+      parts[3] = '1';
+      expect(scryptVerifier(roomy).recognises(parts.join('$'))).toBe(false);
+    },
+  );
+
+  it.each([2 ** 32 + 1, 2 ** 32 + 2 ** 31, 2 ** 53 - 1])(
+    'refuses colonHex.cost %s at startup, whatever the memory bound',
+    (cost) => {
+      expect(() =>
+        scryptVerifier({ ...roomy, colonHex: { ...BETTER_AUTH, cost, blockSize: 1 } }),
+      ).toThrow(AuthConfigError);
+    },
+  );
+
+  it('still takes a large power of two for N when the memory bound allows it', () => {
+    expect(() =>
+      scryptVerifier({ ...roomy, colonHex: { ...BETTER_AUTH, cost: 2 ** 40, blockSize: 1 } }),
+    ).not.toThrow();
+  });
+
   it('takes null as no options', () => {
     expect(scryptVerifier(null).recognises(phc.hash)).toBe(true);
     expect(scryptVerifier({ colonHex: null as never }).recognises(phc.hash)).toBe(true);
