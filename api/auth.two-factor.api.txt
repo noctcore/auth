@@ -350,6 +350,7 @@ PluginContext [interface]<U extends AuthUser, A>
     readonly users: UserStore<U>
     recordFailedProof(input: LockTarget & { readonly meta: RequestMeta; }): Promise<{ newLock?: NewLock; }>
     refuseBeforeChallenge(user: U, options: IssueOptions<A>): Promise<AuthFailure | null>
+    requireActingSession(session: StoredSession<A>, options?: { readonly fresh?: boolean; }): Promise<AuthResult<StoredSession<A>>>
     requireFreshAuth(session: StoredSession<A>): AuthResult<void>
     requireFreshLiveSession(session: StoredSession<A>): Promise<AuthResult<StoredSession<A>>>
     revokeAllSessions(userId: string, reason: RevocationReason, options?: { scope?: string; }): Promise<void>
