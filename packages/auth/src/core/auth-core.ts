@@ -586,8 +586,14 @@ export class AuthCore<U extends AuthUser, A> implements PluginContext<U, A> {
     stage: { readonly reissueOf?: StoredSession<A>; readonly beforeChallenge?: true },
   ): Promise<AuthResult<A>> {
     // A disabled account gets no session on any path, and runs no hook. An
-    // issue reads the state again after the hooks, behind the epoch.
-    if (await this.isAccountDisabled(user.id)) {
+    // issue reads the state again after the hooks, behind the epoch. With
+    // `accounts.revealDisabled` the check before a challenge is left to the
+    // issue that ends it, so the answer names the state only after every
+    // factor proved correct, and the password alone gets the challenge an
+    // enabled account gets.
+    const beforeFactors = stage.beforeChallenge === true && this.revealDisabled;
+
+    if (!beforeFactors && (await this.isAccountDisabled(user.id))) {
       await this.#loginFailure(user, DISABLED_REASON, options);
 
       return this.#disabledRefusal(options);

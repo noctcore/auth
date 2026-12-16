@@ -26,7 +26,8 @@
  * 6. a disabled account (`auth.accounts.disable`) with a correct password is
  *    refused like a wrong one, its state read for every address after the
  *    epoch; only `accounts.revealDisabled` answers `account_disabled`, and
- *    only after the correct password;
+ *    only from the issue, after the password and any second factor proved
+ *    correct (an account with a factor is challenged like an enabled one);
  * 7. the opt-in breach check at login (`password.breachCheckAtLogin`) starts
  *    last, only for a login that answers with a challenge or a session, and
  *    runs off the response path: it never refuses or slows a sign-in.
@@ -150,13 +151,20 @@ export async function login<U extends AuthUser, A>(
 
   // A disabled account with its correct password does what a wrong password
   // does: the same audit row, the attempt the gate reserved stays spent.
-  // Only `accounts.revealDisabled` names it, and only now, after the password.
-  if (disabled) {
+  // With `accounts.revealDisabled` the login goes on like any other: an
+  // account with a second factor gets its challenge, and the issue names the
+  // state (`account_disabled`) only once every factor proved correct.
+  if (disabled && !core.revealDisabled) {
     await emitFailure(core, credential, DISABLED_REASON, meta);
 
-    const code = core.revealDisabled ? 'account_disabled' : 'invalid_credentials';
-
-    return refusedAsWrong(core, credential, account, gate, fail(code, DISABLED_REASON), meta);
+    return refusedAsWrong(
+      core,
+      credential,
+      account,
+      gate,
+      fail('invalid_credentials', DISABLED_REASON),
+      meta,
+    );
   }
 
   // A frozen view, id and email pinned: a `loginChallenge` hook can change
