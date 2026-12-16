@@ -4,9 +4,9 @@ import { oauthFlows } from '@noctcore/auth/oauth';
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import type { ActionState } from '@/app/ui/action-form';
-import { auth, nextAuth } from '@/lib/auth';
+import { auth, config, nextAuth } from '@/lib/auth';
 import { field } from '@/lib/form';
-import { githubAuthorizeQuery } from '@/lib/redirect';
+import { githubAuthorizeUrl } from '@/lib/redirect';
 
 // These need a session (the default) and the CSRF token from the form.
 
@@ -97,8 +97,11 @@ export const linkGitHub = nextAuth.action(
 
     // The state cookie binds the flow to this browser; then on to GitHub,
     // whose callback (src/app/auth/oauth/[provider]/callback) finishes it.
+    // Checked before the cookie is set: a URL that is not GitHub's authorize page throws.
+    const target = githubAuthorizeUrl(result.value.url, config.githubStandIn);
+
     setCookie(result.value.cookie);
-    redirect(`https://github.com/login/oauth/authorize${githubAuthorizeQuery(result.value.url)}`);
+    redirect(target);
   },
   { freshAuth: true },
 );

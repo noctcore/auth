@@ -344,7 +344,10 @@ export default tseslint.config(
     // stand-in's, through githubAuthorizeUrl: it throws unless the URL the oauth
     // plugin built is exactly that page, and builds the result from a base the
     // function names. The rule stays on; the call is its one trusted origin.
-    files: ['examples/nextjs-prisma/src/app/account/github/actions.ts'],
+    files: [
+      'examples/nextjs-prisma/src/app/account/github/actions.ts',
+      'examples/nextjs-drizzle/src/app/account/actions.ts',
+    ],
     rules: {
       'noctcore-security/no-user-controlled-redirect': [
         'error',

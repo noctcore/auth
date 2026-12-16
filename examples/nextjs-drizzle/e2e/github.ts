@@ -1,18 +1,15 @@
 // GitHub for the end-to-end suite, run inside the test process. The app
-// (started with E2E_GITHUB_ORIGIN, see src/lib/oauth-fetch.ts) sends its
-// server-side calls here: a token endpoint that checks the code, the
-// redirect_uri, the PKCE verifier and the Basic client credentials, and the
-// user APIs the provider reads, each answering only to the access token it
-// issued. The browser's visit to GitHub's authorization page is caught by
-// Playwright (`consentAs`), which stands in for the person signing in at
-// GitHub and consenting.
+// (started with E2E_GITHUB_ORIGIN, which src/lib/auth.ts gives `github()` as
+// `baseUrl` and `apiUrl`, `<origin>/api`) sends its server-side calls here: a
+// token endpoint that checks the code, the redirect_uri, the PKCE verifier and
+// the Basic client credentials, and the user APIs the provider reads, each
+// answering only to the access token it issued. The app also sends the
+// browser to the authorize page here, which stands in for the person signing
+// in at GitHub and consenting, as whoever `consentAs` named. Accounts the
+// suite makes this way store the stand-in's address as their issuer.
 import { createHash } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
-import type { Page } from '@playwright/test';
-import { APP_ORIGIN, GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET, GITHUB_ORIGIN } from './settings';
-
-const AUTHORIZE = 'https://github.com/login/oauth/authorize';
-const AUTHORIZE_PAGE = /^https:\/\/github\.com\/login\/oauth\/authorize\?/u;
+import { GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET, GITHUB_ORIGIN } from './settings';
 
 interface Person {
   readonly email: string;
@@ -26,6 +23,7 @@ export function standInGitHub() {
   const people = new Map<string, Person>();
   const codes = new Map<string, { subject: string; challenge: string; redirectUri: string }>();
   const tokens = new Map<string, string>();
+  let next: string | null = null;
   let counter = 0;
   let server: Server | undefined;
 
@@ -68,11 +66,26 @@ export function standInGitHub() {
     return new URLSearchParams({ code, state: url.searchParams.get('state') ?? '' });
   }
 
-  /** One request the app sent, at `<stand-in>/<host>/<path>`. */
-  async function answer(request: Request): Promise<Response> {
-    const { pathname } = new URL(request.url);
+  /** The browser at the authorize page: consents as the person `consentAs` named, back to the callback. */
+  function authorize(url: URL): Response {
+    if (url.searchParams.get('client_id') !== GITHUB_CLIENT_ID || next === null)
+      return new Response('unknown client or person', { status: 400 });
 
-    if (pathname === '/github.com/login/oauth/access_token' && request.method === 'POST')
+    const back = new URL(url.searchParams.get('redirect_uri') ?? '');
+
+    for (const [name, value] of approve(url.href, next)) back.searchParams.set(name, value);
+
+    return new Response(null, { status: 302, headers: { location: back.href } });
+  }
+
+  /** One request to the stand-in, at the paths GitHub serves them (the user APIs under `/api`). */
+  async function answer(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    const { pathname } = url;
+
+    if (pathname === '/login/oauth/authorize' && request.method === 'GET') return authorize(url);
+
+    if (pathname === '/login/oauth/access_token' && request.method === 'POST')
       return token(request);
 
     const held = (request.headers.get('authorization') ?? '').replace(/^Bearer /u, '');
@@ -81,11 +94,11 @@ export function standInGitHub() {
 
     if (subject === undefined || !person) return json({ message: 'Bad credentials' }, 401);
 
-    if (pathname === '/api.github.com/user')
+    if (pathname === '/api/user')
       // The profile address is whatever the person typed; the provider never reads it.
       return json({ id: Number(subject), login: 'octocat', email: 'typed@example.com' });
 
-    if (pathname === '/api.github.com/user/emails')
+    if (pathname === '/api/user/emails')
       return json([{ email: person.email, primary: true, verified: person.verified }]);
 
     return json({ message: 'Not Found' }, 404);
@@ -114,7 +127,13 @@ export function standInGitHub() {
           });
 
           void answer(request).then(async (response) => {
-            outgoing.writeHead(response.status, { 'content-type': 'application/json' });
+            outgoing.writeHead(response.status, {
+              'content-type': 'application/json',
+              ...(response.headers.has('location')
+                ? { location: response.headers.get('location') ?? '' }
+                : {}),
+            });
+
             outgoing.end(await response.text());
           });
         });
@@ -135,44 +154,12 @@ export function standInGitHub() {
     },
 
     /**
-     * From now on, this page's visits to GitHub's authorization page are
-     * answered as if `subject` signed in there and consented: a redirect back
-     * to the app's callback with a code and the state.
+     * From now on, a visit to the stand-in's authorize page is answered as if
+     * `subject` signed in there and consented: a redirect back to the app's
+     * callback with a code and the state.
      */
-    async consentAs(page: Page, subject: string): Promise<void> {
-      /** The callback URL GitHub would send the browser to after consent. */
-      const consent = (authorizationUrl: string): string => {
-        const url = new URL(authorizationUrl);
-        const back = new URL(url.searchParams.get('redirect_uri') ?? '');
-
-        for (const [name, value] of approve(authorizationUrl, subject))
-          back.searchParams.set(name, value);
-
-        return back.href;
-      };
-
-      await page.unrouteAll();
-
-      // A page that navigates to GitHub itself (the link action's redirect).
-      await page.route(AUTHORIZE_PAGE, (route) =>
-        route.fulfill({ status: 302, headers: { location: consent(route.request().url()) } }),
-      );
-
-      // A redirect to GitHub from the sign-in start route is followed by the
-      // browser without the route above seeing it, so this one answers for
-      // the app: the app's own response, its state cookie included, with the
-      // Location moved on to the callback.
-      await page.route(`${APP_ORIGIN}/auth/oauth/github`, async (route) => {
-        const response = await route.fetch({ maxRedirects: 0 });
-        const location = response.headers()['location'] ?? '';
-
-        if (!location.startsWith(`${AUTHORIZE}?`)) return route.fulfill({ response });
-
-        return route.fulfill({
-          response,
-          headers: { ...response.headers(), location: consent(location) },
-        });
-      });
+    consentAs(subject: string): void {
+      next = subject;
     },
   };
 }
