@@ -33,7 +33,7 @@ A sign-in already under way when the state is written does not slip through. Eve
 
 What it keeps:
 
-- **The password hash, the address and the confirmed second factor, with its recovery codes.** No flow of the user's changes them while the account is disabled, not even from a session or a challenge the revocation missed, so `enable` gives them back as the disable left them. Only an email revert (below) or your own admin calls can change them meanwhile.
+- **The password hash, the address and the confirmed second factor, with its recovery codes.** No flow of the user's changes them while the account is disabled, not even from a session or a challenge the revocation missed, so `enable` gives them back as the disable left them, with one exception: a recovery code that proves the factor at a sign-in's challenge (with `revealDisabled`, or a challenge made before the disable) or through `twoFactor.verifyProof` is spent like any proved code, though the sign-in is still refused. No other flow of the user's spends one. Only an email revert (below) or your own admin calls can change them otherwise.
 - **The OAuth links made before the disable.** A link is a way to sign in, like the password; the sign-in through it is refused while the account is disabled, and stores no provider tokens. A link whose write raced the disable is kept only if it was written before the disabled state.
 - **The email revert link, the hold on the old address and the revert lockout.** A revert only takes access away, so the owner of an address can still undo a hijack of a closed account.
 - **The lockout state.** Failed attempts still count.
@@ -72,14 +72,20 @@ The state costs one more user store read on every sign-in and on every validated
 | Sign-in with the right password | `invalid_credentials`, exactly like a wrong password: the same work, the same store calls, the same lockout counting. With `accounts.revealDisabled: true`, the sign-in goes on like any other after the right password: your `sessionAttributes` and `beforeSessionCreate` hooks run (with `beforeChallenge` when a challenge plugin is on), and a refusal of theirs is the answer. Then an account with a confirmed second factor gets its challenge, the login counts the right password as one (the lockout, a rehash) and runs the breach check, and the answer is `account_disabled` only once the second factor proved correct (a wrong one gets the usual wrong-factor answer). An account without a confirmed factor gets `account_disabled` at the password, even when your policy requires a factor: it gets no enrolment challenge, the right password is counted like a wrong one, and no breach check runs. |
 | Sign-in through a provider (OAuth) | `invalid_credentials`, and no provider tokens or new link are stored: a link or tokens written while the disable lands are taken back once the flow reads the state again after its write. |
 | A sign-in your app checked itself (`twoFactor.challenge`) | What a password sign-in answers: `invalid_credentials`, or with `revealDisabled` the factor's challenge for an account with one and `account_disabled` for one without. No enrolment challenge. |
-| Two-factor enrolment, its confirmation, step-up, `twoFactor.disable` and new recovery codes, from a session or an enrolment challenge the revocation missed | `session_expired` (`invalid_token` for an enrolment by challenge; an enrolment challenge's code answers like the sign-in); no factor or recovery code is written. |
+| Two-factor enrolment, its confirmation, `twoFactor.stepUp`, `requireStepUp`, `twoFactor.disable` and new recovery codes, from a session or an enrolment challenge the revocation missed | `session_expired` (`invalid_token` for an enrolment by challenge; an enrolment challenge's code answers like the sign-in); no factor, recovery code or step-up proof is written, and `stepUp` spends no recovery code. A confirmation that a disable races is taken back: once it has written the factor and its codes, it reads the state again and, if the account is disabled, deletes them and answers `session_expired`. |
+| `twoFactor.verifyProof` | Not refused: it never touches a session. A recovery code it proves is spent. |
 | A request with a session that is still in the store | `session_expired`, and the session is deleted. |
 | Password reset request | The same answer as for any address, and no mail. |
 | A password reset link (inspect or apply) | `invalid_token`. The link is not spent; `enable` voids it. |
 | A password reset code | `invalid_token`. The code is spent, and no reset ticket is issued. |
 | An email verification link or code | `invalid_token`. The link or code is spent, and the address is not marked verified. |
 | An email change link or code | `session_expired` once the session it needs is ended, and the link or code is not spent. From a session the revocation missed: `invalid_token`, the link or code is spent, and the address does not move. |
-| Invitations it accepts or sent, API keys, device-code approvals, OAuth linking and unlinking | Refused: `forbidden`, `invalid_token` or `session_expired`; nothing is written. |
+| Accepting an invitation, with or without a session | `forbidden`; the invitation is not spent. |
+| An invitation the account sent, when someone accepts it | `invalid_token`, and the invitation is withdrawn. |
+| Creating, listing or revoking invitations, and adding a member, changing a role or removing a member (membership), from a session the revocation missed | `session_expired`, before any count or write. A request that read the account as open before the state was written can still finish its write: an invitation it created cannot be accepted (above), and a membership change stands. |
+| Creating an API key (from a session or a grant) | `forbidden`; no key is written. A key it holds does not verify (`invalid_token`). |
+| A device-code approval | `session_expired`; a login approved before the state was written mints nothing. |
+| OAuth linking and unlinking | `session_expired`; nothing is written. A link whose write raced the disable is taken back (above). |
 
 The links and codes in the table outlive the disable only when its `tokens` step failed or a request raced it; the disable voids them otherwise.
 
