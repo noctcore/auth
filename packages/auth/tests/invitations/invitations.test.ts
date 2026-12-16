@@ -533,6 +533,24 @@ describe('invitations accept', () => {
     expect(await t.sessionOf(bob.token)).not.toBeNull();
   });
 
+  it('refuses a session that is no longer live, and spends nothing', async () => {
+    const t = invitationApp();
+    const inviter = await t.user({ canInvite: true });
+    const bob = await t.user({ email: 'bob@example.com' });
+    const { token } = await t.invite(inviter, 'bob@example.com');
+
+    await t.auth.logout({ token: bob.token, meta: meta() });
+
+    expect(await t.auth.invitations.accept({ session: bob.session, token, meta: meta() })).toEqual({
+      ok: false,
+      code: 'session_expired',
+      reason: 'session_not_live',
+    });
+
+    expect(await t.store.listByScope(SCOPE, t.clock.now())).toHaveLength(1);
+    expect(t.onAccept).not.toHaveBeenCalled();
+  });
+
   it('refuses junk, unknown and expired tokens alike, without spending anything', async () => {
     const t = invitationApp();
     const inviter = await t.user({ canInvite: true });
@@ -633,11 +651,12 @@ describe('invitations accept', () => {
       await t.auth.invitations.accept({ session: bob.session, token, meta: meta() }),
     ).toMatchObject({ code: 'forbidden', reason: 'email_not_verified' });
 
+    // A session object naming another user is no live session of theirs.
     const ghost = { ...bob.session, userId: 'ghost' } as StoredSession<Record<string, never>>;
 
     expect(await t.auth.invitations.accept({ session: ghost, token, meta: meta() })).toMatchObject({
-      code: 'forbidden',
-      reason: 'user_missing',
+      code: 'session_expired',
+      reason: 'session_not_live',
     });
 
     expect(t.audit.events.filter((e) => e.type === 'invitation.refused').at(-2)).toMatchObject({
