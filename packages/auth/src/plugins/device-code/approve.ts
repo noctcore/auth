@@ -35,7 +35,7 @@ import {
   type Runtime,
 } from './runtime';
 import type { PendingLogin } from '../../ports/device-logins';
-import { firstRefusal } from '../../core/hooks';
+import { DISABLED_REASON, firstRefusal } from '../../core/hooks';
 import type { StoredSession } from '../../ports/stores';
 import { ok, type AuthFailure, type AuthResult } from '../../shared/errors';
 import { tryFrozenView } from '../../shared/frozen';
@@ -287,6 +287,9 @@ async function checkApprover<A>(
   const owner = await r.core.users.findById(live.userId);
 
   if (!owner) return refused(r, 'session_expired', 'owner_missing', live.userId, meta);
+
+  if (await r.core.isAccountDisabled(owner.id))
+    return refused(r, 'session_expired', DISABLED_REASON, live.userId, meta);
 
   // Frozen views, id and email pinned: no hook can point a later one at
   // another account or session.

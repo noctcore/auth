@@ -43,7 +43,7 @@ import {
   type ApiKeyView,
   type Runtime,
 } from './runtime';
-import { firstRefusal } from '../../core/hooks';
+import { DISABLED_REASON, firstRefusal } from '../../core/hooks';
 import { apiKeyGrantPurpose } from '../../crypto/purposes';
 import type { StoredApiKey } from '../../ports/api-keys';
 import type { AuthUser, StoredSession } from '../../ports/stores';
@@ -455,6 +455,9 @@ async function activeOwner(
   const user = await r.core.users.findById(userId);
 
   if (!user) return refused(r, 'forbidden', 'owner_missing', userId, meta);
+
+  if (await r.core.isAccountDisabled(user.id))
+    return refused(r, 'forbidden', DISABLED_REASON, userId, meta);
 
   if (!(await allowed(r, 'owner', () => r.settings.isActive(user))))
     return refused(r, 'forbidden', 'owner_inactive', userId, meta);

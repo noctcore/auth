@@ -37,6 +37,7 @@
 import { parseKey } from './format';
 import type { AttemptRule } from './options';
 import { allowed, liveScopes, refused, secretMatches, type Runtime } from './runtime';
+import { DISABLED_REASON } from '../../core/hooks';
 import type { AuthUser } from '../../ports/stores';
 import { fail, ok, type AuthFailure, type AuthResult } from '../../shared/errors';
 import type { RequestMeta } from '../../shared/meta';
@@ -291,6 +292,10 @@ export async function verifyApiKey(
   const user = await r.core.users.findById(stored.userId);
 
   if (!user) return refused(r, 'invalid_token', 'owner_missing', stored.userId, meta);
+
+  // The core's own closed accounts, before the app's `isActive`.
+  if (await r.core.isAccountDisabled(user.id))
+    return refused(r, 'invalid_token', DISABLED_REASON, stored.userId, meta);
 
   if (!(await allowed(r, 'owner', () => r.settings.isActive(user))))
     return refused(r, 'invalid_token', 'owner_inactive', stored.userId, meta);

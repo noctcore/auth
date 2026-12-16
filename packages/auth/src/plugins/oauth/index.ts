@@ -53,6 +53,7 @@ import { callback, type CallbackInput, type CallbackResult } from './callback';
 import {
   accounts,
   dropLinks,
+  dropProviderTokens,
   providerTokens,
   unlink,
   type LinkedAccount,
@@ -182,6 +183,11 @@ export function oauth<A = Record<string, never>>(options: OAuthOptions) {
       // added, before and after the sessions go; a failure fails the flow.
       secureAccount: async ({ userId, reason }: { userId: string; reason: SecuringReason }) => {
         if (runtime) await dropLinks(runtime, userId, reason);
+      },
+      // A closed account keeps its links (a way to sign in, like its
+      // password) but not the provider tokens the app holds for it.
+      onAccountDisabled: async ({ userId }: { userId: string }) => {
+        if (runtime) await dropProviderTokens(runtime, userId);
       },
     },
     flows: (context): OAuthFlows<A> => {
