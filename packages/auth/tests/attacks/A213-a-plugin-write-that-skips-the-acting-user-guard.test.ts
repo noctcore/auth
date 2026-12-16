@@ -13,10 +13,12 @@
 //   every plugin method marked `guarded` below, which reads its session through
 //   it before any store write, throttle count or audit row of its own, but the
 //   ones its case declares with a reason (a per-IP count every call makes, the
-//   OAuth callback's one-time state). The table classifies every method of
+//   OAuth callback's one-time state and its provider identity count), checked
+//   on each case's successful call. The table classifies every method of
 //   every plugin under src/plugins: a new plugin or method fails this test
-//   until it is classified, a method whose input takes a session cannot be
-//   filed as taking none (a type check), and a method left out of the guard is
+//   until it is classified, a method whose input has a `session` field or is
+//   a session object cannot be filed as taking none (a type check; a session
+//   passed under another name or a narrower shape is not caught), and a method left out of the guard is
 //   listed with the reason it may act for a disabled account (it only reads,
 //   or only takes away).
 // Learn: Revocation races and the epoch fence (/auth/learn/revocation-races/)
