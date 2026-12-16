@@ -23,6 +23,7 @@ import { deviceHash, grantToken, isDeviceCode } from './codes';
 import { MAX_SLOW_DOWNS, SLOW_DOWN_STEP_MS } from './options';
 import type { KeyCredential, Runtime } from './runtime';
 import type { Decision, PendingLogin } from '../../ports/device-logins';
+import type { AuthFailure } from '../../shared/errors';
 import type { RequestMeta } from '../../shared/meta';
 import type { DevicePollError } from '../../shared/result-codes';
 import type { ApiKeyView } from '../api-keys/runtime';
@@ -64,6 +65,12 @@ export type DevicePollResult =
       /** Internal cause for audit and metrics. Never send it to the client. */
       readonly reason: string;
     };
+
+/**
+ * Why no credential was minted: the failure that stopped it, or a reason of
+ * the poll's own, written into the audit row as an `AuthFailure` reason is.
+ */
+type NotMinted = Pick<AuthFailure, 'reason'>;
 
 const answer = (error: DevicePollError, reason: string, intervalMs?: number): DevicePollResult =>
   intervalMs === undefined
@@ -160,18 +167,18 @@ async function mint(
     ? await apiKey(r.keys, login, deviceCode, decision, meta)
     : await session(r, decision, meta);
 
-  if (typeof credential === 'string') {
+  if ('reason' in credential) {
     await r.core.emit(
       {
         type: 'device_code.refused',
         userId: decision.userId,
-        reason: credential,
+        reason: credential.reason,
         data: { login: login.id, client: login.clientId },
       },
       meta,
     );
 
-    return answer('access_denied', credential);
+    return answer('access_denied', credential.reason);
   }
 
   await r.core.emit(
@@ -193,10 +200,10 @@ async function apiKey(
   deviceCode: string,
   decision: Extract<Decision, { kind: 'approved' }>,
   meta: RequestMeta,
-): Promise<DeviceLoginCredential | string> {
+): Promise<DeviceLoginCredential | NotMinted> {
   // An approval in api-key mode always writes the key id, so this is reached
   // only through a damaged or tampered decision row: it mints nothing.
-  if (decision.keyId === null) return 'grant_missing';
+  if (decision.keyId === null) return { reason: 'grant_missing' };
 
   const created = await keys.grants.createFromGrant({
     grant: `${decision.keyId}.${grantToken(login.clientId, deviceCode)}`,
@@ -205,7 +212,7 @@ async function apiKey(
 
   return created.ok
     ? { kind: 'api-key', token: created.value.token, key: created.value.key }
-    : created.reason;
+    : created;
 }
 
 /**
@@ -217,18 +224,18 @@ async function session(
   r: Runtime,
   decision: Extract<Decision, { kind: 'approved' }>,
   meta: RequestMeta,
-): Promise<DeviceLoginCredential | string> {
+): Promise<DeviceLoginCredential | NotMinted> {
   const approving = await r.core.sessions.findActive(decision.sessionId);
 
-  if (approving?.userId !== decision.userId) return 'approving_session_ended';
+  if (approving?.userId !== decision.userId) return { reason: 'approving_session_ended' };
 
   const owner = await r.core.users.findById(decision.userId);
 
-  if (!owner) return 'owner_missing';
+  if (!owner) return { reason: 'owner_missing' };
 
   const user = r.core.readOnlyUser(owner, 'device-code-poll');
 
-  if (!user.ok) return user.reason;
+  if (!user.ok) return user;
 
   const issued = await r.core.issueSession(user.value, {
     via: 'device-code',
@@ -239,7 +246,7 @@ async function session(
     meta,
   });
 
-  if (!issued.ok) return issued.reason;
+  if (!issued.ok) return issued;
 
   return {
     kind: 'session',

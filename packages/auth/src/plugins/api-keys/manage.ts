@@ -82,7 +82,7 @@ export async function revokeAllApiKeys<A>(
  */
 export async function revokeAllForUser(
   r: Runtime,
-  input: { readonly userId: string; readonly reason?: string; readonly meta?: RequestMeta },
+  input: { readonly userId: string; readonly meta?: RequestMeta },
 ): Promise<{ revoked: number }> {
   const removed = await r.store.revokeAll(input.userId);
 
@@ -91,10 +91,17 @@ export async function revokeAllForUser(
   return { revoked: removed.length };
 }
 
-/** The audit row of a revoke of every key of a user, when any went. */
+/**
+ * The audit row of a revoke of every key of a user, when any went. The
+ * reason is set when the sessions went too: `sessions_` and their reason.
+ */
 async function recordRevokedAll(
   r: Runtime,
-  input: { readonly userId: string; readonly reason?: string; readonly meta?: RequestMeta },
+  input: {
+    readonly userId: string;
+    readonly reason?: `sessions_${string}`;
+    readonly meta?: RequestMeta;
+  },
   count: number,
 ): Promise<void> {
   if (count === 0) return;
