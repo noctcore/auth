@@ -6,6 +6,7 @@ description: Every createAuth option with its default, the reason for that defau
 import { Aside, Code } from '@astrojs/starlight/components';
 import ConfigTable from '../../../components/reference/ConfigTable.astro';
 import {
+  accounts,
   apiKeysOptions,
   argon2idOptions,
   collaborators,
@@ -57,6 +58,7 @@ Click a key for its link. Paths are relative to `packages/auth/src/` unless they
     <li><a href="#session-cookie">Session cookie</a></li>
     <li><a href="#email-addresses">Email addresses</a></li>
     <li><a href="#registration">Registration</a></li>
+    <li><a href="#accounts">Accounts</a></li>
     <li><a href="#email-verification">Email verification</a></li>
     <li><a href="#password-reset">Password reset</a></li>
     <li><a href="#email-change">Email change</a></li>
@@ -293,6 +295,14 @@ Source: `flows/resolve-settings.ts`. Why these defaults: [Enumeration](/auth/lea
 **`revealExisting: false`** means registration cannot tell anyone who has an account.
 
 **`autoLogin`** needs `revealExisting`, or the session would reveal that the account is new. Issuing it is work only a new address does, so it shows in sign-up timing, which the `email_in_use` answer already gives away.
+
+## Accounts
+
+Source: `create-auth.ts`, `flows/accounts.ts`. How to use them: [Closing accounts](/auth/build/closing-accounts/).
+
+<ConfigTable rows={accounts} />
+
+**`revealDisabled: false`** answers a sign-in of a disabled account like a wrong password, with the same work, the same store calls and the same lockout counting, so nobody learns from the login door which accounts you closed. Turn it on only if your sign-in page should say the account is closed; even then it is said only after the password (and the second factor) proved correct.
 
 ## Email verification
 
@@ -598,6 +608,8 @@ Source: `plugins/device-code/options.ts`. Guide: [Device-code login](/auth/build
 - `throttle.lockout.durations` is not a list, is empty, has an entry that is not a duration or is zero, or is set together with `baseLock` or `maxLock`;
 - `throttle.lockout.revealLocked` or `throttle.lockout.permanent.trustedDevices` is not `true` or `false`;
 - `throttle.lockout.countSuccesses` is not `true` or `false`;
+- `accounts.revealDisabled` is not `true` or `false`, or is `true` while the user store has no disabled state;
+- the user store has some but not all of `findDisabled`, `disableAccount` and `enableAccount`;
 - `throttle.ipv6Prefix` is not a whole number from 32 to 128;
 - `throttle.lockout.permanent.afterLocks` is not a whole number of at least 1;
 - `previousSecret` holds a value that is not a string or bytes, is shorter than the minimum for `secret`, or repeats `secret` or another previous secret (an empty string counts as shorter), or is a list with an empty slot;
@@ -711,19 +723,21 @@ Source: `packages/auth-prisma/src/user-store.ts`, `index.ts`.
 
 <ConfigTable rows={prismaStoresOptions} prefix="prismastores" label="Option" />
 
-#### Accounts your app closed
+#### Guarding writes with `writeWhere`
 
-The store guards its reads and writes with `deletedAt` only. An app that closes an account to new credentials on a column of its own (a member removed from an organisation who keeps the row and the address, say) can refuse such an account in a `beforePasswordReset` hook, but the hook runs before the token is spent and the hash is written, so an account closed in between would still get the new password. `writeWhere` puts the app's condition in the same UPDATE as the write:
+To close an account (a ban, a suspension, a fraud hold, a dormant account), use the disabled state instead: name `fields.disabledAt` and call `auth.accounts.disable`, which every flow refuses and which ends the account's sessions, links and keys. See [Closing accounts](/auth/build/closing-accounts/).
+
+`writeWhere` is for a narrower case: a condition of your own that a row must still meet when the store writes a new password hash, a verified mark or an email change. The store guards its reads and writes with `deletedAt` only. A `beforePasswordReset` hook runs before the token is spent and the hash is written, so a row that stops meeting your condition in between would still get the new password. `writeWhere` puts the condition in the same UPDATE as the write:
 
 ```ts
 const { users, tokens } = prismaStores({
   delegate: prisma.user,
   tokenDelegate: prisma.authToken,
-  writeWhere: { closedAt: null },
+  writeWhere: { leftOrgAt: null },
 });
 ```
 
-A closed row then refuses `setPasswordHash`, `markEmailVerified` and `changeEmail`, and the flows answer that like any refused write:
+A row that fails the guard then refuses `setPasswordHash`, `markEmailVerified` and `changeEmail`, and the flows answer that like any refused write:
 
 - `resetPassword` answers `invalid_token`, and every other reset link, code and ticket of the account, and a pending email change, is voided with it;
 - `changePassword` answers `session_expired`;
@@ -754,5 +768,5 @@ The guard is copied and frozen, and each write gets a fresh copy, so neither the
 
 What it leaves alone:
 
-- **Reads.** Lookups still find the row, so login works for a closed account unless your hooks refuse it (`beforeSessionCreate`, say). Refuse it there too.
-- **An email revert** (the `changeEmail` that also clears the password). It only takes access away, so the owner of the old address can still undo a change on a closed account.
+- **Reads.** Lookups still find the row, so login works for a row that fails the guard unless your hooks refuse it (`beforeSessionCreate`, say). The disabled state has no such gap.
+- **An email revert** (the `changeEmail` that also clears the password). It only takes access away, so the owner of the old address can still undo a change on a guarded row.

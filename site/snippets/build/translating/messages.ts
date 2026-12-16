@@ -18,6 +18,7 @@ const pl = {
   email_in_use: 'Ten adres e-mail jest już używany.',
   email_unverified: 'Najpierw potwierdź swój adres e-mail.',
   account_locked: 'Zbyt wiele nieudanych prób. Logowanie jest wstrzymane, spróbuj później.',
+  account_disabled: 'To konto jest zamknięte. Skontaktuj się z pomocą, jeśli to pomyłka.',
   captcha_failed: 'Weryfikacja zabezpieczeń nie powiodła się. Spróbuj ponownie.',
   captcha_unavailable: 'Weryfikacja zabezpieczeń jest teraz niedostępna. Spróbuj za chwilę.',
   rate_limited: 'Zbyt wiele prób. Odczekaj chwilę i spróbuj ponownie.',
