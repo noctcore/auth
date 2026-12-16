@@ -1,6 +1,6 @@
 import { oauthFlows } from '@noctcore/auth/oauth';
-import { auth, nextAuth } from '@/lib/auth';
-import { githubAuthorizeQuery, notFound, redirectWith } from '@/lib/redirect';
+import { auth, config, nextAuth } from '@/lib/auth';
+import { githubAuthorizeUrl, notFound, redirectWith } from '@/lib/redirect';
 
 // GET /auth/oauth/github: sends the browser to GitHub. It needs no session
 // and no CSRF token: all it makes is a flow (a state cookie and a one-time
@@ -20,10 +20,9 @@ export const GET = nextAuth.route(
     if (!result.ok) return redirectWith(`/login?error=${result.code}`);
 
     // The state cookie binds the flow to this browser.
-    return redirectWith(
-      `https://github.com/login/oauth/authorize${githubAuthorizeQuery(result.value.url)}`,
-      [result.value.cookie],
-    );
+    return redirectWith(githubAuthorizeUrl(result.value.url, config.githubStandIn), [
+      result.value.cookie,
+    ]);
   },
   { session: 'optional' },
 );

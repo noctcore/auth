@@ -1,8 +1,10 @@
 // Sign-in through GitHub, and linking and unlinking GitHub on an account,
 // against the production build, with the provider accounts in the Drizzle
-// store. GitHub is the stand-in in e2e/github.ts, run by this process.
+// store. GitHub is the stand-in in e2e/github.ts, run by this process, and the app
+// sends the browser to its authorize page.
 import { expect, newBrowser, test } from './fixtures';
 import { standInGitHub } from './github';
+import { GITHUB_ORIGIN } from './settings';
 import {
   ageProof,
   newAccount,
@@ -36,7 +38,7 @@ test('signs up a new person with a vouched address and keeps their only sign-in 
   const who = nextSubject();
 
   github.person(who, email);
-  await github.consentAs(page, who);
+  github.consentAs(who);
 
   await page.goto('/login');
   await page.getByRole('link', { name: 'Continue with GitHub' }).click();
@@ -51,7 +53,7 @@ test('signs up a new person with a vouched address and keeps their only sign-in 
   const other = await newBrowser(browser);
   const otherPage = await other.newPage();
 
-  await github.consentAs(otherPage, who);
+  github.consentAs(who);
   await otherPage.goto('/auth/oauth/github');
   await otherPage.waitForURL('/account');
   expect(await signedInAs(otherPage)).toBe(email);
@@ -71,7 +73,7 @@ test('refuses a sign-up from an address GitHub does not vouch for', async ({ pag
   const who = nextSubject();
 
   github.person(who, uniqueEmail('unvouched'), false);
-  await github.consentAs(page, who);
+  github.consentAs(who);
 
   await page.goto('/auth/oauth/github');
   await page.waitForURL('/login?error=oauth_failed');
@@ -110,7 +112,7 @@ test('does not sign in to a password account through an unlinked GitHub with its
 
   // The address is not confirmed by its owner here, so nothing links by address.
   github.person(who, email);
-  await github.consentAs(intruderPage, who);
+  github.consentAs(who);
   await intruderPage.goto('/auth/oauth/github');
   await intruderPage.waitForURL(/\/login\?error=/u);
   expect(await signedInAs(intruderPage)).toBeNull();
@@ -128,7 +130,7 @@ test('links GitHub to a password account, signs in with it, and unlinks it', asy
 
   // Another address at GitHub: a link is by the signed-in session, not by address.
   github.person(who, atGitHub);
-  await github.consentAs(page, who);
+  github.consentAs(who);
 
   // GitHub links only to an account whose address is confirmed: clicking Link
   // shows the `email_unverified` refusal and keeps the user on /account.
@@ -156,7 +158,7 @@ test('links GitHub to a password account, signs in with it, and unlinks it', asy
   const other = await newBrowser(browser);
   const otherPage = await other.newPage();
 
-  await github.consentAs(otherPage, who);
+  github.consentAs(who);
   await otherPage.goto('/auth/oauth/github');
   await otherPage.waitForURL('/account');
   expect(await signedInAs(otherPage)).toBe(email);
@@ -240,7 +242,11 @@ test('the server refuses to link GitHub for an unconfirmed address or a stale pa
   const fresh = await link();
 
   expect(fresh.status()).toBe(303);
-  expect(fresh.headers()['location']).toMatch(/^https:\/\/github\.com\/login\/oauth\/authorize\?/u);
+
+  // The stand-in's authorize page, not GitHub's: that is where the app sends the browser.
+  const target = new URL(fresh.headers()['location'] ?? '');
+
+  expect(`${target.origin}${target.pathname}`).toBe(`${GITHUB_ORIGIN}/login/oauth/authorize`);
 
   // Reload to read the server's state after the direct posts: nothing was linked.
   await page.reload();

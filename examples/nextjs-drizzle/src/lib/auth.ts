@@ -15,7 +15,6 @@ import { createNextAuth } from '@noctcore/auth-nextjs';
 import { FRESH_AUTH_MINUTES, readConfig } from './config';
 import { createDatabase, type Database } from './db';
 import { createMailer } from './mailer';
-import { githubFetch } from './oauth-fetch';
 import { users as usersTable } from './schema';
 
 export interface AppUser extends AuthUser {
@@ -65,9 +64,20 @@ const RETURN_TO = { allowed: ['/account'], fallback: '/account' };
 const githubSignIn = config.github
   ? oauth({
       store: new DrizzleProviderAccountStore({ db }),
-      providers: [github(config.github)],
+      // The end-to-end suite points GitHub at a stand-in on localhost
+      // (E2E_GITHUB_ORIGIN, refused unless APP_ENV=test by src/lib/config.ts).
+      providers: [
+        github(
+          config.githubStandIn === null
+            ? config.github
+            : {
+                ...config.github,
+                baseUrl: config.githubStandIn,
+                apiUrl: `${config.githubStandIn}/api`,
+              },
+        ),
+      ],
       returnTo: RETURN_TO,
-      http: { fetch: githubFetch(config.githubStandIn) },
     })
   : null;
 

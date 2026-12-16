@@ -19,18 +19,21 @@ export function redirectWith(location: string, cookies: readonly CookieSpec[] = 
 const GITHUB_AUTHORIZE = 'https://github.com/login/oauth/authorize';
 
 /**
- * The query of the authorization URL the plugin built, checked to belong to
- * GitHub's authorize page. The caller puts it after that page's literal URL,
- * so a redirect never goes to a host the kit did not name, whatever a future
- * plugin version returns.
+ * Where to send the browser for the authorization URL the plugin built:
+ * GitHub's authorize page, or the end-to-end stand-in's when `E2E_GITHUB_ORIGIN`
+ * is set (src/lib/config.ts refuses that unless APP_ENV=test). The URL is
+ * checked to be exactly that page, and its query is put after a base this file
+ * names, so a redirect never goes to a host or a page the kit did not name,
+ * whatever a future plugin version returns. Throws otherwise.
  */
-export function githubAuthorizeQuery(url: string): string {
+export function githubAuthorizeUrl(url: string, standIn: string | null = null): string {
+  const base = standIn === null ? GITHUB_AUTHORIZE : `${standIn}/login/oauth/authorize`;
   const parsed = new URL(url);
 
-  if (`${parsed.origin}${parsed.pathname}` !== GITHUB_AUTHORIZE)
+  if (`${parsed.origin}${parsed.pathname}` !== base)
     throw new Error('The OAuth plugin returned an authorization URL that is not GitHub');
 
-  return parsed.search;
+  return `${base}${parsed.search}`;
 }
 
 /** 404, for the OAuth routes while GitHub sign-in is off. */

@@ -26,8 +26,12 @@ export interface AppConfig {
   readonly github: GitHubApp | null;
   /**
    * The end-to-end suite's stand-in for github.com and api.github.com, an
-   * http origin on this machine. Only read with APP_ENV=test: see
-   * src/lib/oauth-fetch.ts.
+   * http origin on this machine. When set, src/lib/auth.ts gives it to
+   * `github()` as `baseUrl` (and `<origin>/api` as `apiUrl`), and
+   * src/lib/redirect.ts sends the browser to its authorize page instead of
+   * GitHub's, so it decides where the browser is sent as well as where the
+   * server calls. Refused unless APP_ENV=test, which disables that guard in
+   * production too.
    */
   readonly githubStandIn: string | null;
 }
