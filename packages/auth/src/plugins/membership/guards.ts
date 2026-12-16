@@ -21,9 +21,11 @@
  *    it at mint, or it was minted on the first bump's epoch and dies now.
  *    Adding a member and setting the role a member already holds never revoke.
  *
- * Every flow first reads the acting session live from the store: a revoked,
- * expired or idle session, one of another user, or one of an account the app
- * disabled acts on nothing.
+ * Every flow first reads the acting session through `requireActingSession`:
+ * a revoked, expired or idle session, one of another user, or one of an
+ * account the app disabled acts on nothing. A request that read the account
+ * as open before the disabled state was written is past this check and can
+ * still finish its write.
  */
 import type { MemberAction, MembershipSettings } from './options';
 import { DISABLED_REASON } from '../../core/hooks';
@@ -170,15 +172,20 @@ async function authorize<A>(
 
   if (actorId === input.userId) return refused(r, input, 'self_target', 'target_is_actor', action);
 
-  const live = await r.core.sessions.findActive(input.session.id);
+  // An actor the app disabled (a session its revocation missed) acts on
+  // nothing either; a request that read the state before the disable wrote
+  // it is not stopped here.
+  const acting = await r.core.requireActingSession(input.session);
 
-  if (live?.userId !== actorId)
-    return refused(r, input, 'session_expired', 'session_not_live', action);
-
-  // An actor the app disabled (a session its revocation missed, or a request
-  // that raced the disable) acts on nothing either.
-  if (await r.core.isAccountDisabled(actorId))
-    return refused(r, input, 'session_expired', DISABLED_REASON, action);
+  if (!acting.ok)
+    return refused(
+      r,
+      input,
+      'session_expired',
+      // The plugin's own reason for a session that is not live, kept as it was.
+      acting.reason === DISABLED_REASON ? DISABLED_REASON : 'session_not_live',
+      action,
+    );
 
   // A scope, user id or role a database could not hold (a NUL, a lone
   // surrogate) is refused before any membership store call.
