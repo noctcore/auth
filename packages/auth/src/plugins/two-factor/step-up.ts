@@ -145,7 +145,11 @@ export async function verifyProof(
   return ok({ proved: true });
 }
 
-/** Proves the second factor for this session. */
+/**
+ * Proves the second factor for this session. A session that is no longer
+ * live, or one of a disabled account (one its revocation missed), is refused
+ * before the proof is checked: no proof is recorded and no recovery code spent.
+ */
 export async function stepUp<A>(
   runtime: Runtime,
   input: { session: StoredSession<A>; proof: SecondFactorProof; meta: RequestMeta },
@@ -154,6 +158,20 @@ export async function stepUp<A>(
   const limited = await limitIp(runtime, meta);
 
   if (limited) return limited;
+
+  const live = await runtime.core.sessions.findActive(session.id);
+
+  if (live?.userId !== session.userId) return fail('session_expired', 'session_not_active');
+
+  if (await runtime.core.isAccountDisabled(session.userId))
+    return refused(
+      runtime,
+      'two_factor.refused',
+      'session_expired',
+      DISABLED_REASON,
+      session.userId,
+      meta,
+    );
 
   const check = await checkProof(runtime, {
     userId: session.userId,

@@ -19,8 +19,9 @@
 //   flows/session-validation.ts, flows/password-reset*.ts, flows/email-change.ts,
 //   plugins/two-factor/hooks.ts, plugins/two-factor/challenge.ts (no
 //   enrollment challenge for a disabled account), plugins/two-factor/enrollment.ts
-//   and plugins/two-factor/step-up.ts (no factor or recovery code written for
-//   it, from a session or challenge the revocation missed included),
+//   and plugins/two-factor/step-up.ts (no factor, recovery code or step-up
+//   proof written for it, from a session or challenge the revocation missed
+//   included; a confirmation reads the state again after its writes),
 //   plugins/invitations/accept.ts.
 // Learn: Revocation races and the epoch fence (/auth/learn/revocation-races/)
 import { describe, expect, it, vi } from 'vitest';
@@ -535,6 +536,76 @@ describe('A212: using an account after the app disabled it', () => {
     ).toMatchObject({ ok: false, code: 'session_expired', reason: 'disabled_account' });
 
     expect(await find(userId)).toMatchObject({ confirmed: false });
+  });
+
+  it('a disable landing after a session confirmed its enrollment takes the factor and its codes back', async () => {
+    const t = twoFactorApp();
+    const { session } = await t.signedIn();
+    const userId = session.userId;
+    const started = await t.auth.twoFactor.enroll({ session, meta: meta() });
+
+    if (!started.ok) throw new Error('enroll failed');
+
+    const replace = t.store.replaceRecoveryCodes.bind(t.store);
+    let landed = false;
+
+    // The state lands once the factor is confirmed and its codes written,
+    // after every check before the writes passed.
+    t.store.replaceRecoveryCodes = async (id, hashes) => {
+      await replace(id, hashes);
+
+      if (landed) return;
+
+      landed = true;
+
+      await t.stores.users.disableAccount(userId, {
+        disabledAt: t.clock.now(),
+        reason: 'banned',
+        actor: null,
+      });
+    };
+
+    expect(
+      await t.auth.twoFactor.confirmEnrollment({
+        session,
+        code: t.codeFor(started.value.secret),
+        meta: meta(),
+      }),
+    ).toMatchObject({ ok: false, code: 'session_expired', reason: 'disabled_account' });
+
+    expect(await t.store.findFactor(userId)).toBeNull();
+    expect(await t.store.countRecoveryCodes(userId)).toBe(0);
+    expect(t.audit.events.some((e) => e.type === 'two_factor.enabled')).toBe(false);
+    expect(t.mailer.last('two-factor-enabled')).toBeUndefined();
+  });
+
+  it('a session left over after the disable records no step-up and spends no recovery code', async () => {
+    const t = twoFactorApp();
+    const { session, userId, recoveryCodes } = await t.enrolled();
+
+    const proof = await t.store.findStepUp(session.id);
+
+    t.clock.advance(1000);
+
+    await t.stores.users.disableAccount(userId, {
+      disabledAt: t.clock.now(),
+      reason: 'banned',
+      actor: null,
+    });
+
+    const codes = await t.store.countRecoveryCodes(userId);
+
+    expect(
+      await t.auth.twoFactor.stepUp({
+        session,
+        proof: { kind: 'recovery-code', code: recoveryCodes[0] ?? '' },
+        meta: meta(),
+      }),
+    ).toMatchObject({ ok: false, code: 'session_expired', reason: 'disabled_account' });
+
+    expect(await t.store.countRecoveryCodes(userId)).toBe(codes);
+    expect(await t.store.findStepUp(session.id)).toEqual(proof);
+    expect(t.audit.events.some((e) => e.type === 'two_factor.step_up')).toBe(false);
   });
 
   it('a session left over after the disable neither removes the factor nor takes new recovery codes', async () => {
