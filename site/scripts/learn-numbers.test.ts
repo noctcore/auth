@@ -14,6 +14,8 @@
 // (snippets/learn/). Those samples are checked here against the source too,
 // so the page, the sample and the diagram cannot drift apart.
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import {
   clientIp,
   createSessionCookie,
@@ -44,6 +46,7 @@ import {
   page,
   read,
   readAll,
+  REPO,
   source,
   strayLines,
 } from './learn-checks';
@@ -94,6 +97,9 @@ const minSecretBytes = num('auth/src/crypto/keys.ts', /const MIN_SECRET_BYTES = 
 const TURNSTILE = 'auth/src/http/turnstile.ts';
 const captchaTimeoutMs = num(TURNSTILE, /options\.timeoutMs \?\? (\d+);/u);
 const captchaMaxToken = num(TURNSTILE, /const MAX_TOKEN_LENGTH = (\d+);/u);
+const returnToMaxLength = num('auth/src/http/return-to.ts', /const MAX_LENGTH = (\d+);/u);
+/** The encoded payloads the open redirects page shows: each one is in A207's table. */
+const encodedPayloads = ['/%2f%2fevil.example', '/%252f%252fevil.example'];
 
 const maxHops = Number(
   read('auth-nestjs/src/options.ts', /export const MAX_TRUSTED_HOPS = (\d+);/u),
@@ -212,6 +218,10 @@ const PAGES: Record<string, readonly string[]> = {
     `(\\|t\\| under ${timingThreshold}, on a heavily loaded machine)`,
   ],
   'revocation-races': [],
+  'open-redirects': [
+    `\`${encodedPayloads[0]}\`, \`${encodedPayloads[1]}\``,
+    `over ${returnToMaxLength} characters`,
+  ],
   captcha: [`within ${captchaTimeoutMs} ms`, `longer than ${captchaMaxToken} characters`],
   'trust-proxy-and-client-ips': [
     'With 0 trusted hops the header is ignored',
@@ -268,6 +278,15 @@ describe('Learn page numbers', () => {
     expect(strayLines(tampered, facts)).toEqual([
       'Recovery codes get 5 attempts, and a TOTP secret has 256 bits.',
     ]);
+  });
+
+  it('shows on the open redirects page only payloads the A207 table refuses', () => {
+    const attack = readFileSync(
+      join(REPO, 'packages/auth/tests/attacks/A207-an-open-redirect-through-a-return-location.test.ts'),
+      'utf8',
+    );
+
+    for (const payload of encodedPayloads) expect(attack).toContain(`'${payload}']`);
   });
 
   it('allows in config the code lengths the generator draws', () => {
