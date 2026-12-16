@@ -21,7 +21,10 @@
 //   provider's reason only when it is not spelled like a code), and the
 //   reasons themselves, each spelled apart from every code (walked from the
 //   source types of the package and the tRPC, NestJS and Next.js adapters
-//   by audit-reasons.ts: failures, hook refusals and audit events).
+//   by audit-reasons.ts: every reason given where a failure, a hook
+//   refusal or an audit event is built, through a fail or refuse call or an
+//   object literal; a reason written after the object is built, or spread
+//   in from a record with an index signature inside a cast, is not followed).
 // Learn: Enumeration (/auth/learn/enumeration/)
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
