@@ -39,12 +39,16 @@ function cells(code: AuthErrorCode): [string, string] {
   }
 
   const row = troubleshooting[code];
+  // A long reason breaks after an underscore, never inside a word.
+  const reasons = inline(row.reasons).replace(/<code>[^<]*<\/code>/gu, (span) =>
+    span.replaceAll('_', '_<wbr>'),
+  );
 
-  return [inline(row.reasons), inline(`**Cause.** ${row.cause} **Fix.** ${row.fix}`)];
+  return [reasons, inline(`**Cause.** ${row.cause} **Fix.** ${row.fix}`)];
 }
 ---
 
-<div class="nc-ref">
+<div class="nc-ref nc-ref--codes">
   <table>
     <thead>
       <tr>
