@@ -68,10 +68,12 @@ export function standInGitHub() {
 
   /** The browser at the authorize page: consents as the person `consentAs` named, back to the callback. */
   function authorize(url: URL): Response {
-    if (url.searchParams.get('client_id') !== GITHUB_CLIENT_ID || next === null)
-      return new Response('unknown client or person', { status: 400 });
+    const redirectUri = url.searchParams.get('redirect_uri');
 
-    const back = new URL(url.searchParams.get('redirect_uri') ?? '');
+    if (url.searchParams.get('client_id') !== GITHUB_CLIENT_ID || next === null || !redirectUri)
+      return new Response('unknown client, person or callback', { status: 400 });
+
+    const back = new URL(redirectUri);
 
     for (const [name, value] of approve(url.href, next)) back.searchParams.set(name, value);
 
