@@ -821,7 +821,7 @@ export async function unlink<A>(r: Runtime, input: UnlinkInput<A>): Promise<Auth
 async function liveUser<A>(r: Runtime, session: StoredSession<A>): Promise<AuthResult<string>> {
   const unnamed = unnamedSession(session);
 
-  if (unnamed) return unnamed;
+  if (unnamed) return refused(r, unnamed.code, unnamed.reason, undefined);
 
   const live = await r.core.confirmLiveSession(session);
 
@@ -837,7 +837,7 @@ async function liveUser<A>(r: Runtime, session: StoredSession<A>): Promise<AuthR
 async function liveOwner<A>(r: Runtime, session: StoredSession<A>): Promise<AuthResult<string>> {
   const unnamed = unnamedSession(session);
 
-  if (unnamed) return unnamed;
+  if (unnamed) return refused(r, unnamed.code, unnamed.reason, undefined);
 
   const live = await actingSession(r, session, undefined, { fresh: false });
 

@@ -172,7 +172,7 @@ async function authorize<A>(
 ): Promise<AuthResult<StoredMember | null>> {
   const unnamed = unnamedSession(input.session);
 
-  if (unnamed) return unnamed;
+  if (unnamed) return unnamedRefusal(r, input, unnamed, action);
 
   const actorId = input.session.userId;
 
@@ -254,6 +254,24 @@ function refusedWrite<A>(
     write === 'missing' ? 'target_missing' : 'target_changed',
     action,
   );
+}
+
+/**
+ * The refusal of a value that is no session object: its row names no actor,
+ * since the value names no user.
+ */
+async function unnamedRefusal<A>(
+  r: Runtime,
+  input: MemberActionInput<A>,
+  failure: AuthFailure,
+  action: MemberAction,
+): Promise<AuthFailure> {
+  await r.core.emit(
+    { type: 'membership.refused', reason: failure.reason, data: data(input, { action }) },
+    input.meta,
+  );
+
+  return failure;
 }
 
 /** Writes the audit row of a refusal and returns the failure. */

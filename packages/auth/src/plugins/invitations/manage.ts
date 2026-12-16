@@ -64,7 +64,7 @@ export async function createInvitation<A>(
   const { session, scope, meta } = input;
   const unnamed = unnamedSession(session);
 
-  if (unnamed) return unnamed;
+  if (unnamed) return refused(r, unnamed.code, unnamed.reason, null, meta);
 
   // The domain policy too, the same decision `accept` and `register` make again.
   const parsed = r.core.parseNewEmail(input.email);
@@ -190,7 +190,7 @@ async function permit<A>(
   const { session, scope, meta } = input;
   const unnamed = unnamedSession(session);
 
-  if (unnamed) return unnamed;
+  if (unnamed) return refused(r, unnamed.code, unnamed.reason, null, meta);
 
   if (!isStorableText(scope)) return refused(r, 'forbidden', 'invalid_scope', session.userId, meta);
 
