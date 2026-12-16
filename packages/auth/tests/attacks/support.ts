@@ -100,6 +100,7 @@ const PORT_METHODS = {
     'create',
     'setPasswordHash',
     'markEmailVerified',
+    'findDisabled',
   ],
   sessions: ['create', 'get', 'touch', 'delete', 'listByUser', 'getEpoch', 'bumpEpoch'],
   tokens: [
