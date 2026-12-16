@@ -4,7 +4,8 @@
  * when the CLI polls, after the owner approved in the browser).
  *
  * Both paths run the same checks before anything is minted, in this order:
- * a live session read from the store (a key has none, so a key can never
+ * the session read live from the store, of an account the app has not
+ * disabled (`requireActingSession`; a key has none, so a key can never
  * create a key), fresh authentication, the second factor through the
  * `beforeSensitiveAction` hooks (the two-factor plugin demands its step-up
  * or a code there, as for a password change), no two-factor standing (a
@@ -35,7 +36,6 @@ import {
   allowed,
   limit,
   liveScopes,
-  liveSession,
   ownerPermits,
   refused,
   secretHash,
@@ -276,14 +276,19 @@ export async function createFromGrant(
 /** Every check before a key may be created. */
 async function prepare<A>(r: Runtime, input: CreateApiKeyInput<A>): Promise<AuthResult<Plan>> {
   const { meta } = input;
-  const live = await liveSession(r, input.session);
+  const acting = await r.core.requireActingSession(input.session, { fresh: true });
 
-  if (!live) return refused(r, 'session_expired', 'session_not_active', null, meta);
+  if (!acting.ok)
+    return refused(
+      r,
+      acting.code,
+      acting.reason,
+      // A session the store does not hold live names no user the row can trust.
+      acting.reason === 'session_not_active' ? null : input.session.userId,
+      meta,
+    );
 
-  const fresh = r.core.requireFreshAuth(live);
-
-  if (!fresh.ok) return refused(r, fresh.code, fresh.reason, live.userId, meta);
-
+  const live = acting.value;
   const owner = await activeOwner(r, live.userId, meta);
 
   if (!owner.ok) return owner;

@@ -1,7 +1,9 @@
 /**
  * The owner's side after creation: list their keys, revoke one or all. Each
  * needs a live session of the owner, read from the store, so a key can never
- * list or revoke keys. Revoking deletes the key: the next request with it is
+ * list or revoke keys. None of them reads the disabled state, on purpose: they
+ * grant nothing, so a session of a disabled account its revocation missed may
+ * still list its keys and revoke them (`disable` revokes them all anyway). Revoking deletes the key: the next request with it is
  * refused like an unknown key. `revokeAllForUser` is the app's own door (an
  * admin, a support tool, a user being disabled), with no session, and
  * `revokeLeaked` the door for a secret scanner's report of a leaked key.
