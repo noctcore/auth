@@ -196,6 +196,13 @@ export interface PluginContext<U extends AuthUser, A> {
    */
   isAccountDisabled(userId: string): Promise<boolean>;
   /**
+   * `accounts.revealDisabled`: whether a sign-in of a disabled account
+   * answers `account_disabled` (else `invalid_credentials`). A plugin that
+   * starts or finishes a sign-in refuses a disabled account with the same
+   * answer the core's issue gives.
+   */
+  readonly revealDisabled: boolean;
+  /**
    * A frozen view of `user` for hooks: its id and email read once and
    * pinned, so no hook can point a later hook, a write or a session at
    * another account. A plugin that hands a user to hooks takes one view here

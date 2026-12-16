@@ -75,7 +75,9 @@ export type ProofRefusal =
   | 'wrong_code'
   | 'code_replayed'
   | 'no_pending_enrollment'
-  | 'enrollment_race';
+  | 'enrollment_race'
+  /** The account was disabled: an enrollment confirms nothing. */
+  | 'disabled_account';
 
 const SIX_DIGITS = /^\d{6}$/u;
 const WHITESPACE = /\s/gu;

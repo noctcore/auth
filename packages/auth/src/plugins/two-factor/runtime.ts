@@ -5,6 +5,7 @@
  * audit row of a refusal, the factor's lock key).
  */
 import type { TwoFactorSettings } from './options';
+import { DISABLED_REASON } from '../../core/hooks';
 import type { PluginContext } from '../../core/plugin-context';
 import { sha256Hex } from '../../crypto/hash';
 import { randomBytes } from '../../crypto/random';
@@ -129,4 +130,27 @@ export async function refused(
   await runtime.core.emit({ type, ...(userId === null ? {} : { userId }), reason }, meta);
 
   return fail(code, reason);
+}
+
+/**
+ * The answer to a sign-in of an account the app disabled, as the core's issue
+ * gives it: `account_disabled` with `accounts.revealDisabled`, else
+ * `invalid_credentials`, with the same `login.failure` row. Nothing is written
+ * for the account.
+ */
+export async function disabledSignIn(
+  runtime: Runtime,
+  userId: string,
+  via: string,
+  meta: RequestMeta | undefined,
+): Promise<AuthFailure> {
+  await runtime.core.emit(
+    { type: 'login.failure', userId, reason: DISABLED_REASON, data: { via } },
+    meta,
+  );
+
+  return fail(
+    runtime.core.revealDisabled ? 'account_disabled' : 'invalid_credentials',
+    DISABLED_REASON,
+  );
 }

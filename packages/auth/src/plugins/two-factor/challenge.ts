@@ -32,9 +32,17 @@ import {
   type ProofRefusal,
   type SecondFactorProof,
 } from './proofs';
-import { clientTag, factorAccount, limitIp, refused, type Runtime } from './runtime';
+import {
+  clientTag,
+  disabledSignIn,
+  factorAccount,
+  limitIp,
+  refused,
+  type Runtime,
+} from './runtime';
 import { recordStepUp } from './step-up';
 import { isTrustedDevice, trustDevice, type TrustedDevice } from './trusted-devices';
+import { DISABLED_REASON } from '../../core/hooks';
 import type { IssuedSession } from '../../core/plugin-context';
 import { hexDigestsEqual, sha256Hex } from '../../crypto/hash';
 import type { AuthUser } from '../../ports/stores';
@@ -86,6 +94,12 @@ export async function loginChallenge(
   if (!active && (runtime.settings.enforcement || !(await runtime.settings.required({ user }))))
     return null;
 
+  // A disabled account never enrolls: no enrollment challenge, so no factor
+  // can be set up for it before the issue refuses it. A confirmed factor is
+  // still asked for (with `accounts.revealDisabled` the state is named only
+  // after it).
+  if (!active && (await runtime.core.isAccountDisabled(user.id))) return null;
+
   const { token } = await runtime.core.tokens.issueLink(
     CHALLENGE_PURPOSE,
     user.id,
@@ -124,7 +138,11 @@ export interface StartChallengeInput {
  * The challenge for a sign-in the app authenticated itself: null when the
  * user has no confirmed factor and none is required (issue your own session),
  * else `{ challenge, methods }` to finish with `verifyChallenge`, exactly as
- * after a password. An unknown user answers like one without a factor.
+ * after a password. An unknown user answers like one without a factor. A
+ * disabled account gets what the core's issue answers it (`account_disabled`
+ * with `accounts.revealDisabled`, else `invalid_credentials`) and nothing is
+ * written for it; with `revealDisabled` an account with a confirmed factor
+ * gets its challenge first, and the answer after the factor.
  */
 export async function startChallenge(
   runtime: Runtime,
@@ -141,6 +159,13 @@ export async function startChallenge(
   // No user: nothing to challenge, and nothing a session could be issued for.
   if (!user) return ok(null);
 
+  // A disabled account, as at the password: refused at once, unless
+  // `accounts.revealDisabled` and a confirmed factor, which is asked for
+  // first. It gets no enrollment challenge either way.
+  const disabled = await core.isAccountDisabled(user.id);
+
+  if (disabled && !core.revealDisabled) return disabledSignIn(runtime, user.id, 'app', meta);
+
   const epoch = input.epoch ?? (await core.sessions.readEpoch(user.id));
 
   const challenge = await loginChallenge(runtime, {
@@ -150,7 +175,7 @@ export async function startChallenge(
     meta,
   });
 
-  if (!challenge) return ok(null);
+  if (!challenge) return disabled ? disabledSignIn(runtime, user.id, 'app', meta) : ok(null);
 
   await core.emit(
     {
@@ -214,6 +239,11 @@ export async function verifyChallenge<A>(
   const enrolling = data['mode'] === 'enroll' ? userId : null;
 
   const proved = await prove(runtime, input, { userId, account, blocked, enrolling, epoch });
+
+  // An enrollment challenge made before the disable: the right code confirms
+  // nothing, and the answer is the one the issue gives.
+  if (!proved.ok && proved.reason === DISABLED_REASON && userId !== null)
+    return disabledSignIn(runtime, userId, 'second-factor', meta);
 
   if (!proved.ok)
     return refused(

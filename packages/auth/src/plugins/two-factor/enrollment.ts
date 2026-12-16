@@ -20,6 +20,7 @@ import { issueRecoveryCodes, totpStep, type ProofRefusal } from './proofs';
 import { clientTag, factorAccount, gateAttempt, limitIp, refused, type Runtime } from './runtime';
 import { recordStepUp } from './step-up';
 import { encodeTotpSecret, generateTotpSecret, totpUri } from './totp';
+import { DISABLED_REASON } from '../../core/hooks';
 import type { IssuedSession } from '../../core/plugin-context';
 import { hexDigestsEqual } from '../../crypto/hash';
 import { mailMeta } from '../../ports/mail';
@@ -63,6 +64,20 @@ export async function enroll<A>(
   const user = await core.users.findById(subject.value);
 
   if (!user) return fail('session_expired', 'user_missing');
+
+  // A disabled account sets up no factor, from a session or a challenge left
+  // over from before the disable: nothing is written for it.
+  const bySession = 'session' in input;
+
+  if (await core.isAccountDisabled(user.id))
+    return refused(
+      runtime,
+      'two_factor.refused',
+      bySession ? 'session_expired' : 'invalid_token',
+      DISABLED_REASON,
+      user.id,
+      input.meta,
+    );
 
   const existing = await store.findFactor(user.id);
 
@@ -166,12 +181,15 @@ export async function confirmPending(
       : null;
 
   const step = await totpStep(runtime, pending, request.code);
+  // Read before the factor is confirmed: a disabled account confirms none.
+  const disabled = await core.isAccountDisabled(request.userId);
   const failure = (reason: ProofRefusal): ConfirmResult => ({ ok: false, reason });
 
   if (request.blocked !== null) return failure(request.blocked);
   if (!gate.allowed) return failure('factor_locked');
   if (pending === null) return failure('no_pending_enrollment');
   if (step === null) return failure('wrong_code');
+  if (disabled) return failure(DISABLED_REASON);
   if (!(await store.confirmFactor(pending.userId, pending.secret, step)))
     return failure('enrollment_race');
 
@@ -229,6 +247,16 @@ export async function confirmEnrollment<A>(
 
   const session = live.value;
 
+  if (await core.isAccountDisabled(session.userId))
+    return refused(
+      runtime,
+      'two_factor.refused',
+      'session_expired',
+      DISABLED_REASON,
+      session.userId,
+      meta,
+    );
+
   const confirmed = await confirmPending(runtime, {
     userId: session.userId,
     account: factorAccount(session.userId),
@@ -241,7 +269,7 @@ export async function confirmEnrollment<A>(
     return refused(
       runtime,
       'two_factor.failed',
-      'invalid_second_factor',
+      confirmed.reason === DISABLED_REASON ? 'session_expired' : 'invalid_second_factor',
       confirmed.reason,
       session.userId,
       meta,
