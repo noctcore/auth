@@ -30,11 +30,22 @@
 //   from outside the library that the guard keeps only when it is not
 //   spelled like a code.
 //
+// A key is read by its text, so `reason`, `'reason'` and `['reason']` are
+// the same key.
+//
 // Anything else (a plain `string` from somewhere this cannot follow, a value
-// that brings a `reason` from a call or a parameter, a callback) is reported
-// as unresolved, and the test fails on it: the fix is a literal type at its
-// declaration, so the reasons stay enumerable. So is a `fail` or `refuse` an
-// adapter imports from anywhere but the source. The fixtures in reason-walk/
+// that brings a `reason` from a call or a parameter, a callback, a computed
+// key that is not one known string) is reported as unresolved, and the test
+// fails on it: the fix is a literal type at its declaration, so the reasons
+// stay enumerable. So is a `fail` or `refuse` an adapter imports from
+// anywhere but the source, a door called with a spread at or before its
+// reason, and a door used as a value (`fail.call`, `fail.apply`, `fail.bind`,
+// or passed or stored), renamed imports included.
+//
+// Not followed: a write after the value is built (`Object.assign(failure,
+// ...)`, or a cast to a mutable shape and then `.reason =`), and a spread of
+// a record with an index signature inside a cast, whose keys the types do not
+// list. The fixtures in reason-walk/
 // are the shapes this once skipped; the test fails unless each is flagged.
 // The device-code poll's own answer `reason` is not walked (it sits behind
 // an RFC 8628 error, never a result code), but the audit event it writes is.
@@ -493,26 +504,56 @@ export function auditReasons(extra: readonly string[] = []): AuditReasons {
       : undefined;
   };
 
-  /** Whether `fn` is referred to anywhere other than as the callee of a call. */
-  const usedAsValue = (fn: ts.SignatureDeclaration): boolean => {
+  /** The symbol a name refers to, through any import or re-export. */
+  const targetOf = (node: ts.Identifier): ts.Symbol | undefined => {
+    const symbol = checker.getSymbolAtLocation(node);
+
+    return symbol && symbol.flags & ts.SymbolFlags.Alias
+      ? checker.getAliasedSymbol(symbol)
+      : symbol;
+  };
+
+  /**
+   * Every reference to `fn` other than as the callee of a call (or in a
+   * `typeof`, an import or an export): `fn.call`, `fn.bind`, `fn` passed or
+   * stored. Renamed imports (`import { fail as door }`) are followed.
+   */
+  const valueUses = (fn: ts.SignatureDeclaration): ts.Identifier[] => {
     const name = nameOf(fn);
 
-    if (!name || !ts.isIdentifier(name)) return false;
+    if (!name || !ts.isIdentifier(name)) return [];
 
     const symbol = checker.getSymbolAtLocation(name);
+    const names = [name.text];
+    const found: ts.Identifier[] = [];
 
-    return (named.get(name.text) ?? []).some((use) => {
-      if (use === name || checker.getSymbolAtLocation(use) !== symbol) return false;
+    for (let i = 0; i < names.length; i++)
+      for (const use of named.get(names[i] ?? '') ?? []) {
+        if (use === name || targetOf(use) !== symbol) continue;
 
-      const callee =
-        ts.isPropertyAccessExpression(use.parent) && use.parent.name === use ? use.parent : use;
+        const specifier = use.parent;
 
-      return !(
-        (ts.isCallExpression(callee.parent) && callee.parent.expression === callee) ||
-        ts.isTypeQueryNode(use.parent)
-      );
-    });
+        if (ts.isImportSpecifier(specifier) || ts.isExportSpecifier(specifier)) {
+          if (!names.includes(specifier.name.text)) names.push(specifier.name.text);
+
+          continue;
+        }
+
+        const callee =
+          ts.isPropertyAccessExpression(use.parent) && use.parent.name === use ? use.parent : use;
+
+        if (
+          !(ts.isCallExpression(callee.parent) && callee.parent.expression === callee) &&
+          !ts.isTypeQueryNode(use.parent)
+        )
+          found.push(use);
+      }
+
+    return found;
   };
+
+  /** Whether `fn` is referred to anywhere other than as the callee of a call. */
+  const usedAsValue = (fn: ts.SignatureDeclaration): boolean => valueUses(fn).length > 0;
 
   const both = (
     a: ts.Expression,
@@ -528,12 +569,22 @@ export function auditReasons(extra: readonly string[] = []): AuditReasons {
 
   const reasons: ts.Expression[] = [];
 
-  for (const { fn, index } of doors)
+  for (const { fn, index } of doors) {
     for (const call of callsOf.get(fn) ?? []) {
+      // `fail(...pair)`: the reason's position is not known.
+      const spreadAt = call.arguments.findIndex((argument) => ts.isSpreadElement(argument));
       const argument = call.arguments[index];
 
-      if (argument) reasons.push(argument);
+      if (spreadAt !== -1 && spreadAt <= index)
+        unresolved.push(`${where(call)} (a door called with a spread)`);
+      else if (argument) reasons.push(argument);
     }
+
+    // `fail.call`, `fail.apply`, `fail.bind`, or the door passed as a value:
+    // its calls are not calls of the door, so their reasons are not seen.
+    for (const use of valueUses(fn))
+      unresolved.push(`${where(use)} (a door used as a value, not called)`);
+  }
 
   const walkedObjects = new Set<ts.Node>();
 
@@ -587,6 +638,21 @@ export function auditReasons(extra: readonly string[] = []): AuditReasons {
     unresolved.push(`${where(node)} (a reason from a value the walk cannot follow)`);
   };
 
+  /**
+   * The text of a property's key: `reason`, `'reason'` and `['reason']` are
+   * all `reason`. Undefined for a computed key whose type is not one string
+   * literal (or a unique symbol, which is never `reason`).
+   */
+  const keyOf = (name: ts.PropertyName): string | undefined => {
+    if (!ts.isComputedPropertyName(name)) return name.text;
+
+    const type = checker.getTypeAtLocation(name.expression);
+
+    if (type.isStringLiteral() || type.isNumberLiteral()) return String(type.value);
+
+    return type.flags & ts.TypeFlags.UniqueESSymbol ? '' : undefined;
+  };
+
   const walkObject = (object: ts.ObjectLiteralExpression, seen: ReadonlySet<ts.Node>): void => {
     if (walkedObjects.has(object)) return;
 
@@ -598,7 +664,14 @@ export function auditReasons(extra: readonly string[] = []): AuditReasons {
         continue;
       }
 
-      if (property.name?.getText() !== 'reason') continue;
+      const key = keyOf(property.name);
+
+      if (key === undefined) {
+        unresolved.push(`${where(property)} (a computed key the walk cannot name)`);
+        continue;
+      }
+
+      if (key !== 'reason') continue;
 
       if (ts.isPropertyAssignment(property)) reasons.push(property.initializer);
       else if (ts.isShorthandPropertyAssignment(property)) reasons.push(property.name);
