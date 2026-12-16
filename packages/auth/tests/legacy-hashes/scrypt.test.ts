@@ -569,10 +569,13 @@ describe('scrypt: rows the native scrypt refuses for their parameters', () => {
 
       const accepts = nativeAcceptsScrypt(parameters);
 
-      // What the pre-check accepts native computes. OpenSSL refuses exactly the rest; Bun's
-      // BoringSSL computes a few rows with a tiny N and a large r the pre-check refuses.
+      // What the pre-check accepts native computes. On Node, OpenSSL refuses exactly the
+      // rest; Bun, Deno and workerd have their own rules and may compute rows the pre-check refuses.
       expect(!accepts || !refused).toBe(true);
-      expect(process.versions['bun'] !== undefined || refused === !accepts).toBe(true);
+
+      expect(
+        (process.env['AUTH_EXPECT_RUNTIME'] ?? 'node') !== 'node' || refused === !accepts,
+      ).toBe(true);
     }
   });
 });
