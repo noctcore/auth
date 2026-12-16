@@ -520,6 +520,29 @@ describe('accounts.disable and the invitations plugin', () => {
     expect(t.onAccept).not.toHaveBeenCalled();
   });
 
+  it('a disable that lands after the second read of an accept does not stop its spend', async () => {
+    const t = invitationApp();
+    const inviter = await t.user({ canInvite: true });
+    const invited = await t.user({ email: 'grace@example.com' });
+    const { token } = await t.invite(inviter, 'grace@example.com');
+    const disabled = t.stores.users.findDisabled.bind(t.stores.users);
+
+    // The state lands when the spend reads the inviter, after the accept read the account's own.
+    t.stores.users.findDisabled = async (id) => {
+      if (id === inviter.userId) await stateOnly(t, invited.userId);
+
+      return disabled(id);
+    };
+
+    expect(
+      await t.auth.invitations.accept({ session: invited.session, token, meta: meta() }),
+    ).toMatchObject({ ok: true });
+
+    expect(await t.stores.users.findDisabled(invited.userId)).not.toBeNull();
+    expect(await t.store.listByScope(INVITE_SCOPE, t.clock.now())).toHaveLength(0);
+    expect(t.onAccept).toHaveBeenCalledTimes(1);
+  });
+
   it('an invitation stored after the disable cannot be accepted until the inviter is enabled', async () => {
     const t = invitationApp();
     const inviter = await t.user({ canInvite: true });
