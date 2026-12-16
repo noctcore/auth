@@ -227,6 +227,6 @@ Each entry gives what you see (a message, a result code or a behaviour), what ca
 
 ## Result codes
 
-One row per code a flow can return, generated from the catalogue in `packages/auth/src/shared/result-codes.ts` (each row links as `#code-<code>`, with hyphens: `#code-invalid-token`). The audit reasons are the `reason` of the failure, written to the audit trail and never sent to the client; a reason shown as `<door>` or `<action>` names the door or the action. A hook can refuse with any code and its own reason. The default message for each code, and the flows that return it, are in [Result codes and mail events](/auth/reference/result-codes/).
+One row per code a flow can return, generated from the catalogue in `packages/auth/src/shared/result-codes.ts` (each row links as `#code-<code>`, with hyphens: `#code-invalid-token`). The audit reasons are the `reason` of the failure, written to the audit trail and never sent to the client; a `<...>` part of a reason is filled in at run time (the door, the action, a token's state). A row lists every reason the attack suite's walk of the source (A211) pairs with its code: the code a failure is written with, and every code a flow re-codes it to ("a hook refusal" where a flow answers a hook's refusal under that code). A hook can refuse with any code and its own reason. The default message for each code, and the flows that return it, are in [Result codes and mail events](/auth/reference/result-codes/).
 
 <ResultCodeTable view="troubleshooting" />

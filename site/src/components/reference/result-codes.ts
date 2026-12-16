@@ -8,8 +8,10 @@
  * Every cell is one line of inline Markdown (`code`, [links](/auth/...),
  * **bold**). The `satisfies` below fails the site typecheck when a code has
  * no row, and site/scripts/result-codes.test.ts fails when a row names an
- * audit reason the package does not write (read from the source types, the
- * same walk as attack A211). No reason is spelled like a code.
+ * audit reason the walk of attack A211 does not pair with its code, or
+ * misses one it does (read from the source types: the code a failure is
+ * written with, and every code a flow re-codes it to). No reason is spelled
+ * like a code.
  *
  * Adding a code to the catalogue is a one-place change in the package; the
  * build then asks for its row here.
@@ -33,16 +35,16 @@ export function codeRowId(code: string): string {
 export const troubleshooting = {
   invalid_credentials: {
     reasons:
-      '`unknown_user`, `wrong_password`, `no_password`, `email_malformed`, `email_non_ascii`, `locked`, `permanently_locked`, `ip_daily_budget`, a hook refusal',
+      '`unknown_user`, `wrong_password`, `no_password`, `email_malformed`, `email_non_ascii`, `locked`, `permanently_locked`, `ip_daily_budget`, `account_ip_budget`, `device_budget`, `disabled_account`, `email_revert_lockout`, `invalid_session_attributes`, `session_attributes_not_cloneable`, `session_not_readable`, `session_too_deep`, `user_id_not_text`, `user_not_readable`, `user_too_deep`, a hook refusal',
     cause:
       'Any refused sign-in after the captcha and the door limit: the answer is the same on purpose, so it cannot tell an attacker which addresses have accounts.',
     fix: 'Read the audit trail (`login.failure` and its reason) to find which one it was; see [A locked account](#locked-account). Never show the reason to the user.',
   },
   invalid_token: {
     reasons:
-      '`unknown_token`, `expired_token`, `already_spent`, `malformed_token`, `email_change_stale`, `invalid_api_key`, `api_key_expired`, `user_code_invalid`',
+      '`unknown_token`, `expired_token`, `already_spent`, `malformed_token`, `user_missing`, `disabled_account`, `verification_<cause>`, `email_change_<cause>`, `email_revert_<cause>`, `reset_<cause>`, `reset_code_<cause>`, `grant_<cause>`, `enroll_challenge`, `invalid_api_key`, `api_key_expired`, `api_key_missing`, `key_in_<where>`, `key_id_taken`, `owner_missing`, `owner_inactive`, `user_code_invalid`, `invitation_email_invalid`, `inviter_disabled`, `inviter_not_allowed`',
     cause:
-      'A code or link that is unknown, expired, used, replaced by a newer one or out of guesses, or an API key that does not check out.',
+      'A code, link or grant that is unknown, expired, used, replaced by a newer one or out of guesses, or whose account changed since it was made (another address, disabled, gone); or an API key that does not check out. A reason that starts with a flow (`verification_`, `reset_`, `email_change_`) names the cause after it.',
     fix: 'Ask for a new code or link; see [A code or link is refused](#invalid-token).',
   },
   invalid_email: {
@@ -96,7 +98,7 @@ export const troubleshooting = {
     fix: 'Send the user through email verification first.',
   },
   account_locked: {
-    reasons: '`locked`, `permanently_locked`',
+    reasons: '`locked`, `permanently_locked`, `account_ip_budget`, `device_budget`',
     cause:
       'Only with `throttle.lockout.revealLocked` at login (known and unknown addresses alike), or a permanently locked account at a provider sign-in.',
     fix: 'Wait for `retryAfterSeconds`, reset the password, or clear the lock with `auth.lockout.clear`; see [A locked account](#locked-account).',
@@ -119,33 +121,36 @@ export const troubleshooting = {
   },
   rate_limited: {
     reasons:
-      "`rate_limited:<door>`, and the plugins' `rate_limited:api-key-<door>`, `rate_limited:device-<door>`, `rate_limited:oauth-<door>`",
+      "`rate_limited:<door>`, and the plugins' `rate_limited:api-key-<door>`, `rate_limited:device-<door>`, `rate_limited:oauth-<door>`; `reset_rate_limited:<door>` for a second-factor limit behind a password reset",
     cause:
       'A door limit or a plugin limit is spent for this client or this account; a shared proxy address spends one budget for everyone.',
     fix: 'Wait for `retryAfterSeconds`; if everyone is limited together, see [Wrong client IP behind a proxy](#wrong-client-ip).',
   },
   session_expired: {
     reasons:
-      '`session_past_expiry`, `session_idle`, `session_revoked`, `session_not_active`, `session_not_live`, `user_missing`, `link_session_mismatch`, `verification_session_required`',
-    cause: 'No live session: none was sent, it expired or was revoked, or its user is gone.',
+      '`session_past_expiry`, `session_idle`, `session_revoked`, `session_not_active`, `session_not_live`, `session_adopting`, `session_corrupt`, `session_epoch`, `session_malformed`, `session_unknown`, `session_not_readable`, `session_too_deep`, `no_session`, `epoch_fence`, `write_refused`, `user_missing`, `owner_missing`, `disabled_account`, `permanently_locked`, `reissue_without_session:<via>`, `link_raced`, `link_session_mismatch`, `email_change_session_required`, `verification_session_required`, a hook refusal',
+    cause:
+      'No live session: none was sent, it expired or was revoked, or its user is gone or was disabled; or a check on the session refused it (an `onSessionValidate` hook, a permanent lock).',
     fix: 'Send the user to sign in; see [The cookie is not kept](#cookie-not-kept) and [A session that was valid is gone](#session-gone).',
   },
   fresh_auth_required: {
-    reasons: '`stale_authentication`',
+    reasons: '`stale_authentication`, `stale` (the tRPC adapter)',
     cause:
-      'The action needs a recent sign-in and the session is older than `session.freshAuthAge`.',
+      'The action needs a recent sign-in and the session is older than `session.freshAuthAge` (or than the `maxAge` of a tRPC fresh-auth middleware).',
     fix: 'Ask for the password again (`auth.reauthenticate`), then retry the action.',
   },
   second_factor_required: {
-    reasons: '`step_up_required`, `<action>_second_factor_missing`',
+    reasons:
+      '`step_up_required`, `second_factor_required:<via>`, `<action>_second_factor_missing`, `reset_<action>_second_factor_missing`',
     cause:
       'The two-factor plugin wants a second-factor proof for this action, and the request carried none.',
     fix: 'Ask for the authenticator code and send it as the `secondFactor` proof; see [Two-factor](/auth/build/two-factor/).',
   },
   invalid_second_factor: {
-    reasons: '`wrong_code`, `code_replayed`, `wrong_recovery_code`, `factor_locked`, `no_factor`',
+    reasons:
+      '`wrong_code`, `code_replayed`, `wrong_recovery_code`, `malformed_recovery_code`, `factor_locked`, `no_factor`, `no_pending_enrollment`, `enrollment_required`, `enrollment_race`, `challenge_<cause>`, `client_mismatch`, `device_not_trusted`, `user_missing`, `disabled_account`, `<action>_second_factor_<cause>`, `reset_<action>_second_factor_<cause>`',
     cause:
-      'The second-factor code or recovery code is wrong, already used, or the factor is locked after too many guesses.',
+      'The second-factor code or recovery code is wrong, already used, or the factor is locked after too many guesses; or the challenge is gone or was started by another client. A reason that starts with an action (`password_change_`, `reset_`) answers the proof a hook asked for.',
     fix: 'Ask for a new code from the authenticator app; after a lock, wait or use a recovery code.',
   },
   two_factor_enrollment_required: {
@@ -155,9 +160,9 @@ export const troubleshooting = {
   },
   forbidden: {
     reasons:
-      '`not_allowed`, `scope_not_granted`, `too_many_keys`, `unknown_client`, `factor_active`, `email_not_verified` (accepting an invitation), a hook refusal',
+      '`not_allowed`, `scope_not_granted`, `scope_not_permitted`, `scopes_fixed_at_start`, `invalid_scope`, `invalid_scopes`, `unknown_scope`, `invalid_name`, `invalid_device_name`, `invalid_expiry`, `invalid_payload`, `invalid_role`, `invalid_target`, `too_many_keys`, `unknown_client`, `api_key_not_verified`, `factor_active`, `factor_required`, `no_factor`, `confirmation_missing`, `two_factor_standing_replaced`, `not_linked`, `email_not_verified` (accepting an invitation), `email_mismatch`, `email_change_blocked`, `email_change_pending_revert`, `already_member`, `actor_not_member`, `target_missing`, `target_changed`, `check_failed`, `invitation_missing`, `inviter_missing`, `account_missing`, `owner_missing`, `owner_inactive`, `user_missing`, `session_required`, `disabled_account`, `permanently_locked`, `invalid_session_attributes`, `session_attributes_not_cloneable`, `reissued_session_not_cloneable`, `session_not_readable`, `session_too_deep`, `user_id_not_text`, `user_not_readable`, `user_too_deep`, `csrf`, `role`, a hook refusal',
     cause:
-      'A hook or a plugin check refused the action; in the adapters, a CSRF check refused the request.',
+      "A hook or a plugin check refused the action, or the user or session could not be handed to the hooks; in the adapters, a CSRF check (or the tRPC adapter's role check) refused the request.",
     fix: 'Read the audit trail for the reason; for a refused `POST` see [CSRF refused](#csrf-forbidden).',
   },
   self_target: {
@@ -172,13 +177,14 @@ export const troubleshooting = {
   },
   oauth_failed: {
     reasons:
-      '`state_cookie_missing`, `state_mismatch`, `provider_error`, `identity_invalid`, `issuer_mismatch`, `provider_email_unverified`',
+      '`state_cookie_missing`, `state_mismatch`, `state_unknown`, `state_expired`, `state_consumed`, `state_exhausted`, `code_missing`, `provider_error`, `provider_unavailable`, `provider_mismatch`, `unknown_provider`, `exchange_failed`, `token_unreadable`, `identity_invalid`, `issuer_mismatch`, `issuer_changed`, `provider_email_missing`, `provider_email_unverified`, `authorization_url_<problem>`, `link_removed`, `user_missing`, `internal_error`',
     cause:
       'The provider sign-in failed; the state, the provider answer or the ID token did not check out.',
     fix: 'Start the flow again on the same host and browser; see [OAuth state is missing or does not match](#oauth-state).',
   },
   oauth_link_required: {
-    reasons: '`email_taken`, `address_held`',
+    reasons:
+      '`email_taken`, `address_held`, `auto_link_off`, `local_email_unverified`, `second_factor_active`, `provider_already_linked`',
     cause:
       'An account with the provider address exists, and the linking rules do not let this sign-in attach to it.',
     fix: 'Ask the user to sign in with their own method, then link the provider from the account settings.',
