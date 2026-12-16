@@ -1,7 +1,7 @@
 // auth.accounts.disable and the plugins: what each one ends for a disabled
 // account, and how each refuses one whose state was written alone (as when
 // every step after the state failed).
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { AccountStepError } from '../../src';
 import { apiKeys } from '../../src/plugins/api-keys';
@@ -14,7 +14,7 @@ import {
 import { apiKeyApp } from '../api-keys/setup';
 import { deviceApp } from '../device-code/setup';
 import { oauthApp } from '../oauth/setup';
-import { twoFactorApp } from '../two-factor/setup';
+import { testCipher, twoFactorApp } from '../two-factor/setup';
 import { meta } from './setup';
 
 /** Writes the disabled state alone. */
@@ -199,6 +199,106 @@ describe('accounts.disable and the OAuth plugin', () => {
       }),
     ]);
   });
+  /** A user signed in once through `acme` as `s`, with the tokens kept sealed. */
+  async function linkedWithTokens() {
+    const t = await oauthApp({ plugin: { tokens: { cipher: testCipher().cipher } } });
+
+    t.idp.user('s', { email: 'n@example.com', emailVerified: true });
+
+    const first = await t.signIn('s');
+
+    if (!first.ok || first.value.kind !== 'session') throw new Error('no session');
+
+    const session = first.value.session.session;
+
+    return { t, session, userId: session.userId };
+  }
+
+  it('a provider sign-in after the disable stores no tokens and is refused like any issue', async () => {
+    const { t, userId } = await linkedWithTokens();
+
+    await t.auth.accounts.disable({ userId, reason: 'banned' });
+
+    const setTokens = vi.spyOn(t.store, 'setTokens');
+
+    expect(await t.signIn('s')).toMatchObject({
+      ok: false,
+      code: 'invalid_credentials',
+      reason: 'disabled_account',
+    });
+
+    expect(setTokens).not.toHaveBeenCalled();
+    expect((await t.store.find('acme', 's'))?.accessToken).toBeNull();
+  });
+
+  it('tokens a sign-in writes while the disable lands are dropped again', async () => {
+    const { t, userId } = await linkedWithTokens();
+    const setTokens = t.store.setTokens.bind(t.store);
+    let raced = false;
+
+    // The disable runs whole between the sign-in's check and its write.
+    t.store.setTokens = async (provider, subject, tokens) => {
+      if (!raced && tokens.accessToken !== null) {
+        raced = true;
+        await t.auth.accounts.disable({ userId, reason: 'banned' });
+      }
+
+      return setTokens(provider, subject, tokens);
+    };
+
+    expect((await t.signIn('s')).ok).toBe(false);
+    expect(raced).toBe(true);
+    expect(await t.store.find('acme', 's')).toMatchObject({
+      accessToken: null,
+      refreshToken: null,
+    });
+  });
+
+  it('a session of an account whose state was written alone links and unlinks nothing', async () => {
+    const t = await oauthApp();
+    const user = await t.passwordUser();
+
+    t.idp.user('added', { email: 'a@example.com', emailVerified: true });
+
+    await t.store.link({
+      provider: 'beta',
+      subject: 'kept',
+      userId: user.userId,
+      issuer: null,
+      createdAt: t.clock.now(),
+      accessToken: null,
+      refreshToken: null,
+      accessTokenExpiresAt: null,
+    });
+
+    // A link started before the state was written, finished after it.
+    const begun = await t.auth.oauth.authorizeLink({
+      session: user.session,
+      provider: 'acme',
+      meta: meta(),
+    });
+
+    if (!begun.ok) throw new Error('authorizeLink failed');
+
+    await stateOnly(t, user.userId);
+
+    expect(
+      await t.finish(t.idp.approve(begun.value.url, 'added'), t.cookieHeader(begun.value), {
+        session: user.session,
+      }),
+    ).toMatchObject({ ok: false, reason: 'disabled_account' });
+
+    expect(
+      await t.auth.oauth.authorizeLink({ session: user.session, provider: 'acme', meta: meta() }),
+    ).toMatchObject({ ok: false, reason: 'disabled_account' });
+
+    expect(
+      await t.auth.oauth.unlink({ session: user.session, provider: 'beta', meta: meta() }),
+    ).toMatchObject({ ok: false, reason: 'disabled_account' });
+
+    expect((await t.store.listByUser(user.userId)).map((a) => a.subject)).toEqual(['kept']);
+  });
+
 });
 
 describe('accounts.disable and the device-code plugin', () => {

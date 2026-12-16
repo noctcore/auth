@@ -14,7 +14,14 @@
  */
 import { authorizationUrlProblem, type OAuthProvider } from './provider';
 import { safeReturnPath } from './return-to';
-import { limit, providerContext, refused, STATE_PURPOSE, type Runtime } from './runtime';
+import {
+  limit,
+  providerContext,
+  refused,
+  refusedIfDisabled,
+  STATE_PURPOSE,
+  type Runtime,
+} from './runtime';
 import { stateCookie, STATE_TTL_MS } from './state';
 import { generateToken } from '../../crypto/random';
 import type { CookieSpec } from '../../http/cookie';
@@ -174,6 +181,10 @@ export async function authorizeLink<A>(
   const user = await r.core.users.findById(session.userId);
 
   if (!user) return refused(r, 'session_expired', 'user_missing', meta, session.userId);
+
+  const disabled = await refusedIfDisabled(r, user.id, meta, 'oauth.link_refused');
+
+  if (disabled) return disabled;
 
   // An account whose own address is unverified links nothing (it may be a pre-hijacker's).
   if (!user.emailVerified)

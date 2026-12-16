@@ -286,6 +286,18 @@ describe('a disabled account in every flow', () => {
     expect(!wrong.ok && wrong.code).toBe('invalid_credentials');
   });
 
+  it('with revealDisabled, a plugin check before its own challenge still refuses the account', async () => {
+    const t = await signedIn({ accounts: { revealDisabled: true } });
+    const user = (await t.stores.users.findById(t.userId)) as AuthUser;
+
+    await stateOnly(t);
+
+    // Only a password login leaves the state to the issue after its factors.
+    expect(
+      await t.auth.context.refuseBeforeChallenge(user, { via: 'sso', meta: meta() }),
+    ).toMatchObject({ code: 'invalid_credentials', reason: 'disabled_account' });
+  });
+
   it('a reset request sends nothing and answers like any other', async () => {
     const t = await signedIn();
 

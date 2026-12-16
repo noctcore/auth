@@ -38,8 +38,8 @@
  * another row, field or table does not open.
  */
 import type { ProviderIdentity, ProviderTokens } from './provider';
-import { refused, type Runtime } from './runtime';
-import type { SecuringReason } from '../../core/hooks';
+import { refused, refusedIfDisabled, type Runtime } from './runtime';
+import { DISABLED_REASON, type SecuringReason } from '../../core/hooks';
 import type { IssuedSession } from '../../core/plugin-context';
 import { SEALED_PURPOSE } from '../../crypto/purposes';
 import { mailMeta } from '../../ports/mail';
@@ -47,7 +47,7 @@ import type { StoredProviderAccount, StoredProviderTokens } from '../../ports/pr
 import type { AuthUser, StoredSession } from '../../ports/stores';
 import type { SecretCipher } from '../../ports/two-factor';
 import { describeError } from '../../shared/describe-error';
-import { ok, type AuthFailure, type AuthResult } from '../../shared/errors';
+import { fail, ok, type AuthFailure, type AuthResult } from '../../shared/errors';
 import type { RequestMeta } from '../../shared/meta';
 import { isStorableText } from '../../shared/text';
 
@@ -333,6 +333,31 @@ interface IssueOptions {
   readonly epoch: Awaited<ReturnType<Runtime['core']['sessions']['readEpoch']>>;
 }
 
+/** What a dropped account keeps of its provider tokens. */
+const NO_TOKENS: StoredProviderTokens = {
+  accessToken: null,
+  refreshToken: null,
+  accessTokenExpiresAt: null,
+};
+
+/**
+ * A provider sign-in of a disabled account: the answer and the audit row an
+ * issue for it gets from the core (`invalid_credentials`, a wrong
+ * password's), so the provider door tells no more than the core does.
+ */
+async function disabledSignIn(
+  r: Runtime,
+  userId: string,
+  meta: RequestMeta,
+): Promise<AuthFailure> {
+  await r.core.emit(
+    { type: 'login.failure', userId, reason: DISABLED_REASON, data: { via: 'oauth' } },
+    meta,
+  );
+
+  return fail('invalid_credentials', DISABLED_REASON);
+}
+
 /**
  * The checks before a session, or before an auto-link: the permanent lock,
  * then (when a challenge may follow, or `always`) the `beforeSessionCreate`
@@ -352,6 +377,11 @@ async function admit(
 
   const epoch = await core.sessions.readEpoch(user.id);
   const issue: IssueOptions = { via: 'oauth', meta, rememberMe, epoch };
+
+  // After the epoch, the order the core reads them in, and before anything
+  // is written for the account (provider tokens, a link): a disable that
+  // lands after this read moves the epoch, and the issue is fenced.
+  if (await core.isAccountDisabled(user.id)) return disabledSignIn(r, user.id, meta);
 
   if (always || core.hooks.loginChallenge.length > 0) {
     const refusal = await core.refuseBeforeChallenge(user, issue);
@@ -470,7 +500,7 @@ export async function loginWithIdentity<A>(
 
     if (still?.userId !== user.id) return refused(r, 'oauth_failed', 'link_removed', meta, user.id);
 
-    if (settings.cipher)
+    if (settings.cipher) {
       await store.setTokens(
         provider.id,
         identity.subject,
@@ -480,6 +510,17 @@ export async function loginWithIdentity<A>(
           identity.tokens,
         ),
       );
+
+      // A disable that landed after the check in `admit` may have dropped
+      // the tokens before this write: read the state again and drop them.
+      // A disable after this read drops them itself (its hooks run after
+      // its state write).
+      if (await core.isAccountDisabled(user.id)) {
+        await store.setTokens(provider.id, identity.subject, NO_TOKENS);
+
+        return disabledSignIn(r, user.id, meta);
+      }
+    }
 
     return signIn(r, user, { ...input, created: false, admitted: admitted.value });
   }
@@ -652,6 +693,9 @@ export async function linkIdentity<A>(
   if (!view.ok) return view;
 
   const user = view.value;
+  const disabled = await refusedIfDisabled(r, user.id, meta, 'oauth.link_refused');
+
+  if (disabled) return disabled;
 
   if (!user.emailVerified)
     return refused(
@@ -711,6 +755,9 @@ export async function unlink<A>(r: Runtime, input: UnlinkInput<A>): Promise<Auth
   if (!live.ok) return live;
 
   const userId = live.value.userId;
+  const disabled = await refusedIfDisabled(r, userId, meta);
+
+  if (disabled) return disabled;
 
   // A provider id a database could not hold names no linked account.
   if (!isStorableText(input.provider)) return refused(r, 'forbidden', 'not_linked', meta, userId);
@@ -814,11 +861,7 @@ export async function dropProviderTokens(r: Runtime, userId: string): Promise<vo
   for (const account of await r.store.listByUser(userId)) {
     if (account.accessToken === null && account.refreshToken === null) continue;
 
-    await r.store.setTokens(account.provider, account.subject, {
-      accessToken: null,
-      refreshToken: null,
-      accessTokenExpiresAt: null,
-    });
+    await r.store.setTokens(account.provider, account.subject, NO_TOKENS);
   }
 }
 
