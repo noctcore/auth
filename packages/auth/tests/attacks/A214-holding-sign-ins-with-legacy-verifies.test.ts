@@ -20,7 +20,9 @@
 //   sign-in with a valid trusted-device cookie takes a reserve place, one per
 //   stored hash and four in all).
 // Not stopped: cookies for four other still-imported accounts use up the
-//   shared reserve (probe L), and a native scrypt that fails at run time
+//   shared reserve (probe L), one cookie for an account whose stored value is
+//   the owner's (one fixed salt, one password) takes the owner's own reserve
+//   place (probe M), and so does a stolen copy of the owner's cookie, and a native scrypt that fails at run time
 //   waits without limit (tests/legacy-hashes/migrating-hasher.test.ts).
 // Learn: Passwords (/auth/learn/passwords/)
 import { describe, expect, it, vi } from 'vitest';
@@ -291,8 +293,10 @@ describe('A214: holding sign-ins with a flood of legacy verifies', () => {
 
     expect(!without.ok && without.code).toBe('rate_limited');
 
-    // A different imported account is refused as well: the whole pool is full.
-    const stranger = await env.login('flood-3@example.com', RIGHT);
+    // An imported account outside the flood is refused as well: the whole pool is full.
+    await env.importUser('stranger@example.com', 'held$stranger');
+
+    const stranger = await env.login('stranger@example.com', RIGHT);
 
     expect(!stranger.ok && stranger.code).toBe('rate_limited');
 
@@ -310,7 +314,7 @@ describe('A214: holding sign-ins with a flood of legacy verifies', () => {
   });
 
   /** Cookie holders for `count` other imported accounts each send four wrong sign-ins during the flood. */
-  async function ownerAgainstCookieHolders(count: number) {
+  async function ownerAgainstCookieHolders(count: number, sharedHash = false) {
     const env = app();
     const { deviceToken } = await ownerWithDevice(env, VICTIM, 'held$victim');
     const holders: Array<[string, string]> = [];
@@ -318,7 +322,9 @@ describe('A214: holding sign-ins with a flood of legacy verifies', () => {
     for (let i = 0; i < count; i++) {
       const email = `holder-${i}@example.com`;
 
-      holders.push([email, (await ownerWithDevice(env, email, `held$holder-${i}`)).deviceToken]);
+      const hash = sharedHash ? 'held$victim' : `held$holder-${i}`;
+
+      holders.push([email, (await ownerWithDevice(env, email, hash)).deviceToken]);
     }
 
     const flood = await fillPool(env, 17, VICTIM);
@@ -360,6 +366,12 @@ describe('A214: holding sign-ins with a flood of legacy verifies', () => {
 
   it('probe L: cookies for four other imported accounts use up the shared reserve and the owner is refused (documented, not stopped)', async () => {
     const owner = await ownerAgainstCookieHolders(4);
+
+    expect(!owner.ok && owner.code).toBe('rate_limited');
+  });
+
+  it("probe M: one cookie for another account whose stored value is the owner's takes the owner's reserve place (documented, not stopped)", async () => {
+    const owner = await ownerAgainstCookieHolders(1, true);
 
     expect(!owner.ok && owner.code).toBe('rate_limited');
   });
