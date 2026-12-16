@@ -67,6 +67,15 @@ interface FlowRecord {
   readonly sessionId?: string;
 }
 
+/** The user a caller-supplied session names, for an audit row written before the session is read; nothing for a non-object. */
+function sessionUserId(session: unknown): string | undefined {
+  if (typeof session !== 'object' || session === null) return undefined;
+
+  const { userId } = session as { userId?: unknown };
+
+  return typeof userId === 'string' ? userId : undefined;
+}
+
 function findProvider(r: Runtime, id: unknown): OAuthProvider | null {
   return typeof id === 'string' ? (r.settings.providers.get(id) ?? null) : null;
 }
@@ -171,7 +180,8 @@ export async function authorizeLink<A>(
 
   const provider = findProvider(r, input.provider);
 
-  if (!provider) return refused(r, 'oauth_failed', 'unknown_provider', meta, input.session.userId);
+  if (!provider)
+    return refused(r, 'oauth_failed', 'unknown_provider', meta, sessionUserId(input.session));
 
   const live = await actingSession(r, input.session, meta, {
     fresh: true,
