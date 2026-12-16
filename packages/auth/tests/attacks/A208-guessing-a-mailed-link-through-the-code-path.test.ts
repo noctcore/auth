@@ -1,4 +1,4 @@
-// A211: burning a mailed reset or email change link through the code path
+// A208: burning a mailed reset or email change link through the code path
 // (`passwordReset.kind: 'link'`, `emailChange.kind: 'link'`).
 //
 // In `link` mode the token row holds a SHA-256 of the link token, so no code
@@ -33,7 +33,7 @@ const NEW = 'ada.new@example.com';
 
 const tokenCalls = (calls: string[]) => calls.filter((c) => c.startsWith('tokens.'));
 
-describe('A211: guessing a mailed link through the code path', () => {
+describe('A208: guessing a mailed link through the code path', () => {
   describe('password reset', () => {
     it('leaves the link usable after more wrong codes than the attempt cap allows', async () => {
       const t = queued({ passwordReset: { maxAttempts: 2 } });
