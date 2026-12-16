@@ -209,6 +209,7 @@ export function findNativeScrypt(host: unknown = globalThis): NativeScrypt | und
  * it fails (a runtime that caps its memory lower than the verifier's bound).
  * The JavaScript runs through `bound` when one is given, so a fallback that
  * only happens at run time still takes a place under the caller's bound.
+ * `onNativeFailure` is called when `native` fails, before the JavaScript runs.
  */
 export async function scryptWith(
   native: NativeScrypt | undefined,
@@ -217,6 +218,7 @@ export async function scryptWith(
   parameters: ScryptParameters,
   length: number,
   bound: <T>(work: () => Promise<T>) => Promise<T> = (work) => work(),
+  onNativeFailure?: () => void,
 ): Promise<Uint8Array> {
   if (native) {
     try {
@@ -237,6 +239,7 @@ export async function scryptWith(
       });
     } catch {
       // Computed below instead, to the same bytes.
+      onNativeFailure?.();
     }
   }
 
