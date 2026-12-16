@@ -14,13 +14,13 @@
  * 2. `sessions`: every session, through the epoch (revoke-all, reason
  *    `account-disabled`), which also voids the device cookies of the lockout
  *    bypass; the `onSessionsRevoked` hooks hear it (the two-factor plugin
- *    deletes the trusted devices, the invitations plugin the account's
- *    pending invitations);
+ *    deletes the trusted devices);
  * 3. `tokens`: the account's reset links, codes and tickets, its email
  *    verification link or code, its email change link or code and any open
  *    second-factor challenge;
  * 4. `hooks`: the `onAccountDisabled` hooks, where plugins end what they hold
- *    (API keys, provider tokens, a pending second-factor enrolment).
+ *    (API keys, stored provider tokens, trusted devices and a pending
+ *    second-factor enrolment, the invitations the account sent).
  *
  * A step that fails does not stop the ones after it; the call then throws
  * `AccountStepError` naming the steps that failed, and is safe to repeat: a
@@ -89,8 +89,7 @@ export interface EnableAccountInput {
 
 /** What `auth.accounts.status` answers, for a support page. */
 export type AccountStatus =
-  | { readonly disabled: false }
-  | ({ readonly disabled: true } & DisabledAccount);
+  { readonly disabled: false } | ({ readonly disabled: true } & DisabledAccount);
 
 /** A user store with the disabled state methods. */
 type DisablingUserStore<U extends AuthUser> = UserStore<U> &
@@ -118,7 +117,12 @@ function disablingStore<U extends AuthUser, A>(
 function assertText(name: string, value: unknown, required: boolean, max = MAX_TEXT_LENGTH): void {
   if (value === undefined && !required) return;
 
-  if (typeof value !== 'string' || value.length === 0 || value.length > max || UNWRITABLE.test(value))
+  if (
+    typeof value !== 'string' ||
+    value.length === 0 ||
+    value.length > max ||
+    UNWRITABLE.test(value)
+  )
     throw new AuthConfigError(
       `accounts: ${name} must be text of 1 to ${max} characters without control characters`,
     );

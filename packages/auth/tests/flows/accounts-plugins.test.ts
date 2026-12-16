@@ -1,0 +1,183 @@
+// auth.accounts.disable and the plugins: what each one ends for a disabled
+// account, and how each refuses one whose state was written alone (as when
+// every step after the state failed).
+import { describe, expect, it } from 'vitest';
+
+import { AccountStepError } from '../../src';
+import type { MemoryUserStore } from '../../src/testing';
+import { apiKeyApp } from '../api-keys/setup';
+import { deviceApp } from '../device-code/setup';
+import { oauthApp } from '../oauth/setup';
+import { twoFactorApp } from '../two-factor/setup';
+import { meta } from './setup';
+
+/** Writes the disabled state alone. */
+async function stateOnly(
+  t: { stores: { users: MemoryUserStore }; clock: { now(): number } },
+  userId: string,
+) {
+  await t.stores.users.disableAccount(userId, {
+    disabledAt: t.clock.now(),
+    reason: 'banned',
+    actor: null,
+  });
+}
+
+describe('accounts.disable and the API keys plugin', () => {
+  it('revokes every key of the account', async () => {
+    const t = apiKeyApp();
+    const owner = await t.user('admin');
+    const created = await t.key(owner);
+
+    expect((await t.verify(created.token)).ok).toBe(true);
+
+    await t.auth.accounts.disable({ userId: owner.userId, reason: 'banned' });
+
+    expect(await t.store.listByUser(owner.userId)).toEqual([]);
+    expect((await t.verify(created.token)).ok).toBe(false);
+
+    expect(t.audit.events.find((e) => e.type === 'api_key.revoked')).toMatchObject({
+      userId: owner.userId,
+      reason: 'sessions_account-disabled',
+    });
+  });
+
+  it('refuses a key, and a new one, for an account whose state was written alone', async () => {
+    const t = apiKeyApp();
+    const owner = await t.user('admin');
+    const created = await t.key(owner);
+
+    await stateOnly(t, owner.userId);
+
+    expect(await t.verify(created.token)).toMatchObject({
+      ok: false,
+      code: 'invalid_token',
+      reason: 'disabled_account',
+    });
+
+    expect(
+      await t.auth.apiKeys.create({
+        session: owner.session,
+        name: 'late',
+        scopes: ['repo:read'],
+        expiresIn: '30d',
+        meta: meta(),
+      }),
+    ).toMatchObject({ ok: false, code: 'forbidden', reason: 'disabled_account' });
+  });
+
+  it('a key store that fails fails the hooks step, and a repeat finishes it', async () => {
+    const t = apiKeyApp();
+    const owner = await t.user('admin');
+
+    await t.key(owner);
+
+    const revoke = t.store.revokeAll.bind(t.store);
+
+    t.store.revokeAll = async () => {
+      throw new Error('key store down');
+    };
+
+    const failed = await t.auth.accounts
+      .disable({ userId: owner.userId, reason: 'banned' })
+      .catch((error: unknown) => error);
+
+    expect(failed).toBeInstanceOf(AccountStepError);
+    expect((failed as AccountStepError).failedSteps).toEqual(['hooks']);
+
+    t.store.revokeAll = revoke;
+
+    expect(await t.auth.accounts.disable({ userId: owner.userId, reason: 'banned' })).toEqual({
+      result: 'already',
+    });
+
+    expect(await t.store.listByUser(owner.userId)).toEqual([]);
+  });
+});
+
+describe('accounts.disable and the two-factor plugin', () => {
+  it('deletes the trusted devices and a pending enrolment, and keeps a confirmed factor', async () => {
+    const t = twoFactorApp();
+    const { secret, userId } = await t.enrolled();
+    const pending = await t.signedIn('grace@example.com');
+
+    await t.auth.twoFactor.enroll({ session: pending.session, meta: meta() });
+
+    const done = await t.auth.twoFactor.verifyChallenge({
+      challenge: (await t.challenged()).challenge,
+      proof: { kind: 'totp', code: t.codeFor(secret) },
+      rememberDevice: true,
+      meta: meta(),
+    });
+
+    const device = done.ok ? (done.value.trustedDevice?.token ?? '') : '';
+
+    expect(device).not.toBe('');
+
+    await t.auth.accounts.disable({ userId, reason: 'banned' });
+    await t.auth.accounts.disable({ userId: pending.session.userId, reason: 'banned' });
+
+    const devices = (t.store as unknown as { devices: Map<string, { userId: string }> }).devices;
+
+    expect([...devices.values()].filter((d) => d.userId === userId)).toEqual([]);
+    expect(await t.store.findFactor(pending.session.userId)).toBeNull();
+    expect((await t.store.findFactor(userId))?.confirmed).toBe(true);
+  });
+});
+
+describe('accounts.disable and the OAuth plugin', () => {
+  it('drops the stored provider tokens and keeps the link', async () => {
+    const t = await oauthApp();
+    const user = await t.passwordUser();
+
+    await t.store.link({
+      provider: 'acme',
+      subject: 'sub-1',
+      userId: user.userId,
+      issuer: null,
+      createdAt: t.clock.now(),
+      accessToken: 'sealed-access',
+      refreshToken: 'sealed-refresh',
+      accessTokenExpiresAt: t.clock.now() + 60_000,
+    });
+
+    await t.auth.accounts.disable({ userId: user.userId, reason: 'banned' });
+
+    expect(await t.store.listByUser(user.userId)).toEqual([
+      expect.objectContaining({
+        subject: 'sub-1',
+        accessToken: null,
+        refreshToken: null,
+        accessTokenExpiresAt: null,
+      }),
+    ]);
+  });
+});
+
+describe('accounts.disable and the device-code plugin', () => {
+  it('refuses an approval from a session of an account whose state was written alone', async () => {
+    const t = deviceApp({ credential: 'session' });
+    const owner = await t.user('admin');
+    const started = await t.start();
+
+    await stateOnly(t, owner.userId);
+
+    expect(await t.approve(owner, started.userCode)).toMatchObject({
+      ok: false,
+      code: 'session_expired',
+      reason: 'disabled_account',
+    });
+  });
+
+  it('mints nothing for a login approved before the state was written', async () => {
+    const t = deviceApp({ credential: 'session' });
+    const owner = await t.user('admin');
+    const started = await t.start();
+
+    expect((await t.approve(owner, started.userCode)).ok).toBe(true);
+
+    await stateOnly(t, owner.userId);
+
+    expect((await t.poll(started.deviceCode)).ok).toBe(false);
+  });
+});
