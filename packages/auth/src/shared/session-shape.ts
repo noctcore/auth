@@ -16,8 +16,8 @@ export function sessionUserId(session: unknown): string | undefined {
 /**
  * The `session_expired` answer for a value that is no session (not an object,
  * or an id or user id that is not a string), to return before a plugin method
- * reads a field off its session; null otherwise. Writes no audit row: the
- * value names no user to put on it.
+ * reads a field off its session; null otherwise. Writes nothing itself: the
+ * caller writes the refusal row, with no userId (the value names no user).
  */
 export function unnamedSession(session: unknown): AuthFailure | null {
   const id =

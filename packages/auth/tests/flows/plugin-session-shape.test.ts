@@ -17,22 +17,22 @@ import { twoFactorApp } from '../two-factor/setup';
 
 const NOT_LIVE = { ok: false, code: 'session_expired', reason: 'session_not_active' };
 
-/** The methods whose shape check writes their own refusal row. */
-const RECORDED = [
-  'invitations.create',
-  'invitations.list',
-  'invitations.revoke',
-  'membership.add',
-  'membership.changeRole',
-  'membership.remove',
-  'oauth.accounts',
-  'oauth.providerTokens',
-  'twoFactor.disable',
-  'twoFactor.regenerateRecoveryCodes',
-  'apiKeys.list',
-  'apiKeys.revoke',
-  'apiKeys.revokeAll',
-];
+/** The methods whose shape check writes their own refusal row, by its type. */
+const RECORDED: Record<string, string> = {
+  'invitations.create': 'invitation.refused',
+  'invitations.list': 'invitation.refused',
+  'invitations.revoke': 'invitation.refused',
+  'membership.add': 'membership.refused',
+  'membership.changeRole': 'membership.refused',
+  'membership.remove': 'membership.refused',
+  'oauth.accounts': 'oauth.failed',
+  'oauth.providerTokens': 'oauth.failed',
+  'twoFactor.disable': 'two_factor.refused',
+  'twoFactor.regenerateRecoveryCodes': 'two_factor.refused',
+  'apiKeys.list': 'api_key.refused',
+  'apiKeys.revoke': 'api_key.refused',
+  'apiKeys.revokeAll': 'api_key.refused',
+};
 
 /** Each method, called with `session` in place of a session object. */
 async function methods(session: never) {
@@ -121,22 +121,23 @@ describe('a plugin method given a value that is not a session object', () => {
     const { calls, audits } = await methods(value as never);
     const answers: Record<string, unknown> = {};
 
-    const rowsWritten: Record<string, number> = {};
-
-    const refusals = () =>
-      audits.flatMap((audit) => audit.events).filter((row) => row.reason === 'session_not_active')
-        .length;
+    const rowsWritten: Record<string, string[]> = {};
 
     for (const [name, call] of Object.entries(calls)) {
-      const before = refusals();
+      const before = audits.map((audit) => audit.events.length);
 
       answers[name] = await call();
-      rowsWritten[name] = refusals() - before;
+
+      rowsWritten[name] = audits
+        .flatMap((audit, i) => audit.events.slice(before[i]))
+        .filter((row) => row.reason === 'session_not_active')
+        .map((row) => row.type);
     }
 
     // The methods this check was added to record the refusal, as a refusal of
     // theirs always is: one row, naming no user.
-    for (const name of RECORDED) expect([name, rowsWritten[name]]).toEqual([name, 1]);
+    for (const [name, type] of Object.entries(RECORDED))
+      expect([name, rowsWritten[name]]).toEqual([name, [type]]);
 
     expect(answers).toEqual(Object.fromEntries(Object.keys(calls).map((name) => [name, NOT_LIVE])));
 
@@ -256,5 +257,22 @@ describe('invitations.accept with acceptWithoutSession on', () => {
     expect(await t.auth.invitations.accept({ session: null, token, meta: meta() })).toMatchObject({
       ok: true,
     });
+  });
+});
+
+describe('invitations.accept with acceptWithoutSession off', () => {
+  it.each([
+    ['null', null],
+    ['undefined', undefined],
+    ['an empty string', ''],
+    ['zero', 0],
+  ])('answers session_required for %s, before the token is read', async (_, value) => {
+    const t = invitationApp();
+    const inviter = await t.user({ canInvite: true });
+    const { token } = await t.invite(inviter, 'bob@example.com');
+
+    expect(
+      await t.auth.invitations.accept({ session: value as never, token, meta: meta() }),
+    ).toEqual({ ok: false, code: 'forbidden', reason: 'session_required' });
   });
 });
