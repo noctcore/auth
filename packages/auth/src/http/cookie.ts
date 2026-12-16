@@ -13,6 +13,7 @@
  *
  * Guide: Learn, "Sessions and expiry".
  */
+import { COOKIE_LIFETIME_CEILING_MS } from '../shared/config-checks';
 import { AuthConfigError } from '../shared/errors';
 
 export type SameSite = 'lax' | 'strict' | 'none';
@@ -92,8 +93,13 @@ export function createSessionCookie(
   token: string,
   options: { expiresAt: number; persistent: boolean; now: number; origin?: string | undefined },
 ): CookieSpec {
+  // A session may outlive the cookie (`session.absoluteTtl` is not capped,
+  // because it reaches `Max-Age` only for a persistent cookie): the cookie's
+  // `Max-Age` stops at the ceiling browsers apply anyway.
   const maxAge = options.persistent
-    ? Math.max(0, Math.floor((options.expiresAt - options.now) / 1000))
+    ? Math.floor(
+        Math.min(Math.max(0, options.expiresAt - options.now), COOKIE_LIFETIME_CEILING_MS) / 1000,
+      )
     : undefined;
 
   return {

@@ -489,7 +489,7 @@ const PREFIX: Record<string, string> = {
 
 /** The numbers a description may hold, by row id. */
 const DOES_FACTS: Record<string, readonly string[]> = {
-  'session-absolutettl': [`At most ${cookieCeilingDays} days.`],
+  'session-absolutettl': [`at most ${cookieCeilingDays} days`],
   'session-remembermettl': [`At most ${cookieCeilingDays} days and`],
   'throttle-lockout-devicemaxage': [`At most ${cookieCeilingDays} days,`],
   secret: [`at least ${minSecretBytes} bytes`],

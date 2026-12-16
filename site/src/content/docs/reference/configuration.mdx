@@ -591,7 +591,7 @@ Source: `plugins/device-code/options.ts`. Guide: [Device-code login](/auth/build
 - `session.maxPerUser` is not a positive integer or `null`;
 - `session.touchInterval` is not shorter than a fixed `idleTimeout` (an `idleTimeout` function is checked at each sign-in instead, see [Session](#session));
 - `session.absoluteTtl` or `rememberMeTtl` is longer than the session store's `maxSessionTtlMs`;
-- `session.absoluteTtl`, `session.rememberMeTtl`, `throttle.lockout.deviceMaxAge` or the two-factor plugin's `trustedDevices.ttl` is longer than 400 days (each can set a cookie `Max-Age`, which browsers cap at 400 days);
+- `session.rememberMeTtl` or `throttle.lockout.deviceMaxAge` is longer than 400 days (each sets a cookie `Max-Age`, which browsers cap at 400 days; `twoFactor()` refuses its `trustedDevices.ttl` above 400 days the same way);
 - `throttle.lockout.deviceMaxAge`, or the two-factor plugin's `trustedDevices.ttl`, plus a minute of clock skew is longer than the session store's `epochTtlMs`, or the store declares `epochTtlMs` or `maxSessionTtlMs` as anything but a positive number;
 - `email.normalize` is an unknown name, or a custom normaliser fails its startup test;
 - `registration.revealExisting`, `registration.autoLogin` or `passwordReset.markEmailVerified` is not `true` or `false`;
