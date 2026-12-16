@@ -29,7 +29,15 @@ export function readReturnTo(
   check: (value: unknown) => string,
 ): string {
   const raw = rawRequest(req);
-  const values = new URL(raw.originalUrl ?? raw.url ?? '/', BASE).searchParams.getAll(param);
+  let values: string[];
+
+  try {
+    values = new URL(raw.originalUrl ?? raw.url ?? '/', BASE).searchParams.getAll(param);
+  } catch {
+    // An absolute-form request target (`GET http://1.2.3.4.5/...`) the URL
+    // parser refuses: no return location can be read, so the fallback.
+    values = [];
+  }
 
   // A repeated parameter is ambiguous: two layers could read different ones.
   return check(values.length === 1 ? values[0] : undefined);
