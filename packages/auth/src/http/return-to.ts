@@ -11,7 +11,7 @@
  * - a path on the app's own origin (`/settings?tab=2#keys`), returned
  *   normalised (dot segments resolved), and
  * - an absolute `http` or `https` URL whose origin is the app's own (returned
- *   as its path) or one listed in `allow` (returned whole).
+ *   as its path) or one listed in `allow` (returned as the parsed, normalised URL).
  *
  * Everything else becomes the fallback: other hosts, protocol-relative
  * values (`//evil.example`), backslashes (`/\evil.example`), control
@@ -160,7 +160,7 @@ export function checkReturnTo(
   return url;
 }
 
-/** What a checked URL becomes: its path on `origin`, else the whole URL. */
+/** What a checked URL becomes: its path on `origin`, else the parsed, normalised URL. */
 function asTarget(url: URL, origin: string): string {
   return url.origin === origin ? `${url.pathname}${url.search}${url.hash}` : url.href;
 }

@@ -98,7 +98,7 @@ const TURNSTILE = 'auth/src/http/turnstile.ts';
 const captchaTimeoutMs = num(TURNSTILE, /options\.timeoutMs \?\? (\d+);/u);
 const captchaMaxToken = num(TURNSTILE, /const MAX_TOKEN_LENGTH = (\d+);/u);
 const returnToMaxLength = num('auth/src/http/return-to.ts', /const MAX_LENGTH = (\d+);/u);
-/** The encoded payloads the open redirects page shows: each one is in A210's table. */
+/** The encoded payloads the open redirects page shows: each one is in A209's table. */
 const encodedPayloads = [
   '/%2f%2fevil.example',
   '/%252f%252fevil.example',
@@ -286,9 +286,9 @@ describe('Learn page numbers', () => {
     ]);
   });
 
-  it('shows on the open redirects page only payloads the A210 table refuses', () => {
+  it('shows on the open redirects page only payloads the A209 table refuses', () => {
     const attack = readFileSync(
-      join(REPO, 'packages/auth/tests/attacks/A210-an-open-redirect-through-a-return-location.test.ts'),
+      join(REPO, 'packages/auth/tests/attacks/A209-an-open-redirect-through-a-return-location.test.ts'),
       'utf8',
     );
 
