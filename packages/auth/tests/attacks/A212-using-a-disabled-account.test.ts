@@ -13,7 +13,8 @@
 //   core/auth-core.ts (every issue pins the epoch, then reads the disabled
 //   state, so a sign-in racing the disable is fenced by the mint), flows/login.ts
 //   (the state is read for every address, known or not; a disabled account is
-//   answered like a wrong password unless `accounts.revealDisabled`),
+//   answered like a wrong password unless `accounts.revealDisabled`, and then
+//   named only by the issue after its second factor),
 //   flows/session-validation.ts, flows/password-reset*.ts, flows/email-change.ts,
 //   plugins/two-factor/hooks.ts, plugins/invitations/accept.ts.
 // Learn: Revocation races and the epoch fence (/auth/learn/revocation-races/)

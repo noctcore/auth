@@ -34,7 +34,7 @@ A sign-in already under way when the state is written does not slip through. Eve
 What it keeps:
 
 - **The password hash, the address and the confirmed second factor.** The account comes back as it was.
-- **The OAuth links.** A link is a way to sign in, like the password; the sign-in through it is refused while the account is disabled.
+- **The OAuth links.** A link is a way to sign in, like the password; the sign-in through it is refused while the account is disabled, and stores no provider tokens.
 - **The email revert link, the hold on the old address and the revert lockout.** A revert only takes access away, so the owner of an address can still undo a hijack of a closed account.
 - **The lockout state.** Failed attempts still count.
 
@@ -69,17 +69,23 @@ The state costs one more user store read on every sign-in and on every validated
 
 | Where | Answer |
 | --- | --- |
-| Sign-in with the right password | `invalid_credentials`, exactly like a wrong password: the same work, the same store calls, the same lockout counting. With `accounts.revealDisabled: true`, `account_disabled`, and only once the password and the second factor proved correct. |
+| Sign-in with the right password | `invalid_credentials`, exactly like a wrong password: the same work, the same store calls, the same lockout counting. With `accounts.revealDisabled: true`, the sign-in goes on like any other: an account with a second factor gets its challenge, and the answer is `account_disabled` only once the second factor proved correct (a wrong one gets the usual wrong-factor answer). An account without a second factor gets `account_disabled` once the password proved correct. |
+| Sign-in through a provider (OAuth) | `invalid_credentials`, and no provider tokens are stored. |
 | A request with a session that is still in the store | `session_expired`, and the session is deleted. |
 | Password reset request | The same answer as for any address, and no mail. |
-| A reset, verification or email change link or code | `invalid_token` or `session_expired`; nothing is spent or written. |
-| Invitations, API keys, device-code approvals | Refused: `forbidden`, `invalid_token` or `session_expired`. |
+| A password reset link (inspect or apply) | `invalid_token`. The link is not spent; `enable` voids it. |
+| A password reset code | `invalid_token`. The code is spent, and no reset ticket is issued. |
+| An email verification link or code | `invalid_token`. The link or code is spent, and the address is not marked verified. |
+| An email change link or code | `session_expired` once the session it needs is ended, and the link or code is not spent. From a session the revocation missed: `invalid_token`, the link or code is spent, and the address does not move. |
+| Invitations it accepts or sent, API keys, device-code approvals, OAuth linking and unlinking | Refused: `forbidden`, `invalid_token` or `session_expired`; nothing is written. |
+
+The links and codes in the table outlive the disable only when its `tokens` step failed or a request raced it; the disable voids them otherwise.
 
 `revealDisabled` is off by default so the login door does not tell anyone which accounts you closed. Turn it on only if your sign-in page should say so; the [result code](/auth/reference/result-codes/) is `account_disabled`.
 
 ## When a step fails
 
-A step that fails does not stop the ones after it. Once all four ran, `disable` throws `AccountStepError`, with `failedSteps` naming the ones that failed and the first error as its `cause`, and logs each failure. The account is closed from step 1 on, so a failed later step never leaves it open: the flows refuse it and validation ends any session left over. Call `disable` again until it returns: a repeat answers `already`, keeps the first reason, writes no second audit row and runs every step again. Only a failed `state` step leaves the account open; the error then names step `state`.
+A step that fails does not stop the ones after it. Once all four ran, `disable` throws `AccountStepError`, with `failedSteps` naming the ones that failed and the first error as its `cause`, and logs each failure. The account is closed from step 1 on, so a failed later step never leaves it open: the flows refuse it and validation ends any session left over. Call `disable` again until it returns: a repeat answers `already`, keeps the first reason, writes an `account.disabled` row marked `data.repeat: true` (see [Audit rows](#audit-rows)) and runs every step again. Only a failed `state` step leaves the account open; the error then names step `state`.
 
 ## Opening it again
 
@@ -97,9 +103,11 @@ An account whose steps failed is disabled already, so the next run's query skips
 
 | Event | Written | Carries |
 | --- | --- | --- |
-| `account.disabled` | Once, by the call that closed it. | `userId`, `data.reason`, `data.actor` when given. |
+| `account.disabled` | By the call that closed it, and again by every repeat. | `userId`, `data.reason`, `data.actor` when given. A repeat carries the kept reason and actor, and `data.repeat: true`. |
 | `sessions.revoked` | On every `disable`, the repeats too. | Reason `account-disabled`. |
 | `account.enabled` | By the call that opened it. | `userId`, `data.actor` when given. |
+
+A repeat writes a row because a first call whose state write committed but then threw (a dropped connection) wrote none, and nothing tells that call from one that did: a closed account may have two `account.disabled` rows, never none. Count closures by the rows without `data.repeat`, and fall back to the first repeat row for an account that has none.
 
 A refused sign-in, reset or link writes its usual failure row, with a reason that ends in `disabled_account`.
 
