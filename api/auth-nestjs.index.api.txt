@@ -19,6 +19,7 @@ CurrentUser
 Public
 RequireFreshAuth
 RequireRole
+ReturnTo
 SessionCookies
 SessionGuard
 TwoFactorEnrollment
@@ -80,6 +81,9 @@ NestAuth [interface]<U extends AuthUser = AuthUser>
 Public [const]: () => CustomDecorator<string>
 RequireFreshAuth [const]: (maxAge?: Duration) => CustomDecorator<string>
 RequireRole [const]: (...roles: readonly string[]) => CustomDecorator<string>
+ReturnTo [function]: (options: ReturnToParamOptions) => ParameterDecorator
+ReturnToParamOptions [interface]
+    readonly param?: string
 RouteAccess [interface]
     readonly controller: string
     readonly freshAuth: boolean

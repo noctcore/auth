@@ -12,6 +12,8 @@
  * - `configureTrustProxy` and `trustedHopsFromEnv` read `TRUST_PROXY` and refuse
  *   to start in production without it.
  * - `describeRoutes` lists every route with its access rule, for a test.
+ * - `@ReturnTo(options)` reads `?returnTo=` and checks it with the core's
+ *   `safeReturnTo` rules, so a handler never redirects to the raw value.
  *
  * Express is the supported platform, for HTTP controllers. GraphQL, WebSocket
  * and microservice handlers are refused unless `@Public()`.
@@ -29,6 +31,7 @@ export {
   TwoFactorEnrollment,
 } from './decorators';
 export type { AuthModuleOptions, CsrfOptions, NestAuth, TouchRequest } from './options';
+export { ReturnTo, type ReturnToParamOptions } from './return-to';
 export { describeRoutes, type RouteAccess } from './routes';
 export { SessionCookies } from './session-cookies';
 export { SessionGuard } from './session.guard';
