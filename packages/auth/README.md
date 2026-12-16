@@ -28,6 +28,8 @@ const result = await auth.login({ email, password, meta });
 
 A second factor is a plugin: `twoFactor` from `@noctcore/auth/two-factor` adds TOTP, recovery codes, trusted devices and step-up, with its flows under `auth.twoFactor`. Its TOTP secrets (and the OAuth plugin's provider tokens, when kept) are encrypted by a `SecretCipher`: `aesGcmCipher` from `@noctcore/auth/cipher` is a tested AES-256-GCM one on WebCrypto that binds each ciphertext to its user and rotates keys by key id.
 
+Users moving from another system keep their password hashes: `migratingHasher` from `@noctcore/auth/legacy-hashes` writes Argon2id and reads imported bcrypt, scrypt and PBKDF2 hashes (and an HMAC-peppered form of any of them) through verify-only verifiers, and the next sign-in rewrites each one as Argon2id.
+
 Membership guards are a plugin too: `membership` from `@noctcore/auth/membership` refuses acting on yourself and demoting or removing the last admin of a scope (decided atomically by the store), reads the acting user's role from the store on every call, and, with `revokeSessionsOnChange` on, revokes a member's sessions on an attempted role change or removal (including one the store refuses), with its flows under `auth.membership`.
 
 Invitations are a plugin as well: `invitations` from `@noctcore/auth/invitations` mails a single-use link bound to an address, lets its verified owner accept into their account or create one, never issues a session that skips a second factor, and refuses to start without the app's `authorize` check, with its flows under `auth.invitations`.

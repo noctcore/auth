@@ -44,6 +44,7 @@ const ENTRIES: readonly Entry[] = [
   { pkg: 'auth', name: 'argon2', base: 'packages/auth/dist/argon2' },
   { pkg: 'auth', name: 'password-policy', base: 'packages/auth/dist/password-policy' },
   { pkg: 'auth', name: 'cipher', base: 'packages/auth/dist/cipher' },
+  { pkg: 'auth', name: 'legacy-hashes', base: 'packages/auth/dist/legacy-hashes' },
   { pkg: 'auth', name: 'testing', base: 'packages/auth/dist/testing' },
   { pkg: 'auth', name: 'two-factor', base: 'packages/auth/dist/two-factor' },
   { pkg: 'auth', name: 'membership', base: 'packages/auth/dist/membership' },

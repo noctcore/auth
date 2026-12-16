@@ -42,6 +42,16 @@
       "default": "./dist/cipher.cjs"
     }
   },
+  "./legacy-hashes": {
+    "import": {
+      "types": "./dist/legacy-hashes.d.ts",
+      "default": "./dist/legacy-hashes.js"
+    },
+    "require": {
+      "types": "./dist/legacy-hashes.d.cts",
+      "default": "./dist/legacy-hashes.cjs"
+    }
+  },
   "./testing": {
     "import": {
       "types": "./dist/testing.d.ts",
@@ -655,6 +665,11 @@ RateLimitRule [interface]
     readonly limit: number
     readonly window: Duration
 readCsrfCookies [function]: (csrf: CsrfSettings, cookieHeader: string | null | undefined) => CsrfCookies
+RecognisingHasher [interface]
+    hash(password: string): Promise<string>
+    needsRehash(hash: string): boolean
+    recognises(hash: string): boolean
+    verify(hash: string, password: string): Promise<boolean>
 Refusal [interface]
     readonly code: AuthErrorCode
     readonly reason: string

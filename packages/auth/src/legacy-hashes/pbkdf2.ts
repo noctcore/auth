@@ -1,0 +1,159 @@
+/**
+ * Verifying imported PBKDF2 hashes with SHA-256 or SHA-512. Verify only: the
+ * package never writes PBKDF2.
+ */
+import {
+  ADAPTED_BASE64,
+  BASE64,
+  boundedInteger,
+  decodePaddedBase64,
+  decodeRadix64,
+  utf8,
+} from './encoding';
+import { pbkdf2, type Pbkdf2Digest } from './pbkdf2-core';
+import type { LegacyHashVerifier } from './verifier';
+import { bytesEqual } from '../crypto/hash';
+import { assertCount } from '../shared/config-checks';
+
+export interface Pbkdf2VerifierOptions {
+  /**
+   * The highest iteration count a stored hash may carry. A hash above it is
+   * not recognised, so a row with an absurd count cannot stall a sign-in.
+   * Default 5,000,000 (Django 6.1 writes 1,500,000).
+   */
+  readonly maxIterations?: number;
+}
+
+const DEFAULT_MAX_ITERATIONS = 5_000_000;
+const MIN_SALT = 8;
+const MAX_SALT = 128;
+const MIN_KEY = 16;
+const MAX_KEY = 128;
+
+interface Parsed {
+  readonly digest: Pbkdf2Digest;
+  readonly iterations: number;
+  readonly salt: Uint8Array;
+  readonly key: Uint8Array;
+}
+
+const DIGESTS: Readonly<Record<string, Pbkdf2Digest>> = { sha256: 'SHA-256', sha512: 'SHA-512' };
+const DIGEST_BYTES = { 'SHA-256': 32, 'SHA-512': 64 } as const;
+
+// $pbkdf2-<digest>$<rounds>$<salt>$<key>, passlib's form, in its adapted
+// base64 (`.` for `+`), or $pbkdf2-<digest>$i=<rounds>$<salt>$<key>, the PHC
+// string form (`@phc/pbkdf2`), in standard base64. Neither is padded.
+const MODULAR =
+  /^\$pbkdf2-(sha256|sha512)\$(i=)?(\d{1,10})\$([A-Za-z0-9./+]+)\$([A-Za-z0-9./+]+)$/u;
+
+function parseModular(stored: string, maxIterations: number): Parsed | undefined {
+  const match = MODULAR.exec(stored);
+
+  if (!match) return undefined;
+
+  const [, name, phc, rounds, saltText, keyText] = match as unknown as [
+    string,
+    string,
+    string | undefined,
+    string,
+    string,
+    string,
+  ];
+
+  const alphabet = phc ? BASE64 : ADAPTED_BASE64;
+  const digest = DIGESTS[name];
+  const iterations = boundedInteger(rounds, 1, maxIterations);
+  const salt = decodeRadix64(saltText, alphabet);
+  const key = decodeRadix64(keyText, alphabet);
+
+  if (!digest || iterations === undefined || !salt || !key) return undefined;
+
+  return { digest, iterations, salt, key };
+}
+
+// Django's PBKDF2PasswordHasher: pbkdf2_<digest>$<iterations>$<salt>$<key>,
+// the salt's text itself as the salt, the key as long as the digest, in
+// padded standard base64.
+const DJANGO = /^pbkdf2_(sha256|sha512)\$(\d{1,10})\$([A-Za-z0-9]{1,128})\$([A-Za-z0-9+/=]+)$/u;
+
+function parseDjango(stored: string, maxIterations: number): Parsed | undefined {
+  const match = DJANGO.exec(stored);
+
+  if (!match) return undefined;
+
+  const [, name, rounds, saltText, keyText] = match as unknown as [
+    string,
+    string,
+    string,
+    string,
+    string,
+  ];
+
+  const digest = DIGESTS[name];
+  const iterations = boundedInteger(rounds, 1, maxIterations);
+  const key = decodePaddedBase64(keyText);
+
+  if (!digest || iterations === undefined || key?.length !== DIGEST_BYTES[digest]) return undefined;
+
+  return { digest, iterations, salt: utf8(saltText), key };
+}
+
+/**
+ * A verifier for PBKDF2 with HMAC-SHA-256 or HMAC-SHA-512 in these encodings:
+ *
+ * - `$pbkdf2-sha256$<rounds>$<salt>$<key>` (and `-sha512`), passlib's form,
+ *   in its adapted base64;
+ * - `$pbkdf2-sha256$i=<rounds>$<salt>$<key>` (and `-sha512`), the PHC string
+ *   form, in standard base64;
+ * - `pbkdf2_sha256$<iterations>$<salt>$<key>` (and `pbkdf2_sha512`), Django's.
+ *
+ * The iteration count must be 1 to `maxIterations`, the salt 8 to 128 bytes
+ * (Django's: 1 to 128 letters and digits) and the key 16 to 128 bytes (Django's:
+ * the digest's length), each part the one canonical spelling of its bytes, or
+ * the value is not recognised. SHA-1 hashes are not read.
+ *
+ * Runs on Web Crypto, with a JavaScript fallback where a runtime caps the
+ * iteration count.
+ *
+ * Guide: Build, "Migrating an existing app".
+ */
+export function pbkdf2Verifier(options?: Pbkdf2VerifierOptions | null): LegacyHashVerifier {
+  options ??= {};
+  assertCount('pbkdf2Verifier: maxIterations', options.maxIterations);
+
+  const maxIterations = options.maxIterations ?? DEFAULT_MAX_ITERATIONS;
+
+  const parse = (stored: unknown): Parsed | undefined => {
+    if (typeof stored !== 'string') return undefined;
+
+    const parsed = parseModular(stored, maxIterations) ?? parseDjango(stored, maxIterations);
+
+    if (!parsed) return undefined;
+
+    const django = !stored.startsWith('$');
+    const saltOk = django || (parsed.salt.length >= MIN_SALT && parsed.salt.length <= MAX_SALT);
+    const keyOk = parsed.key.length >= MIN_KEY && parsed.key.length <= MAX_KEY;
+
+    return saltOk && keyOk ? parsed : undefined;
+  };
+
+  return {
+    name: 'pbkdf2',
+    recognises: (stored) => parse(stored) !== undefined,
+    async verify(stored, password) {
+      const parsed = parse(stored);
+
+      if (!parsed || typeof password !== 'string') return false;
+
+      const derived = await pbkdf2(
+        parsed.digest,
+        utf8(password),
+        parsed.salt,
+        parsed.iterations,
+        parsed.key.length,
+      );
+
+      return bytesEqual(derived, parsed.key);
+    },
+  };
+}

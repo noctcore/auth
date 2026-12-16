@@ -107,6 +107,10 @@ const LAYERS = {
   // The shipped SecretCipher, its own entry point (`@noctcore/auth/cipher`):
   // it implements a port and nothing in the core imports it.
   cipher: ['shared', 'crypto', 'ports'],
+  // Verifiers for imported password hashes, their own entry point
+  // (`@noctcore/auth/legacy-hashes`): they sit behind the hasher contract and
+  // nothing in the core imports them.
+  'legacy-hashes': ['shared', 'crypto', 'password'],
 };
 
 function layerBoundaries() {

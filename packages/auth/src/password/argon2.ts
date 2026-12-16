@@ -16,7 +16,7 @@
  * Guide: Learn, "Passwords".
  */
 import { hash, verify } from '@node-rs/argon2';
-import type { PasswordHasher } from './hasher';
+import type { RecognisingHasher } from './hasher';
 import { assertBoolean, assertCount } from '../shared/config-checks';
 import { isBytes } from '../shared/bytes';
 import { AuthConfigError } from '../shared/errors';
@@ -75,7 +75,12 @@ function assertArgon2idOptions(options: Argon2idOptions): void {
 const ARGON2ID = 2; // Algorithm.Argon2id; a const enum, so the number is used directly.
 const PHC = /^\$argon2id\$v=19\$m=(\d+),t=(\d+),p=(\d+)\$/u;
 
-export function argon2id(options?: Argon2idOptions | null): PasswordHasher {
+// A whole Argon2id PHC string as @node-rs/argon2 writes it: version 19, the
+// three parameters, a salt and a digest in unpadded base64.
+const OWN_HASH =
+  /^\$argon2id\$v=19\$m=[1-9]\d{0,9},t=[1-9]\d{0,9},p=[1-9]\d{0,2}\$[A-Za-z0-9+/]{11,}\$[A-Za-z0-9+/]{16,}$/u;
+
+export function argon2id(options?: Argon2idOptions | null): RecognisingHasher {
   // A default parameter replaces only undefined: null gives the defaults too.
   options ??= {};
 
@@ -116,6 +121,7 @@ export function argon2id(options?: Argon2idOptions | null): PasswordHasher {
         return false;
       }
     },
+    recognises: (stored) => typeof stored === 'string' && OWN_HASH.test(stored),
     needsRehash(stored) {
       const match = PHC.exec(stored);
 

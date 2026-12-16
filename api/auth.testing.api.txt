@@ -161,7 +161,7 @@ MemoryUserStore [class]
     setEmail(id: string, email: NormalizedEmail): Promise<void>
     setPasswordHash(id: string, passwordHash: string, options?: { readonly expected?: string | null; readonly email?: NormalizedEmail; }): Promise<boolean>
     softDelete(id: string): Promise<void>
-plainHasher [function]: (version?: number) => PasswordHasher
+plainHasher [function]: (version?: number) => RecognisingHasher
 providerAccountStoreConformance [function]: (store: ProviderAccountStore) => ConformanceCase[]
 recordingAudit [function]: () => RecordingAudit
 RecordingAudit [interface]
@@ -255,6 +255,11 @@ ProviderAccountStore [interface]
     setTokens(provider: string, subject: string, tokens: StoredProviderTokens): Promise<void>
     unlink(input: { readonly userId: string; readonly provider: string; readonly requireAnother: boolean; /** Remove the account only when it is this subject's. */ readonly subject?: string; }): Promise<UnlinkResult>
     unlinkAll(userId: string): Promise<string[]>
+RecognisingHasher [interface]
+    hash(password: string): Promise<string>
+    needsRehash(hash: string): boolean
+    recognises(hash: string): boolean
+    verify(hash: string, password: string): Promise<boolean>
 RequestMeta [interface]
     readonly ip: string
     readonly origin?: string | undefined

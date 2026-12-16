@@ -48,6 +48,16 @@
         "default": "./dist/cipher.cjs"
       }
     },
+    "./legacy-hashes": {
+      "import": {
+        "types": "./dist/legacy-hashes.d.ts",
+        "default": "./dist/legacy-hashes.js"
+      },
+      "require": {
+        "types": "./dist/legacy-hashes.d.cts",
+        "default": "./dist/legacy-hashes.cjs"
+      }
+    },
     "./testing": {
       "import": {
         "types": "./dist/testing.d.ts",

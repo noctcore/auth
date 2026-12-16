@@ -38,6 +38,32 @@ describe('argon2id', () => {
     expect(await argon2id().verify('not-a-hash', 'pw')).toBe(false);
   });
 
+  it('recognises its own hashes, at any parameters, and nothing else', async () => {
+    const hasher = argon2id();
+    const own = await hasher.hash('pw');
+
+    const weak = await argon2id({
+      memoryCost: 8192,
+      timeCost: 1,
+      unsafeAllowWeakParameters: true,
+    }).hash('pw');
+
+    expect(hasher.recognises(own)).toBe(true);
+    expect(hasher.recognises(weak)).toBe(true);
+
+    for (const other of [
+      '',
+      own.replace('$argon2id$', '$argon2i$'),
+      own.replace('$v=19$', '$v=16$'),
+      own.replace(/\$[^$]+$/u, ''),
+      `${own}$`,
+      ` ${own}`,
+      '$2b$10$CCCCCCCCCCCCCCCCCCCCC.E5YPO9kmyuRGyh0XouQYb4YMJKvyOeW',
+      42 as never,
+    ])
+      expect(hasher.recognises(other)).toBe(false);
+  });
+
   it('flags hashes made with other parameters for rehash', async () => {
     const old = argon2id({ memoryCost: 8192, timeCost: 1, unsafeAllowWeakParameters: true });
     const hash = await old.hash('pw');

@@ -4,7 +4,7 @@
  * hasher. None of these belongs in production.
  */
 import { sha256Hex } from '../crypto/hash';
-import type { PasswordHasher } from '../password/hasher';
+import type { RecognisingHasher } from '../password/hasher';
 import type { AuditSink, AuthEvent } from '../ports/audit';
 import type { Clock } from '../ports/clock';
 import type { AuthMailEvent, Mailer } from '../ports/mail';
@@ -76,7 +76,7 @@ export function recordingAudit(): RecordingAudit {
  * A fast, deterministic hasher for unit tests. NOT a password hash: it is a
  * plain SHA-256. `version` lets a test simulate a parameter change for rehash.
  */
-export function plainHasher(version = 1): PasswordHasher {
+export function plainHasher(version = 1): RecognisingHasher {
   const prefix = `plain$v${version}$`;
 
   return {
@@ -87,5 +87,7 @@ export function plainHasher(version = 1): PasswordHasher {
       return at > 0 && hash.slice(at + 1) === sha256Hex(password);
     },
     needsRehash: (hash) => !hash.startsWith(prefix),
+    // Any version of this fake, so a parameter change is still its own format.
+    recognises: (hash) => /^plain\$v\d+\$[0-9a-f]{64}$/u.test(hash),
   };
 }
