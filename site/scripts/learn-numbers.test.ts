@@ -99,7 +99,12 @@ const captchaTimeoutMs = num(TURNSTILE, /options\.timeoutMs \?\? (\d+);/u);
 const captchaMaxToken = num(TURNSTILE, /const MAX_TOKEN_LENGTH = (\d+);/u);
 const returnToMaxLength = num('auth/src/http/return-to.ts', /const MAX_LENGTH = (\d+);/u);
 /** The encoded payloads the open redirects page shows: each one is in A210's table. */
-const encodedPayloads = ['/%2f%2fevil.example', '/%252f%252fevil.example'];
+const encodedPayloads = [
+  '/%2f%2fevil.example',
+  '/%252f%252fevil.example',
+  '/%%32%66evil.example',
+  '/%c0%afevil.example',
+];
 
 const maxHops = Number(
   read('auth-nestjs/src/options.ts', /export const MAX_TRUSTED_HOPS = (\d+);/u),
@@ -220,6 +225,7 @@ const PAGES: Record<string, readonly string[]> = {
   'revocation-races': [],
   'open-redirects': [
     `\`${encodedPayloads[0]}\`, \`${encodedPayloads[1]}\``,
+    `\`${encodedPayloads[2]}\`, \`${encodedPayloads[3]}\``,
     `over ${returnToMaxLength} characters`,
   ],
   captcha: [`within ${captchaTimeoutMs} ms`, `longer than ${captchaMaxToken} characters`],
