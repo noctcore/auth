@@ -86,7 +86,13 @@ export async function revokeAllForUser(
 ): Promise<{ revoked: number }> {
   const removed = await r.store.revokeAll(input.userId);
 
-  await recordRevokedAll(r, input, removed.length);
+  // Only the two fields: a plain JavaScript caller's own `reason` never
+  // reaches the audit row.
+  await recordRevokedAll(
+    r,
+    { userId: input.userId, ...(input.meta === undefined ? {} : { meta: input.meta }) },
+    removed.length,
+  );
 
   return { revoked: removed.length };
 }

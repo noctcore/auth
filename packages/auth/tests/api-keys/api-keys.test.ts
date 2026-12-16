@@ -502,6 +502,23 @@ describe('api keys: list and revoke', () => {
     });
   });
 
+  it('writes no reason of the caller into the audit row of revokeAllForUser', async () => {
+    const t = apiKeyApp();
+    const owner = await t.user();
+
+    await t.key(owner);
+
+    // A plain JavaScript caller can hand over any field.
+    const input = { userId: owner.userId, reason: 'invalid_credentials' };
+
+    await t.auth.apiKeys.revokeAllForUser(input as never);
+
+    const revoked = t.audit.events.filter((e) => e.type === 'api_key.revoked');
+
+    expect(revoked).toHaveLength(1);
+    expect(revoked[0]).not.toHaveProperty('reason');
+  });
+
   it('refuses list, revoke and revoke-all without a live session', async () => {
     const t = apiKeyApp();
     const owner = await t.user();
