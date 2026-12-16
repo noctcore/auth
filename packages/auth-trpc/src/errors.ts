@@ -38,6 +38,7 @@ export const AUTH_ERROR_TRPC_CODES: Readonly<Record<AuthErrorCode, TRPC_ERROR_CO
   email_in_use: 'CONFLICT',
   email_unverified: 'FORBIDDEN',
   account_locked: 'FORBIDDEN',
+  account_disabled: 'FORBIDDEN',
   captcha_failed: 'BAD_REQUEST',
   captcha_unavailable: 'SERVICE_UNAVAILABLE',
   rate_limited: 'TOO_MANY_REQUESTS',
