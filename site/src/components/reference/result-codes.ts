@@ -9,7 +9,7 @@
  * **bold**). The `satisfies` below fails the site typecheck when a code has
  * no row, and site/scripts/result-codes.test.ts fails when a row names an
  * audit reason the package does not write (read from the source types, the
- * same walk as attack A208). No reason is spelled like a code.
+ * same walk as attack A209). No reason is spelled like a code.
  *
  * Adding a code to the catalogue is a one-place change in the package; the
  * build then asks for its row here.

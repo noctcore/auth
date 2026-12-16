@@ -60,7 +60,7 @@ export type ProofCheck =
 /**
  * Why a second-factor proof was refused: the audit reason, never sent to the
  * client. A closed union, so every reason stays known to the type checker
- * (the attack suite reads them from here, A208).
+ * (the attack suite reads them from here, A209).
  */
 export type ProofRefusal =
   | `challenge_${string}`

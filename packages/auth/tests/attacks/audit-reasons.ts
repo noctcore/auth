@@ -1,5 +1,5 @@
 // Every audit reason the library can put on a failure, read from the types of
-// the source (A208).
+// the source (A209).
 //
 // A reason reaches a failure through two doors: `fail(code, reason)`
 // (shared/errors.ts) and a hook's `refuse(reason, code)` (core/hooks.ts). An
