@@ -524,7 +524,7 @@ describe('scrypt: rows the native scrypt refuses for their parameters', () => {
               p: parameters.parallelism,
               maxmem: 2 * 128 * parameters.blockSize * parameters.cost + 1024 * 1024,
             },
-            (error) => resolve(error !== null),
+            (error) => resolve(Boolean(error)),
           );
         } catch {
           resolve(true);
