@@ -63,14 +63,21 @@ describe('a plugin method given a value that is not a session object', () => {
   it.each([
     ['null', null],
     ['a string', 'a-session-id'],
+    ['an object without a user id', { id: 'x' }],
+    ['an object with a non-string user id', { id: 'x', userId: 1 }],
   ])(
-    'answers an unknown provider for %s on oauth.authorizeLink, without throwing',
+    'answers an unknown provider for %s on oauth.authorizeLink, without throwing or naming a user',
     async (_, value) => {
       const links = await oauthApp();
 
       await expect(
         links.auth.oauth.authorizeLink({ session: value as never, provider: 'nope', meta: meta() }),
       ).resolves.toMatchObject({ ok: false, code: 'oauth_failed', reason: 'unknown_provider' });
+
+      const row = links.audit.events.at(-1);
+
+      expect(row).toMatchObject({ type: 'oauth.failed', reason: 'unknown_provider' });
+      expect(row).not.toHaveProperty('userId');
     },
   );
 });
