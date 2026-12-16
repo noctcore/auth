@@ -8,17 +8,21 @@
 // for the link. The known spellings that slip past a pattern check are many:
 // another host, protocol-relative `//`, backslashes browsers read as `/`, a
 // tab the URL parser drops, dot segments that resolve to `//`, encoded and
-// double encoded slashes, unicode dots in a host, user info that moves the
-// host, and `javascript:` or `data:` URLs that run script on the app.
+// double encoded slashes, a lone `%` or an overlong UTF-8 slash a server
+// decodes to `/`, unicode dots in a host, user info that moves the host (also
+// after three or four slashes, which the parser skips), and `javascript:` or
+// `data:` URLs that run script on the app.
 //
 // Stopped by: http/return-to.ts (`safeReturnTo` and `returnToCheck`: the
 //   value is parsed with the URL parser against the origin from the options,
 //   never a request header; only a single-`/` path on that origin, or an
 //   absolute `http` or `https` URL on it or on an `allow` origin, passes;
-//   backslashes, control characters, surrounding space, user info, values
-//   over the length limit, a resolved path with a leading `//`, and encoded
-//   slashes, backslashes, percent signs or control characters in the path
-//   are refused; a refusal gives the required fallback, never an error),
+//   backslashes, control characters, surrounding space, user info (raw and
+//   parsed), more than two slashes after the scheme, values over the length
+//   limit, a resolved path with a leading `//`, encoded slashes,
+//   backslashes, percent signs or control characters in the path, and a path
+//   that does not decode as UTF-8 are refused; a refusal gives the required
+//   fallback, never an error),
 //   plugins/oauth/return-to.ts (the OAuth plugin runs the same check, paths
 //   only, before its allowlist).
 // Learn: Open redirects (/auth/learn/open-redirects/)
@@ -60,6 +64,12 @@ const PAYLOADS: readonly (readonly [kind: string, payload: string])[] = [
   ['double encoded slashes', '/%252f%252fevil.example'],
   ['double encoded slashes with no leading slash', '%252F%252Fevil.example'],
   ['an encoded tab', '/%09/evil.example'],
+  ['a percent sign hiding an encoded slash', '/%%32%66evil.example'],
+  ['a percent sign hiding encoded slashes', '/%%32%66%%32%66evil.example'],
+  ['a lone percent sign', '/%evil.example'],
+  ['an overlong UTF-8 slash', '/%c0%afevil.example'],
+  ['overlong UTF-8 slashes, upper case', '/%C0%AF%C0%AFevil.example'],
+  ['a three byte overlong UTF-8 slash', '/%e0%80%afevil.example'],
   ['encoded dot segments', '/%2e%2e//evil.example'],
   ['dot segments', '/..//evil.example'],
   ['dot segments under a path', '/app/../..//evil.example'],
@@ -77,6 +87,16 @@ const PAYLOADS: readonly (readonly [kind: string, payload: string])[] = [
   ['user info with a password', 'https://user:pass@app.example/'],
   ['empty user info', 'https://@app.example/'],
   ['an encoded slash in user info', 'https://evil.example%2f@app.example/'],
+  ['user info after three slashes, on an allowed origin', 'https:///user:pass@docs.example/x'],
+  ['user info after four slashes, on an allowed origin', 'https:////u:p@docs.example/'],
+  ['empty user info after three slashes, upper case', 'HTTPS:///@docs.example/'],
+  ['user info after three slashes, on the app', 'https:///evil@app.example/x'],
+  ['user info after three slashes, mixed case', 'hTtPs:///user@docs.example/'],
+  ['user info after four slashes, upper case', 'HTTPS:////user:pass@docs.example/'],
+  ['a password only, after three slashes', 'https:///:pass@docs.example/'],
+  ['three slashes before an allowed origin', 'https:///docs.example/x'],
+  ['four slashes before the app', 'https:////app.example/settings'],
+  ['three slashes before the app, upper case', 'HTTPS:///app.example/'],
   ['the app after a fragment', 'https://evil.example#@app.example'],
   ['the app after a query', 'https://evil.example?@app.example'],
   ['the app after a backslash', 'https://evil.example\\@app.example'],
