@@ -18,8 +18,10 @@ import { assertCount } from '../shared/config-checks';
 export interface Pbkdf2VerifierOptions {
   /**
    * The highest iteration count a stored hash may carry. A hash above it is
-   * not recognised, so a row with an absurd count cannot stall a sign-in.
-   * Default 5,000,000 (Django 6.1 writes 1,500,000).
+   * not recognised, and is refused after the work of an unknown address
+   * instead. Default 5,000,000 (Django 6.1 writes 1,500,000). On Cloudflare's
+   * deployed Workers, whose Web Crypto refuses more than 100,000, set it to
+   * 100,000 so the rows above it are counted as unreadable up front.
    */
   readonly maxIterations?: number;
 }
@@ -112,8 +114,11 @@ function parseDjango(stored: string, maxIterations: number): Parsed | undefined 
  * the digest's length), each part the one canonical spelling of its bytes, or
  * the value is not recognised. SHA-1 hashes are not read.
  *
- * Runs on Web Crypto, with a JavaScript fallback where a runtime caps the
- * iteration count.
+ * Runs on the runtime's native Web Crypto (Django's 1,500,000 SHA-256
+ * iterations: 0.1 to 0.3 s of CPU in native code, 0.3 to 0.4 s with SHA-512).
+ * Where Web Crypto refuses the count (Cloudflare's deployed Workers refuse
+ * more than 100,000) the hash is refused, never computed in JavaScript, so
+ * those users reset.
  *
  * Guide: Build, "Migrating an existing app".
  */
@@ -145,15 +150,20 @@ export function pbkdf2Verifier(options?: Pbkdf2VerifierOptions | null): LegacyHa
 
       if (!parsed || typeof password !== 'string') return false;
 
-      const derived = await pbkdf2(
-        parsed.digest,
-        utf8(password),
-        parsed.salt,
-        parsed.iterations,
-        parsed.key.length,
-      );
+      try {
+        const derived = await pbkdf2(
+          parsed.digest,
+          utf8(password),
+          parsed.salt,
+          parsed.iterations,
+          parsed.key.length,
+        );
 
-      return bytesEqual(derived, parsed.key);
+        return bytesEqual(derived, parsed.key);
+      } catch {
+        // This runtime's Web Crypto refuses the count: a refusal, not seconds of JavaScript.
+        return false;
+      }
     },
   };
 }
