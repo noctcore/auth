@@ -245,6 +245,34 @@ export class AuthCore<U extends AuthUser, A> implements PluginContext<U, A> {
     return fresh.ok ? live : fresh;
   }
 
+  async requireActingSession(
+    session: StoredSession<A>,
+    options?: { readonly fresh?: boolean },
+  ): Promise<AuthResult<StoredSession<A>>> {
+    // A value that is no session object (a plain JavaScript caller's) names no live session.
+    const given: unknown = session;
+
+    if (
+      typeof given !== 'object' ||
+      given === null ||
+      typeof (given as { id?: unknown }).id !== 'string'
+    )
+      return fail('session_expired', 'session_not_active');
+
+    const live = await this.requireLiveSession(session);
+
+    if (!live.ok) return live;
+
+    if (await this.isAccountDisabled(live.value.userId))
+      return fail('session_expired', DISABLED_REASON);
+
+    if (options?.fresh !== true) return live;
+
+    const fresh = this.requireFreshAuth(live.value);
+
+    return fresh.ok ? live : fresh;
+  }
+
   async emit(event: AuthEvent, meta: RequestMeta | undefined): Promise<void> {
     const tags: Record<string, string> = event.reason
       ? { type: event.type, reason: event.reason }

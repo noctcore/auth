@@ -190,9 +190,10 @@ export interface PluginContext<U extends AuthUser, A> {
   /**
    * Whether `auth.accounts.disable` closed this account (false when the user
    * store holds no disabled state). Every session is refused for a disabled
-   * account at `issueSession` already; a plugin flow that grants something
-   * else (a key, an approval, an accepted invitation) asks this first and
-   * refuses with the answer it gives an unknown or deleted account.
+   * account at `issueSession` already. A plugin flow that acts for the user
+   * of a session checks it through `requireActingSession`; one with no
+   * session (a grant, a challenge, a link, an accepted invitation) asks this
+   * first and refuses with the answer it gives an unknown or deleted account.
    */
   isAccountDisabled(userId: string): Promise<boolean>;
   /**
@@ -221,6 +222,25 @@ export interface PluginContext<U extends AuthUser, A> {
    * needs fresh authentication, so a hand-built or stale object cannot claim it.
    */
   requireFreshLiveSession(session: StoredSession<A>): Promise<AuthResult<StoredSession<A>>>;
+  /**
+   * The one check before a plugin writes anything for the user of a session
+   * (a key, a factor, a link, an invitation, a member): re-reads the session
+   * from the store and the account's disabled state, and returns the live
+   * copy, to act on instead of the object passed in. Refuses with
+   * `session_expired`: reason `session_not_active` unless the session is
+   * live (unexpired, not idle, current epoch) and still the same user's, and
+   * `disabled_account` when `auth.accounts.disable` closed the account (a
+   * session its revocation missed, or a request that read the session before
+   * it). With `fresh: true` it then refuses as `requireFreshAuth` does.
+   * Writes nothing, and no audit row: the refusal is yours to record. A
+   * request that read the account as open before the disabled state was
+   * written can still write after it; a write a disable must not survive
+   * reads `isAccountDisabled` again once it is done.
+   */
+  requireActingSession(
+    session: StoredSession<A>,
+    options?: { readonly fresh?: boolean },
+  ): Promise<AuthResult<StoredSession<A>>>;
   /**
    * Re-reads the session from the store: the stored copy if it is live
    * (unexpired, not idle, current epoch) and still the same user's, null
