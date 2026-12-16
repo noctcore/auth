@@ -2,14 +2,23 @@
  * UserStore conformance: exact (byte for byte) lookups by address, unique
  * violations returned as null, guarded writes
  * refusing deleted users and, for a store with `changeEmail`, an address
- * change that is a compare-and-set and keeps the address unique.
+ * change that is a compare-and-set and keeps the address unique. For a store
+ * with the disabled state (`findDisabled`, `disableAccount`,
+ * `enableAccount`): a disable that is a compare-and-set keeping the first
+ * state, read back at once, and the mint fence it serves, with sign-ins
+ * racing a disable the way the core runs both.
  *
  * Guide: Build, "Writing a store adapter".
  */
 import assert from 'node:assert/strict';
-import type { UserStore } from '../../ports/stores';
+import { cryptoRandom } from '../../crypto/random';
+import { systemClock } from '../../ports/clock';
+import { silentLogger } from '../../ports/logger';
+import type { DisabledAccount, UserStore } from '../../ports/stores';
+import { SessionManager } from '../../session/session-manager';
 import type { NormalizedEmail } from '../../shared/email';
 import { times, uniqueId, type ConformanceCase } from '../harness';
+import { MemorySessionStore } from '../memory/session-store';
 
 export interface UserStoreConformanceOptions {
   /** Soft-deletes a user, if the adapter supports soft deletion. */
@@ -261,6 +270,8 @@ export function userStoreConformance(
     );
   }
 
+  cases.push(...disabledStateCases(store, email, options));
+
   const softDelete = options.softDelete;
 
   if (softDelete) {
@@ -284,4 +295,185 @@ export function userStoreConformance(
   }
 
   return cases;
+}
+
+/** The disabled state cases, for a store that has it. */
+function disabledStateCases(
+  store: UserStore,
+  email: () => NormalizedEmail,
+  options: UserStoreConformanceOptions,
+): ConformanceCase[] {
+  if (!hasDisabledState(store)) return [];
+
+  const find = (id: string) => store.findDisabled(id);
+  const disable = (id: string, state: DisabledAccount) => store.disableAccount(id, state);
+  const enable = (id: string) => store.enableAccount(id);
+
+  const state = (reason: string, actor: string | null = 'admin_1'): DisabledAccount => ({
+    // A whole millisecond a database timestamp holds exactly.
+    disabledAt: Date.UTC(2026, 5, 1, 12, 0, 0, 123),
+    reason,
+    actor,
+  });
+
+  const cases: ConformanceCase[] = [
+    {
+      name: 'disables an account, reads the state back at once and enables it again',
+      async run() {
+        const address = email();
+        const user = await store.create({ email: address, passwordHash: 'h' });
+
+        assert.ok(user);
+        assert.equal(await find(user.id), null);
+        assert.equal(await disable(user.id, state('fraud_hold')), 'disabled');
+        assert.deepEqual(await find(user.id), state('fraud_hold'));
+
+        // Reads still find a disabled user: the flows refuse it themselves.
+        assert.equal((await store.findById(user.id))?.id, user.id);
+        assert.equal((await store.findCredentialByEmail(address))?.passwordHash, 'h');
+        assert.equal((await store.findCredentialById(user.id))?.passwordHash, 'h');
+
+        assert.equal(await enable(user.id), 'enabled');
+        assert.equal(await find(user.id), null);
+        assert.equal(await enable(user.id), 'already');
+
+        assert.equal(await disable(user.id, state('dormant', null)), 'disabled');
+        assert.deepEqual(await find(user.id), state('dormant', null));
+      },
+    },
+    {
+      name: 'a disable is a compare-and-set: of 10 concurrent disables exactly one writes, and the first state stays',
+      async run() {
+        const user = await store.create({ email: email(), passwordHash: 'h' });
+
+        assert.ok(user);
+
+        const results = await times(10, (i) => disable(user.id, state(`reason_${i}`)));
+
+        assert.equal(results.filter((r) => r === 'disabled').length, 1, 'exactly one may write');
+        assert.equal(results.filter((r) => r === 'already').length, 9);
+
+        const winner = results.indexOf('disabled');
+
+        assert.deepEqual(await find(user.id), state(`reason_${winner}`));
+        assert.equal(await disable(user.id, state('later')), 'already');
+        assert.equal((await find(user.id))?.reason, `reason_${winner}`);
+      },
+    },
+    {
+      name: 'a missing user is never disabled or enabled',
+      async run() {
+        const id = uniqueId('missing');
+
+        assert.equal(await disable(id, state('banned')), 'missing');
+        assert.equal(await enable(id), 'missing');
+        assert.equal(await find(id), null);
+      },
+    },
+    {
+      name: 'the mint fence: a sign-in that read the account before disable gets no live session, under concurrency',
+      async run() {
+        await mintFence(store, email, find, disable);
+      },
+    },
+  ];
+
+  const softDelete = options.softDelete;
+
+  if (softDelete)
+    cases.push({
+      name: 'a soft-deleted user is never disabled, and reads as not disabled',
+      async run() {
+        const user = await store.create({ email: email(), passwordHash: 'h' });
+
+        assert.ok(user);
+        assert.equal(await disable(user.id, state('banned')), 'disabled');
+        await softDelete(user.id);
+        assert.equal(await find(user.id), null);
+        assert.equal(await enable(user.id), 'missing');
+        assert.equal(await disable(user.id, state('banned')), 'missing');
+      },
+    });
+
+  return cases;
+}
+
+/** A user store with the disabled state methods. */
+type DisablingUserStore = UserStore &
+  Required<Pick<UserStore, 'findDisabled' | 'disableAccount' | 'enableAccount'>>;
+
+function hasDisabledState(store: UserStore): store is DisablingUserStore {
+  return (
+    typeof store.findDisabled === 'function' &&
+    typeof store.disableAccount === 'function' &&
+    typeof store.enableAccount === 'function'
+  );
+}
+
+/** Sign-ins per round, racing one disable. */
+const RACERS = 12;
+const ROUNDS = 5;
+
+/**
+ * Sign-ins racing a disable on this store, each side the way the core runs
+ * it (`createAuth` and `auth.accounts.disable`): a sign-in reads the epoch,
+ * then the disabled state, and mints on the epoch it read; a disable writes
+ * the state, then moves the epoch. The store's part is that a state written
+ * is read at once, by every connection. The fence holds when no sign-in
+ * holds a live session once the disable returned, every session left in
+ * the store sits behind the user's epoch, and a sign-in after it is refused.
+ */
+async function mintFence(
+  store: UserStore,
+  email: () => NormalizedEmail,
+  find: (id: string) => Promise<DisabledAccount | null>,
+  disable: (id: string, state: DisabledAccount) => Promise<unknown>,
+): Promise<void> {
+  const sessions = new MemorySessionStore();
+  const manager = new SessionManager(sessions, {}, systemClock, cryptoRandom, silentLogger);
+
+  const signIn = async (userId: string) => {
+    const epoch = await manager.readEpoch(userId);
+
+    if (await find(userId)) return null;
+
+    return manager.mint({
+      userId,
+      attributes: {},
+      rememberMe: false,
+      persistentCookie: false,
+      authenticatedAt: systemClock.now(),
+      meta: { ip: '198.51.100.7' },
+      epoch,
+    });
+  };
+
+  for (let round = 0; round < ROUNDS; round++) {
+    const user = await store.create({ email: email(), passwordHash: 'h' });
+
+    assert.ok(user);
+
+    const racing = times(RACERS, () => signIn(user.id));
+
+    const disabling = (async () => {
+      await disable(user.id, { disabledAt: systemClock.now(), reason: 'conformance', actor: null });
+      await manager.revokeAll(user.id);
+    })();
+
+    const [results] = await Promise.all([racing, disabling]);
+    const epoch = await sessions.getEpoch(user.id);
+
+    for (const stored of await sessions.listByUser(user.id))
+      assert.ok(stored.epoch < epoch, 'a session minted for a disabled account is on its epoch');
+
+    for (const result of results)
+      if (result?.ok)
+        assert.equal(
+          (await manager.validate(result.token)).ok,
+          false,
+          'a racing sign-in kept a live session',
+        );
+
+    assert.equal(await signIn(user.id), null, 'a sign-in after the disable was let in');
+  }
 }

@@ -3,7 +3,15 @@
  * adapters. For unit tests and prototypes only.
  */
 import { systemClock, type Clock } from '../../ports/clock';
-import type { AuthUser, EmailChangeResult, UserStore, WithPasswordHash } from '../../ports/stores';
+import type {
+  AuthUser,
+  DisableAccountResult,
+  DisabledAccount,
+  EmailChangeResult,
+  EnableAccountResult,
+  UserStore,
+  WithPasswordHash,
+} from '../../ports/stores';
 import type { NormalizedEmail } from '../../shared/email';
 
 interface UserRecord {
@@ -12,6 +20,7 @@ interface UserRecord {
   emailVerified: boolean;
   passwordHash: string | null;
   deletedAt: number | null;
+  disabled: DisabledAccount | null;
 }
 
 export class MemoryUserStore implements UserStore<AuthUser> {
@@ -62,6 +71,7 @@ export class MemoryUserStore implements UserStore<AuthUser> {
       emailVerified: false,
       passwordHash: input.passwordHash,
       deletedAt: null,
+      disabled: null,
     };
 
     this.byId.set(record.id, record);
@@ -117,6 +127,34 @@ export class MemoryUserStore implements UserStore<AuthUser> {
     if (change.clearPassword) record.passwordHash = null;
 
     return 'changed';
+  }
+
+  async findDisabled(id: string): Promise<DisabledAccount | null> {
+    const record = this.byId.get(id);
+
+    return this.live(record) && record.disabled ? { ...record.disabled } : null;
+  }
+
+  async disableAccount(id: string, state: DisabledAccount): Promise<DisableAccountResult> {
+    const record = this.byId.get(id);
+
+    if (!this.live(record)) return 'missing';
+    if (record.disabled) return 'already';
+
+    record.disabled = { disabledAt: state.disabledAt, reason: state.reason, actor: state.actor };
+
+    return 'disabled';
+  }
+
+  async enableAccount(id: string): Promise<EnableAccountResult> {
+    const record = this.byId.get(id);
+
+    if (!this.live(record)) return 'missing';
+    if (!record.disabled) return 'already';
+
+    record.disabled = null;
+
+    return 'enabled';
   }
 
   /** Test helper: soft-delete a user. */
