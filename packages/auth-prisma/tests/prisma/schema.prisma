@@ -16,6 +16,10 @@ model User {
   deletedAt     DateTime?
   // Only for the tests of `writeWhere`: an account the app closed.
   closedAt      DateTime?
+  // The disabled state (`fields.disabledAt`).
+  disabledAt     DateTime?
+  disabledReason String?
+  disabledBy     String?
   displayName   String    @default("")
   profile       Profile?
 }

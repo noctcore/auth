@@ -6,7 +6,10 @@
  */
 import type {
   AuthUser,
+  DisableAccountResult,
+  DisabledAccount,
   EmailChangeResult,
+  EnableAccountResult,
   Logger,
   NormalizedEmail,
   UserStore,
@@ -24,6 +27,23 @@ export interface UserFields {
   readonly passwordHash?: string;
   /** A nullable timestamp marking soft deletion; null to disable soft deletion. Default `deletedAt`. */
   readonly deletedAt?: string | null;
+  /**
+   * A nullable timestamp marking an account `auth.accounts.disable` closed.
+   * Off by default (null): name the column to give the store the disabled
+   * state, with `disabledReason` and `disabledBy` beside it.
+   */
+  readonly disabledAt?: string | null;
+  /** The nullable text column for the app's reason code. Default `disabledReason` (with `disabledAt`). */
+  readonly disabledReason?: string;
+  /** The nullable text column for who disabled the account. Default `disabledBy` (with `disabledAt`). */
+  readonly disabledBy?: string;
+}
+
+/** The column names of the disabled state, when the store has it. */
+interface DisabledColumns {
+  readonly at: string;
+  readonly reason: string;
+  readonly by: string;
 }
 
 export interface PrismaUserStoreOptions<U extends AuthUser> {
@@ -74,13 +94,20 @@ type UserRow = Record<string, unknown>;
 
 /** The `UserStore` on a Prisma model. */
 export class PrismaUserStore<U extends AuthUser = AuthUser> implements UserStore<U> {
-  private readonly f: Required<Omit<UserFields, 'deletedAt'>> & { deletedAt: string | null };
+  private readonly f: Required<Pick<UserFields, 'id' | 'email' | 'emailVerified' | 'passwordHash'>> & {
+    deletedAt: string | null;
+  };
   private readonly selectWithHash: Record<string, true>;
   /** False once Prisma refused the bulk insert (SQLite, nested `createData`). */
   private bulkInsert = true;
   private readonly selectUser: Record<string, true>;
   /** The app's `writeWhere`, checked and copied at construction. */
   private readonly writeWhere: Readonly<Record<string, unknown>> | undefined;
+
+  /** Set only with `fields.disabledAt`: the disabled state (`auth.accounts`). */
+  readonly findDisabled?: (id: string) => Promise<DisabledAccount | null>;
+  readonly disableAccount?: (id: string, state: DisabledAccount) => Promise<DisableAccountResult>;
+  readonly enableAccount?: (id: string) => Promise<EnableAccountResult>;
 
   constructor(private readonly options: PrismaUserStoreOptions<U>) {
     const fields = options.fields ?? {};
@@ -103,6 +130,72 @@ export class PrismaUserStore<U extends AuthUser = AuthUser> implements UserStore
     };
 
     this.selectWithHash = { ...this.selectUser, [this.f.passwordHash]: true };
+
+    if (!fields.disabledAt) return;
+
+    const columns: DisabledColumns = {
+      at: fields.disabledAt,
+      reason: fields.disabledReason ?? 'disabledReason',
+      by: fields.disabledBy ?? 'disabledBy',
+    };
+
+    this.findDisabled = (id) => this.readDisabled(columns, id);
+    this.disableAccount = (id, state) => this.writeDisabled(columns, id, state);
+    this.enableAccount = (id) => this.clearDisabled(columns, id);
+  }
+
+  private async readDisabled(c: DisabledColumns, id: string): Promise<DisabledAccount | null> {
+    const row = (await this.options.delegate.findFirst({
+      where: this.live({ [this.f.id]: id, [c.at]: { not: null } }),
+      select: { [c.at]: true, [c.reason]: true, [c.by]: true },
+    })) as UserRow | null;
+
+    if (!row) return null;
+
+    const reason = row[c.reason];
+    const by = row[c.by];
+
+    return {
+      disabledAt: (row[c.at] as Date).getTime(),
+      reason: typeof reason === 'string' ? reason : '',
+      actor: typeof by === 'string' ? by : null,
+    };
+  }
+
+  /** A compare-and-set on the state being clear; on no write, whether the user is there at all. */
+  private async writeDisabled(
+    c: DisabledColumns,
+    id: string,
+    state: DisabledAccount,
+  ): Promise<DisableAccountResult> {
+    const written = await this.guardedUpdate('disabled state', {
+      where: this.live({ [this.f.id]: id, [c.at]: null }),
+      data: { [c.at]: new Date(state.disabledAt), [c.reason]: state.reason, [c.by]: state.actor },
+    });
+
+    if (written) return 'disabled';
+
+    return (await this.exists(id)) ? 'already' : 'missing';
+  }
+
+  private async clearDisabled(c: DisabledColumns, id: string): Promise<EnableAccountResult> {
+    const cleared = await this.guardedUpdate('disabled state', {
+      where: this.live({ [this.f.id]: id, [c.at]: { not: null } }),
+      data: { [c.at]: null, [c.reason]: null, [c.by]: null },
+    });
+
+    if (cleared) return 'enabled';
+
+    return (await this.exists(id)) ? 'already' : 'missing';
+  }
+
+  private async exists(id: string): Promise<boolean> {
+    const row: unknown = await this.options.delegate.findFirst({
+      where: this.live({ [this.f.id]: id }),
+      select: { [this.f.id]: true },
+    });
+
+    return row !== null && row !== undefined;
   }
 
   private live(where: Record<string, unknown>): Record<string, unknown> {
