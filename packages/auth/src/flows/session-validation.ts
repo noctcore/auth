@@ -40,7 +40,7 @@ export async function validateRequest<U extends AuthUser, A>(
     return revokeRefused(
       core,
       result.session,
-      { code: 'session_expired', reason: DISABLED_REASON },
+      refuse(DISABLED_REASON, 'session_expired'),
       input.meta,
     );
 

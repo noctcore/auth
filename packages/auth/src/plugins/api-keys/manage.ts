@@ -7,7 +7,7 @@
  * `revokeLeaked` the door for a secret scanner's report of a leaked key.
  */
 import { parseKey } from './format';
-import { ACCOUNT_DISABLED_REVOCATION, DISABLED_REASON } from '../../core/hooks';
+import { ACCOUNT_DISABLED_REVOCATION } from '../../core/hooks';
 import {
   liveSession,
   refused,
@@ -155,7 +155,11 @@ export async function revokeForDisabled(r: Runtime, userId: string): Promise<voi
 
   if (removed === null) throw new Error('apiKeys: keys not revoked for the disabled account');
 
-  await recordRevokedAll(r, { userId, reason: DISABLED_REASON }, removed.length);
+  await recordRevokedAll(
+    r,
+    { userId, reason: `sessions_${ACCOUNT_DISABLED_REVOCATION}` },
+    removed.length,
+  );
 }
 
 /**
