@@ -118,8 +118,9 @@ export async function acceptInvitation<A>(
 
   const user = frozen.value;
 
-  // A disabled account joins nothing: the answer of a missing one. Only the
-  // holder found without a session can be one here.
+  // A disabled account joins nothing: the answer of a missing one. With a
+  // session, only a disable whose state landed after the session check
+  // reaches this.
   if (await r.core.isAccountDisabled(user.id))
     return refused(r, 'forbidden', DISABLED_REASON, session?.userId ?? null, meta);
 
