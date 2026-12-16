@@ -23,6 +23,7 @@ import type { StoredInvitation } from '../../ports/invitations';
 import type { StoredSession } from '../../ports/stores';
 import { ok, type AuthResult } from '../../shared/errors';
 import type { RequestMeta } from '../../shared/meta';
+import { unnamedSession } from '../../shared/session-shape';
 import { isStorableText } from '../../shared/text';
 
 export interface CreateInvitationInput<A> {
@@ -61,6 +62,10 @@ export async function createInvitation<A>(
   input: CreateInvitationInput<A>,
 ): Promise<AuthResult<CreatedInvitation>> {
   const { session, scope, meta } = input;
+  const unnamed = unnamedSession(session);
+
+  if (unnamed) return unnamed;
+
   // The domain policy too, the same decision `accept` and `register` make again.
   const parsed = r.core.parseNewEmail(input.email);
 
@@ -183,6 +188,9 @@ async function permit<A>(
   action: 'list' | 'revoke',
 ): Promise<AuthResult<void>> {
   const { session, scope, meta } = input;
+  const unnamed = unnamedSession(session);
+
+  if (unnamed) return unnamed;
 
   if (!isStorableText(scope)) return refused(r, 'forbidden', 'invalid_scope', session.userId, meta);
 

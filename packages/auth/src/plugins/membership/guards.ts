@@ -42,6 +42,7 @@ import {
   type AuthResult,
 } from '../../shared/errors';
 import type { RequestMeta } from '../../shared/meta';
+import { unnamedSession } from '../../shared/session-shape';
 import { isStorableText, storableText } from '../../shared/text';
 
 // The plugin is written against any app's user and attribute types.
@@ -169,6 +170,10 @@ async function authorize<A>(
   input: MemberActionInput<A>,
   to: string | undefined,
 ): Promise<AuthResult<StoredMember | null>> {
+  const unnamed = unnamedSession(input.session);
+
+  if (unnamed) return unnamed;
+
   const actorId = input.session.userId;
 
   if (actorId === input.userId) return refused(r, input, 'self_target', 'target_is_actor', action);
