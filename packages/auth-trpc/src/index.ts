@@ -20,6 +20,8 @@
  *   internal messages out of the errors tRPC and the adapter raise.
  * - Zod input and output schemas for the auth procedures, and
  *   `assertNoSecretQueries` to keep secrets out of URLs.
+ * - `returnToInput(options)`, a schema that checks a return location with
+ *   the core's `safeReturnTo` rules, so a procedure never sees the raw value.
  */
 export {
   createAuthContext,
@@ -81,6 +83,7 @@ export {
 } from './options';
 export type { FetchContextInput, NodeContextInput, WsContextInput } from './request';
 export { authResponseMeta } from './response-meta';
+export { returnToInput } from './return-to';
 export {
   acceptedOutput,
   changePasswordInput,

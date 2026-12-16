@@ -47,6 +47,7 @@ requestPasswordResetInput
 resetInspectionOutput
 resetPasswordInput
 resetTicketOutput
+returnToInput
 revokeSessionInput
 revokedOutput
 sessionListOutput
@@ -182,6 +183,7 @@ requestPasswordResetInput [const]: z.ZodObject<{ email: z.ZodString; captchaToke
 resetInspectionOutput [const]: z.ZodObject<{ userId: z.ZodString; email: z.ZodString; expiresAt: z.ZodNumber; secondFactorRequired: z.ZodBoolean; }, z.core.$strip>
 resetPasswordInput [const]: z.ZodObject<{ token: z.ZodString; password: z.ZodString; secondFactor: z.ZodExactOptional<z.ZodString>; }, z.core.$strip>
 resetTicketOutput [const]: z.ZodObject<{ ticket: z.ZodString; expiresAt: z.ZodNumber; }, z.core.$strip>
+returnToInput [function]: (options: ReturnToOptions) => z.ZodPipe<z.ZodCatch<z.ZodOptional<z.ZodNullable<z.ZodString>>>, z.ZodTransform<string, string | null | undefined>>
 revokedOutput [const]: z.ZodObject<{ revoked: z.ZodBoolean; }, z.core.$strip>
 revokeSessionInput [const]: z.ZodObject<{ handle: z.ZodString; }, z.core.$strip>
 RoleMiddleware [const]: (...roles: readonly string[]) => NestTrpcMiddlewareClass
