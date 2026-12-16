@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { AccountStepError, AuthConfigError, createAuth } from '../../src';
-import type { AuthUser, StoredSession, UserStore } from '../../src/ports/stores';
+import type { AuthUser, StoredSession } from '../../src/ports/stores';
 import { memoryStores, plainHasher, recordingMailer } from '../../src/testing';
 import { meta, NEW_PASSWORD, PASSWORD, SECRET, settled, setup } from './setup';
 
@@ -405,6 +405,13 @@ describe('a disabled account in every flow', () => {
   });
 });
 
+const ALL_METHODS = ['findDisabled', 'disableAccount', 'enableAccount'];
+
+/** Takes methods off a store, as a store written before the disabled state would be. */
+function withoutMethods(store: object, names: readonly string[]) {
+  for (const name of names) Reflect.set(store, name, undefined);
+}
+
 describe('startup checks', () => {
   const base = () => ({
     stores: memoryStores(),
@@ -416,9 +423,8 @@ describe('startup checks', () => {
 
   it('refuses a user store with only some of the disabled state methods', () => {
     const config = base();
-    const users = config.stores.users as UserStore & { enableAccount?: unknown };
 
-    users.enableAccount = undefined;
+    withoutMethods(config.stores.users, ['enableAccount']);
 
     expect(() => createAuth(config)).toThrow(
       /all of findDisabled, disableAccount and enableAccount/u,
@@ -427,15 +433,12 @@ describe('startup checks', () => {
 
   it('refuses revealDisabled without the disabled state, and one that is not a boolean', () => {
     const config = base();
-    const users = config.stores.users as UserStore & Record<string, unknown>;
 
     expect(() => createAuth({ ...config, accounts: { revealDisabled: 'yes' as never } })).toThrow(
       /accounts\.revealDisabled/u,
     );
 
-    users['findDisabled'] = undefined;
-    users['disableAccount'] = undefined;
-    users['enableAccount'] = undefined;
+    withoutMethods(config.stores.users, ALL_METHODS);
 
     expect(() => createAuth({ ...config, accounts: { revealDisabled: true } })).toThrow(
       /revealDisabled needs a user store/u,
@@ -444,11 +447,8 @@ describe('startup checks', () => {
 
   it('accounts calls throw without the disabled state, and nothing else reads it', async () => {
     const config = base();
-    const users = config.stores.users as UserStore & Record<string, unknown>;
 
-    users['findDisabled'] = undefined;
-    users['disableAccount'] = undefined;
-    users['enableAccount'] = undefined;
+    withoutMethods(config.stores.users, ALL_METHODS);
 
     const auth = createAuth(config);
 
