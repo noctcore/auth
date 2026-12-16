@@ -1,11 +1,14 @@
 /**
- * A lifetime from config that ends up in a cookie `Max-Age` is capped at 400
- * days when createAuth starts (browsers cap it there anyway). Without a cap a
+ * A lifetime from config whose purpose is a cookie `Max-Age` is refused above
+ * 400 days at startup (browsers cap it there anyway); `session.absoluteTtl`,
+ * which reaches a cookie only when it is persistent, is clamped in the cookie
+ * instead. Without a cap a
  * huge value such as `'99999999999d'` serialises as `Max-Age=1e+21`, which a browser
  * discards as malformed, so the cookie would silently become a session cookie.
  */
 import { describe, expect, it } from 'vitest';
 import { AuthConfigError } from '../../src';
+import { createSessionCookie } from '../../src/http/cookie';
 import { COOKIE_LIFETIME_CEILING_DAYS } from '../../src/shared/config-checks';
 import { twoFactor } from '../../src/plugins/two-factor';
 import { MemoryTwoFactorStore } from '../../src/testing';
@@ -33,7 +36,7 @@ describe('cookie lifetime ceiling', () => {
     expect(COOKIE_LIFETIME_CEILING_DAYS).toBe(400);
   });
 
-  it.each(['session.rememberMeTtl', 'session.absoluteTtl', 'throttle.lockout.deviceMaxAge'])(
+  it.each(['session.rememberMeTtl', 'throttle.lockout.deviceMaxAge'])(
     'refuses %s above the ceiling, naming the key',
     (path) => {
       for (const value of TOO_LONG) {
@@ -51,6 +54,24 @@ describe('cookie lifetime ceiling', () => {
       expect(() => setup(at(path, '400d'))).not.toThrow();
     },
   );
+
+  it('accepts session.absoluteTtl above the ceiling: it sets a cookie only when persistent', () => {
+    for (const value of TOO_LONG)
+      expect(() => setup(at('session.absoluteTtl', value))).not.toThrow();
+  });
+
+  it('caps a persistent session cookie Max-Age at the ceiling', () => {
+    const now = 1_700_000_000_000;
+    const ceilingSeconds = COOKIE_LIFETIME_CEILING_DAYS * 86_400;
+
+    const cookie = (expiresAt: number) =>
+      createSessionCookie({ secure: true }, 'token', { expiresAt, persistent: true, now });
+
+    expect(cookie(now + 1e21).attributes.maxAge).toBe(ceilingSeconds);
+    expect(cookie(now + ceilingSeconds * 1000 + 1000).attributes.maxAge).toBe(ceilingSeconds);
+    expect(cookie(now + 60_000).attributes.maxAge).toBe(60);
+    expect(cookie(now - 1).attributes.maxAge).toBe(0);
+  });
 
   it('refuses twoFactor trustedDevices.ttl above the ceiling, naming the key', () => {
     const store = new MemoryTwoFactorStore();

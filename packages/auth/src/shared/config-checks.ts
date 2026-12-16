@@ -102,7 +102,7 @@ export function configMilliseconds(name: string, value: unknown, fallback: Durat
  */
 export const COOKIE_LIFETIME_CEILING_DAYS = 400;
 
-const COOKIE_LIFETIME_CEILING_MS = COOKIE_LIFETIME_CEILING_DAYS * 86_400_000;
+export const COOKIE_LIFETIME_CEILING_MS = COOKIE_LIFETIME_CEILING_DAYS * 86_400_000;
 
 /**
  * `configMilliseconds` for a lifetime that reaches a cookie `Max-Age`: also

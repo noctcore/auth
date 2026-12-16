@@ -59,7 +59,7 @@ export class SessionManager<A> {
     private readonly random: RandomSource,
     private readonly logger: Logger,
   ) {
-    this.absoluteTtlMs = configCookieLifetime('session.absoluteTtl', options.absoluteTtl, '24h');
+    this.absoluteTtlMs = configMilliseconds('session.absoluteTtl', options.absoluteTtl, '24h');
 
     this.rememberMeTtlMs = configCookieLifetime(
       'session.rememberMeTtl',

@@ -214,7 +214,7 @@ export const session: readonly ConfigRow[] = [
     key: 'session.absoluteTtl',
     type: 'Duration',
     default: "`'24h'`",
-    does: 'A session without "remember me" ends this long after sign-in, however active it is. At most 400 days.',
+    does: 'A session without "remember me" ends this long after sign-in, however active it is. A persistent session cookie gets a `Max-Age` of at most 400 days even when this is longer.',
   },
   {
     key: 'session.rememberMeTtl',
