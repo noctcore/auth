@@ -585,12 +585,18 @@ export class AuthCore<U extends AuthUser, A> implements PluginContext<U, A> {
     options: IssueOptions<A>,
     stage: { readonly reissueOf?: StoredSession<A>; readonly beforeChallenge?: true },
   ): Promise<AuthResult<A>> {
-    // A disabled account gets no session on any path, and runs no hook. An
-    // issue reads the state again after the hooks, behind the epoch. With
-    // `accounts.revealDisabled` the check before a password login's
-    // challenge is left to the issue that ends it, so the answer names the
-    // state only after every factor proved correct, and the password alone
-    // gets the challenge an enabled account gets.
+    // A disabled account gets no session on any path. An issue reads the
+    // state again after the hooks, behind the epoch. One exception to "runs
+    // no hook": with `accounts.revealDisabled` the check before a password
+    // login's challenge is left to the issue that ends it, so the answer
+    // names the state only after every factor proved correct, and the
+    // password alone gets what an enabled account gets: `sessionAttributes`
+    // and `beforeSessionCreate` (with `beforeChallenge`) run here, and a
+    // refusal of theirs is the answer. An account with a confirmed factor
+    // then gets its challenge, and the login credits the throttle, rehashes
+    // and runs the breach check as it makes it. One without gets no
+    // enrollment challenge (the two-factor plugin skips it), so the issue
+    // answers at the password, before any of those three.
     const beforeFactors =
       stage.beforeChallenge === true && this.revealDisabled && options.via === 'password';
 
