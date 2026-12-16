@@ -47,6 +47,11 @@ const breachBaseUrl = read(BREACH, /options\.baseUrl \?\? '([^']+)';/u);
 const breachCacheTtl = num(BREACH, /options\.ttlMs \?\? (\d+);/u);
 const breachCacheEntries = num(BREACH, /options\.maxEntries \?\? (\d+);/u);
 
+const cookieCeilingDays = num(
+  'auth/src/shared/config-checks.ts',
+  /COOKIE_LIFETIME_CEILING_DAYS = (\d+);/u,
+);
+
 const SESSION = 'auth/src/session/session-manager.ts';
 const sessionDefault = (name: string) =>
   read(SESSION, new RegExp(`options\\.${name},\\s*'(\\w+)'`, 'u'));
@@ -484,6 +489,9 @@ const PREFIX: Record<string, string> = {
 
 /** The numbers a description may hold, by row id. */
 const DOES_FACTS: Record<string, readonly string[]> = {
+  'session-absolutettl': [`At most ${cookieCeilingDays} days.`],
+  'session-remembermettl': [`At most ${cookieCeilingDays} days and`],
+  'throttle-lockout-devicemaxage': [`At most ${cookieCeilingDays} days,`],
   secret: [`at least ${minSecretBytes} bytes`],
   previoussecret: [`at least ${minSecretBytes} bytes`],
   'password-policy-minlength': [`below ${minConfigurableLength} is refused`],
