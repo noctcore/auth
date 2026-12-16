@@ -64,6 +64,25 @@ describe('step-up', () => {
     expect(await t.auth.twoFactor.requireStepUp(session)).toEqual(OK);
   });
 
+  it('refuses a session that is no longer live before it checks the proof', async () => {
+    const t = twoFactorApp();
+    const { session, token, userId, recoveryCodes } = await t.enrolled();
+    const codes = await t.store.countRecoveryCodes(userId);
+
+    await t.auth.logout({ token, meta: meta() });
+
+    expect(
+      await t.auth.twoFactor.stepUp({
+        session,
+        proof: { kind: 'recovery-code', code: recoveryCodes[0] ?? '' },
+        meta: meta(),
+      }),
+    ).toEqual({ ok: false, code: 'session_expired', reason: 'session_not_active' });
+
+    expect(await t.store.countRecoveryCodes(userId)).toBe(codes);
+    expect(t.audit.events.some((e) => e.type === 'two_factor.step_up')).toBe(false);
+  });
+
   it('refuses a wrong proof, and a proof stored for another user', async () => {
     const t = twoFactorApp();
     const { secret, session } = await t.enrolled();

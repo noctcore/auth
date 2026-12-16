@@ -196,6 +196,17 @@ export async function confirmPending(
   await core.throttle.factorSucceeded(request.account);
 
   const recoveryCodes = await issueRecoveryCodes(runtime, pending.userId, request.meta);
+
+  // Read again once written: a disable that landed after the first read takes
+  // the factor and its codes back. One whose state write lands after this
+  // read came after the confirmation, like a factor confirmed before it.
+  if (await core.isAccountDisabled(pending.userId)) {
+    await store.deleteFactor(pending.userId);
+    await store.replaceRecoveryCodes(pending.userId, []);
+
+    return failure(DISABLED_REASON);
+  }
+
   const user = await core.users.findById(pending.userId);
 
   await core.emit({ type: 'two_factor.enabled', userId: pending.userId }, request.meta);
