@@ -110,4 +110,13 @@ describe('readReturnTo', () => {
   it('gives the fallback for a request with no URL', () => {
     expect(readReturnTo({ headers: {} }, 'returnTo', check)).toBe('/account');
   });
+
+  it('reads an absolute-form request target, and falls back when it does not parse', () => {
+    expect(
+      readReturnTo({ headers: {}, url: 'http://app.example/x?returnTo=%2Fc' }, 'returnTo', check),
+    ).toBe('/c');
+
+    for (const url of ['http://1.2.3.4.5/x?returnTo=%2Fa', 'http://[::1/?returnTo=%2Fa'])
+      expect(readReturnTo({ headers: {}, url }, 'returnTo', check), url).toBe('/account');
+  });
 });
