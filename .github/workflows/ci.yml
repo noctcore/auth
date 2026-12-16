@@ -24,7 +24,7 @@ jobs:
           persist-credentials: false
       # Vitest, tsc and ESLint start through a Node shebang, so the Node on the
       # image decides what the suites run on. Pin it (22 is the engines floor).
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - run: node --version
@@ -85,7 +85,7 @@ jobs:
       # Vitest, tsc and ESLint start through a Node shebang, so the Node on the
       # image decides what the suites run on. Pin it to the matrix version (22 is
       # the engines floor, 24 the current LTS).
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
       - run: node --version
@@ -110,7 +110,7 @@ jobs:
           persist-credentials: false
       # Vitest, tsc and ESLint start through a Node shebang, so the Node on the
       # image decides what the suites run on. Pin it (22 is the engines floor).
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - run: node --version
@@ -140,7 +140,7 @@ jobs:
           persist-credentials: false
       # Vitest, tsc and ESLint start through a Node shebang, so the Node on the
       # image decides what the suites run on. Pin it (22 is the engines floor).
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - run: node --version
@@ -170,7 +170,7 @@ jobs:
           persist-credentials: false
       # Vitest, tsc and ESLint start through a Node shebang, so the Node on the
       # image decides what the suites run on. Pin it (22 is the engines floor).
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - run: node --version
@@ -214,7 +214,7 @@ jobs:
           persist-credentials: false
       # Vitest, tsc and ESLint start through a Node shebang, so the Node on the
       # image decides what the suites run on. Pin it (22 is the engines floor).
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - run: node --version
@@ -265,7 +265,7 @@ jobs:
           persist-credentials: false
       # Vitest, tsc and ESLint start through a Node shebang, so the Node on the
       # image decides what the suites run on. Pin it (22 is the engines floor).
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - run: node --version
