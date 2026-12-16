@@ -1,16 +1,20 @@
-// A213: signing in through an imported password hash.
+// A211: signing in through an imported password hash.
 //
 // An app that imported users from another system keeps their old hashes until
-// each one signs in. The attacker targets that window: a password longer than
-// bcrypt's 72 bytes that shares the victim's first 72 (bcrypt would hash only
-// those), a NUL that a C bcrypt would have cut at, a row in a format no
-// verifier reads (to learn from the answer or its time that the account
-// exists), a malformed or hostile hash string per format (to make the verifier
-// guess, throw or stall), and a rehash write that fails (to keep the old hash
-// or break the sign-in).
+// each one signs in. The attacker targets that window: the first 72 bytes of a
+// victim's longer password, or a longer password sharing them (bcrypt hashes
+// only those 72 bytes, so a C bcrypt accepts any of them), a NUL that a C
+// bcrypt would have cut at, a row in a format no verifier reads (to learn from
+// the answer or its time that the account exists), a malformed or hostile hash
+// string per format (to make the verifier guess, throw or stall), a rehash
+// write that fails (to keep the old hash or break the sign-in), and sign-ins
+// against an imported bcrypt account to hold the event loop (bcrypt runs in
+// JavaScript, and login verifies the stored hash even for a locked account).
 //
-// Stopped by: legacy-hashes/bcrypt.ts (a password over 72 UTF-8 bytes or with
-//   a NUL is refused after the full work, never truncated), legacy-hashes/
+// Stopped by: legacy-hashes/bcrypt.ts (a password of 72 UTF-8 bytes or more,
+//   or with a NUL, is refused after the full work, never truncated; the key
+//   schedule runs in slices with a macrotask between them; cost above 12 is
+//   not recognised by default), legacy-hashes/
 //   verifier.ts (`migratingHasher`: a value no verifier recognises exactly is
 //   refused after one current verify against the dummy hash, the work of an
 //   account with no password; a throwing verifier is a refusal), the strict
@@ -28,7 +32,13 @@ import {
   scryptVerifier,
 } from '../../src/legacy-hashes';
 import { plainHasher } from '../../src/testing';
-import { BCRYPT, BCRYPT_OVER_72, PBKDF2, SCRYPT } from '../legacy-hashes/vectors';
+import {
+  BCRYPT,
+  BCRYPT_EXACTLY_72,
+  BCRYPT_OVER_72,
+  PBKDF2,
+  SCRYPT,
+} from '../legacy-hashes/vectors';
 import { meta, recordStoreCalls, settled, setup } from './support';
 
 const IMPORTED = 'imported@example.com';
@@ -65,24 +75,29 @@ function app(overrides: Parameters<typeof setup>[0] = {}) {
   return { ...env, verified, importUser, login };
 }
 
-describe('A213: signing in through an imported password hash', () => {
-  it('probe A: a 73-byte password sharing the first 72 with a bcrypt account is refused', async () => {
-    const env = app();
-    const hash = BCRYPT.find((v) => v.password === 'a'.repeat(72))?.hash ?? '';
-
-    await env.importUser(hash);
-
-    expect((await env.login(`${'a'.repeat(72)}b`)).ok).toBe(false);
-    expect((await env.login(`${'a'.repeat(72)}\u0000`)).ok).toBe(false);
-    expect((await env.login('a'.repeat(72))).ok).toBe(true);
-  });
-
-  it('probe A: the reference 98-byte password whose first 72 bytes verify in a C bcrypt is refused', async () => {
+describe('A211: signing in through an imported password hash', () => {
+  it('probe A: the first 72 bytes of a longer bcrypt password, and longer ones sharing them, are refused', async () => {
     const env = app();
 
+    // The C reference verifies every one of these against this hash.
     await env.importUser(BCRYPT_OVER_72.hash);
 
     expect((await env.login(BCRYPT_OVER_72.password)).ok).toBe(false);
+    expect((await env.login(BCRYPT_OVER_72.password.slice(0, 72))).ok).toBe(false);
+    expect((await env.login(`${BCRYPT_OVER_72.password.slice(0, 72)}anything`)).ok).toBe(false);
+  });
+
+  it('probe A: a password of exactly 72 bytes, or one with a NUL, is refused; 71 bytes sign in', async () => {
+    const env = app();
+    const at71 = BCRYPT.find((v) => v.password === 'a'.repeat(71)) as (typeof BCRYPT)[number];
+
+    await env.importUser(BCRYPT_EXACTLY_72.hash, 'exactly-72@example.com');
+    await env.importUser(at71.hash, 'at-71@example.com');
+
+    expect((await env.login(BCRYPT_EXACTLY_72.password, 'exactly-72@example.com')).ok).toBe(false);
+    expect((await env.login(`${'a'.repeat(72)}b`, 'exactly-72@example.com')).ok).toBe(false);
+    expect((await env.login(`${'a'.repeat(71)}\u0000`, 'at-71@example.com')).ok).toBe(false);
+    expect((await env.login(at71.password, 'at-71@example.com')).ok).toBe(true);
   });
 
   it('probe B: an unknown format costs what an unknown address and a no-password account cost', async () => {
@@ -189,5 +204,25 @@ describe('A213: signing in through an imported password hash', () => {
     expect((await env.stores.users.findCredentialById(userId))?.passwordHash).toBe(
       await plainHasher().hash(pbkdf2.password),
     );
+  });
+
+  it('probe E: a sign-in against an imported bcrypt account does not hold the event loop', async () => {
+    const env = app();
+    // Cost 10: 1,024 rounds of the key schedule in JavaScript.
+    const slow = BCRYPT.find((v) => v.hash.startsWith('$2y$10$')) as (typeof BCRYPT)[number];
+
+    await env.importUser(slow.hash);
+
+    let ticks = 0;
+    const ticker = setInterval(() => ticks++, 0);
+
+    try {
+      expect((await env.login('a wrong passphrase')).ok).toBe(false);
+    } finally {
+      clearInterval(ticker);
+    }
+
+    // Other work ran while the verify did, again and again.
+    expect(ticks).toBeGreaterThan(5);
   });
 });
