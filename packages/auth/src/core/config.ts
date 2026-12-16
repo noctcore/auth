@@ -279,6 +279,18 @@ export interface AuthConfig<U extends AuthUser, A, P extends readonly AuthPlugin
     /** Required to use the email change flows: the revert link mailed to the old address. */
     readonly revertEmailChange?: (token: string) => string;
   };
+  /** Closing accounts (`auth.accounts.disable`). Needs a user store with the disabled state. */
+  readonly accounts?: {
+    /**
+     * Answer `account_disabled` to a sign-in of a disabled account, but only
+     * after its password (and second factor, with the two-factor plugin)
+     * proved correct, the way `throttle.lockout.revealLocked` answers
+     * `account_locked`. Off by default: a disabled account then answers
+     * exactly like a wrong password, with the same work and the same
+     * lockout counting.
+     */
+    readonly revealDisabled?: boolean;
+  };
   readonly throttle?: {
     readonly lockout?: LockoutOptions;
     readonly doors?: Partial<Record<Door, DoorRule>>;

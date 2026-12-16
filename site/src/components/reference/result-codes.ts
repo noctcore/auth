@@ -101,6 +101,12 @@ export const troubleshooting = {
       'Only with `throttle.lockout.revealLocked` at login (known and unknown addresses alike), or a permanently locked account at a provider sign-in.',
     fix: 'Wait for `retryAfterSeconds`, reset the password, or clear the lock with `auth.lockout.clear`; see [A locked account](#locked-account).',
   },
+  account_disabled: {
+    reasons: '`disabled_account`',
+    cause:
+      'Only with `accounts.revealDisabled`: the app disabled the account with `auth.accounts.disable`, and the password and second factor were correct. Without the option the same sign-in answers `invalid_credentials`.',
+    fix: 'Read the reason from `auth.accounts.status(userId)` or the `account.disabled` audit row; open the account again with `auth.accounts.enable`. See [Closing accounts](/auth/build/closing-accounts/).',
+  },
   captcha_failed: {
     reasons: '`captcha_rejected`',
     cause: 'The captcha provider refused the token: missing, expired, reused or for another site.',

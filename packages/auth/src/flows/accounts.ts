@@ -1,0 +1,278 @@
+/**
+ * Closing an account for now (a ban, a suspension, a fraud hold, a dormant
+ * account) and opening it again: `auth.accounts.disable`, `enable` and
+ * `status`. Admin calls: they trust the caller, so run your own checks first
+ * and never expose them on a public route.
+ *
+ * `disable` writes the state first, then ends every credential the account
+ * holds, each step after the one before:
+ *
+ * 1. `state`: the disabled state, a compare-and-set in the user store. From
+ *    here every flow refuses the account, and every issue reads the epoch
+ *    before the state, so a sign-in that read the account before this write
+ *    is ended at mint by the epoch fence (step 2 moves the epoch);
+ * 2. `sessions`: every session, through the epoch (revoke-all, reason
+ *    `account-disabled`), which also voids the device cookies of the lockout
+ *    bypass; the `onSessionsRevoked` hooks hear it (the two-factor plugin
+ *    deletes the trusted devices, the invitations plugin the account's
+ *    pending invitations);
+ * 3. `tokens`: the account's reset links, codes and tickets, its email
+ *    verification link or code, its email change link or code and any open
+ *    second-factor challenge;
+ * 4. `hooks`: the `onAccountDisabled` hooks, where plugins end what they hold
+ *    (API keys, provider tokens, a pending second-factor enrolment).
+ *
+ * A step that fails does not stop the ones after it; the call then throws
+ * `AccountStepError` naming the steps that failed, and is safe to repeat: a
+ * repeat finds the state written (`already`, the first reason kept) and runs
+ * every step again. Nothing ever re-enables the account but `enable`.
+ *
+ * `enable` voids the links and codes again (one minted by a request racing
+ * the disable), then clears the state. It restores nothing: sessions,
+ * links, trusted devices and keys stay ended, and the user signs in again.
+ * The email revert link and the hold on the old address are left alone: a
+ * revert only takes access away, so the owner can still undo a hijack.
+ *
+ * Guide: Build, "Closing accounts".
+ */
+import { PURPOSE } from './settings';
+import type { AuthCore } from '../core/auth-core';
+import { ACCOUNT_DISABLED_REVOCATION } from '../core/hooks';
+import type {
+  AuthUser,
+  DisabledAccount,
+  DisableAccountResult,
+  EnableAccountResult,
+  UserStore,
+} from '../ports/stores';
+import { describeError } from '../shared/describe-error';
+import { AccountStepError, AuthConfigError, type AccountStep } from '../shared/errors';
+import type { RequestMeta } from '../shared/meta';
+
+/** The token purposes a disabled account loses: every link and code that leads to a session or a password. */
+const VOIDED_ON_DISABLE: readonly string[] = [
+  PURPOSE.passwordReset,
+  PURPOSE.passwordResetTicket,
+  PURPOSE.emailVerification,
+  PURPOSE.emailChange,
+  PURPOSE.twoFactorChallenge,
+];
+
+/** A control character or a lone surrogate: refused in a reason, an actor or a user id. */
+const UNWRITABLE = /[\p{Cc}\p{Cs}]/u;
+
+/** The longest reason code `disable` takes. */
+const MAX_REASON_LENGTH = 100;
+
+/** The longest user id or actor the calls take. */
+const MAX_TEXT_LENGTH = 255;
+
+export interface DisableAccountInput {
+  readonly userId: string;
+  /**
+   * Your reason code (`banned`, `fraud_hold`, `dormant`): 1 to 100
+   * characters, no control characters. Stored with the state and written to
+   * the audit row; never in an answer to the user.
+   */
+  readonly reason: string;
+  /** Who is disabling it (your admin's id), for the state and the audit row. */
+  readonly actor?: string;
+  readonly meta?: RequestMeta;
+}
+
+export interface EnableAccountInput {
+  readonly userId: string;
+  /** Who is enabling it, for the audit row. */
+  readonly actor?: string;
+  readonly meta?: RequestMeta;
+}
+
+/** What `auth.accounts.status` answers, for a support page. */
+export type AccountStatus =
+  | { readonly disabled: false }
+  | ({ readonly disabled: true } & DisabledAccount);
+
+/** A user store with the disabled state methods. */
+type DisablingUserStore<U extends AuthUser> = UserStore<U> &
+  Required<Pick<UserStore<U>, 'findDisabled' | 'disableAccount' | 'enableAccount'>>;
+
+/** The user store, when it holds the disabled state; an `AuthConfigError` naming the call otherwise. */
+function disablingStore<U extends AuthUser, A>(
+  core: AuthCore<U, A>,
+  call: string,
+): DisablingUserStore<U> {
+  const users = core.users;
+
+  if (
+    typeof users.findDisabled !== 'function' ||
+    typeof users.disableAccount !== 'function' ||
+    typeof users.enableAccount !== 'function'
+  )
+    throw new AuthConfigError(
+      `accounts.${call} needs a user store with the disabled state (findDisabled, disableAccount, enableAccount)`,
+    );
+
+  return users as DisablingUserStore<U>;
+}
+
+function assertText(name: string, value: unknown, required: boolean, max = MAX_TEXT_LENGTH): void {
+  if (value === undefined && !required) return;
+
+  if (typeof value !== 'string' || value.length === 0 || value.length > max || UNWRITABLE.test(value))
+    throw new AuthConfigError(
+      `accounts: ${name} must be text of 1 to ${max} characters without control characters`,
+    );
+}
+
+/** Runs each step in order, every one even after one fails; throws once all ran. */
+async function runSteps<U extends AuthUser, A>(
+  core: AuthCore<U, A>,
+  userId: string,
+  steps: ReadonlyArray<readonly [AccountStep, () => Promise<void>]>,
+): Promise<void> {
+  const failures: { step: AccountStep; error: unknown }[] = [];
+
+  for (const [step, run] of steps) {
+    try {
+      await run();
+    } catch (error) {
+      core.logger.error('An account step failed; call again to finish', {
+        userId,
+        step,
+        error: describeError(error),
+      });
+
+      failures.push({ step, error });
+    }
+  }
+
+  if (failures.length > 0) throw new AccountStepError(userId, failures);
+}
+
+/** Every `onAccountDisabled` hook, each even after one throws; the first error is rethrown. */
+async function runDisableHooks<U extends AuthUser, A>(
+  core: AuthCore<U, A>,
+  userId: string,
+): Promise<void> {
+  let failure: { readonly error: unknown } | null = null;
+
+  for (const hook of core.hooks.onAccountDisabled) {
+    try {
+      await hook({ userId });
+    } catch (error) {
+      failure ??= { error };
+    }
+  }
+
+  if (failure) throw failure.error;
+}
+
+/**
+ * Closes the account and ends every credential it holds. Answers
+ * `{ result: 'disabled' }` when this call closed it, `'already'` when it was
+ * closed before (every step runs again, the first reason is kept) and
+ * `'missing'` when there is no such live user (nothing runs). Throws
+ * `AccountStepError` when a step failed: call it again.
+ */
+export async function disableAccount<U extends AuthUser, A>(
+  core: AuthCore<U, A>,
+  input: DisableAccountInput,
+): Promise<{ readonly result: DisableAccountResult }> {
+  const store = disablingStore(core, 'disable');
+
+  assertText('userId', input.userId, true);
+  assertText('reason', input.reason, true, MAX_REASON_LENGTH);
+  assertText('actor', input.actor, false);
+
+  const { userId } = input;
+  const actor = input.actor ?? null;
+
+  let result: DisableAccountResult;
+
+  try {
+    result = await store.disableAccount(userId, {
+      disabledAt: core.clock.now(),
+      reason: input.reason,
+      actor,
+    });
+  } catch (error) {
+    throw new AccountStepError(userId, [{ step: 'state', error }], { cause: error });
+  }
+
+  if (result === 'missing') return { result };
+
+  // The record of the closure, written before anything else can fail.
+  if (result === 'disabled')
+    await core.emit(
+      {
+        type: 'account.disabled',
+        userId,
+        data: { reason: input.reason, ...(actor === null ? {} : { actor }) },
+      },
+      input.meta,
+    );
+
+  await runSteps(core, userId, [
+    ['sessions', () => core.revokeAllSessions(userId, ACCOUNT_DISABLED_REVOCATION)],
+    ['tokens', () => core.tokens.revokeAll(userId, VOIDED_ON_DISABLE)],
+    ['hooks', () => runDisableHooks(core, userId)],
+  ]);
+
+  return { result };
+}
+
+/**
+ * Opens the account again. Restores nothing: the user signs in again.
+ * Answers `{ result: 'enabled' }`, `'already'` (it was not disabled) or
+ * `'missing'`. Throws `AccountStepError` when a step failed: call it again.
+ */
+export async function enableAccount<U extends AuthUser, A>(
+  core: AuthCore<U, A>,
+  input: EnableAccountInput,
+): Promise<{ readonly result: EnableAccountResult }> {
+  const store = disablingStore(core, 'enable');
+
+  assertText('userId', input.userId, true);
+  assertText('actor', input.actor, false);
+
+  const { userId } = input;
+
+  // Before the state clears: a link minted by a request that raced the
+  // disable dies here, while the account still refuses it.
+  await runSteps(core, userId, [
+    ['tokens', () => core.tokens.revokeAll(userId, VOIDED_ON_DISABLE)],
+  ]);
+
+  let result: EnableAccountResult;
+
+  try {
+    result = await store.enableAccount(userId);
+  } catch (error) {
+    throw new AccountStepError(userId, [{ step: 'state', error }], { cause: error });
+  }
+
+  if (result === 'enabled')
+    await core.emit(
+      {
+        type: 'account.enabled',
+        userId,
+        ...(input.actor === undefined ? {} : { data: { actor: input.actor } }),
+      },
+      input.meta,
+    );
+
+  return { result };
+}
+
+/** The account's state for a support page: enabled, or disabled since when, why and by whom. */
+export async function accountStatus<U extends AuthUser, A>(
+  core: AuthCore<U, A>,
+  userId: string,
+): Promise<AccountStatus> {
+  const store = disablingStore(core, 'status');
+  const state = await store.findDisabled(userId);
+
+  return state
+    ? { disabled: true, disabledAt: state.disabledAt, reason: state.reason, actor: state.actor }
+    : { disabled: false };
+}

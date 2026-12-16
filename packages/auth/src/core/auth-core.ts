@@ -5,6 +5,7 @@
 import type { Door } from './config';
 import type { CoreDependencies } from './dependencies';
 import {
+  DISABLED_REASON,
   firstRefusal,
   isSecuringReason,
   type HookLists,
@@ -55,6 +56,7 @@ type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K>
  * hand the password's account-wide slot back (`Throttle.signInCompleted`).
  */
 const SIGN_IN_VIAS: ReadonlySet<IssueVia> = new Set(['password', 'second-factor']);
+
 
 /** Vias that re-issue a session the user already holds: they must pass it as `inherit`. */
 const REISSUE_VIAS: ReadonlySet<IssueVia> = new Set([
@@ -180,6 +182,22 @@ export class AuthCore<U extends AuthUser, A> implements PluginContext<U, A> {
 
   isAddressHeld(email: NormalizedEmail): Promise<boolean> {
     return this.#deps.addressHeld(email);
+  }
+
+  /** Whether the user store can hold a disabled state (`findDisabled` and the writes). */
+  get disablingSupported(): boolean {
+    return typeof this.users.findDisabled === 'function';
+  }
+
+  async isAccountDisabled(userId: string): Promise<boolean> {
+    if (!this.users.findDisabled) return false;
+
+    return (await this.users.findDisabled(userId)) !== null;
+  }
+
+  /** Whether a sign-in of a disabled account, once every factor proved, answers `account_disabled`. */
+  get revealDisabled(): boolean {
+    return this.#deps.revealDisabled;
   }
 
   async findCredentialByEmail(email: NormalizedEmail): Promise<WithPasswordHash<U> | null> {
@@ -568,6 +586,14 @@ export class AuthCore<U extends AuthUser, A> implements PluginContext<U, A> {
     options: IssueOptions<A>,
     stage: { readonly reissueOf?: StoredSession<A>; readonly beforeChallenge?: true },
   ): Promise<AuthResult<A>> {
+    // A disabled account gets no session on any path, and runs no hook. An
+    // issue reads the state again after the hooks, behind the epoch.
+    if (await this.isAccountDisabled(user.id)) {
+      await this.#loginFailure(user, DISABLED_REASON, options);
+
+      return this.#disabledRefusal(options);
+    }
+
     // One object per run of the hooks, so a hook can tie what it computed in
     // `sessionAttributes` to this issue alone.
     const issue = {};
@@ -628,6 +654,22 @@ export class AuthCore<U extends AuthUser, A> implements PluginContext<U, A> {
     await this.#loginFailure(user, refusal.reason, options);
 
     return fail(refusal.code, refusal.reason);
+  }
+
+  /**
+   * The answer to an issue for a disabled account: `session_expired` for a
+   * re-issue (the session it replaces is gone), `account_disabled` for a
+   * sign-in with `accounts.revealDisabled` (every factor proved by now), and
+   * `invalid_credentials` otherwise, the answer of a wrong password.
+   */
+  #disabledRefusal(options: IssueOptions<A>): AuthFailure {
+    if (REISSUE_VIAS.has(options.via) || options.inherit !== undefined)
+      return fail('session_expired', DISABLED_REASON);
+
+    if (this.revealDisabled && SIGN_IN_VIAS.has(options.via))
+      return fail('account_disabled', DISABLED_REASON);
+
+    return fail('invalid_credentials', DISABLED_REASON);
   }
 
   /**
@@ -825,6 +867,21 @@ export class AuthCore<U extends AuthUser, A> implements PluginContext<U, A> {
     if (!admitted.ok) return admitted;
 
     const attributes = admitted.value;
+
+    // The disabled state once more, after the hooks, with the epoch read
+    // before it: a disable that lands after this read moves the epoch, and
+    // the mint is fenced. A revocation a hook made is behind the read, as it
+    // was behind the mint's own read.
+    if (this.disablingSupported) {
+      if (options.epoch === undefined)
+        options = { ...options, epoch: await this.#manager.readEpoch(user.id) };
+
+      if (await this.isAccountDisabled(user.id)) {
+        await this.#loginFailure(user, DISABLED_REASON, options);
+
+        return this.#disabledRefusal(options);
+      }
+    }
 
     if (onAdmitted) await onAdmitted();
 

@@ -156,6 +156,13 @@ export const RESULT_CODES = Object.freeze({
     message: 'Too many failed attempts. Sign-in is paused for now; try again later.',
     enumerationSafe: true,
   },
+  account_disabled: {
+    meaning:
+      'With `accounts.revealDisabled`, a sign-in of an account the app disabled (`auth.accounts.disable`), answered only once its password and second factor proved correct. Without the option the same sign-in answers `invalid_credentials`.',
+    flows: ['login', 'twoFactor.verifyChallenge'],
+    message: 'This account is closed. Contact support if you think this is a mistake.',
+    enumerationSafe: false,
+  },
   captcha_failed: {
     meaning: 'The captcha answer was refused.',
     flows: ['login', 'register', 'requestPasswordReset'],

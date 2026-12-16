@@ -10,6 +10,7 @@
  */
 import { publicUser, PURPOSE, resetAddress, type FlowSettings } from './settings';
 import type { AuthCore } from '../core/auth-core';
+import { DISABLED_REASON } from '../core/hooks';
 import type { PasswordResetJob } from '../core/config';
 import { sha256Hex } from '../crypto/hash';
 import { mailMeta } from '../ports/mail';
@@ -105,6 +106,14 @@ export async function processPasswordReset<U extends AuthUser, A>(
   }
 
   const user = view.value;
+
+  // A disabled account is sent nothing; the request was answered already,
+  // the same as for any address.
+  if (await core.isAccountDisabled(user.id)) {
+    await ignored(core, user.id, DISABLED_REASON, meta);
+
+    return;
+  }
 
   for (const hook of core.hooks.beforePasswordResetRequest) {
     const refusal = await hook({ user });

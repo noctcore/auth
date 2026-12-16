@@ -21,6 +21,7 @@
 import { permanentLockRefusal } from './permanent-lock';
 import { PURPOSE, type FlowSettings } from './settings';
 import type { AuthCore } from '../core/auth-core';
+import { DISABLED_REASON } from '../core/hooks';
 import type { IssuedSession } from '../core/plugin-context';
 import type { AuthUser, StoredSession } from '../ports/stores';
 import { fail, ok, type AuthResult } from '../shared/errors';
@@ -133,6 +134,7 @@ export async function requestEmailVerification<U extends AuthUser, A>(
   const user = await core.users.findById(input.session.userId);
 
   if (!user) return fail('session_expired', 'user_missing');
+  if (await core.isAccountDisabled(user.id)) return fail('session_expired', DISABLED_REASON);
   if (user.emailVerified) return ok({ sent: false });
 
   await sendVerification(core, settings, user, input.meta);
@@ -268,6 +270,16 @@ async function finish<U extends AuthUser, A>(
     );
 
     return fail('invalid_token', 'verification_address_changed');
+  }
+
+  // A disabled account verifies nothing, whenever its link or code was mailed.
+  if (await core.isAccountDisabled(user.id)) {
+    await core.emit(
+      { type: 'email.verification_failed', userId: user.id, reason: DISABLED_REASON },
+      meta,
+    );
+
+    return fail('invalid_token', `verification_${DISABLED_REASON}`);
   }
 
   const marked = await core.users.markEmailVerified(user.id, sentTo);

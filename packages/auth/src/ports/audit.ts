@@ -66,6 +66,14 @@ export type AuthEventType =
   | 'account.locked_permanently'
   /** An admin cleared the account's lock (`auth.lockout.clear`). */
   | 'account.lock_cleared'
+  /**
+   * `auth.accounts.disable` closed the account. `data.reason` is the app's
+   * reason code and `data.actor` the admin, when named: admin data, written
+   * here and never in an answer.
+   */
+  | 'account.disabled'
+  /** `auth.accounts.enable` opened the account again (`data.actor`: the admin, when named). */
+  | 'account.enabled'
   | 'rate_limit.exceeded'
   /**
    * A door in log mode (`throttle.doors`, `mode: 'log'`) would have refused:

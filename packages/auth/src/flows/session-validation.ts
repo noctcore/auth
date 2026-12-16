@@ -7,6 +7,7 @@
 import type { FlowSettings } from './settings';
 import type { AuthCore } from '../core/auth-core';
 import {
+  DISABLED_REASON,
   firstRefusal,
   refuse,
   type Refusal,
@@ -30,6 +31,17 @@ export async function validateRequest<U extends AuthUser, A>(
     return fail(
       'session_expired',
       result.reason === 'expired' ? 'session_past_expiry' : `session_${result.reason}`,
+    );
+
+  // `auth.accounts.disable` ends the sessions through the epoch; this read
+  // ends one a failed revocation left behind. Only with the disabled state
+  // in the user store.
+  if (await core.isAccountDisabled(result.session.userId))
+    return revokeRefused(
+      core,
+      result.session,
+      { code: 'session_expired', reason: DISABLED_REASON },
+      input.meta,
     );
 
   // Without hooks, nothing to copy: this runs on every request.

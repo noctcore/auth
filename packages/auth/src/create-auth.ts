@@ -15,6 +15,13 @@ import {
   type PasswordResetJob,
 } from './core/config';
 import { mergeHooks } from './core/hooks';
+import {
+  accountStatus,
+  disableAccount,
+  enableAccount,
+  type DisableAccountInput,
+  type EnableAccountInput,
+} from './flows/accounts';
 import type { PluginContext } from './core/plugin-context';
 import { checkPlugins, namespacePluginFlows, type PluginFlows } from './core/plugins';
 import { deriveKeys, toPreviousSecrets, toSecret } from './crypto/keys';
@@ -83,6 +90,33 @@ function assertRequiredConfig<U extends AuthUser, A, P extends readonly AuthPlug
   if (!config.mailer) throw new AuthConfigError('mailer is required');
 
   assertOptionalPorts(config);
+  assertDisabledState(config);
+}
+
+/**
+ * The disabled state is all three user store methods or none: a store that
+ * could write it but not read it would close accounts no flow refuses.
+ */
+function assertDisabledState<U extends AuthUser, A, P extends readonly AuthPlugin[]>(
+  config: AuthConfig<U, A, P>,
+): void {
+  const { users } = config.stores;
+
+  const present = (['findDisabled', 'disableAccount', 'enableAccount'] as const).filter(
+    (method) => typeof users[method] === 'function',
+  ).length;
+
+  if (present !== 0 && present !== 3)
+    throw new AuthConfigError(
+      'stores.users must have all of findDisabled, disableAccount and enableAccount, or none',
+    );
+
+  assertBoolean('accounts.revealDisabled', config.accounts?.revealDisabled);
+
+  if (config.accounts?.revealDisabled === true && present === 0)
+    throw new AuthConfigError(
+      'accounts.revealDisabled needs a user store with the disabled state (findDisabled, disableAccount, enableAccount)',
+    );
 }
 
 /**
@@ -299,6 +333,7 @@ export function createAuth<
     handleKeys,
     pluginKeys,
     freshAuthAgeMs: settings.freshAuthAgeMs,
+    revealDisabled: config.accounts?.revealDisabled === true,
     clock,
     random,
     logger,
@@ -433,6 +468,24 @@ export function createAuth<
        * Returns the state it found; audits `account.lock_cleared` when it lifted one.
        */
       clear: (input: LockTarget & { meta: RequestMeta }) => clearLock(core, input),
+    },
+    /**
+     * Closing accounts for now and opening them again. Admin-only: they trust
+     * the caller. Needs a user store with the disabled state.
+     */
+    accounts: {
+      /**
+       * Closes the account and ends every credential it holds: sessions (and
+       * device cookies), reset, verification and email change links and
+       * codes, and what plugins hold (`onAccountDisabled`). Every flow then
+       * refuses it. Safe to repeat; throws `AccountStepError` naming a failed
+       * step, for the caller to call again.
+       */
+      disable: (input: DisableAccountInput) => disableAccount(core, input),
+      /** Opens the account again. Restores nothing: the user signs in again. */
+      enable: (input: EnableAccountInput) => enableAccount(core, input),
+      /** For a support page: enabled, or disabled since when, why and by whom. */
+      status: (userId: string) => accountStatus(core, userId),
     },
     sessions: {
       /** The caller's live sessions, newest activity first, each named by its public `handle`. */
