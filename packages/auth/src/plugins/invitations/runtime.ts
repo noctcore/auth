@@ -110,23 +110,24 @@ export async function refused(
 }
 
 /**
- * The inviter's session, read live, of an account the app has not disabled:
- * null when it acts, else the `session_expired` refusal. Runs before any
- * count or write, so a revoked session, or one of a disabled account that its
- * revocation missed or that a request raced, creates and revokes nothing.
+ * The acting session, checked by `requireActingSession`: null when it is
+ * live and its account open, else the `session_expired` refusal (reason
+ * `session_not_live` or `disabled_account`). Runs before any count or write,
+ * so a revoked session, or one of a disabled account that its revocation
+ * missed, creates, revokes and accepts nothing. A request that read the
+ * account as open before the disabled state was written is not stopped here.
  */
 export async function deadActor<A>(
   r: Runtime,
   session: StoredSession<A>,
   meta: RequestMeta,
 ): Promise<AuthFailure | null> {
-  const live = await r.core.sessions.findActive(session.id);
+  const acting = await r.core.requireActingSession(session);
 
-  if (live?.userId !== session.userId)
-    return refused(r, 'session_expired', 'session_not_live', session.userId, meta);
+  if (acting.ok) return null;
 
-  if (await r.core.isAccountDisabled(session.userId))
-    return refused(r, 'session_expired', DISABLED_REASON, session.userId, meta);
+  // The plugin's own reason for a session that is not live, kept as it was.
+  const reason = acting.reason === DISABLED_REASON ? DISABLED_REASON : 'session_not_live';
 
-  return null;
+  return refused(r, 'session_expired', reason, session.userId, meta);
 }

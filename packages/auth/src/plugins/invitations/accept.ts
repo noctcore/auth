@@ -4,7 +4,9 @@
  *
  * - `accept` needs a session, unless `acceptWithoutSession` is on and the
  *   caller passes `session: null`: then the account is the one holding the
- *   invited address. Either way that account's address must be verified and
+ *   invited address. A session is read live with the account's disabled
+ *   state (`requireActingSession`) once the token is found, so a revoked session, or one of a
+ *   disabled account its revocation missed, accepts nothing. Either way that account's address must be verified and
  *   equal the invited one (both normalised); otherwise nothing is spent. An
  *   unverified account is never attached, which stops an attacker who
  *   registered the address first (pre-hijacking) from collecting the
@@ -37,6 +39,7 @@ import { ok, type AuthResult } from '../../shared/errors';
 import type { RequestMeta } from '../../shared/meta';
 import {
   allowed,
+  deadActor,
   limit,
   refused,
   view,
@@ -92,6 +95,12 @@ export async function acceptInvitation<A>(
       meta,
     );
 
+  // After the token checks, so every token that is not a live invitation
+  // answers the same; before the account is read or anything is spent.
+  const dead = session ? await deadActor(r, session, meta) : null;
+
+  if (dead) return dead;
+
   const account = session
     ? await r.core.users.findById(session.userId)
     : await holderOf(r, invitation);
@@ -108,7 +117,8 @@ export async function acceptInvitation<A>(
 
   const user = frozen.value;
 
-  // A disabled account joins nothing: the answer of a missing one.
+  // A disabled account joins nothing: the answer of a missing one. Only the
+  // holder found without a session can be one here.
   if (await r.core.isAccountDisabled(user.id))
     return refused(r, 'forbidden', DISABLED_REASON, session?.userId ?? null, meta);
 

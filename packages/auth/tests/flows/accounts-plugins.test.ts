@@ -392,6 +392,29 @@ describe('accounts.disable and the invitations plugin', () => {
     },
   );
 
+  it('an account whose state was written alone accepts nothing, from a session or without one', async () => {
+    const t = invitationApp({ acceptWithoutSession: true });
+    const inviter = await t.user({ canInvite: true });
+    const invited = await t.user({ email: 'grace@example.com' });
+    const { token } = await t.invite(inviter, 'grace@example.com');
+
+    await stateOnly(t, invited.userId);
+
+    expect(
+      await t.auth.invitations.accept({ session: invited.session, token, meta: meta() }),
+    ).toEqual({ ok: false, code: 'session_expired', reason: 'disabled_account' });
+
+    // Without a session: the answer of a missing account.
+    expect(await t.auth.invitations.accept({ session: null, token, meta: meta() })).toEqual({
+      ok: false,
+      code: 'forbidden',
+      reason: 'disabled_account',
+    });
+
+    expect(await t.store.listByScope(INVITE_SCOPE, t.clock.now())).toHaveLength(1);
+    expect(t.onAccept).not.toHaveBeenCalled();
+  });
+
   it('a session of an account whose state was written alone creates, lists and revokes no invitation', async () => {
     const t = invitationApp();
     const inviter = await t.user({ canInvite: true });
