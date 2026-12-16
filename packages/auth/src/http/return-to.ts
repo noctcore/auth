@@ -17,18 +17,26 @@
  * values (`//evil.example`), backslashes (`/\evil.example`), control
  * characters (the parser drops a tab, so `/\t/evil.example` would become
  * `//evil.example`), schemes other than `http` and `https` (`javascript:`,
- * `data:`), user info (`https://app.example@evil.example`), encoded slashes,
+ * `data:`), user info (`https://app.example@evil.example`), more than two
+ * slashes after the scheme (`https:///user@docs.example`), encoded slashes,
  * backslashes, control characters and percent signs in the path (a server
- * that decodes the path once more would see `//evil.example`), paths that
+ * that decodes the path once more would see `//evil.example`), a path that
+ * does not decode as UTF-8 (a lone `%`, an overlong `%c0%af`), paths that
  * normalise to a leading `//`, values without a leading `/` or a scheme, and
  * values longer than `MAX_LENGTH`.
+ *
+ * `MAX_LENGTH` limits the value that arrives. The target can be longer: the
+ * parser percent-encodes characters such as spaces and non-ASCII letters.
  *
  * The origin comes from the options only, never from the `Host` or
  * `X-Forwarded-Host` header: a request can name any host it likes there.
  */
 import { AuthConfigError } from '../shared/errors';
 
-/** The longest return location accepted, in UTF-16 code units. */
+/**
+ * The longest return location accepted, in UTF-16 code units of the input.
+ * The returned target can be longer once the parser percent-encodes it.
+ */
 const MAX_LENGTH = 1024;
 /** An encoded slash, backslash, percent sign or control character in a path. */
 const ENCODED = /%(?:2f|5c|25|[01][0-9a-f]|7f)/iu;
@@ -76,21 +84,45 @@ function parsePath(value: string, origin: string): URL | null {
 
 /**
  * The value as an absolute `http` or `https` URL without user info; else
- * null. User info is read from the raw authority: `https://@evil.example`
- * parses to an empty user name, so only the raw `@` shows it was there.
+ * null. Exactly two slashes must follow the scheme: the parser skips any
+ * extra ones (`https:///user@host` is `https://user@host`). User info is
+ * refused from the parsed URL, and then from the raw authority, because
+ * `https://@evil.example` parses to an empty user name and only the raw `@`
+ * shows it was there.
  */
 function parseAbsolute(value: string): URL | null {
   if (!ABSOLUTE.test(value)) return null;
 
   const rest = value.slice(value.indexOf('//') + 2);
-  const authority = rest.slice(0, rest.search(/[/?#]|$/u));
 
-  if (authority.includes('@')) return null;
+  if (rest.startsWith('/')) return null;
+
+  let url: URL;
 
   try {
-    return new URL(value);
+    url = new URL(value);
   } catch {
     return null;
+  }
+
+  if (url.username !== '' || url.password !== '') return null;
+
+  return rest.slice(0, rest.search(/[/?#]|$/u)).includes('@') ? null : url;
+}
+
+/**
+ * True when the path does not decode as UTF-8: a `%` without two hex digits
+ * after it (`/%%32%66` is `/%2f` to a server that decodes it once more) or an
+ * overlong or otherwise invalid byte sequence (`%c0%af`, which a lax decoder
+ * reads as `/`).
+ */
+function badPercent(pathname: string): boolean {
+  try {
+    decodeURIComponent(pathname);
+
+    return false;
+  } catch {
+    return true;
   }
 }
 
@@ -122,7 +154,8 @@ export function checkReturnTo(
   // Dot segments can resolve `/..//evil.example` to `//evil.example`, which a
   // browser reads as another host; an encoded slash becomes one for a server
   // that decodes the path again.
-  if (url.pathname.startsWith('//') || ENCODED.test(url.pathname)) return null;
+  if (url.pathname.startsWith('//') || ENCODED.test(url.pathname) || badPercent(url.pathname))
+    return null;
 
   return url;
 }

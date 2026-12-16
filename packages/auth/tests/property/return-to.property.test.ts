@@ -30,6 +30,10 @@ const piece = fc.constantFrom(
   '%5c',
   '%25',
   '%2e',
+  '%',
+  '%%32%66',
+  '%c0%af',
+  '%e0%80%af',
   '%09',
   '\t',
   '\n',
@@ -80,8 +84,25 @@ const shaped = fc
     [start, dots.map((d) => `/${d}`).join(''), slashes, host, ...rest].join(''),
   );
 
+/**
+ * An absolute URL with one to four slashes after the scheme, in any case,
+ * and user info: the parser skips extra slashes and still reads the user info.
+ */
+const withUserInfo = fc
+  .tuple(
+    fc.constantFrom('https:', 'HTTPS:', 'hTtPs:', 'http:', 'HTTP:'),
+    fc.integer({ min: 1, max: 4 }),
+    fc.constantFrom('', '@', 'user@', 'user:pass@', ':pass@', 'u:p@', 'evil.example@'),
+    fc.constantFrom('docs.example', 'app.example', 'evil.example'),
+    fc.constantFrom('', '/', '/x', '/x?y=1#z'),
+  )
+  .map(
+    ([scheme, slashes, info, host, path]) => `${scheme}${'/'.repeat(slashes)}${info}${host}${path}`,
+  );
+
 const payload = fc.oneof(
   shaped,
+  withUserInfo,
   fc.array(piece, { maxLength: 12 }).map((parts) => parts.join('')),
   fc.string({ unit: 'binary', maxLength: 64 }),
   fc.webUrl({ withQueryParameters: true, withFragments: true }),
@@ -97,6 +118,14 @@ describe('return-to check', () => {
 
         // A target is a URL on the allowed origin, or a path that cannot name a host.
         expect(target.startsWith(`${ALLOWED}/`) || /^\/(?![/\\])[^\\]*$/u.test(target)).toBe(true);
+
+        // No target carries user info, whatever the slashes before it.
+        const resolved = new URL(target, ORIGIN);
+
+        expect(resolved.username + resolved.password).toBe('');
+
+        // Its path decodes as UTF-8: no lone `%` and no overlong byte a lax decoder reads as `/`.
+        expect(() => decodeURIComponent(resolved.pathname)).not.toThrow();
       }),
       runs(),
     );
