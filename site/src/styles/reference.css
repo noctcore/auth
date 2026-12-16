@@ -63,6 +63,12 @@
   width: 18%;
 }
 
+/* The result code tables: a long code, and a message or a list of reasons. */
+.nc-ref--codes thead th:nth-child(1),
+.nc-ref--codes thead th:nth-child(2) {
+  width: 30%;
+}
+
 .sl-markdown-content .nc-ref :is(th, td) {
   padding-block: 0.65rem;
   padding-inline: 0.75rem;
