@@ -29,7 +29,7 @@ describe('result codes on the troubleshooting page', () => {
   it(
     'names only audit reasons the package writes, read from its types',
     () => {
-      // The walk of attack A209: every reason a failure can carry, as a
+      // The walk of attack A211: every reason a failure can carry, as a
       // literal or a pattern (`rate_limited:<door>` is filled in at run time).
       const { patterns } = auditReasons();
       const unknown = Object.entries(troubleshooting).flatMap(([code, row]) =>
