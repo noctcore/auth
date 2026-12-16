@@ -2,7 +2,7 @@
 // for, the dummy work for a value nothing reads, its startup checks, and a
 // sign-in that turns an imported hash into the current format. The attacks
 // (72-byte bcrypt, timing, malformed rows, a failed rehash write, the event
-// loop) are A211.
+// loop) are A210.
 import { describe, expect, it, vi } from 'vitest';
 
 import {

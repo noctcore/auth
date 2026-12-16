@@ -1,6 +1,6 @@
 // The bcrypt verifier: known answers from reference implementations, the
 // 72-byte and NUL refusals, strict format detection, its options and the
-// event loop during a verify. The attacks through sign-in are A211.
+// event loop during a verify. The attacks through sign-in are A210.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { PI_HEX } from '../../src/legacy-hashes/blowfish-pi';

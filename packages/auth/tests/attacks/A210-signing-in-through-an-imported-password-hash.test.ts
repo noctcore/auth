@@ -1,4 +1,4 @@
-// A211: signing in through an imported password hash.
+// A210: signing in through an imported password hash.
 //
 // An app that imported users from another system keeps their old hashes until
 // each one signs in. The attacker targets that window: the first 72 bytes of a
@@ -75,7 +75,7 @@ function app(overrides: Parameters<typeof setup>[0] = {}) {
   return { ...env, verified, importUser, login };
 }
 
-describe('A211: signing in through an imported password hash', () => {
+describe('A210: signing in through an imported password hash', () => {
   it('probe A: the first 72 bytes of a longer bcrypt password, and longer ones sharing them, are refused', async () => {
     const env = app();
 

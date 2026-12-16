@@ -144,7 +144,7 @@ What happens, and why it is safe:
 
   On Cloudflare's deployed Workers, Web Crypto refuses PBKDF2 above 100,000 iterations, and the verifier then refuses the hash instead of running the count in JavaScript (seconds of CPU per attempt): set `pbkdf2Verifier({ maxIterations: 100_000 })` there, and put the rows above it on the reset list. Workers' CPU limit also caps how high a bcrypt cost can go. Keep a rate limit on login in front of all of it, and end the window (below) so the cost goes away.
 
-The attack tests for all of this are [A211](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A211-signing-in-through-an-imported-password-hash.test.ts), and each verifier is held to known-answer vectors from a reference implementation of its format.
+The attack tests for all of this are [A210](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A210-signing-in-through-an-imported-password-hash.test.ts), and each verifier is held to known-answer vectors from a reference implementation of its format.
 
 <Aside type="caution" title="Five limits of an old format">
   The flows hand the hasher the **NFC-normalised** password, so an old hash made from a password in
