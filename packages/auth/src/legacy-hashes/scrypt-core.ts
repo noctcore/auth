@@ -204,12 +204,33 @@ export function findNativeScrypt(host: unknown = globalThis): NativeScrypt | und
   }
 }
 
+/** Node's maxmem for `parameters`, as `scryptWith` passes it: room for ROMix's array and the block beside it. */
+const nativeMaxmem = (parameters: ScryptParameters): number =>
+  2 * scryptMemory(parameters) + 1024 * 1024;
+
+/**
+ * Whether OpenSSL's scrypt runs `parameters` under the `maxmem` `scryptWith`
+ * gives it: N below 2^(16r), r * p below 2^30, and 128 * r * (N + 2 + p)
+ * bytes within maxmem. A row outside these makes the native call throw
+ * whatever the runtime's memory, so it says nothing about the native scrypt
+ * and is computed in JavaScript from the start.
+ */
+export function nativeAcceptsScrypt(parameters: ScryptParameters): boolean {
+  const { cost, blockSize, parallelism } = parameters;
+
+  return (
+    16 * blockSize > Math.log2(cost) &&
+    blockSize * parallelism < 2 ** 30 &&
+    128 * blockSize * (cost + 2 + parallelism) <= nativeMaxmem(parameters)
+  );
+}
+
 /**
  * scrypt through `native` when given, and in JavaScript when there is none or
  * it fails (a runtime that caps its memory lower than the verifier's bound).
  * The JavaScript runs through `bound` when one is given, so a fallback that
  * only happens at run time still takes a place under the caller's bound.
- * `onNativeFailure` is called when `native` fails, before the JavaScript runs.
+ * `onNativeFailure` is called with the error when `native` fails, before the JavaScript runs.
  */
 export async function scryptWith(
   native: NativeScrypt | undefined,
@@ -218,7 +239,7 @@ export async function scryptWith(
   parameters: ScryptParameters,
   length: number,
   bound: <T>(work: () => Promise<T>) => Promise<T> = (work) => work(),
-  onNativeFailure?: () => void,
+  onNativeFailure?: (error: unknown) => void,
 ): Promise<Uint8Array> {
   if (native) {
     try {
@@ -232,14 +253,14 @@ export async function scryptWith(
             r: parameters.blockSize,
             p: parameters.parallelism,
             // Room for ROMix's array and the block the native code keeps beside it.
-            maxmem: 2 * scryptMemory(parameters) + 1024 * 1024,
+            maxmem: nativeMaxmem(parameters),
           },
           (error, key) => (error ? reject(error) : resolve(new Uint8Array(key))),
         );
       });
-    } catch {
+    } catch (error) {
       // Computed below instead, to the same bytes.
-      onNativeFailure?.();
+      onNativeFailure?.(error);
     }
   }
 

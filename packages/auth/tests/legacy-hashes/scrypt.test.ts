@@ -6,6 +6,7 @@ import { scryptVerifier } from '../../src/legacy-hashes';
 import { encodeLowerHex, utf8 } from '../../src/legacy-hashes/encoding';
 import {
   findNativeScrypt,
+  nativeAcceptsScrypt,
   type NativeScrypt,
   scrypt,
   scryptWith,
@@ -364,6 +365,60 @@ describe('scrypt: a native scrypt that fails at run time', () => {
     expect(calls).toHaveLength(1);
   });
 
+  it('spends the logged line only on a verifier that has a logger', async () => {
+    const { native } = failing();
+    const fresh = await freshWith(native);
+    const warn = vi.fn();
+    const quiet = fresh.scryptVerifier();
+    const loud = fresh.scryptVerifier();
+
+    loud.useLogger?.({ warn, error: () => undefined });
+    expect(await quiet.verify(phc.hash, phc.password)).toBe(true);
+    // A verifier without a logger flips the module but does not spend the line.
+    expect(warn).not.toHaveBeenCalled();
+
+    const other = fresh.scryptVerifier();
+
+    other.useLogger?.({ warn, error: () => undefined });
+    expect(loud.runsOnJavaScript?.(phc.hash)).toBe(true);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('logs once, naming N, r and p and never the hash or password', async () => {
+    const { native } = failing();
+    const fresh = await freshWith(native);
+    const warn = vi.fn();
+    const verifier = fresh.scryptVerifier();
+
+    verifier.useLogger?.({ warn, error: () => undefined });
+    await verifier.verify(phc.hash, phc.password);
+    await verifier.verify(phc.hash, 'wrong');
+
+    expect(warn).toHaveBeenCalledTimes(1);
+
+    const [message, fields] = warn.mock.calls[0] as [string, Record<string, unknown>];
+
+    expect(Object.keys(fields).sort()).toStrictEqual(['blockSize', 'cost', 'error', 'parallelism']);
+    expect(fields['error']).toBe('Error');
+    expect(JSON.stringify([message, fields])).not.toContain(phc.password);
+    expect(JSON.stringify([message, fields])).not.toContain(phc.hash);
+  });
+
+  it('survives a logger that throws', async () => {
+    const { native } = failing();
+    const fresh = await freshWith(native);
+    const verifier = fresh.scryptVerifier();
+
+    verifier.useLogger?.({
+      warn: () => {
+        throw new Error('log sink down');
+      },
+      error: () => undefined,
+    });
+
+    expect(await verifier.verify(phc.hash, phc.password)).toBe(true);
+  });
+
   it('keeps reporting a place-free native verify while the native scrypt works', async () => {
     const fresh = await freshWith((_p, _s, length, _o, done) => done(null, new Uint8Array(length)));
     const verifier = fresh.scryptVerifier();
@@ -395,5 +450,88 @@ describe('scrypt: a native scrypt that fails at run time', () => {
     expect(hasher.admit?.(phc.hash)).toBeNull();
     expect(await place?.verify(phc.password)).toBe(true);
     expect(hasher.admit?.(phc.hash)).toBeTruthy();
+  });
+});
+
+describe('scrypt: rows the native scrypt refuses for their parameters', () => {
+  const b64 = (n: number, fill: number) =>
+    Buffer.alloc(n, fill).toString('base64').replace(/=+$/u, '');
+
+  // OpenSSL needs N below 2^(16r): ln=16 with r=1 is refused whatever maxmem is.
+  const odd = `$scrypt$ln=16,r=1,p=1$${b64(16, 1)}$${b64(32, 2)}`;
+  const normal = `$scrypt$ln=14,r=8,p=1$${b64(16, 3)}$${b64(32, 4)}`;
+
+  afterEach(() => vi.resetModules());
+
+  it('computes them in JavaScript from the start and leaves every other row native', async () => {
+    vi.resetModules();
+
+    const { scryptVerifier: make, migratingHasher } = await import('../../src/legacy-hashes');
+    const real = make();
+
+    const hasher = migratingHasher({
+      current: plainHasher(),
+      legacy: [real],
+      maxConcurrentVerifies: 1,
+      maxQueuedVerifies: 4,
+      maxVerifiesPerAccount: 1,
+    });
+
+    // The real native scrypt, on a runtime that has one: the odd row takes a place, the normal one does not.
+    const native = findNativeScrypt() !== undefined;
+
+    expect(real.runsOnJavaScript?.(odd)).toBe(true);
+    expect(real.runsOnJavaScript?.(normal)).toBe(!native);
+    expect(await hasher.verify(odd, 'attacker-guess')).toBe(false);
+
+    // One wrong sign-in on the odd row decided nothing for the process.
+    expect(real.runsOnJavaScript?.(normal)).toBe(!native);
+    expect(hasher.admit?.(odd)).toBeTruthy();
+    expect(hasher.admit?.(odd)).toBeNull();
+
+    expect(hasher.admit?.(normal) === undefined).toBe(native);
+  });
+
+  it('mirrors the native rules: N below 2^(16r), r * p below 2^30, memory within maxmem', () => {
+    expect(nativeAcceptsScrypt({ cost: 2 ** 14, blockSize: 8, parallelism: 1 })).toBe(true);
+    expect(nativeAcceptsScrypt({ cost: 2 ** 16, blockSize: 1, parallelism: 1 })).toBe(false);
+    expect(nativeAcceptsScrypt({ cost: 2 ** 15, blockSize: 1, parallelism: 1 })).toBe(true);
+    expect(nativeAcceptsScrypt({ cost: 2, blockSize: 2 ** 10, parallelism: 2 ** 20 })).toBe(false);
+    // Memory past maxmem: N = 2 with a huge p leaves no room for the p blocks.
+    expect(nativeAcceptsScrypt({ cost: 2, blockSize: 9999, parallelism: 16 })).toBe(false);
+  });
+
+  it('agrees with the real native scrypt on the cases it names', async () => {
+    const native = findNativeScrypt();
+
+    if (!native) return;
+
+    for (const parameters of [
+      { cost: 2 ** 16, blockSize: 1, parallelism: 1 },
+      { cost: 2 ** 15, blockSize: 1, parallelism: 1 },
+      { cost: 2 ** 14, blockSize: 8, parallelism: 1 },
+      { cost: 2, blockSize: 9999, parallelism: 16 },
+    ]) {
+      const refused = await new Promise<boolean>((resolve) => {
+        try {
+          native(
+            utf8('p'),
+            utf8('saltsalt'),
+            32,
+            {
+              N: parameters.cost,
+              r: parameters.blockSize,
+              p: parameters.parallelism,
+              maxmem: 2 * 128 * parameters.blockSize * parameters.cost + 1024 * 1024,
+            },
+            (error) => resolve(error !== null),
+          );
+        } catch {
+          resolve(true);
+        }
+      });
+
+      expect(refused).toBe(!nativeAcceptsScrypt(parameters));
+    }
   });
 });
