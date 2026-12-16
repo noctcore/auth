@@ -58,9 +58,10 @@
 // source writes (a `fail` call, an object literal with a `reason`, a `code`
 // or a spread written where a failure is expected, and any object literal
 // outside the bodies of `fail` and `refuse` whose own type has a `code` and
-// a `reason`, such as one held in an untyped `const` and then returned) is
-// worked out as code and reason together: a parameter is read from each call of its
-// function, the same call for every parameter; a failure read from a call
+// a `reason`, such as one held in an untyped `const` and then returned; a
+// refusal only where a failure is built from it) is worked out as code and
+// reason together: a parameter is read from each call of its function,
+// the same call for every parameter; a failure read from a call
 // (`parsed.reason`, `refusal.code`) is followed into the returns of the
 // function called, or of the class method behind an interface member, with
 // one choice for every read of one value; a spread (`{ ...parsed, code }`)
@@ -88,7 +89,8 @@
 // reported as unpaired, and the tests fail on it: a callback, a list it
 // cannot name, an interface method no class implements, a string of a type
 // that is not made of literals, a failure behind a type parameter (also
-// awaited, as in `Promise<T>`), `unknown`, `any` or `object`, a loop variable (`for (let x of list)`) or a
+// awaited, as in `Promise<T>`), `unknown`, `any` or `object`, a loop
+// variable (`for (let x of list)`) or a
 // `let` never given a value, and a spread of hooks that is no literal
 // written in place. A template part it cannot follow matches anything, as
 // above. The one reviewed exception is RECODED_BY_EVERY_CALLER: its calls
@@ -813,7 +815,9 @@ export function auditReasons(extra: readonly string[] = []): AuditReasons {
   // A failure literal built where no failure is expected (held in an untyped
   // `const`, then returned): its reason was walked where it was written, so
   // the walk above stops at it, but its code is paired. Any object literal
-  // whose own type has a `code` and a `reason` (written or spread) is.
+  // whose own type has a `code` and a `reason` (written or spread), outside
+  // the bodies of `fail` and `refuse`, is pushed for pairing; a `Refusal`
+  // literal is then paired only where a failure is built from it.
   for (const object of objects)
     if (
       !insideDoor(object) &&
