@@ -271,7 +271,7 @@ describe.skipIf(!servicesUp)('the link pages in a browser', () => {
     expect(names.some((name) => name.includes('two-factor'))).toBe(true);
   });
 
-  it('does not follow a return path that leaves the origin', async () => {
+  it('sends a return path that would leave the origin to the fallback on this origin', async () => {
     const { user, secret } = await withTwoFactor('hostile');
 
     const hostile = [
@@ -297,13 +297,11 @@ describe.skipIf(!servicesUp)('the link pages in a browser', () => {
 
       await page.fill('#f-code', nextCode(secret));
       await page.click('button[data-action="0"]');
-      await status(page, 'You are signed in');
-      await page.waitForTimeout(500);
+      // safeReturnTo turned the value into the fallback, `/` on this origin.
+      await page.waitForURL(`${app.base}/`);
       await shot(page, `second-factor-hostile-${index}`);
 
-      expect(page.url().startsWith(app.base)).toBe(true);
-      expect(new URL(page.url()).pathname).toBe('/sign-in/second-factor');
-      expect(problems).toEqual([]);
+      noPolicyViolation(problems);
     }
   });
 

@@ -1,4 +1,5 @@
 import {
+  returnToCheck,
   serializeCookie,
   toPublicError,
   type CookieSpec,
@@ -21,6 +22,20 @@ const redirect = (location: string, cookies: CookieSpec[] = []): Redirect => ({
   location,
   setCookie: cookies.map(serializeCookie),
 });
+
+/**
+ * A path on this app's origin (`safeReturnTo` rules: parsed against the
+ * configured origin, never the Host header), then your own allowlist again,
+ * the same one the plugin was given.
+ */
+const sameOrigin = returnToCheck({ origin: 'https://app.example', fallback: '/app/' });
+
+function safePath(value: unknown): string {
+  const path = sameOrigin(value);
+  const { pathname } = new URL(path, 'https://app.example');
+
+  return pathname === '/settings' || pathname.startsWith('/app/') ? path : '/app/';
+}
 
 /** GET /auth/:provider?returnTo=/settings */
 export async function start(
@@ -94,11 +109,6 @@ export async function finishChallenge(
   const { cookie, deviceCookie } = result.value.session;
 
   return redirect(safePath(body.returnTo), [cookie, deviceCookie]);
-}
-
-/** Your own allowlist again, the same one the plugin was given. */
-function safePath(path: string): string {
-  return path === '/settings' || path.startsWith('/app/') ? path : '/app/';
 }
 
 /** POST /account/providers/:provider/link, signed in with fresh authentication. */

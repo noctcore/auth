@@ -12,9 +12,10 @@
 // The device-approval route (routes/device-code.ts) and the email change
 // (routes/email-change.ts) pass a `second_factor` code to the flows, which
 // accept a code or a step-up held by the session.
+import { safeReturnTo } from '@noctcore/auth';
 import type { ChallengeProof, SecondFactorProof } from '@noctcore/auth/two-factor';
 import { failure, noSession, send, sendPage, str } from '../http';
-import { renderPage, sameOriginPath, type PageSpec } from '../pages';
+import { renderPage, type PageSpec } from '../pages';
 import type { App, Route } from '../types';
 
 /**
@@ -194,10 +195,16 @@ export function twoFactorRoutes({ auth, csrf, options }: App): Route[] {
     {
       method: 'GET',
       path: '/sign-in/second-factor',
-      // `returnTo` is dropped unless it is a path on this origin, and the page
-      // checks it again before it navigates.
+      // `returnTo` goes through the core's `safeReturnTo`: a path on this
+      // origin, or the fallback `/`. The page checks it again before it
+      // navigates.
       handler: ({ res, url }) => {
-        const redirectTo = sameOriginPath(url.searchParams.get('returnTo'), options.origin);
+        const returnTo = url.searchParams.get('returnTo');
+
+        const redirectTo =
+          returnTo === null
+            ? null
+            : safeReturnTo(returnTo, { origin: options.origin, fallback: '/' });
 
         return sendPage(res, (nonce) =>
           renderPage(

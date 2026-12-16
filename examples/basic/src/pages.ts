@@ -27,53 +27,10 @@ export interface PageSpec {
   /** Shown after an action succeeds. */
   readonly done: string;
   /**
-   * A path on this origin to go to after success. Set it only from
-   * `sameOriginPath`; the page checks it again before it navigates.
+   * A path on this origin to go to after success. Set it only from the
+   * core's `safeReturnTo`; the page checks it again before it navigates.
    */
   readonly redirectTo?: string;
-}
-
-function hasControlOrBackslash(value: string): boolean {
-  for (let i = 0; i < value.length; i++) {
-    const code = value.charCodeAt(i);
-
-    if (code < 0x20 || code === 0x7f || code === 0x5c) return true;
-  }
-
-  return false;
-}
-
-/**
- * True for a normalized path that is a plain same-origin path: one `/`, then
- * not another `/` or a backslash. Dot segments are resolved before this is
- * asked, so `/..//evil.com` (which normalizes to `//evil.com`, a
- * protocol-relative URL) fails here even though the input looked fine.
- */
-function isPlainPath(path: string): boolean {
-  return path === '/' || /^\/[^/\\]/u.test(path);
-}
-
-/**
- * The path (with its query and fragment) when `value` is a path on `origin`,
- * else null. The input must start with one `/`, hold no control character
- * (the URL parser drops a tab or newline, so `/\t/evil.com` would become
- * `//evil.com`), no backslash and no encoded slash or backslash. The returned
- * value is the normalized path and is checked itself: it never starts with
- * `//`, so it is safe as a redirect target on the same origin.
- */
-export function sameOriginPath(value: string | null | undefined, origin: string): string | null {
-  if (!value?.startsWith('/') || hasControlOrBackslash(value) || /%(?:2f|5c)/iu.test(value))
-    return null;
-
-  try {
-    const url = new URL(value, origin);
-
-    if (url.origin !== new URL(origin).origin || !isPlainPath(url.pathname)) return null;
-
-    return `${url.pathname}${url.search}${url.hash}`;
-  } catch {
-    return null;
-  }
 }
 
 const escapeHtml = (text: string) =>
@@ -113,7 +70,7 @@ const SCRIPT = `
     return;
   }
 
-  // The same rule as sameOriginPath in src/pages.ts, checked on the normalized path.
+  // A second check of what safeReturnTo let through, on the normalized path.
   const target = () => {
     const path = spec.redirectTo;
 

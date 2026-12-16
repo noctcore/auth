@@ -1,6 +1,9 @@
+import { ServerResponse } from 'node:http';
 import { runInNewContext, Script } from 'node:vm';
 import { describe, expect, it } from 'vitest';
-import { renderPage, sameOriginPath, type PageSpec } from '../src/pages';
+import { renderPage, type PageSpec } from '../src/pages';
+import { twoFactorRoutes } from '../src/routes/two-factor';
+import type { App } from '../src/types';
 
 const spec: PageSpec = {
   title: 'Title <b>&"',
@@ -122,14 +125,39 @@ const ACCEPTED: [string, string][] = [
   ['/app/?tab=2#x', '/app/?tab=2#x'],
 ];
 
+/** The `redirectTo` the second-factor page is served with for `?returnTo=value`. */
+function served(value: string | null): unknown {
+  const route = twoFactorRoutes({ options: { origin: ORIGIN } } as unknown as App).find(
+    (r) => r.path === '/sign-in/second-factor',
+  );
+
+  const res = new ServerResponse({ method: 'GET', headers: {} } as never);
+  let body = '';
+
+  res.end = ((chunk: string) => {
+    body = chunk;
+
+    return res;
+  }) as never;
+
+  const url = new URL('/sign-in/second-factor', ORIGIN);
+
+  if (value !== null) url.searchParams.set('returnTo', value);
+
+  void route?.handler({ res, url } as never, []);
+
+  const json = /<script type="application\/json" id="spec">([\s\S]*?)<\/script>/u.exec(body)?.[1];
+
+  return (JSON.parse(json ?? 'null') as { redirectTo?: string } | null)?.redirectTo;
+}
+
 describe('the return path', () => {
-  it('is kept on the server only when it is a path on this origin', () => {
-    for (const value of REJECTED)
-      expect(sameOriginPath(value, ORIGIN), JSON.stringify(value)).toBeNull();
+  it('is kept on the server only when it is a path on this origin, else the fallback', () => {
+    for (const value of REJECTED) expect(served(value), JSON.stringify(value)).toBe('/');
 
-    for (const [value, kept] of ACCEPTED) expect(sameOriginPath(value, ORIGIN)).toBe(kept);
+    for (const [value, kept] of ACCEPTED) expect(served(value)).toBe(kept);
 
-    expect(sameOriginPath(null, ORIGIN)).toBeNull();
+    expect(served(null)).toBeUndefined();
   });
 
   it('is checked again by the page before it navigates', () => {
