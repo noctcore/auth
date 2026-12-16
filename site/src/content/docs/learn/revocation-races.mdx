@@ -77,6 +77,7 @@ The counter is the source of truth; deleting sessions only reclaims space.
 | [A116](https://github.com/noctcore/auth/blob/main/packages/auth-prisma/tests/attacks/A116-a-login-racing-revoke-all-on-postgres.test.ts) | Keeping a session alive through a login that races a revoke-all on the Postgres store | `auth-prisma/session-store.ts` |
 | [A119](https://github.com/noctcore/auth/blob/main/packages/auth-prisma/tests/attacks/A119-touching-a-revoked-session-on-postgres.test.ts) | Bringing a revoked session back through a touch on the Postgres store | `auth-prisma/session-store.ts` |
 | [A212](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A212-using-a-disabled-account.test.ts) | Using an account after the app disabled it, through a sign-in racing the disable or anything it held before | `flows/accounts.ts`, `core/auth-core.ts`, `flows/login.ts` |
+| [A213](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A213-a-plugin-write-that-skips-the-acting-user-guard.test.ts) | A plugin write for the user of a revoked session, or of a disabled account's session the revocation missed, through a method that skips the acting-user check | `core/auth-core.ts` (`requireActingSession`), the plugins under `plugins/` |
 
 </div>
 
