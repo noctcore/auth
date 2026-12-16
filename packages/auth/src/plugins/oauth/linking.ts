@@ -309,6 +309,31 @@ async function undoLink(
   return refused(r, 'session_expired', 'link_raced', meta, userId, 'oauth.link_refused');
 }
 
+/**
+ * Takes back a link written for an account the app disabled after the
+ * checks that let the link through: true when it did. A disable whose state
+ * write lands after this read came after the link, which then was made
+ * while the account was open, like any link the disable keeps.
+ */
+async function linkedWhileDisabled(
+  r: Runtime,
+  provider: ProviderRef,
+  subject: string,
+  userId: string,
+  meta: RequestMeta,
+): Promise<boolean> {
+  if (!(await r.core.isAccountDisabled(userId))) return false;
+
+  await r.store.unlink({ userId, provider: provider.id, subject, requireAnother: false });
+
+  await r.core.emit(
+    { type: 'oauth.unlinked', userId, reason: DISABLED_REASON, data: { provider: provider.id } },
+    meta,
+  );
+
+  return true;
+}
+
 /** A stored account whose provider's issuer changed since it was linked: refused, loudly. */
 async function issuerChanged(
   r: Runtime,
@@ -576,6 +601,11 @@ export async function loginWithIdentity<A>(
     if ((await core.sessions.readEpoch(user.id)) !== admitted.value.epoch)
       return undoLink(r, provider, identity.subject, user.id, meta);
 
+    // A disable whose state landed after `admit` and before its revocation
+    // moved the epoch: the link goes again, and the sign-in is refused.
+    if (await linkedWhileDisabled(r, provider, identity.subject, user.id, meta))
+      return disabledSignIn(r, user.id, meta);
+
     // The owner hears of a method added to an account that had one, once the
     // link stands; an account with none yet (left by this provider's own
     // sign-up whose link failed) has no earlier owner to warn.
@@ -625,6 +655,9 @@ export async function loginWithIdentity<A>(
   // A new account: there is no earlier owner to warn, so no mail.
   if (!(await link(r, provider, identity, user, meta)))
     return refused(r, 'oauth_account_in_use', 'link_conflict', meta, user.id, 'oauth.link_refused');
+
+  if (await linkedWhileDisabled(r, provider, identity.subject, user.id, meta))
+    return disabledSignIn(r, user.id, meta);
 
   return signIn(r, user, { ...input, created: true });
 }
@@ -732,6 +765,11 @@ export async function linkIdentity<A>(
   // securing that revokes after this check drops the link itself.
   if (!(await core.confirmLiveSession(live.value)))
     return undoLink(r, provider, identity.subject, user.id, meta);
+
+  // A disable whose state landed after the check above and before its
+  // revocation ended the session: the link goes again.
+  if (await linkedWhileDisabled(r, provider, identity.subject, user.id, meta))
+    return refused(r, 'session_expired', DISABLED_REASON, meta, user.id, 'oauth.link_refused');
 
   mailLinked(r, provider, user, meta);
 
