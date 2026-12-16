@@ -257,6 +257,50 @@ describe('accounts.disable and the OAuth plugin', () => {
     });
   });
 
+  /** Finishes a link of `s` started from `session`. */
+  async function linkCallback(
+    t: Awaited<ReturnType<typeof oauthApp>>,
+    session: Parameters<typeof t.auth.oauth.authorizeLink>[0]['session'],
+  ) {
+    const begun = await t.auth.oauth.authorizeLink({ session, provider: 'acme', meta: meta() });
+
+    if (!begun.ok) throw new Error('authorizeLink failed');
+
+    return t.finish(t.idp.approve(begun.value.url, 's'), t.cookieHeader(begun.value), { session });
+  }
+
+  it.each(['auto-link', 'link callback', 'provider sign-up'] as const)(
+    'the %s takes its link back when the disable state lands before the link write',
+    async (path) => {
+      const t = await oauthApp();
+      const user = await t.passwordUser('n@example.com');
+
+      t.idp.user('s', { email: 'n@example.com', emailVerified: true });
+      t.idp.user('new', { email: 'new@example.com', emailVerified: true });
+
+      const write = t.store.link.bind(t.store);
+      let linkedTo: string | null = null;
+
+      // The state lands after the flow's checks, before its link write and
+      // before the disable's revocation moves the epoch.
+      t.store.link = async (account) => {
+        linkedTo = account.userId;
+        await stateOnly(t, account.userId);
+
+        return write(account);
+      };
+
+      const answer =
+        path === 'link callback'
+          ? await linkCallback(t, user.session)
+          : await t.signIn(path === 'auto-link' ? 's' : 'new');
+
+      expect(answer).toMatchObject({ ok: false, reason: 'disabled_account' });
+      expect(linkedTo).not.toBeNull();
+      expect(await t.store.listByUser(linkedTo ?? '')).toEqual([]);
+    },
+  );
+
   it('a session of an account whose state was written alone links and unlinks nothing', async () => {
     const t = await oauthApp();
     const user = await t.passwordUser();
