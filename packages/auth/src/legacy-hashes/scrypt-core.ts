@@ -210,9 +210,10 @@ const nativeMaxmem = (parameters: ScryptParameters): number =>
 
 /**
  * Whether OpenSSL's scrypt runs `parameters` under the `maxmem` `scryptWith`
- * gives it: N below 2^(16r), r * p below 2^30, and 128 * r * (N + 2 + p)
+ * gives it: N below 2^(16r) and at most 2^32 - 1, 128 * r * p at most 2^31 - 1
+ * (OpenSSL's block length, which also keeps r * p below 2^30), and 128 * r * (N + 2 + p)
  * bytes within maxmem. A row outside these makes the native call throw
- * whatever the runtime's memory, so it says nothing about the native scrypt
+ * whatever the runtime's memory (Bun's BoringSSL is looser on a few rows with a tiny N and a large r), so it says nothing about the native scrypt
  * and is computed in JavaScript from the start.
  */
 export function nativeAcceptsScrypt(parameters: ScryptParameters): boolean {
@@ -220,7 +221,8 @@ export function nativeAcceptsScrypt(parameters: ScryptParameters): boolean {
 
   return (
     16 * blockSize > Math.log2(cost) &&
-    blockSize * parallelism < 2 ** 30 &&
+    cost <= 2 ** 32 - 1 &&
+    128 * blockSize * parallelism <= 2 ** 31 - 1 &&
     128 * blockSize * (cost + 2 + parallelism) <= nativeMaxmem(parameters)
   );
 }

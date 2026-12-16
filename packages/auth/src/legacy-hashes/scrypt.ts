@@ -69,8 +69,27 @@ const native = findNativeScrypt();
  */
 let nativeFailed = false;
 
-/** Set once the first failure is logged, by a verifier that has a logger. */
+/** What the first failure in this module instance named, kept until a verifier with a logger logs it. */
+let firstFailure: Record<string, unknown> | undefined;
+
+/** Set once the first failure is logged. */
 let failureLogged = false;
+
+/** Logs the first failure once, whichever verifier has a logger first (it may come after the failure). */
+function logFailure(logger: HasherLogger | undefined): void {
+  if (failureLogged || !logger || !firstFailure) return;
+
+  failureLogged = true;
+
+  try {
+    logger.warn(
+      "scrypt hash: this runtime's native scrypt failed on parameters it should accept, so scrypt sign-ins now compute in JavaScript in this process until it restarts, and may be refused with rate_limited under load.",
+      firstFailure,
+    );
+  } catch {
+    // A logger that throws never turns a verify into a thrown one.
+  }
+}
 
 const DEFAULT_MAX_MEMORY = 64 * 1024 * 1024;
 const DEFAULT_MAX_PARALLELISM = 16;
@@ -257,28 +276,6 @@ export function scryptVerifier(options?: ScryptVerifierOptions | null): LegacyHa
   const parsers = [parsePhc, parseDjango];
   let logger: HasherLogger | undefined;
 
-  const onNativeFailure = (parsed: Parsed, error: unknown) => {
-    nativeFailed = true;
-
-    if (failureLogged || !logger) return;
-
-    failureLogged = true;
-
-    try {
-      logger.warn(
-        "scrypt hash: this runtime's native scrypt failed on parameters it should accept, so scrypt sign-ins now compute in JavaScript in this process until it restarts, and may be refused with rate_limited under load.",
-        {
-          cost: parsed.cost,
-          blockSize: parsed.blockSize,
-          parallelism: parsed.parallelism,
-          error: errorClassName(error),
-        },
-      );
-    } catch {
-      // A logger that throws never turns a verify into a thrown one.
-    }
-  };
-
   if (options.colonHex !== undefined && options.colonHex !== null) {
     assertColonHex(options.colonHex, limits);
     parsers.push(colonHexParser({ ...options.colonHex }));
@@ -321,6 +318,7 @@ export function scryptVerifier(options?: ScryptVerifierOptions | null): LegacyHa
     },
     useLogger(next) {
       logger = next;
+      logFailure(logger);
     },
     async verify(stored, password, bound?: BoundWork) {
       const parsed = parse(stored);
@@ -336,7 +334,18 @@ export function scryptVerifier(options?: ScryptVerifierOptions | null): LegacyHa
         parsed,
         parsed.key.length,
         bound,
-        (error) => onNativeFailure(parsed, error),
+        (error) => {
+          nativeFailed = true;
+
+          firstFailure ??= {
+            cost: parsed.cost,
+            blockSize: parsed.blockSize,
+            parallelism: parsed.parallelism,
+            error: errorClassName(error),
+          };
+
+          logFailure(logger);
+        },
       );
 
       return bytesEqual(key, parsed.key);
