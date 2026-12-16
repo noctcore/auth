@@ -18,7 +18,7 @@ import {
   limit,
   providerContext,
   refused,
-  refusedIfDisabled,
+  actingSession,
   STATE_PURPOSE,
   type Runtime,
 } from './runtime';
@@ -173,7 +173,10 @@ export async function authorizeLink<A>(
 
   if (!provider) return refused(r, 'oauth_failed', 'unknown_provider', meta, input.session.userId);
 
-  const live = await r.core.requireFreshLiveSession(input.session);
+  const live = await actingSession(r, input.session, meta, {
+    fresh: true,
+    type: 'oauth.link_refused',
+  });
 
   if (!live.ok) return live;
 
@@ -181,10 +184,6 @@ export async function authorizeLink<A>(
   const user = await r.core.users.findById(session.userId);
 
   if (!user) return refused(r, 'session_expired', 'user_missing', meta, session.userId);
-
-  const disabled = await refusedIfDisabled(r, user.id, meta, 'oauth.link_refused');
-
-  if (disabled) return disabled;
 
   // An account whose own address is unverified links nothing (it may be a pre-hijacker's).
   if (!user.emailVerified)

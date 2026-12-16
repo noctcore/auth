@@ -38,7 +38,7 @@
  * another row, field or table does not open.
  */
 import type { ProviderIdentity, ProviderTokens } from './provider';
-import { refused, refusedIfDisabled, type Runtime } from './runtime';
+import { actingSession, refused, type Runtime } from './runtime';
 import { DISABLED_REASON, type SecuringReason } from '../../core/hooks';
 import type { IssuedSession } from '../../core/plugin-context';
 import { SEALED_PURPOSE } from '../../crypto/purposes';
@@ -709,7 +709,7 @@ export async function linkIdentity<A>(
       'oauth.link_refused',
     );
 
-  const live = await core.requireFreshLiveSession(session);
+  const live = await actingSession(r, session, meta, { fresh: true, type: 'oauth.link_refused' });
 
   if (!live.ok) return live;
 
@@ -722,9 +722,6 @@ export async function linkIdentity<A>(
   if (!view.ok) return view;
 
   const user = view.value;
-  const disabled = await refusedIfDisabled(r, user.id, meta, 'oauth.link_refused');
-
-  if (disabled) return disabled;
 
   if (!user.emailVerified)
     return refused(
@@ -784,14 +781,11 @@ export async function linkIdentity<A>(
 export async function unlink<A>(r: Runtime, input: UnlinkInput<A>): Promise<AuthResult<void>> {
   const { core, store } = r;
   const { meta } = input;
-  const live = await core.requireFreshLiveSession(input.session);
+  const live = await actingSession(r, input.session, meta, { fresh: true });
 
   if (!live.ok) return live;
 
   const userId = live.value.userId;
-  const disabled = await refusedIfDisabled(r, userId, meta);
-
-  if (disabled) return disabled;
 
   // A provider id a database could not hold names no linked account.
   if (!isStorableText(input.provider)) return refused(r, 'forbidden', 'not_linked', meta, userId);
@@ -819,13 +813,29 @@ export async function unlink<A>(r: Runtime, input: UnlinkInput<A>): Promise<Auth
   return ok(undefined);
 }
 
-/** The live session's user id, or a `session_expired` failure. */
+/**
+ * The live session's user id, or a `session_expired` failure. For reading
+ * the links only: it acts for a disabled account too.
+ */
 async function liveUser<A>(r: Runtime, session: StoredSession<A>): Promise<AuthResult<string>> {
   const live = await r.core.confirmLiveSession(session);
 
   return live
     ? ok(live.userId)
     : refused(r, 'session_expired', 'session_not_live', undefined, session.userId);
+}
+
+/**
+ * `liveUser` of an account the app has not disabled, read by
+ * `requireActingSession`; the reason for a session that is not live is kept.
+ */
+async function liveOwner<A>(r: Runtime, session: StoredSession<A>): Promise<AuthResult<string>> {
+  const live = await actingSession(r, session, undefined, { fresh: false });
+
+  if (live.ok) return ok(live.value.userId);
+  if (live.reason !== 'session_not_active') return live;
+
+  return refused(r, 'session_expired', 'session_not_live', undefined, session.userId);
 }
 
 /** The signed-in user's linked accounts, without tokens. */
@@ -852,7 +862,9 @@ export async function providerTokens<A>(
   r: Runtime,
   input: ProviderTokensInput<A>,
 ): Promise<AuthResult<ProviderTokens | null>> {
-  const user = await liveUser(r, input.session);
+  // A credential handed out: a session of a disabled account gets none (the
+  // disable drops them, but a failed or raced step can leave some behind).
+  const user = await liveOwner(r, input.session);
 
   if (!user.ok) return user;
 

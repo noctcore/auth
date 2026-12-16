@@ -242,6 +242,24 @@ describe('accounts.disable and the OAuth plugin', () => {
     return { t, session, userId: session.userId };
   }
 
+  it('a session of an account whose state was written alone gets no provider tokens', async () => {
+    const { t, session, userId } = await linkedWithTokens();
+
+    expect((await t.auth.oauth.providerTokens({ session, provider: 'acme' })).ok).toBe(true);
+
+    // The tokens are still stored: only the state was written.
+    await stateOnly(t, userId);
+
+    expect(await t.auth.oauth.providerTokens({ session, provider: 'acme' })).toEqual({
+      ok: false,
+      code: 'session_expired',
+      reason: 'disabled_account',
+    });
+
+    // The links can still be listed: that hands out nothing.
+    expect((await t.auth.oauth.accounts(session)).ok).toBe(true);
+  });
+
   it('a provider sign-in after the disable stores no tokens and is refused like any issue', async () => {
     const { t, userId } = await linkedWithTokens();
 

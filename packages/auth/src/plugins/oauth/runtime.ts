@@ -11,8 +11,14 @@ import type { PluginContext } from '../../core/plugin-context';
 import { KEYED_HASH_PURPOSE, TOKEN_PURPOSE } from '../../crypto/purposes';
 import type { AuthEventType } from '../../ports/audit';
 import type { ProviderAccountStore } from '../../ports/provider-accounts';
-import type { AuthUser } from '../../ports/stores';
-import { fail, type AuthErrorCode, type AuthFailure } from '../../shared/errors';
+import type { AuthUser, StoredSession } from '../../ports/stores';
+import {
+  fail,
+  ok,
+  type AuthErrorCode,
+  type AuthFailure,
+  type AuthResult,
+} from '../../shared/errors';
 import type { RequestMeta } from '../../shared/meta';
 
 // The plugin is written against any app's user and attribute types.
@@ -68,19 +74,24 @@ export async function refused(
 }
 
 /**
- * The refusal of a session-bound call (a link, an unlink) for an account the
- * app disabled, before it writes anything: `session_expired`, as the core's
- * flows answer a session of a closed account. Null for an open account.
+ * The live session a session-bound call (a link, an unlink, the provider
+ * tokens) acts on, read by `requireActingSession` before it writes or hands
+ * out anything (with `fresh`, fresh authentication too). A session of an
+ * account the app disabled is refused with `session_expired` and an audit
+ * row of `type`; the other refusals write none.
  */
-export async function refusedIfDisabled(
+export async function actingSession<A>(
   r: Runtime,
-  userId: string,
+  session: StoredSession<A>,
   meta: RequestMeta | undefined,
-  type: AuthEventType = 'oauth.failed',
-): Promise<AuthFailure | null> {
-  if (!(await r.core.isAccountDisabled(userId))) return null;
+  options: { readonly fresh: boolean; readonly type?: AuthEventType },
+): Promise<AuthResult<StoredSession<A>>> {
+  const acting = await r.core.requireActingSession(session, { fresh: options.fresh });
 
-  return refused(r, 'session_expired', DISABLED_REASON, meta, userId, type);
+  if (acting.ok) return ok(acting.value as StoredSession<A>);
+  if (acting.reason !== DISABLED_REASON) return acting;
+
+  return refused(r, acting.code, acting.reason, meta, session.userId, options.type);
 }
 
 /**
