@@ -10,6 +10,7 @@ import {
   eq,
   getTableColumns,
   is,
+  isNotNull,
   isNull,
   SQL,
   type AnyColumn,
@@ -18,7 +19,10 @@ import {
 import { getTableConfig, type PgColumn, type PgTable } from 'drizzle-orm/pg-core';
 import type {
   AuthUser,
+  DisableAccountResult,
+  DisabledAccount,
   EmailChangeResult,
+  EnableAccountResult,
   NormalizedEmail,
   UserStore,
   WithPasswordHash,
@@ -36,6 +40,23 @@ export interface DrizzleUserColumns {
   readonly passwordHash: PgColumn;
   /** A nullable timestamp marking soft deletion; `null` to disable soft deletion. */
   readonly deletedAt: PgColumn | null;
+  /**
+   * A nullable timestamp marking an account `auth.accounts.disable` closed
+   * (`authDisabledColumns()`). Off unless mapped: map it to give the store
+   * the disabled state, with `disabledReason` and `disabledBy` beside it.
+   */
+  readonly disabledAt?: PgColumn;
+  /** The nullable text column of the app's reason code. Default: the table's `disabledReason`. */
+  readonly disabledReason?: PgColumn;
+  /** The nullable text column of who disabled the account. Default: the table's `disabledBy`. */
+  readonly disabledBy?: PgColumn;
+}
+
+/** The columns of the disabled state, when the store has it. */
+interface DisabledColumns {
+  readonly at: PgColumn;
+  readonly reason: PgColumn;
+  readonly by: PgColumn;
 }
 
 export interface DrizzleUserStoreOptions<U extends AuthUser> {
@@ -107,6 +128,11 @@ export class DrizzleUserStore<U extends AuthUser = AuthUser> implements UserStor
   private readonly selectWithHash: Record<string, PgColumn>;
   private readonly writeWhere: SQLWrapper | undefined;
 
+  /** Set only with `columns.disabledAt`: the disabled state (`auth.accounts`). */
+  readonly findDisabled?: (id: string) => Promise<DisabledAccount | null>;
+  readonly disableAccount?: (id: string, state: DisabledAccount) => Promise<DisableAccountResult>;
+  readonly enableAccount?: (id: string) => Promise<EnableAccountResult>;
+
   constructor(private readonly options: DrizzleUserStoreOptions<U>) {
     this.db = options.db;
     this.table = options.table;
@@ -132,6 +158,13 @@ export class DrizzleUserStore<U extends AuthUser = AuthUser> implements UserStor
       emailVerified: pick('emailVerified'),
       passwordHash: pick('passwordHash'),
       deletedAt: map.deletedAt === null ? null : pick('deletedAt'),
+      ...(map.disabledAt
+        ? {
+            disabledAt: map.disabledAt,
+            disabledReason: pick('disabledReason'),
+            disabledBy: pick('disabledBy'),
+          }
+        : {}),
     };
 
     const select = options.select ?? {};
@@ -160,6 +193,70 @@ export class DrizzleUserStore<U extends AuthUser = AuthUser> implements UserStor
     };
 
     this.selectWithHash = { ...this.selectUser, passwordHash: this.c.passwordHash };
+
+    const { disabledAt, disabledReason, disabledBy } = this.c;
+
+    if (!disabledAt || !disabledReason || !disabledBy) return;
+
+    const columns: DisabledColumns = { at: disabledAt, reason: disabledReason, by: disabledBy };
+
+    this.findDisabled = (id) => this.readDisabled(columns, id);
+    this.disableAccount = (id, state) => this.writeDisabled(columns, id, state);
+    this.enableAccount = (id) => this.clearDisabled(columns, id);
+  }
+
+  private async readDisabled(c: DisabledColumns, id: string): Promise<DisabledAccount | null> {
+    const row = await this.findOne(
+      { at: c.at, reason: c.reason, by: c.by },
+      this.live(eq(this.c.id, id), isNotNull(c.at)),
+    );
+
+    if (!row) return null;
+
+    const { at, reason, by } = row;
+
+    return {
+      disabledAt: (at as Date).getTime(),
+      reason: typeof reason === 'string' ? reason : '',
+      actor: typeof by === 'string' ? by : null,
+    };
+  }
+
+  /** A compare-and-set on the state being clear; on no write, whether the user is there at all. */
+  private async writeDisabled(
+    c: DisabledColumns,
+    id: string,
+    state: DisabledAccount,
+  ): Promise<DisableAccountResult> {
+    const written = await this.update(
+      'disabled state',
+      {
+        [this.key(c.at)]: new Date(state.disabledAt),
+        [this.key(c.reason)]: state.reason,
+        [this.key(c.by)]: state.actor,
+      },
+      this.live(eq(this.c.id, id), isNull(c.at)),
+    );
+
+    if (written) return 'disabled';
+
+    return (await this.exists(id)) ? 'already' : 'missing';
+  }
+
+  private async clearDisabled(c: DisabledColumns, id: string): Promise<EnableAccountResult> {
+    const cleared = await this.update(
+      'disabled state',
+      { [this.key(c.at)]: null, [this.key(c.reason)]: null, [this.key(c.by)]: null },
+      this.live(eq(this.c.id, id), isNotNull(c.at)),
+    );
+
+    if (cleared) return 'enabled';
+
+    return (await this.exists(id)) ? 'already' : 'missing';
+  }
+
+  private async exists(id: string): Promise<boolean> {
+    return (await this.findOne({ id: this.c.id }, this.live(eq(this.c.id, id)))) !== undefined;
   }
 
   /** The condition plus "not soft-deleted". */
@@ -348,6 +445,9 @@ function refuseSelectedHash(
     ['email', columns.email],
     ['emailVerified', columns.emailVerified],
     ['deletedAt', columns.deletedAt],
+    ['disabledAt', columns.disabledAt ?? null],
+    ['disabledReason', columns.disabledReason ?? null],
+    ['disabledBy', columns.disabledBy ?? null],
     ...Object.entries(select).map(([key, column]) => [`select.${key}`, column] as const),
   ] as const;
 
