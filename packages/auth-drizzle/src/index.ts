@@ -37,6 +37,7 @@ export {
   authSessionEpochs,
   authSessions,
   authTables,
+  authDisabledColumns,
   authTokens,
   authUserColumns,
 } from './tables';

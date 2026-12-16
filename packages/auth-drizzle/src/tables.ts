@@ -47,6 +47,22 @@ export function authUserColumns() {
 }
 
 /**
+ * The disabled state's columns (`auth.accounts.disable`), to spread into your
+ * user table beside `authUserColumns()` and hand to the user store as
+ * `columns: { disabledAt: users.disabledAt }`. Nullable, so adding them to a
+ * table with rows needs no backfill: `ALTER TABLE ... ADD COLUMN` three
+ * times, which drizzle-kit generates. The reason and the actor are admin
+ * data: select them only for a support page.
+ */
+export function authDisabledColumns() {
+  return {
+    disabledAt: timestamp('disabled_at', { withTimezone: true, precision: 3 }),
+    disabledReason: text('disabled_reason'),
+    disabledBy: text('disabled_by'),
+  };
+}
+
+/**
  * One-time tokens. Rows hold only a SHA-256 (links) or an HMAC (codes), never
  * the token. One live token per user and purpose, enforced by the primary key.
  */

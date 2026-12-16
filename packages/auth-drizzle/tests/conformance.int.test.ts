@@ -53,6 +53,26 @@ describe.skipIf(!databaseUrl)('drizzle stores on postgres', () => {
       );
 
       runConformance(
+        'user store with the disabled state',
+        userStoreConformance(
+          new DrizzleUserStore({
+            db: main.db,
+            table: users,
+            columns: { disabledAt: users.disabledAt },
+          }),
+          {
+            softDelete: async (id) => {
+              await main.db
+                .update(users)
+                .set({ deletedAt: sql`now()` })
+                .where(eq(users.id, id));
+            },
+          },
+        ),
+        api,
+      );
+
+      runConformance(
         'user store through a column map',
         userStoreConformance(
           new DrizzleUserStore({

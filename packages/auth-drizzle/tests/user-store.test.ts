@@ -47,6 +47,38 @@ describe('the user store column map', () => {
     ).not.toThrow();
   });
 
+  it('has the disabled state only with disabledAt mapped, and needs its reason and actor columns', () => {
+    const off = new DrizzleUserStore({ db, table: users });
+
+    expect([off.findDisabled, off.disableAccount, off.enableAccount]).toEqual([
+      undefined,
+      undefined,
+      undefined,
+    ]);
+
+    expect(
+      () => new DrizzleUserStore({ db, table: users, columns: { disabledAt: users.disabledAt } }),
+    ).not.toThrow();
+
+    expect(
+      () =>
+        new DrizzleUserStore({
+          db,
+          table: accounts,
+          columns: { ...accountColumns, disabledAt: accounts.removedAt },
+        }),
+    ).toThrow(/columns\.disabledReason/u);
+
+    expect(
+      () =>
+        new DrizzleUserStore({
+          db,
+          table: users,
+          columns: { disabledAt: users.disabledAt, disabledBy: users.passwordHash },
+        }),
+    ).toThrow(/disabledBy is the password hash column/u);
+  });
+
   it('refuses a table without a column it needs, naming the key to map', () => {
     expect(() => new DrizzleUserStore({ db, table: accounts })).toThrow(/columns\.id/u);
 
