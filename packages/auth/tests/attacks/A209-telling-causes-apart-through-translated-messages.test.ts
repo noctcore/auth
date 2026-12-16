@@ -20,7 +20,8 @@
 //   the string itself), shared/errors.ts (`externalReason` keeps a
 //   provider's reason only when it is not spelled like a code), and the
 //   reasons themselves, each spelled apart from every code (walked from the
-//   source types by audit-reasons.ts).
+//   source types of the package and the tRPC, NestJS and Next.js adapters
+//   by audit-reasons.ts: failures, hook refusals and audit events).
 // Learn: Enumeration (/auth/learn/enumeration/)
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -43,6 +44,7 @@ import type { MembershipApp } from '../membership/setup';
 import { hasLocalFilesAndSockets } from '../runtimes/runtime';
 
 const SRC = fileURLToPath(new URL('../../src/', import.meta.url));
+const HERE = fileURLToPath(new URL('.', import.meta.url));
 
 // The flow result types, walked ------------------------------------------------
 
@@ -149,16 +151,45 @@ describe('A209: telling the causes of a refusal apart through its translated mes
     async () => {
       // Loads the TypeScript compiler, so only where the files are readable.
       const { auditReasons, literalOf, matches, shapeOf } = await import('./audit-reasons');
-      const { patterns, unresolved, sinks } = auditReasons();
       const keys = Object.keys(DEFAULT_RESULT_MESSAGES);
+      const FIXTURES = 'tests/attacks/reason-walk/';
+
+      const fixtures = readdirSync(join(HERE, 'reason-walk'))
+        .filter((name) => name.endsWith('.ts'))
+        .sort();
+
+      const walk = auditReasons(fixtures.map((name) => join(HERE, 'reason-walk', name)));
+      const inFixture = (at: string) => at.startsWith(FIXTURES);
+      const patterns = walk.patterns.filter((pattern) => !inFixture(pattern.at));
+      const unresolved = walk.unresolved.filter((at) => !inFixture(at));
+      const { sinks } = walk;
+
+      // The walk's own self-test: each fixture writes a reason spelled like a
+      // code in a shape the walk once skipped (a union or promise return, a
+      // spread, an untyped const, a callback, an audit event). The walk must
+      // flag every one, as a collision or as a reason it cannot follow.
+      const flagged = new Set(
+        [
+          ...walk.unresolved,
+          ...walk.patterns
+            .filter((pattern) => keys.some((key) => matches(pattern, key)))
+            .map((pattern) => pattern.at),
+        ]
+          .filter(inFixture)
+          .map((at) => at.slice(FIXTURES.length).replace(/:.*$/u, '')),
+      );
+
+      expect(fixtures.length).toBeGreaterThan(8);
+      expect(fixtures.filter((name) => !flagged.has(name))).toEqual([]);
 
       // Every reason was followed to its literals or its pattern.
       expect(unresolved).toEqual([]);
-      expect(sinks).toBeGreaterThan(100);
+      expect(sinks).toBeGreaterThan(170);
       expect(patterns.length).toBeGreaterThan(300);
 
       // The walk reaches computed reasons: login's cause, the email verdict,
-      // a refused helper's argument, a template.
+      // a refused helper's argument, a template; an audit event's reason (the
+      // device-code poll's), and the tRPC adapter's.
       const shapes = new Set(patterns.map(shapeOf));
 
       for (const reason of [
@@ -169,6 +200,9 @@ describe('A209: telling the causes of a refusal apart through its translated mes
         'email_taken',
         'rate_limited:login',
         'second_factor_required:*',
+        'approving_session_ended',
+        'sessions_*',
+        'rate_limited:trpc:*',
       ])
         expect(shapes, reason).toContain(reason);
 

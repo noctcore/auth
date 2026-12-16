@@ -1,11 +1,17 @@
-// Every audit reason the library can put on a failure, read from the types of
-// the source (A209).
+// Every audit reason the library can put on a failure, a hook refusal or an
+// audit event, read from the types of the source (A209). The source is
+// packages/auth/src and the src of the tRPC, NestJS and Next.js adapters.
 //
 // A reason reaches a failure through two doors: `fail(code, reason)`
-// (shared/errors.ts) and a hook's `refuse(reason, code)` (core/hooks.ts). An
-// object literal written as an `AuthFailure` or a `Refusal` anywhere else is
-// a third, and is walked the same way. This loads the package with the
-// TypeScript compiler and works out every string each reason can be:
+// (shared/errors.ts) and a hook's `refuse(reason, code)` (core/hooks.ts).
+// Every other value written where an `AuthFailure`, a `Refusal` or an
+// `AuthEvent` is expected is a third: an object literal, or a value handed on
+// (returned, passed, assigned, listed) whose type, or any member of its union,
+// or what its promise resolves to, has one of those `reason`s. Such a value is
+// followed to the object literals it is built from (through parentheses,
+// `as`, `await`, `a ? b : c`, `??`, `||`, a `const` and a spread) and their
+// `reason` is walked; so is a value cast to one of those types. This loads the source with the TypeScript compiler and
+// works out every string each reason can be:
 //
 // - a type that is a string literal, a union of them, or a template literal
 //   type: its literals, or its pattern (a `${string}` part matches anything);
@@ -14,26 +20,39 @@
 // - `a ? b : c`, `a ?? b`, `a || b`: both sides;
 // - a `const` with an initializer: the initializer;
 // - a parameter: the argument at that position in every call of its function
-//   (the plugins' `refused` helpers and every other pass-through);
-// - `x.reason` of an `AuthFailure` or `Refusal`: nothing new, since that value
-//   came through a door, which this walks already (a failure re-coded keeps a
-//   reason that was checked where it was written);
+//   (the plugins' `refused` helpers and every other pass-through), when the
+//   function is only ever called; one also passed as a value (a callback)
+//   has callers this cannot see;
+// - `x.reason` of an `AuthFailure`, `Refusal` or `AuthEvent` (or a `Pick` of
+//   one): nothing new, since that value was walked where it was written (a
+//   failure re-coded keeps a reason that was checked where it was written);
 // - `externalReason(value, fallback)`: the fallback; the value is a string
 //   from outside the library that the guard keeps only when it is not
 //   spelled like a code.
 //
-// Anything else (a plain `string` from somewhere this cannot follow) is
-// reported as unresolved, and the test fails on it: the fix is a literal type
-// at its declaration, so the reasons stay enumerable. The device-code poll's
-// `reason` is not walked: it sits behind an RFC 8628 error, never a result
-// code. An app's own hook reasons are the app's: `refuse` takes any string.
+// Anything else (a plain `string` from somewhere this cannot follow, a value
+// that brings a `reason` from a call or a parameter, a callback) is reported
+// as unresolved, and the test fails on it: the fix is a literal type at its
+// declaration, so the reasons stay enumerable. So is a `fail` or `refuse` an
+// adapter imports from anywhere but the source. The fixtures in reason-walk/
+// are the shapes this once skipped; the test fails unless each is flagged.
+// The device-code poll's own answer `reason` is not walked (it sits behind
+// an RFC 8628 error, never a result code), but the audit event it writes is.
+// An app's own hook reasons are the app's: `refuse` takes any string.
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 
 const PACKAGE = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 // The compiler names files with forward slashes, on Windows too.
-const SRC = `${join(PACKAGE, 'src').replaceAll('\\', '/')}/`;
+const ROOT = `${PACKAGE.replaceAll('\\', '/')}/`;
+const SRC = `${ROOT}src/`;
+const PACKAGES = ROOT.replace(/[^/]+\/$/u, '');
+
+/** The adapters that write failures with the package's doors, walked with it. */
+const ADAPTERS = ['auth-trpc', 'auth-nestjs', 'auth-nextjs'].map(
+  (name) => `${PACKAGES}${name}/src/`,
+);
 
 /** Matches any run of characters inside a pattern. */
 const ANY = Symbol('any');
@@ -80,10 +99,47 @@ function where(node: ts.Node): string {
   const file = node.getSourceFile();
   const { line } = file.getLineAndCharacterOfPosition(node.getStart());
 
-  return `${file.fileName.slice(SRC.length)}:${line + 1}`;
+  // `flows/login.ts` in packages/auth/src, `auth-trpc/src/errors.ts` in an
+  // adapter, `tests/attacks/...` for a fixture.
+  const path = file.fileName.startsWith(SRC)
+    ? file.fileName.slice(SRC.length)
+    : file.fileName.startsWith(ROOT)
+      ? file.fileName.slice(ROOT.length)
+      : file.fileName.slice(PACKAGES.length);
+
+  return `${path}:${line + 1}`;
 }
 
-function loadProgram(): ts.Program {
+/** The values `node` hands on: returned, passed, stored or listed. */
+function handedOn(node: ts.Node): ts.Expression[] {
+  if (ts.isReturnStatement(node) || ts.isSpreadElement(node) || ts.isYieldExpression(node))
+    return node.expression ? [node.expression] : [];
+
+  if (ts.isArrowFunction(node)) return ts.isBlock(node.body) ? [] : [node.body];
+
+  if (ts.isCallExpression(node) || ts.isNewExpression(node))
+    return [...(node.arguments ?? [])].filter((argument) => !ts.isSpreadElement(argument));
+
+  if (ts.isArrayLiteralExpression(node))
+    return node.elements.filter((element) => !ts.isSpreadElement(element));
+
+  if (ts.isShorthandPropertyAssignment(node)) return [node.name];
+
+  if (
+    ts.isVariableDeclaration(node) ||
+    ts.isPropertyDeclaration(node) ||
+    ts.isParameter(node) ||
+    ts.isPropertyAssignment(node)
+  )
+    return node.initializer ? [node.initializer] : [];
+
+  if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken)
+    return [node.right];
+
+  return [];
+}
+
+function loadProgram(extra: readonly string[]): ts.Program {
   const config = ts.getParsedCommandLineOfConfigFile(
     join(PACKAGE, 'tsconfig.json'),
     {},
@@ -92,18 +148,52 @@ function loadProgram(): ts.Program {
 
   if (!config) throw new Error('packages/auth/tsconfig.json did not parse');
 
+  const adapters = ADAPTERS.flatMap((dir) =>
+    (ts.sys.readDirectory(dir, ['.ts']) ?? []).filter((name) => !name.endsWith('.d.ts')),
+  );
+
   return ts.createProgram(
-    config.fileNames.filter((name) => name.startsWith(SRC)),
-    config.options,
+    [...config.fileNames.filter((name) => name.startsWith(SRC)), ...adapters, ...extra],
+    {
+      ...config.options,
+      // The adapters import the package by name: read it from its source, so
+      // their `fail` and `refuse` calls are the doors this walks (not the
+      // built declarations). Its subpaths are the plugins and the top-level
+      // entries.
+      paths: {
+        '@noctcore/auth': [`${SRC}index.ts`],
+        '@noctcore/auth/*': [`${SRC}plugins/*/index.ts`, `${SRC}*.ts`],
+      },
+      experimentalDecorators: true,
+    },
   );
 }
 
-export function auditReasons(): AuditReasons {
-  const program = loadProgram();
+/** Whether a file is one this walks: the package source or an adapter's. */
+const isWalked = (name: string): boolean =>
+  name.startsWith(SRC) || ADAPTERS.some((dir) => name.startsWith(dir));
+
+/**
+ * Walks `packages/auth/src` and the source of the tRPC, NestJS and Next.js
+ * adapters. `extra` adds files (absolute paths) to walk with
+ * it: the self-test passes the fixtures in `reason-walk/`, whose findings are
+ * reported at `tests/attacks/reason-walk/<file>:<line>`.
+ */
+export function auditReasons(extra: readonly string[] = []): AuditReasons {
+  const program = loadProgram(extra);
   const checker = program.getTypeChecker();
-  const sources = program.getSourceFiles().filter((file) => file.fileName.startsWith(SRC));
+  const walked = new Set(extra.map((path) => path.replaceAll('\\', '/')));
+
+  const sources = program
+    .getSourceFiles()
+    .filter((file) => isWalked(file.fileName) || walked.has(file.fileName));
+
   const callsOf = new Map<ts.Node, ts.CallExpression[]>();
   const objects: ts.ObjectLiteralExpression[] = [];
+  const values: ts.Expression[] = [];
+  const named = new Map<string, ts.Identifier[]>();
+  const calls: ts.CallExpression[] = [];
+  const casts: (ts.AsExpression | ts.TypeAssertion)[] = [];
 
   const declarationOf = (call: ts.CallExpression): ts.Node | undefined =>
     checker.getResolvedSignature(call)?.getDeclaration();
@@ -113,10 +203,18 @@ export function auditReasons(): AuditReasons {
       if (ts.isCallExpression(node)) {
         const declaration = declarationOf(node);
 
+        calls.push(node);
+
         if (declaration) callsOf.set(declaration, [...(callsOf.get(declaration) ?? []), node]);
       }
 
       if (ts.isObjectLiteralExpression(node)) objects.push(node);
+
+      if (ts.isAsExpression(node) || ts.isTypeAssertionExpression(node)) casts.push(node);
+
+      if (ts.isIdentifier(node)) named.set(node.text, [...(named.get(node.text) ?? []), node]);
+
+      values.push(...handedOn(node));
 
       ts.forEachChild(node, visit);
     };
@@ -162,10 +260,14 @@ export function auditReasons(): AuditReasons {
 
   const guard = functionIn('shared/errors.ts', 'externalReason');
 
-  /** The `reason` of a failure and of a hook refusal: written only through a door. */
+  /**
+   * The `reason` of a failure, of a hook refusal and of an audit event: each
+   * value written into one is walked where it is written.
+   */
   const forwarded = new Set([
     reasonOf('shared/errors.ts', 'AuthFailure'),
     reasonOf('core/hooks.ts', 'Refusal'),
+    reasonOf('ports/audit.ts', 'AuthEvent'),
   ]);
 
   const isForwarded = (symbol: ts.Symbol | undefined): boolean => {
@@ -174,7 +276,66 @@ export function auditReasons(): AuditReasons {
     return declarations.length > 0 && declarations.every((d) => forwarded.has(d));
   };
 
+  /**
+   * The object types a value of `type` can be: each member of a union or an
+   * intersection, and what a promise of it resolves to.
+   */
+  const membersOf = (type: ts.Type, seen = new Set<ts.Type>()): ts.Type[] => {
+    if (seen.has(type)) return [];
+
+    seen.add(type);
+
+    if (type.isUnionOrIntersection()) return type.types.flatMap((t) => membersOf(t, seen));
+
+    const awaited = checker.getAwaitedType(type);
+
+    return awaited && awaited !== type ? [type, ...membersOf(awaited, seen)] : [type];
+  };
+
+  /** Whether a value written where `type` is expected lands in a walked `reason`. */
+  const carries = (type: ts.Type | undefined): boolean =>
+    type !== undefined && membersOf(type).some((t) => isForwarded(t.getProperty('reason')));
+
+  /**
+   * Whether a value of `type` brings a `reason` the walk has not seen: one
+   * not already typed as a walked `reason`, or a value of type `any`.
+   */
+  const bringsReason = (type: ts.Type): boolean =>
+    membersOf(type).some((t) => {
+      if (t.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) return true;
+
+      const reason = t.getProperty('reason');
+
+      return reason !== undefined && !isForwarded(reason);
+    });
+
   const unresolved: string[] = [];
+
+  // A door imported from somewhere the walk did not read from source (an
+  // adapter importing a subpath the paths above do not map): its calls
+  // would not count as door calls, so its reasons would go unwalked.
+  for (const call of calls) {
+    if (!ts.isIdentifier(call.expression) || !['fail', 'refuse'].includes(call.expression.text))
+      continue;
+
+    const symbol = checker.getSymbolAtLocation(call.expression);
+
+    if (!symbol || !(symbol.flags & ts.SymbolFlags.Alias)) continue;
+
+    const declarations = checker.getAliasedSymbol(symbol).declarations ?? [];
+
+    if (
+      declarations.length === 0 ||
+      declarations.some((d) => !isWalked(d.getSourceFile().fileName))
+    )
+      unresolved.push(`${where(call)} (a ${call.expression.text} not read from the source)`);
+  }
+
+  /** The variable a name refers to: in `{ reason }`, the `reason` in scope, not the property. */
+  const valueOf = (node: ts.Identifier): ts.Symbol | undefined =>
+    ts.isShorthandPropertyAssignment(node.parent) && node.parent.name === node
+      ? checker.getShorthandAssignmentValueSymbol(node.parent)
+      : checker.getSymbolAtLocation(node);
 
   /** The patterns of a type, or undefined when it is not made of string literals. */
   const ofType = (type: ts.Type): Part[][] | undefined => {
@@ -270,7 +431,7 @@ export function auditReasons(): AuditReasons {
     seen: ReadonlySet<ts.Node>,
     report: boolean,
   ): ReasonPattern[] | undefined => {
-    const declaration = checker.getSymbolAtLocation(node)?.valueDeclaration;
+    const declaration = valueOf(node)?.valueDeclaration;
 
     if (
       declaration &&
@@ -286,13 +447,25 @@ export function auditReasons(): AuditReasons {
     const index = fn.parameters.indexOf(declaration);
     const calls = callsOf.get(fn) ?? [];
 
-    // Passed as a value (a callback) rather than called: its callers are unknown.
-    if (calls.length === 0) return undefined;
+    // Passed as a value (a callback) rather than only called: some of its
+    // callers are unknown.
+    if (calls.length === 0 || usedAsValue(fn)) {
+      if (report) unresolved.push(`${where(declaration)} (its function is passed as a value)`);
+
+      return undefined;
+    }
 
     const shapes: ReasonPattern[] = [];
 
     for (const call of calls) {
-      const argument = call.arguments[index] ?? declaration.initializer;
+      const spreadBefore = call.arguments
+        .slice(0, index + 1)
+        .some((argument) => ts.isSpreadElement(argument));
+
+      const argument = spreadBefore
+        ? undefined
+        : (call.arguments[index] ?? declaration.initializer);
+
       const found = argument ? evaluate(argument, seen, report) : undefined;
 
       if (!found) {
@@ -306,6 +479,39 @@ export function auditReasons(): AuditReasons {
     }
 
     return shapes;
+  };
+
+  /** The name a function is known by: its own, or the variable or property holding it. */
+  const nameOf = (fn: ts.SignatureDeclaration): ts.Node | undefined => {
+    if (ts.isFunctionDeclaration(fn) || ts.isMethodDeclaration(fn)) return fn.name;
+
+    const holder = fn.parent;
+
+    return (ts.isVariableDeclaration(holder) || ts.isPropertyAssignment(holder)) &&
+      holder.initializer === fn
+      ? holder.name
+      : undefined;
+  };
+
+  /** Whether `fn` is referred to anywhere other than as the callee of a call. */
+  const usedAsValue = (fn: ts.SignatureDeclaration): boolean => {
+    const name = nameOf(fn);
+
+    if (!name || !ts.isIdentifier(name)) return false;
+
+    const symbol = checker.getSymbolAtLocation(name);
+
+    return (named.get(name.text) ?? []).some((use) => {
+      if (use === name || checker.getSymbolAtLocation(use) !== symbol) return false;
+
+      const callee =
+        ts.isPropertyAccessExpression(use.parent) && use.parent.name === use ? use.parent : use;
+
+      return !(
+        (ts.isCallExpression(callee.parent) && callee.parent.expression === callee) ||
+        ts.isTypeQueryNode(use.parent)
+      );
+    });
   };
 
   const both = (
@@ -329,26 +535,93 @@ export function auditReasons(): AuditReasons {
       if (argument) reasons.push(argument);
     }
 
-  // A failure or refusal built as an object literal outside a door.
-  for (const object of objects) {
-    if (doors.some(({ fn }) => object.pos >= fn.pos && object.end <= fn.end)) continue;
+  const walkedObjects = new Set<ts.Node>();
 
-    const contextual = checker.getContextualType(object);
+  /**
+   * A value written where a failure, a refusal or an event is expected,
+   * followed to the object literals it is built from. Their `reason`s are
+   * walked; a value that brings a reason from anywhere else is unresolved.
+   */
+  const follow = (node: ts.Expression, seen: ReadonlySet<ts.Node>): void => {
+    if (seen.has(node) || !bringsReason(checker.getTypeAtLocation(node))) return;
+
+    const next = new Set(seen).add(node);
+
+    if (
+      ts.isParenthesizedExpression(node) ||
+      ts.isAsExpression(node) ||
+      ts.isSatisfiesExpression(node) ||
+      ts.isNonNullExpression(node) ||
+      ts.isAwaitExpression(node)
+    )
+      return follow(node.expression, next);
+
+    if (ts.isConditionalExpression(node)) {
+      follow(node.whenTrue, next);
+
+      return follow(node.whenFalse, next);
+    }
+
+    if (
+      ts.isBinaryExpression(node) &&
+      (node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken ||
+        node.operatorToken.kind === ts.SyntaxKind.BarBarToken)
+    ) {
+      follow(node.left, next);
+
+      return follow(node.right, next);
+    }
+
+    if (ts.isObjectLiteralExpression(node)) return walkObject(node, next);
+
+    const declaration = ts.isIdentifier(node) ? valueOf(node)?.valueDeclaration : undefined;
+
+    if (
+      declaration &&
+      ts.isVariableDeclaration(declaration) &&
+      declaration.initializer &&
+      ts.getCombinedNodeFlags(declaration) & ts.NodeFlags.Const
+    )
+      return follow(declaration.initializer, next);
+
+    unresolved.push(`${where(node)} (a reason from a value the walk cannot follow)`);
+  };
+
+  const walkObject = (object: ts.ObjectLiteralExpression, seen: ReadonlySet<ts.Node>): void => {
+    if (walkedObjects.has(object)) return;
+
+    walkedObjects.add(object);
 
     for (const property of object.properties) {
-      if (property.name?.getText() !== 'reason') continue;
-
-      const symbol =
-        contextual?.getProperty('reason') ?? checker.getSymbolAtLocation(property.name);
-
-      if (!isForwarded(symbol) && !isForwarded(checker.getSymbolAtLocation(property.name)))
+      if (ts.isSpreadAssignment(property)) {
+        follow(property.expression, seen);
         continue;
+      }
+
+      if (property.name?.getText() !== 'reason') continue;
 
       if (ts.isPropertyAssignment(property)) reasons.push(property.initializer);
       else if (ts.isShorthandPropertyAssignment(property)) reasons.push(property.name);
       else unresolved.push(where(property));
     }
+  };
+
+  const insideDoor = (node: ts.Node): boolean =>
+    doors.some(({ fn }) => node.pos >= fn.pos && node.end <= fn.end);
+
+  // A failure, refusal or event built outside a door: every object literal,
+  // and every value handed on (returned, passed, assigned) where one is
+  // expected, as a member of a union or inside a promise too.
+  for (const node of [...objects, ...values]) {
+    if (insideDoor(node) || !carries(checker.getContextualType(node))) continue;
+
+    follow(node, new Set());
   }
+
+  // A value cast to one (`x as AuthFailure`, through `unknown` too): the cast
+  // names the type, so what is cast is followed the same way.
+  for (const cast of casts)
+    if (carries(checker.getTypeFromTypeNode(cast.type))) follow(cast.expression, new Set());
 
   const patterns: ReasonPattern[] = [];
 
