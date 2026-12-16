@@ -592,25 +592,25 @@ type Classified<R, K> = { [M in keyof R]: R[M] extends { readonly kind: K } ? M 
 
 /** Methods filed as `no-session` whose input names a session, as `plugin.method`. */
 type MisfiledNoSession = {
-  [P in keyof typeof RULES & keyof Flows]: {
+  [P in keyof typeof RULES]: {
     [M in Classified<(typeof RULES)[P], 'no-session'> & keyof Flows[P]]: TakesSession<
       Flows[P][M]
     > extends true
       ? `${P}.${M & string}`
       : never;
   }[Classified<(typeof RULES)[P], 'no-session'> & keyof Flows[P]];
-}[keyof typeof RULES & keyof Flows];
+}[keyof typeof RULES];
 
 /** Methods filed as `guarded` or `allowed` whose input takes no session, as `plugin.method`. */
 type MisfiledSession = {
-  [P in keyof typeof RULES & keyof Flows]: {
+  [P in keyof typeof RULES]: {
     [M in Classified<(typeof RULES)[P], 'guarded' | 'allowed'> & keyof Flows[P]]: TakesSession<
       Flows[P][M]
     > extends true
       ? never
       : `${P}.${M & string}`;
   }[Classified<(typeof RULES)[P], 'guarded' | 'allowed'> & keyof Flows[P]];
-}[keyof typeof RULES & keyof Flows];
+}[keyof typeof RULES];
 
 const GUARDED = Object.entries(RULES).flatMap(([plugin, methods]) =>
   Object.entries(methods)
@@ -692,6 +692,7 @@ describe('A213: a plugin write for the user of a session that skips the acting-u
       const guardAt = events.indexOf(`guard:${scenario.session.id}`);
 
       expect(guardAt).toBeGreaterThanOrEqual(0);
+
       expect(events.slice(0, guardAt).filter(isWriteOrAudit)).toEqual(
         scenario.before?.events ?? [],
       );
