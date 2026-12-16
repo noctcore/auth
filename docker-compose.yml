@@ -4,7 +4,7 @@
 #   REDIS_URL=redis://localhost:6390 DATABASE_URL=postgresql://auth:auth@localhost:5440/auth bun run test:integration
 services:
   redis:
-    image: redis:7.4-alpine
+    image: public.ecr.aws/docker/library/redis:7.4-alpine
     ports: ['6390:6379']
     healthcheck:
       test: ['CMD', 'redis-cli', 'ping']
@@ -12,7 +12,7 @@ services:
       timeout: 2s
       retries: 20
   postgres:
-    image: postgres:17-alpine
+    image: public.ecr.aws/docker/library/postgres:17-alpine
     environment:
       POSTGRES_USER: auth
       POSTGRES_PASSWORD: auth

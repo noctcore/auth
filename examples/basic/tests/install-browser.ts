@@ -5,10 +5,16 @@
 // version this package installed, under npm, Bun or pnpm alike.
 //
 // Inside the repository, `run-example.ts all` runs the kits at once, and two
-// installs can meet on apt's lock: a failed attempt is retried a few times.
+// installs can meet on apt's lock. CI installs the system libraries once before
+// the kits start and sets NOCTCORE_PLAYWRIGHT_DEPS_INSTALLED=1, which makes every kit
+// download the browser only. Without it, a failed attempt is retried a few times.
 import { spawnSync } from 'node:child_process';
 
-const withDeps = process.env['CI'] !== undefined && process.platform === 'linux';
+const withDeps =
+  process.env['CI'] !== undefined &&
+  process.platform === 'linux' &&
+  process.env['NOCTCORE_PLAYWRIGHT_DEPS_INSTALLED'] !== '1';
+
 const command = `playwright install ${withDeps ? '--with-deps ' : ''}chromium`;
 const attempts = withDeps ? 5 : 1;
 const pauseMs = 15_000;

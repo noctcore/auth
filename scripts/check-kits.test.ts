@@ -9,6 +9,7 @@ import {
   headerLine,
   kitProblems,
   manifestEntryProblems,
+  playwrightVersionProblems,
   matrixProblems,
   readmeProblems,
   rootReadmeProblems,
@@ -18,6 +19,9 @@ import {
   type Kit,
   type KitContext,
 } from './check-kits.js';
+
+type KitManifest =
+  Parameters<typeof playwrightVersionProblems>[0] extends ReadonlyMap<string, infer M> ? M : never;
 import { publishedPackages } from './package-tarballs.js';
 
 const packages = publishedPackages().map(({ manifest }) => manifest);
@@ -544,6 +548,39 @@ describe('manifestEntryProblems', () => {
         ),
       ).toContain('"firstRelease" must be a release version without a leading "v"');
     }
+  });
+});
+
+describe('playwrightVersionProblems', () => {
+  const withPlaywright = (range?: string): KitManifest => ({
+    ...manifest,
+    devDependencies: range === undefined ? {} : { '@playwright/test': range },
+  });
+
+  test('one shared version, or no kit using it, has none', () => {
+    expect(
+      playwrightVersionProblems(
+        new Map([
+          ['a', withPlaywright('1.65.2')],
+          ['b', withPlaywright('1.65.2')],
+          ['c', withPlaywright()],
+        ]),
+      ),
+    ).toEqual([]);
+
+    expect(playwrightVersionProblems(new Map([['a', withPlaywright()]]))).toEqual([]);
+  });
+
+  test('two versions are reported with the kits that pin them', () => {
+    const found = playwrightVersionProblems(
+      new Map([
+        ['a', withPlaywright('1.65.2')],
+        ['b', withPlaywright('1.66.0')],
+      ]),
+    ).join('\n');
+
+    expect(found).toContain('1.65.2 (a)');
+    expect(found).toContain('1.66.0 (b)');
   });
 });
 
