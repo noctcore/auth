@@ -77,7 +77,8 @@ export function bytesEqualWith(native: BytesEqual | undefined): BytesEqual {
   return (a, b) => a.byteLength === b.byteLength && compare(a, b);
 }
 
-const bytesEqual = bytesEqualWith(findNativeTimingSafeEqual());
+/** Constant-time equality of two byte arrays; unequal lengths are unequal at once (see `bytesEqualWith`). */
+export const bytesEqual = bytesEqualWith(findNativeTimingSafeEqual());
 
 /**
  * Whether two lowercase hex digests are equal, in constant time. Anything that

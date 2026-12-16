@@ -1,0 +1,57 @@
+# @noctcore/auth /legacy-hashes
+
+## runtime exports
+BCRYPT_MAX_PASSWORD_BYTES
+bcryptVerifier
+hmacPepperVerifier
+migratingHasher
+pbkdf2Verifier
+scryptVerifier
+
+## declarations
+BCRYPT_MAX_PASSWORD_BYTES [const]: 72
+bcryptVerifier [function]: (options?: BcryptVerifierOptions | null) => LegacyHashVerifier
+BcryptVerifierOptions [interface]
+    readonly maxCost?: number
+hmacPepperVerifier [function]: (options: HmacPepperVerifierOptions) => LegacyHashVerifier
+HmacPepperVerifierOptions [interface]
+    readonly encoding: 'hex' | 'base64'
+    readonly hash: 'SHA-256' | 'SHA-512'
+    readonly inner: LegacyHashVerifier
+    readonly key: Uint8Array | string
+    readonly prefix?: string
+LegacyHashVerifier [interface]
+    readonly maxPasswordBytes?: number
+    readonly name: string
+    recognises(hash: string): boolean
+    verify(hash: string, password: string): Promise<boolean>
+migratingHasher [function]: (options: MigratingHasherOptions) => RecognisingHasher
+MigratingHasherOptions [interface]
+    readonly current: RecognisingHasher
+    readonly legacy: readonly LegacyHashVerifier[]
+pbkdf2Verifier [function]: (options?: Pbkdf2VerifierOptions | null) => LegacyHashVerifier
+Pbkdf2VerifierOptions [interface]
+    readonly maxIterations?: number
+RecognisingHasher [interface]
+    hash(password: string): Promise<string>
+    needsRehash(hash: string): boolean
+    recognises(hash: string): boolean
+    verify(hash: string, password: string): Promise<boolean>
+ScryptColonHexFormat [interface]
+    readonly blockSize: number
+    readonly cost: number
+    readonly keyLength: number
+    readonly nfkc?: boolean
+    readonly parallelism: number
+    readonly salt: 'text' | 'bytes'
+scryptVerifier [function]: (options?: ScryptVerifierOptions | null) => LegacyHashVerifier
+ScryptVerifierOptions [interface]
+    readonly colonHex?: ScryptColonHexFormat
+    readonly maxMemoryBytes?: number
+    readonly maxParallelism?: number
+
+## types reached through the exports (not exported by name)
+PasswordHasher [interface]
+    hash(password: string): Promise<string>
+    needsRehash(hash: string): boolean
+    verify(hash: string, password: string): Promise<boolean>

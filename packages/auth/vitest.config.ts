@@ -6,7 +6,7 @@ import { defineConfig } from 'vitest/config';
 // when coverage drops. They sit at or just under what the suite reaches today:
 // raise them when tests are added, and never lower one without saying why in
 // the pull request. The modules that decide who is signed in (crypto, tokens,
-// session, throttle, password), the shipped cipher and the plugins (two-factor) are held at 100 percent; http and the flows just
+// session, throttle, password), the shipped cipher, the legacy hash verifiers and the plugins (two-factor) are held at 100 percent; http and the flows just
 // under it. A focused run (`bunx vitest run tests/core`) skips coverage.
 //
 // Nothing is excluded. The one branch no test can reach is the `?? ''` after
@@ -29,6 +29,7 @@ export default defineConfig({
         statements: 98,
         'src/crypto/**': FULL,
         'src/cipher/**': FULL,
+        'src/legacy-hashes/**': FULL,
         'src/tokens/**': FULL,
         'src/session/**': FULL,
         'src/throttle/**': FULL,

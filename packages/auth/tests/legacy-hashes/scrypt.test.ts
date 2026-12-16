@@ -1,0 +1,245 @@
+// The scrypt verifier: RFC 7914's vectors for the core, known answers in the
+// PHC, Django and colon-hex encodings, strict format detection and options.
+import { describe, expect, it } from 'vitest';
+
+import { scryptVerifier } from '../../src/legacy-hashes';
+import { encodeLowerHex, utf8 } from '../../src/legacy-hashes/encoding';
+import {
+  findNativeScrypt,
+  type NativeScrypt,
+  scrypt,
+  scryptWith,
+} from '../../src/legacy-hashes/scrypt-core';
+import { AuthConfigError } from '../../src/shared/errors';
+import { SCRYPT, SCRYPT_BETTER_AUTH, SCRYPT_RFC7914 } from './vectors';
+
+const BETTER_AUTH = {
+  cost: 16_384,
+  blockSize: 16,
+  parallelism: 1,
+  keyLength: 64,
+  salt: 'text',
+  nfkc: true,
+} as const;
+
+const verifier = scryptVerifier();
+const withColonHex = scryptVerifier({ colonHex: BETTER_AUTH });
+const [phc, , django] = SCRYPT as [(typeof SCRYPT)[number], unknown, (typeof SCRYPT)[number]];
+
+describe('scrypt: RFC 7914 section 12', () => {
+  it.each(SCRYPT_RFC7914)('derives the key for "$password"', (vector) => {
+    const key = scrypt(utf8(vector.password), utf8(vector.salt), vector, 64);
+
+    expect(encodeLowerHex(key)).toBe(vector.key);
+  });
+});
+
+describe('scrypt: the native path and the JavaScript fallback', () => {
+  const [small] = SCRYPT_RFC7914 as unknown as [(typeof SCRYPT_RFC7914)[number]];
+  const args = [utf8(small.password), utf8(small.salt), small, 64] as const;
+
+  it('gives the same bytes through the native scrypt where the runtime has one', async () => {
+    const native = findNativeScrypt();
+
+    // workerd without nodejs_compat, or a browser, has none: the fallback is then the only path.
+    expect(encodeLowerHex(await scryptWith(native, ...args))).toBe(small.key);
+    expect(encodeLowerHex(await scryptWith(undefined, ...args))).toBe(small.key);
+  });
+
+  it('falls back to JavaScript when the native scrypt fails', async () => {
+    const failing: NativeScrypt = (_p, _s, _l, _o, done) =>
+      done(new Error('memory limit exceeded'), new Uint8Array());
+
+    expect(encodeLowerHex(await scryptWith(failing, ...args))).toBe(small.key);
+  });
+
+  it('passes N, r, p and a memory bound with room for the parameters', async () => {
+    const seen: unknown[] = [];
+
+    const recording: NativeScrypt = (_p, _s, length, options, done) => (
+      seen.push(options),
+      done(null, new Uint8Array(length).fill(7))
+    );
+
+    expect(await scryptWith(recording, ...args)).toEqual(new Uint8Array(64).fill(7));
+    expect(seen).toStrictEqual([{ N: 16, r: 1, p: 1, maxmem: 2 * 128 * 16 + 1024 * 1024 }]);
+  });
+
+  it.each([
+    ['no process', {}],
+    ['no getBuiltinModule', { process: {} }],
+    [
+      'a getBuiltinModule that throws',
+      {
+        process: {
+          getBuiltinModule: () => {
+            throw new Error('x');
+          },
+        },
+      },
+    ],
+    ['a crypto module without scrypt', { process: { getBuiltinModule: () => ({}) } }],
+    ['a scrypt that is not a function', { process: { getBuiltinModule: () => ({ scrypt: 1 }) } }],
+  ])('finds no native scrypt with %s', (_, host) => {
+    expect(findNativeScrypt(host)).toBeUndefined();
+  });
+});
+
+describe('scryptVerifier: known answers', () => {
+  it.each(SCRYPT)('verifies $hash ($source)', async ({ hash, password }) => {
+    expect(verifier.recognises(hash)).toBe(true);
+    expect(await verifier.verify(hash, password)).toBe(true);
+    expect(await verifier.verify(hash, `${password}!`)).toBe(false);
+  });
+
+  // Better Auth's parameters cost 32 MiB and about a second of plain JavaScript
+  // a verify, so each of its vectors is verified once; the wrong passwords and
+  // the parsing are checked on the cheap colon-hex vector below.
+  it.each(SCRYPT_BETTER_AUTH)('verifies the colon-hex $hash ($source)', async (vector) => {
+    expect(verifier.recognises(vector.hash)).toBe(false);
+    expect(withColonHex.recognises(vector.hash)).toBe(true);
+    expect(await withColonHex.verify(vector.hash, vector.password)).toBe(true);
+  });
+
+  it('applies NFKC for colon hex only when asked to', async () => {
+    const [, ligature] = SCRYPT_BETTER_AUTH as [unknown, (typeof SCRYPT_BETTER_AUTH)[number]];
+    const plain = scryptVerifier({ colonHex: { ...BETTER_AUTH, nfkc: false } });
+
+    // The flows hand over NFC, which keeps the ligature; NFKC is what was hashed.
+    expect(await plain.verify(ligature.hash, ligature.password)).toBe(false);
+  });
+
+  it('reads a colon-hex salt as bytes when told to', async () => {
+    const salt = utf8('0123456789abcdef');
+    const key = scrypt(utf8('pw'), salt, { cost: 16, blockSize: 1, parallelism: 1 }, 32);
+    const stored = `${encodeLowerHex(salt)}:${encodeLowerHex(key)}`;
+    const params = { cost: 16, blockSize: 1, parallelism: 1, keyLength: 32 } as const;
+
+    expect(
+      await scryptVerifier({ colonHex: { ...params, salt: 'bytes' } }).verify(stored, 'pw'),
+    ).toBe(true);
+
+    expect(
+      await scryptVerifier({ colonHex: { ...params, salt: 'bytes' } }).verify(stored, 'pw!'),
+    ).toBe(false);
+
+    expect(
+      await scryptVerifier({ colonHex: { ...params, salt: 'text' } }).verify(stored, 'pw'),
+    ).toBe(false);
+  });
+
+  it('NFKC-normalises the password for colon hex when asked to', async () => {
+    const salt = '00112233445566778899aabbccddeeff';
+
+    const key = scrypt(
+      utf8('fix me 1'),
+      utf8(salt),
+      { cost: 16, blockSize: 1, parallelism: 1 },
+      32,
+    );
+
+    const stored = `${salt}:${encodeLowerHex(key)}`;
+    const params = { cost: 16, blockSize: 1, parallelism: 1, keyLength: 32, salt: 'text' } as const;
+
+    expect(
+      await scryptVerifier({ colonHex: { ...params, nfkc: true } }).verify(
+        stored,
+        '\uFB01x me \u2460',
+      ),
+    ).toBe(true);
+
+    expect(await scryptVerifier({ colonHex: params }).verify(stored, '\uFB01x me \u2460')).toBe(
+      false,
+    );
+
+    expect(await scryptVerifier({ colonHex: params }).verify(stored, 'fix me 1')).toBe(true);
+  });
+});
+
+describe('scryptVerifier: strict format', () => {
+  const phcParts = phc.hash.split('$');
+  const djangoParts = django.hash.split('$');
+
+  const swap = (parts: string[], at: number, value: string) =>
+    parts.map((part, i) => (i === at ? value : part)).join('$');
+
+  it.each([
+    ['empty', ''],
+    ['PHC without parameters', '$scrypt$$abc$def'],
+    ['PHC with N instead of ln', swap(phcParts, 2, 'n=1024,r=8,p=1')],
+    ['PHC with ln=0', swap(phcParts, 2, 'ln=0,r=8,p=1')],
+    ['PHC with ln=31', swap(phcParts, 2, 'ln=31,r=8,p=1')],
+    ['PHC with memory above the default bound', swap(phcParts, 2, 'ln=17,r=8,p=1')],
+    ['PHC with p above the default bound', swap(phcParts, 2, 'ln=10,r=8,p=17')],
+    ['PHC with a leading zero', swap(phcParts, 2, 'ln=010,r=8,p=1')],
+    ['PHC with padding', `${phc.hash}=`],
+    ['PHC with unused bits set in the key', `${phc.hash.slice(0, -1)}x`],
+    ['PHC in adapted base64', (SCRYPT[1] as { hash: string }).hash.replace(/\+/gu, '.')],
+    ['PHC with a 4-byte salt', swap(phcParts, 3, 'AAAAAA')],
+    ['PHC with an 8-byte key', swap(phcParts, 4, 'AAAAAAAAAAA')],
+    ['Django with N not a power of two', swap(djangoParts, 1, '1000')],
+    ['Django with N 1', swap(djangoParts, 1, '1')],
+    ['Django with a salt holding a dot', swap(djangoParts, 2, 'salt.salt')],
+    ['Django with a 32-byte key', swap(djangoParts, 5, 'A'.repeat(43) + '=')],
+    ['Django without padding', django.hash.replace(/==$/u, '')],
+    ['Django with unused bits set in the key', django.hash.replace(/w==$/u, 'x==')],
+    ['Django with r 0', swap(djangoParts, 3, '0')],
+    ['colon hex without the option', (SCRYPT_BETTER_AUTH[0] as { hash: string }).hash],
+  ])('does not recognise %s, and refuses it', async (_, hash) => {
+    expect(verifier.recognises(hash)).toBe(false);
+    expect(await verifier.verify(hash, 'correct horse')).toBe(false);
+  });
+
+  it.each([
+    ['upper case hex', (SCRYPT_BETTER_AUTH[0] as { hash: string }).hash.toUpperCase()],
+    ['a third part', `${(SCRYPT_BETTER_AUTH[0] as { hash: string }).hash}:00`],
+    ['no colon', 'b8fdc94cd47a929bb1119b5ac07e1e19'],
+    ['a short key', 'b8fdc94cd47a929bb1119b5ac07e1e19:c68c94a5'],
+    ['an odd number of digits', 'b8fdc94cd47a929bb1119b5ac07e1e1:00'],
+    ['a short salt', `b8fd:${'00'.repeat(64)}`],
+  ])('does not recognise colon hex with %s', async (_, hash) => {
+    expect(withColonHex.recognises(hash)).toBe(false);
+    expect(await withColonHex.verify(hash, 'correct horse')).toBe(false);
+  });
+
+  it('refuses values that are not strings, without throwing', async () => {
+    for (const value of [null, undefined, 42, {}]) {
+      expect(verifier.recognises(value as never)).toBe(false);
+      expect(await verifier.verify(value as never, 'x')).toBe(false);
+    }
+
+    expect(await verifier.verify(phc.hash, null as never)).toBe(false);
+  });
+});
+
+describe('scryptVerifier: options', () => {
+  it('reads more memory and parallelism when allowed', () => {
+    const big = phc.hash.replace('ln=10,r=8,p=1', 'ln=17,r=8,p=17');
+
+    expect(verifier.recognises(big)).toBe(false);
+
+    expect(scryptVerifier({ maxMemoryBytes: 2 ** 27, maxParallelism: 17 }).recognises(big)).toBe(
+      true,
+    );
+  });
+
+  it.each([
+    ['maxMemoryBytes 0', { maxMemoryBytes: 0 }],
+    ['maxParallelism NaN', { maxParallelism: Number.NaN }],
+    ['colonHex not an object', { colonHex: 'hex' }],
+    ['colonHex without cost', { colonHex: { ...BETTER_AUTH, cost: undefined } }],
+    ['colonHex with cost 1000', { colonHex: { ...BETTER_AUTH, cost: 1000 } }],
+    ['colonHex over the memory bound', { colonHex: { ...BETTER_AUTH, cost: 2 ** 16 } }],
+    ['colonHex with keyLength 8', { colonHex: { ...BETTER_AUTH, keyLength: 8 } }],
+    ['colonHex with keyLength 129', { colonHex: { ...BETTER_AUTH, keyLength: 129 } }],
+    ['colonHex with salt "hex"', { colonHex: { ...BETTER_AUTH, salt: 'hex' } }],
+    ['colonHex with nfkc "yes"', { colonHex: { ...BETTER_AUTH, nfkc: 'yes' } }],
+  ])('refuses %s', (_, options) => {
+    expect(() => scryptVerifier(options as never)).toThrow(AuthConfigError);
+  });
+
+  it('takes null as no options', () => {
+    expect(scryptVerifier(null).recognises(phc.hash)).toBe(true);
+    expect(scryptVerifier({ colonHex: null as never }).recognises(phc.hash)).toBe(true);
+  });
+});

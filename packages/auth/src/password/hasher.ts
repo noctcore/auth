@@ -19,6 +19,16 @@ export interface PasswordHasher {
   needsRehash(hash: string): boolean;
 }
 
+/**
+ * A hasher that can also tell its own hashes from anything else, which
+ * `migratingHasher` (`@noctcore/auth/legacy-hashes`) needs from its current
+ * hasher. `argon2id()` is one.
+ */
+export interface RecognisingHasher extends PasswordHasher {
+  /** Whether `hash` is exactly this hasher's format (any parameters). Never throws. */
+  recognises(hash: string): boolean;
+}
+
 const dummyHashes = new WeakMap<PasswordHasher, Promise<string>>();
 
 /**

@@ -6,7 +6,7 @@ OWASP_ARGON2ID
 argon2id
 
 ## declarations
-argon2id [function]: (options?: Argon2idOptions | null) => PasswordHasher
+argon2id [function]: (options?: Argon2idOptions | null) => RecognisingHasher
 Argon2idOptions [interface]
     readonly memoryCost?: number
     readonly parallelism?: number
@@ -20,4 +20,9 @@ OWASP_ARGON2ID [const]: { readonly memoryCost: 19456; readonly timeCost: 2; read
 PasswordHasher [interface]
     hash(password: string): Promise<string>
     needsRehash(hash: string): boolean
+    verify(hash: string, password: string): Promise<boolean>
+RecognisingHasher [interface]
+    hash(password: string): Promise<string>
+    needsRehash(hash: string): boolean
+    recognises(hash: string): boolean
     verify(hash: string, password: string): Promise<boolean>
