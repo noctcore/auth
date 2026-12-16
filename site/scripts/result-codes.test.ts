@@ -1,7 +1,8 @@
 // Ties the result code pages to the package catalogue: the troubleshooting
 // page has one generated row per code (src/components/reference/result-codes.ts),
 // each row names only audit reasons the A211 walk of the package source
-// pairs with its code, and every one it pairs (re-coding followed), the pages
+// pairs with its code, and every one it pairs (re-coding followed), less a
+// reviewed list of pairs no path answers (the walk over-approximates), the pages
 // render the tables, and the translation guide names exactly the codes the
 // catalogue marks enumeration-safe.
 import { readFileSync } from 'node:fs';
@@ -26,6 +27,39 @@ const DOCS = join(SITE, 'src/content/docs');
 const doc = (path: string) => readFileSync(join(DOCS, path), 'utf8');
 
 const codes = Object.keys(RESULT_CODES).sort();
+
+/**
+ * Pairs the walk makes that no path of the source answers. The walk is an
+ * over-approximation: it reads a reason from its declared type and does not
+ * follow `if` conditions, so a reason can be paired with a code its own path
+ * never reaches. Each entry here was checked by reading that path; a row
+ * must leave it out, and an entry the walk no longer makes fails the test.
+ * `*` in `reason` matches any text (the walk's `*` too).
+ */
+const NOT_ANSWERED: readonly { code: string; reason: string; why: string }[] = [
+  {
+    code: 'account_locked',
+    reason: 'account_ip_budget',
+    why: 'login.ts gateRefusal answers account_locked only for a gate with `lock`; throttle.ts gateLogin returns the per-address budget refusal without one, so it is always invalid_credentials',
+  },
+  {
+    code: 'invalid_second_factor',
+    reason: 'disabled_account',
+    why: 'only confirmPending returns it: verifyChallenge sends it to disabledSignIn (an enrollment challenge always names its user), confirmEnrollment answers it session_expired, and checkProof (stepUp) never returns it',
+  },
+  ...['challenge_*', 'client_mismatch', 'enrollment_required', 'device_not_trusted'].map(
+    (cause) => ({
+      code: 'invalid_second_factor',
+      reason: `*_second_factor_${cause}`,
+      why: 'the prefixed reasons come from checkProof called with `blocked: null` (two-factor hooks demandProof, verifyProof): it returns only factor_locked, no_factor, malformed_recovery_code, wrong_recovery_code, wrong_code and code_replayed',
+    }),
+  ),
+  ...['no_pending_enrollment', 'enrollment_race', 'disabled_account'].map((cause) => ({
+    code: 'invalid_second_factor',
+    reason: `*_second_factor_${cause}`,
+    why: 'the prefixed reasons come from checkProof, never from confirmPending, the only place that returns this cause (two-factor hooks demandProof, verifyProof)',
+  })),
+];
 
 describe('result codes on the troubleshooting page', () => {
   it('has exactly one row per catalogued code', () => {
@@ -54,7 +88,27 @@ describe('result codes on the troubleshooting page', () => {
       };
     });
 
-  /** The reasons the walk pairs with each code, and the codes a hook's refusal is re-coded to. */
+  /** A pair's reason as text: a run of anything is a character no named text holds. */
+  const textOf = (pattern: ReasonPattern) =>
+    pattern.parts.map((part) => (typeof part === 'string' ? part : '\u0000')).join('');
+
+  const glob = (reason: string) =>
+    new RegExp(
+      `^${reason
+        .split('*')
+        .map((part) => part.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'))
+        .join('[^]*')}$`,
+      'u',
+    );
+
+  /** Whether a reviewed entry of NOT_ANSWERED leaves this pair out. */
+  const excluded = (code: string, pattern: ReasonPattern) =>
+    NOT_ANSWERED.some((entry) => entry.code === code && glob(entry.reason).test(shapeOf(pattern)));
+
+  /**
+   * The reasons the walk pairs with each code, less the reviewed pairs no
+   * path answers, and the codes a hook's refusal is re-coded to.
+   */
   const carried = () => {
     const byCode = new Map<string, ReasonPattern[]>();
     const hooked = new Set<string>();
@@ -62,8 +116,9 @@ describe('result codes on the troubleshooting page', () => {
     for (const pair of walked().pairs) {
       if (pair.code === undefined) continue;
 
-      if (pair.reason) byCode.set(pair.code, [...(byCode.get(pair.code) ?? []), pair.reason]);
-      else hooked.add(pair.code);
+      if (!pair.reason) hooked.add(pair.code);
+      else if (!excluded(pair.code, pair.reason))
+        byCode.set(pair.code, [...(byCode.get(pair.code) ?? []), pair.reason]);
     }
 
     return { byCode, hooked };
@@ -79,24 +134,52 @@ describe('result codes on the troubleshooting page', () => {
     expect(pairs.length).toBeGreaterThan(400);
   }, 60_000);
 
-  it("names only audit reasons the package writes under the row's code, read from its types", () => {
-    const { byCode } = carried();
-    const unknown = Object.entries(troubleshooting).flatMap(([code, row]) =>
-      named(row)
-        .filter(({ reason, some, shape }) => {
-          // The row is right when the walk finds a reason of that shape
-          // under this code, written out or as a pattern.
-          return !(byCode.get(code) ?? []).some(
-            (pattern) =>
-              matches(pattern, reason) ||
-              some.test(literalOf(pattern) ?? '') ||
-              shapeOf(pattern) === shape,
-          );
-        })
-        .map(({ reason }) => `${code}: ${reason}`),
-    );
+  it('leaves out only pairs the walk makes, each one reviewed', () => {
+    const stale = NOT_ANSWERED.filter(
+      (entry) =>
+        !walked().pairs.some(
+          (pair) =>
+            pair.code === entry.code &&
+            pair.reason !== undefined &&
+            glob(entry.reason).test(shapeOf(pair.reason)),
+        ),
+    ).map((entry) => `${entry.code}: ${entry.reason}`);
 
-    expect(unknown).toEqual([]);
+    expect(stale).toEqual([]);
+
+    for (const entry of NOT_ANSWERED) expect(entry.why.length, entry.reason).toBeGreaterThan(40);
+  }, 60_000);
+
+  it("names only audit reasons the walk pairs with the row's code, and no reviewed exclusion", () => {
+    const { byCode } = carried();
+    const unknown = Object.entries(troubleshooting).flatMap(([code, row]) => {
+      const paired = byCode.get(code) ?? [];
+      const texts = new Set(paired.map(textOf));
+
+      return named(row).flatMap(({ reason, some, any, shape }) => {
+        // The walk finds a reason of that shape under this code, written
+        // out or as a pattern.
+        const found = paired.some(
+          (pattern) =>
+            matches(pattern, reason) ||
+            some.test(literalOf(pattern) ?? '') ||
+            shapeOf(pattern) === shape,
+        );
+
+        if (!found) return [`${code}: ${reason}`];
+
+        if (!reason.includes('<')) return [];
+
+        // A `<...>` part stands for every reason it can match: each one the
+        // walk pairs with any code must be paired with this one.
+        return walked()
+          .pairs.flatMap((pair) => (pair.reason ? [textOf(pair.reason)] : []))
+          .filter((text) => any.test(text) && !texts.has(text))
+          .map((text) => `${code}: ${reason} also matches ${text.replaceAll('\u0000', '*')}`);
+      });
+    });
+
+    expect([...new Set(unknown)]).toEqual([]);
   }, 60_000);
 
   it("names every audit reason the walk pairs with the row's code", () => {
@@ -107,9 +190,7 @@ describe('result codes on the troubleshooting page', () => {
       // a pattern's run of anything is a character no named text holds,
       // so it can only fall in a `<...>` part.
       const left = (byCode.get(code) ?? [])
-        .map((pattern) =>
-          pattern.parts.map((part) => (typeof part === 'string' ? part : '\u0000')).join(''),
-        )
+        .map(textOf)
         .filter((text) => !listed.some(({ any }) => any.test(text)))
         .map((text) => `${code}: ${text.replaceAll('\u0000', '*')}`);
 
