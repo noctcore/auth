@@ -61,7 +61,7 @@ One `apiKeys` plugin per `createAuth`: a second instance is refused at startup.
 
 | Flow | Answers | Refusals |
 | --- | --- | --- |
-| `create({ session, name, scopes, expiresIn, secondFactor?, meta })` | `{ key, token }`: `token` is the full key, shown once | `session_expired`, `fresh_auth_required`, `second_factor_required` and `invalid_second_factor` (two-factor plugin), `two_factor_enrollment_required` (an enrollment-only session, or one in its enrollment grace), `forbidden` (a name of 1 to 100 characters with no control characters, a scope off the allowlist or not permitted, an expiry missing or over `maxTtl`, `maxPerUser` reached, a disabled owner), `rate_limited` |
+| `create({ session, name, scopes, expiresIn, secondFactor?, meta })` | `{ key, token }`: `token` is the full key, shown once | `session_expired` (also a session of a [disabled](/auth/build/closing-accounts/) account, checked first), `fresh_auth_required`, `second_factor_required` and `invalid_second_factor` (two-factor plugin), `two_factor_enrollment_required` (an enrollment-only session, or one in its enrollment grace), `forbidden` (a name of 1 to 100 characters with no control characters, a scope off the allowlist or not permitted, an expiry missing or over `maxTtl`, `maxPerUser` reached), `rate_limited` |
 | `list({ session, meta })` | the owner's keys, newest first: `id`, `prefix`, `name`, `scopes`, `createdAt`, `expiresAt`, `lastUsedAt` | `session_expired` |
 | `revoke({ session, id, meta })` | `{ revoked }`, false for an id that is not one of the owner's keys | `session_expired` |
 | `revokeAll({ session, meta })` | `{ revoked }`, a count | `session_expired` |
@@ -72,6 +72,8 @@ One `apiKeys` plugin per `createAuth`: a second instance is refused at startup.
 | `allowedScopes` | a read-only list of the `scopes` the plugin was given, a property and not a call | none |
 
 `headers` takes a Fetch `Headers` or, on Node, `req.headersDistinct`: `req.headers` keeps only the first of two `Authorization` headers, so the refusal of a doubled header cannot work from it. Pass `url`, the full request URL with its path and query string, or a key sent in the URL cannot be caught. A missing `Authorization` header answers `invalid_token` (`api_key_missing`) before any window is read or counted, even for an address whose window is full.
+
+`list`, `revoke` and `revokeAll` need only a live session: a session of a disabled account that its revocation missed can still list and revoke its keys, which grants nothing.
 
 `create` reads the session and `maxPerUser` again once the key is stored. A sign out everywhere that lands meanwhile answers `session_expired` and leaves no key, and a burst of parallel creates near the cap may refuse more of them than strictly needed, never fewer.
 

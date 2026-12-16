@@ -92,11 +92,12 @@ Five flows, in two groups. The CLI's two have no session; the browser's three ne
 | `{ login }`, the same view | The login is approved. It carries no credential: the CLI receives that when it polls. |
 | `forbidden` (`scopes_fixed_at_start`) | The input names `scopes`. The scopes were fixed at start. |
 | `forbidden` (`confirmation_missing`) | `startedOnMyDevice` is anything but a literal `true`. Checked after the session, the budgets and the code. |
-| `session_expired`, `rate_limited`, `invalid_token`, `forbidden` (`unknown_client`) | As for lookup. Nothing is granted and no decision is written, so an instance still on the old config has nothing to pay out for this refusal. A login approved before the removal, or on an old instance during the rollout, can still be paid out by an old instance until every instance runs the new config. |
+| `session_expired` | As for lookup, and also for a session of an account you [disabled](/auth/build/closing-accounts/) (reason `disabled_account`), before the budgets are counted. A lookup or a deny from such a session still works: they grant nothing. |
+| `rate_limited`, `invalid_token`, `forbidden` (`unknown_client`) | As for lookup. Nothing is granted and no decision is written, so an instance still on the old config has nothing to pay out for this refusal. A login approved before the removal, or on an old instance during the rollout, can still be paid out by an old instance until every instance runs the new config. |
 | `fresh_auth_required` | The session is not fresh under `session.freshAuthAge`. |
 | `second_factor_required`, `invalid_second_factor` | The two-factor plugin wants a factor and the request has no step-up in this session and no valid `secondFactor`. |
 | `two_factor_enrollment_required` | The user owes a factor: the session is confined to enrolling one, or is still inside its enrollment grace. |
-| `forbidden`, `rate_limited` | With the API key credential, the checks of `apiKeys.authorizeCreation` also apply: a scope the owner may not hold, `maxPerUser` reached, a disabled owner, `perUser` spent. |
+| `forbidden`, `rate_limited` | With the API key credential, the checks of `apiKeys.authorizeCreation` also apply: a scope the owner may not hold, `maxPerUser` reached, `perUser` spent. |
 
 The hooks see the action `device_code_approve` with the session credential, and `api_key_create` with the API key credential, since those are the checks `authorizeCreation` runs.
 
