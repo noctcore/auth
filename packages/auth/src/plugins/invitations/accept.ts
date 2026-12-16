@@ -279,6 +279,15 @@ async function spend(
   userId: string | null,
   meta: RequestMeta,
 ): Promise<AuthResult<StoredInvitation>> {
+  // An inviter the app disabled leaves nothing acceptable behind, whatever
+  // `recheckInviter` says: the disable withdraws its invitations, and this
+  // covers one its hooks step left (or one sent while the disable ran).
+  if (await r.core.isAccountDisabled(invitation.inviterId)) {
+    await r.store.revoke(invitation.scope, invitation.id);
+
+    return refused(r, 'invalid_token', 'inviter_disabled', userId, meta);
+  }
+
   if (r.settings.recheckInviter && !(await inviterStillAllowed(r, invitation))) {
     await r.store.revoke(invitation.scope, invitation.id);
 

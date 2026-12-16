@@ -13,6 +13,7 @@ import {
 } from '../../src/testing';
 import { apiKeyApp } from '../api-keys/setup';
 import { deviceApp } from '../device-code/setup';
+import { invitationApp } from '../invitations/setup';
 import { oauthApp } from '../oauth/setup';
 import { testCipher, twoFactorApp } from '../two-factor/setup';
 import { meta } from './setup';
@@ -299,6 +300,26 @@ describe('accounts.disable and the OAuth plugin', () => {
     expect((await t.store.listByUser(user.userId)).map((a) => a.subject)).toEqual(['kept']);
   });
 
+});
+
+describe('accounts.disable and the invitations plugin', () => {
+  it.each([true, false])(
+    'refuses an invitation from an inviter whose state was written alone (recheckInviter %s)',
+    async (recheckInviter) => {
+      const t = invitationApp({ recheckInviter });
+      const inviter = await t.user({ canInvite: true });
+      const invited = await t.user({ email: 'grace@example.com' });
+      const { token } = await t.invite(inviter, 'grace@example.com');
+
+      await stateOnly(t, inviter.userId);
+
+      expect(
+        await t.auth.invitations.accept({ session: invited.session, token, meta: meta() }),
+      ).toMatchObject({ ok: false, code: 'invalid_token', reason: 'inviter_disabled' });
+
+      expect(t.onAccept).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe('accounts.disable and the device-code plugin', () => {
