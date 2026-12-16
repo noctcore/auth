@@ -5,8 +5,9 @@
  * - `accept` needs a session, unless `acceptWithoutSession` is on and the
  *   caller passes `session: null`: then the account is the one holding the
  *   invited address. A session is read live with the account's disabled
- *   state (`requireActingSession`) once the token is found, so a revoked session, or one of a
- *   disabled account its revocation missed, accepts nothing. Either way that account's address must be verified and
+ *   state (`requireActingSession`) once the token is found, so a revoked
+ *   session, or one of a disabled account its revocation missed, accepts
+ *   nothing. Either way that account's address must be verified and
  *   equal the invited one (both normalised); otherwise nothing is spent. An
  *   unverified account is never attached, which stops an attacker who
  *   registered the address first (pre-hijacking) from collecting the
