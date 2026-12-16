@@ -11,7 +11,7 @@ From `@noctcore/auth`. Returns a string, never throws for the value:
 
 - `value` when it is a path on `options.origin` (one leading `/`), normalised, with its query and fragment;
 - the path of `value` when it is an absolute `http` or `https` URL on `options.origin`;
-- `value` whole when it is an absolute `http` or `https` URL on an origin in `options.allow`;
+- the parsed, normalised URL (lower-case scheme and host, default port dropped) when `value` is an absolute `http` or `https` URL on an origin in `options.allow`;
 - `options.fallback` for anything else: a refused value, `null`, `undefined`, a number, an array.
 
 The value is refused when it is longer than 1024 characters. That limit is on the input: the returned target can be longer, because the parser percent-encodes spaces and characters outside ASCII.

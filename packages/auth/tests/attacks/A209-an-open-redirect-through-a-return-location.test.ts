@@ -1,4 +1,4 @@
-// A210: an open redirect through a return location (`returnTo`, `next`).
+// A209: an open redirect through a return location (`returnTo`, `next`).
 //
 // After sign-in, sign-out, verification or a provider callback an app sends
 // the browser back to where it was, from a parameter the request carried. If
@@ -130,7 +130,7 @@ const KEPT: readonly (readonly [payload: string, target: string])[] = [
   ],
 ];
 
-describe('A210: an open redirect through a return location', () => {
+describe('A209: an open redirect through a return location', () => {
   it('has a payload table of at least thirty known spellings', () => {
     expect(PAYLOADS.length).toBeGreaterThanOrEqual(30);
   });
