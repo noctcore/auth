@@ -9,8 +9,8 @@ import {
   headerLine,
   kitProblems,
   manifestEntryProblems,
-  playwrightVersionProblems,
   matrixProblems,
+  playwrightVersionProblems,
   readmeProblems,
   rootReadmeProblems,
   stackTable,
@@ -18,10 +18,8 @@ import {
   tagCopySentence,
   type Kit,
   type KitContext,
+  type KitPackage,
 } from './check-kits.js';
-
-type KitManifest =
-  Parameters<typeof playwrightVersionProblems>[0] extends ReadonlyMap<string, infer M> ? M : never;
 import { publishedPackages } from './package-tarballs.js';
 
 const packages = publishedPackages().map(({ manifest }) => manifest);
@@ -552,7 +550,7 @@ describe('manifestEntryProblems', () => {
 });
 
 describe('playwrightVersionProblems', () => {
-  const withPlaywright = (range?: string): KitManifest => ({
+  const withPlaywright = (range?: string): KitPackage => ({
     ...manifest,
     devDependencies: range === undefined ? {} : { '@playwright/test': range },
   });
@@ -579,8 +577,19 @@ describe('playwrightVersionProblems', () => {
       ]),
     ).join('\n');
 
-    expect(found).toContain('1.65.2 (a)');
-    expect(found).toContain('1.66.0 (b)');
+    expect(found).toContain('1.65.2 (a @playwright/test)');
+    expect(found).toContain('1.66.0 (b @playwright/test)');
+  });
+
+  test('the playwright package counts too, so a kit cannot pull a second version through it', () => {
+    const found = playwrightVersionProblems(
+      new Map([
+        ['a', withPlaywright('1.65.2')],
+        ['b', { ...manifest, dependencies: { playwright: '1.66.0' } }],
+      ]),
+    ).join('\n');
+
+    expect(found).toContain('1.66.0 (b playwright)');
   });
 });
 

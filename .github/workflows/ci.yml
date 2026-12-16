@@ -290,11 +290,14 @@ jobs:
       - name: Install the browser system libraries once
         working-directory: examples/nextjs-prisma
         run: |
+          # The kit's own pinned copy, never one fetched from the registry.
+          playwright=node_modules/.bin/playwright
+          [ -x "$playwright" ] || { echo "::error::$playwright is missing"; exit 1; }
           ok=0
           for i in 1 2 3; do
-            if bunx playwright install --with-deps chromium; then ok=1; break; fi
+            if "$playwright" install --with-deps chromium; then ok=1; break; fi
             echo "playwright install failed (attempt $i of 3)"
-            sleep 15
+            [ "$i" = 3 ] || sleep 15
           done
           [ "$ok" = 1 ] || { echo "::error::playwright install failed three times"; exit 1; }
       - name: Tell the kits the system libraries are installed

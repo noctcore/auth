@@ -70,7 +70,7 @@ export interface Kit {
   readonly firstRelease: string;
 }
 
-interface KitPackage {
+export interface KitPackage {
   readonly name?: string;
   readonly engines?: { readonly node?: string };
   readonly scripts?: Record<string, string>;
@@ -560,18 +560,27 @@ export function packageProblems(
   return problems;
 }
 
+/** The packages a kit can pull Playwright in through; one version across them all. */
+const PLAYWRIGHT_PACKAGES = ['@playwright/test', 'playwright'] as const;
+
 /**
- * Problems with the kits' `@playwright/test` versions. The `integration` job in
+ * Problems with the kits' Playwright versions. The `integration` job in
  * ci.yml installs the browser system libraries once, from one kit, for all of
- * them, so every kit that declares the package must pin the same version.
+ * them, so every kit that declares `@playwright/test` or `playwright` must pin one
+ * version, written the same way (the ranges are compared as written).
  */
 export function playwrightVersionProblems(manifests: ReadonlyMap<string, KitPackage>): string[] {
   const versions = new Map<string, string[]>();
 
   for (const [directory, manifest] of manifests) {
-    const range = { ...manifest.dependencies, ...manifest.devDependencies }['@playwright/test'];
+    const declared = { ...manifest.dependencies, ...manifest.devDependencies };
 
-    if (range !== undefined) versions.set(range, [...(versions.get(range) ?? []), directory]);
+    for (const name of PLAYWRIGHT_PACKAGES) {
+      const range = declared[name];
+
+      if (range !== undefined)
+        versions.set(range, [...(versions.get(range) ?? []), `${directory} ${name}`]);
+    }
   }
 
   if (versions.size <= 1) return [];
@@ -579,7 +588,7 @@ export function playwrightVersionProblems(manifests: ReadonlyMap<string, KitPack
   const found = [...versions].map(([range, kits]) => `${range} (${kits.join(', ')})`).join('; ');
 
   return [
-    `examples/*/package.json: kits pin different @playwright/test versions: ${found}. The integration job installs the browser system libraries once for all of them, so use one version`,
+    `examples/*/package.json: kits pin different Playwright versions: ${found}. The integration job installs the browser system libraries once for all of them, so use one version`,
   ];
 }
 
