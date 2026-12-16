@@ -4,7 +4,8 @@
 // account, or something it issued, keeps trying: a sign-in already under way
 // when the disable lands, a reset or email change link mailed before it, a
 // trusted-device token, an invitation, an old session after the account is
-// opened again. An outsider probes the login and reset doors to learn which
+// opened again, a second factor enrolled (or removed) while it is closed so
+// the account holds the attacker's factor once it is opened again. An outsider probes the login and reset doors to learn which
 // accounts are disabled.
 //
 // Stopped by: flows/accounts.ts (the disabled state is written before the
@@ -16,9 +17,13 @@
 //   answered like a wrong password unless `accounts.revealDisabled`, and then
 //   named only by the issue after its second factor),
 //   flows/session-validation.ts, flows/password-reset*.ts, flows/email-change.ts,
-//   plugins/two-factor/hooks.ts, plugins/invitations/accept.ts.
+//   plugins/two-factor/hooks.ts, plugins/two-factor/challenge.ts (no
+//   enrollment challenge for a disabled account), plugins/two-factor/enrollment.ts
+//   and plugins/two-factor/step-up.ts (no factor or recovery code written for
+//   it, from a session or challenge the revocation missed included),
+//   plugins/invitations/accept.ts.
 // Learn: Revocation races and the epoch fence (/auth/learn/revocation-races/)
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import type { AuthUser, StoredSession } from '../../src/ports/stores';
 import { invitationApp } from '../invitations/setup';
@@ -378,5 +383,187 @@ describe('A212: using an account after the app disabled it', () => {
     const resets = t.mailer.sent.filter((mail) => mail.type === 'password-reset');
 
     expect(resets.map((mail) => mail.to)).toEqual(['grace@example.com']);
+  });
+
+  it('with revealDisabled and a required factor, a disabled account without one gets no enrollment and enrolls nothing', async () => {
+    const policy = { required: false };
+
+    const t = twoFactorApp(
+      { required: () => policy.required },
+      { accounts: { revealDisabled: true } },
+    );
+
+    const { session } = await t.signedIn();
+
+    policy.required = true;
+    await t.auth.accounts.disable({ userId: session.userId, reason: 'banned' });
+
+    const login = await t.auth.login({ email: EMAIL, password: PASSWORD, meta: meta() });
+
+    expect(login).toMatchObject({ ok: false, code: 'account_disabled' });
+    expect(await t.store.findFactor(session.userId)).toBeNull();
+    expect(t.audit.events.some((e) => e.type === 'login.challenge')).toBe(false);
+  });
+
+  it('the app-started challenge writes nothing for a disabled account', async () => {
+    for (const revealDisabled of [false, true]) {
+      const policy = { required: false };
+      const t = twoFactorApp({ required: () => policy.required }, { accounts: { revealDisabled } });
+      const { session } = await t.signedIn();
+
+      policy.required = true;
+      await t.auth.accounts.disable({ userId: session.userId, reason: 'banned' });
+
+      const put = vi.spyOn(t.stores.tokens, 'put');
+      const started = await t.auth.twoFactor.challenge({ userId: session.userId, meta: meta() });
+
+      expect(started).toMatchObject({
+        ok: false,
+        code: revealDisabled ? 'account_disabled' : 'invalid_credentials',
+      });
+
+      expect(put).not.toHaveBeenCalled();
+      expect(await t.store.findFactor(session.userId)).toBeNull();
+    }
+  });
+
+  it.each([
+    { revealDisabled: false, answer: { ok: false, code: 'invalid_credentials' }, writes: 0 },
+    {
+      revealDisabled: true,
+      answer: { ok: true },
+      writes: 1,
+    },
+  ])(
+    'with a confirmed factor and revealDisabled $revealDisabled, the app-started challenge answers like a password sign-in',
+    async ({ revealDisabled, answer, writes }) => {
+      const t = twoFactorApp({}, { accounts: { revealDisabled } });
+      const { userId } = await t.enrolled();
+
+      await t.auth.accounts.disable({ userId, reason: 'banned' });
+
+      const put = vi.spyOn(t.stores.tokens, 'put');
+
+      expect(await t.auth.twoFactor.challenge({ userId, meta: meta() })).toMatchObject(answer);
+      expect(put).toHaveBeenCalledTimes(writes);
+    },
+  );
+
+  it('a session or enrollment challenge left over after the disable enrolls and confirms no factor', async () => {
+    const policy = { required: false };
+    const t = twoFactorApp({ required: () => policy.required });
+    const { session } = await t.signedIn();
+    const userId = session.userId;
+
+    policy.required = true;
+
+    const enrolling = await t.challenged();
+    const started = await t.auth.twoFactor.enroll({ challenge: enrolling.challenge, meta: meta() });
+
+    if (!started.ok) throw new Error('enroll failed');
+
+    // The state alone, as when every step after it failed: the session and
+    // the challenge are still there.
+    await t.stores.users.disableAccount(userId, {
+      disabledAt: t.clock.now(),
+      reason: 'banned',
+      actor: null,
+    });
+
+    const code = t.codeFor(started.value.secret);
+
+    expect(
+      await t.auth.twoFactor.verifyChallenge({
+        challenge: enrolling.challenge,
+        proof: { kind: 'totp', code },
+        meta: meta(),
+      }),
+    ).toMatchObject({ ok: false, code: 'invalid_credentials', reason: 'disabled_account' });
+
+    for (const typed of [t.codeFor(started.value.secret, 10), code])
+      expect(
+        await t.auth.twoFactor.confirmEnrollment({ session, code: typed, meta: meta() }),
+      ).toMatchObject({ ok: false, code: 'session_expired' });
+
+    expect(await t.store.findFactor(userId)).toMatchObject({ confirmed: false });
+
+    await t.store.deleteFactor(userId);
+
+    const put = vi.spyOn(t.store, 'putPendingFactor');
+
+    expect(await t.auth.twoFactor.enroll({ session, meta: meta() })).toMatchObject({
+      ok: false,
+      code: 'session_expired',
+    });
+
+    expect(
+      await t.auth.twoFactor.enroll({ challenge: enrolling.challenge, meta: meta() }),
+    ).toMatchObject({ ok: false, code: 'invalid_token', reason: 'disabled_account' });
+
+    expect(put).not.toHaveBeenCalled();
+    expect(t.audit.events.some((e) => e.type === 'two_factor.enabled')).toBe(false);
+  });
+
+  it('a disable landing while a session confirms its enrollment confirms no factor', async () => {
+    const t = twoFactorApp();
+    const { session } = await t.signedIn();
+    const userId = session.userId;
+    const started = await t.auth.twoFactor.enroll({ session, meta: meta() });
+
+    if (!started.ok) throw new Error('enroll failed');
+
+    const find = t.store.findFactor.bind(t.store);
+
+    // The state lands after the confirmation's first check, as the
+    // confirmation reads the pending factor.
+    t.store.findFactor = async (id) => {
+      await t.stores.users.disableAccount(userId, {
+        disabledAt: t.clock.now(),
+        reason: 'banned',
+        actor: null,
+      });
+
+      return find(id);
+    };
+
+    expect(
+      await t.auth.twoFactor.confirmEnrollment({
+        session,
+        code: t.codeFor(started.value.secret),
+        meta: meta(),
+      }),
+    ).toMatchObject({ ok: false, code: 'session_expired', reason: 'disabled_account' });
+
+    expect(await find(userId)).toMatchObject({ confirmed: false });
+  });
+
+  it('a session left over after the disable neither removes the factor nor takes new recovery codes', async () => {
+    const t = twoFactorApp();
+    const { session, userId } = await t.enrolled();
+
+    await t.stores.users.disableAccount(userId, {
+      disabledAt: t.clock.now(),
+      reason: 'banned',
+      actor: null,
+    });
+
+    const before = t.audit.events.length;
+
+    for (const call of [t.auth.twoFactor.regenerateRecoveryCodes, t.auth.twoFactor.disable])
+      expect(await call({ session, meta: meta() })).toMatchObject({
+        ok: false,
+        code: 'session_expired',
+      });
+
+    expect(await t.auth.twoFactor.requireStepUp(session)).toMatchObject({
+      ok: false,
+      code: 'session_expired',
+    });
+
+    expect(await t.store.findFactor(userId)).toMatchObject({ confirmed: true });
+
+    expect(t.audit.events.slice(before).map((e) => e.type)).not.toContain(
+      'two_factor.recovery_codes_generated',
+    );
   });
 });

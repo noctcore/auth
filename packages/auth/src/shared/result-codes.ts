@@ -47,8 +47,14 @@ const HOOK_FLOWS = 'every flow whose hooks or plugin checks refuse';
 export const RESULT_CODES = Object.freeze({
   invalid_credentials: {
     meaning:
-      'Unknown email, wrong password, locked account, account refused by a hook: all the same answer.',
-    flows: ['login', 'reauthenticate', 'changePassword'],
+      'Unknown email, wrong password, locked account, account refused by a hook, a disabled account (without `accounts.revealDisabled`): all the same answer.',
+    flows: [
+      'login',
+      'reauthenticate',
+      'changePassword',
+      'twoFactor.challenge',
+      'twoFactor.verifyChallenge',
+    ],
     message: 'The email or password is incorrect.',
     enumerationSafe: true,
   },
@@ -158,8 +164,8 @@ export const RESULT_CODES = Object.freeze({
   },
   account_disabled: {
     meaning:
-      'With `accounts.revealDisabled`, a sign-in of an account the app disabled (`auth.accounts.disable`), answered only once its password and second factor proved correct. Without the option the same sign-in answers `invalid_credentials`.',
-    flows: ['login', 'twoFactor.verifyChallenge'],
+      "With `accounts.revealDisabled`, a sign-in of an account the app disabled (`auth.accounts.disable`), answered only once its password (or the app's own check, `twoFactor.challenge`) and its confirmed second factor, when it has one, proved correct. Without the option the same sign-in answers `invalid_credentials`.",
+    flows: ['login', 'twoFactor.challenge', 'twoFactor.verifyChallenge'],
     message: 'This account is closed. Contact support if you think this is a mistake.',
     enumerationSafe: false,
   },

@@ -21,6 +21,7 @@
  */
 import { checkProof, type SecondFactorProof } from './proofs';
 import { factorAccount, limitIp, refused, unguardedAccount, type Runtime } from './runtime';
+import { DISABLED_REASON } from '../../core/hooks';
 import type { StoredSession } from '../../ports/stores';
 import { fail, ok, type AuthResult } from '../../shared/errors';
 import type { RequestMeta } from '../../shared/meta';
@@ -60,6 +61,11 @@ export async function requireStepUp<A>(
   const live = await runtime.core.requireFreshLiveSession(session);
 
   if (!live.ok) return live;
+
+  // A session of a disabled account (one its revocation missed) passes no
+  // step-up: it cannot remove the factor or take new recovery codes.
+  if (await runtime.core.isAccountDisabled(session.userId))
+    return fail('session_expired', DISABLED_REASON);
 
   const factor = await runtime.store.findFactor(session.userId);
 
