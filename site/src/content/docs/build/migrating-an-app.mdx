@@ -117,7 +117,7 @@ The verifiers read only, they never write an old format. Each has a reference pa
 
 | Verifier | Reads |
 | --- | --- |
-| [`bcryptVerifier()`](/auth/reference/api/auth/noctcore/auth/legacy-hashes/functions/bcryptverifier/) | `$2a$`, `$2b$` and `$2y$`, cost 4 to `maxCost` (default 15) |
+| [`bcryptVerifier()`](/auth/reference/api/auth/noctcore/auth/legacy-hashes/functions/bcryptverifier/) | `$2a$`, `$2b$` and `$2y$`, cost 4 to `maxCost` (default 12) |
 | [`scryptVerifier()`](/auth/reference/api/auth/noctcore/auth/legacy-hashes/functions/scryptverifier/) | `$scrypt$ln=..,r=..,p=..$salt$key` (passlib's PHC form), Django's `scrypt$`, and with `colonHex` a `<salt>:<key>` hex pair with parameters you give (Better Auth's form) |
 | [`pbkdf2Verifier()`](/auth/reference/api/auth/noctcore/auth/legacy-hashes/functions/pbkdf2verifier/) | SHA-256 and SHA-512: passlib's `$pbkdf2-sha256$<rounds>$`, the PHC `$pbkdf2-sha256$i=<rounds>$`, Django's `pbkdf2_sha256$` (and the `sha512` spelling of each) |
 | [`hmacPepperVerifier()`](/auth/reference/api/auth/noctcore/auth/legacy-hashes/functions/hmacpepperverifier/) | Any of the above made over `hex` or `base64` of an HMAC-SHA-256 or HMAC-SHA-512 of the password, for an app that peppered |
@@ -127,15 +127,26 @@ The [Migrate](/auth/migrate/) guides have a sample per source format. A format n
 
 What happens, and why it is safe:
 
-- **Detection is strict.** A verifier recognises a stored value only when it is exactly its format: one spelling of every salt and digest (no unused bits, no wrong padding, no character from another alphabet) and parameters inside bounds, so a row with a cost of 31 or a billion iterations cannot stall a sign-in. A value nothing recognises is refused, never guessed.
+- **Detection is strict.** A verifier recognises a stored value only when it is exactly its format: one spelling of every salt and digest (no unused bits, no wrong padding, no character from another alphabet) and parameters inside bounds, so a row with a cost of 31 or a billion iterations is refused rather than computed. A value nothing recognises is refused, never guessed. The bounds cap the work per sign-in; they do not make it free (see the cost below).
 - **A refusal costs what a check costs.** A value no verifier reads is refused after one verify of the current hasher against its dummy hash, the same work as an unknown address or an account with no password, so the old branch is not an enumeration oracle.
-- **bcrypt refuses what it cannot tell apart.** bcrypt keys its cipher with at most 72 bytes of the password, and C implementations stop at the first NUL byte. A longer password, or one with a NUL, would verify on its first 72 bytes alone, so the verifier refuses both, after the full work: anyone who knows the first 72 bytes of a long password could otherwise sign in with any ending.
+- **bcrypt refuses what it cannot tell apart.** bcrypt keys its cipher with 72 bytes: the password and a closing NUL, cut at 72. A password of 72 UTF-8 bytes or more loses its NUL, or more, so it hashes the same as every other password with the same first 72 bytes, and C implementations stop at the first NUL byte. The verifier refuses a password of 72 bytes or more, and one with a NUL, after the full work (71 bytes is the longest it accepts): anyone who knew the first 72 bytes of a long password could otherwise sign in with them, or with any ending. A user whose old password was 72 bytes or longer, or held a NUL, cannot sign in with it: they reset.
 - **The next correct sign-in upgrades the hash.** After the password is proven, login asks `needsRehash(stored)`, which is true for every legacy hash. The password is hashed again with `hash`, which is Argon2id only, and written as a compare-and-set on the old value (`setPasswordHash` with `expected`). A password change or reset that lands meanwhile wins, so a rehash can never bring an old password back ([A015](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A015-rehash-restores-old-password.test.ts)). A rehash that fails costs only the upgrade, never the sign-in: the old hash stays and the failure is logged with the user id and the error's message, never a hash or a password.
 - **Every new password is Argon2id from the start.** Registration, reset and password change all go through `hash`.
+- **Each old-format sign-in costs its format's CPU.** Login verifies the stored hash on every attempt, a wrong password and a locked account included, so the cost below is paid per attempt against an imported account, by anyone who knows its address. Measured on Bun and Deno:
 
-The attack tests for all of this are [A213](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A213-signing-in-through-an-imported-password-hash.test.ts), and each verifier is held to known-answer vectors from a reference implementation of its format.
+  | Format | CPU per verify | Where it runs |
+  | --- | --- | --- |
+  | bcrypt, cost 10 | about 0.08 s | JavaScript, in slices of 32 rounds that hand the event loop back between them, so other requests go on |
+  | bcrypt, cost 12 (the default `maxCost`) | about 0.3 s | the same; each cost step doubles it |
+  | PBKDF2-SHA-256, 1,500,000 iterations (Django) | 0.1 to 0.3 s | native Web Crypto |
+  | PBKDF2-SHA-512, 1,500,000 iterations | 0.3 to 0.4 s | native Web Crypto |
+  | scrypt | depends on N and r | native `crypto.scrypt` where the runtime has one, else JavaScript |
 
-<Aside type="caution" title="Four limits of an old format">
+  On Cloudflare's deployed Workers, Web Crypto refuses PBKDF2 above 100,000 iterations, and the verifier then refuses the hash instead of running the count in JavaScript (seconds of CPU per attempt): set `pbkdf2Verifier({ maxIterations: 100_000 })` there, and put the rows above it on the reset list. Workers' CPU limit also caps how high a bcrypt cost can go. Keep a rate limit on login in front of all of it, and end the window (below) so the cost goes away.
+
+The attack tests for all of this are [A211](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A211-signing-in-through-an-imported-password-hash.test.ts), and each verifier is held to known-answer vectors from a reference implementation of its format.
+
+<Aside type="caution" title="Five limits of an old format">
   The flows hand the hasher the **NFC-normalised** password, so an old hash made from a password in
   another Unicode form does not verify: those users reset (the colon-hex scrypt form has an `nfkc`
   switch for a source that hashed NFKC). **The minimum length is not checked at sign-in**, so a
@@ -144,7 +155,9 @@ The attack tests for all of this are [A213](https://github.com/noctcore/auth/blo
   old-format account pays the old cost, so while old hashes remain, response time can tell a
   not-yet-upgraded account from an unknown one. Accept the window until the old hashes are
   rehashed, and keep it short. **A pepper is not detected**: if you move to `argon2id({secret})`
-  later, `needsRehash` cannot see a pepper change.
+  later, `needsRehash` cannot see a pepper change. **Some old passwords cannot be checked**: under
+  bcrypt, one of 72 bytes or more or with a NUL; under PBKDF2 on deployed Workers, a hash above
+  100,000 iterations. Those users reset.
 </Aside>
 
 ### Importing the hashes and ending the window
