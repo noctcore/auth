@@ -8,7 +8,9 @@
  * holds, each step after the one before:
  *
  * 1. `state`: the disabled state, a compare-and-set in the user store. From
- *    here every flow refuses the account, and every issue reads the epoch
+ *    here the flows refuse the account (every sign-in, every issue, every
+ *    change of its password, address or second factor by the user; the email
+ *    revert is kept on purpose), and every issue reads the epoch
  *    before the state, so a sign-in that read the account before this write
  *    is ended at mint by the epoch fence (step 2 moves the epoch);
  * 2. `sessions`: every session, through the epoch (revoke-all, reason
@@ -26,7 +28,8 @@
  * `AccountStepError` naming the steps that failed, and is safe to repeat: a
  * repeat finds the state written (`already`, the first reason kept), writes
  * an `account.disabled` row marked `repeat` (a first call whose write
- * committed but threw wrote none) and runs every step again. Nothing ever
+ * committed but threw wrote none) with the kept reason and actor and its own
+ * as `repeatReason` and `repeatBy`, and runs every step again. Nothing ever
  * re-enables the account but `enable`.
  *
  * `enable` voids the links and codes again (one minted by a request racing
@@ -173,7 +176,13 @@ async function runDisableHooks<U extends AuthUser, A>(
   if (failure) throw failure.error;
 }
 
-/** The `account.disabled` row of a call that closed the account, or of a repeat. */
+/**
+ * The `account.disabled` row of a call that closed the account, or of a
+ * repeat. A repeat's row carries the kept reason and actor (the state that
+ * holds), plus its own as `repeatReason` and `repeatBy`. When the kept state
+ * cannot be read (the read fails, or the account was opened again) the row
+ * is marked `keptUnread` and carries no `reason` or `actor`.
+ */
 async function emitDisabled<U extends AuthUser, A>(
   core: AuthCore<U, A>,
   store: DisablingUserStore<U>,
@@ -181,32 +190,30 @@ async function emitDisabled<U extends AuthUser, A>(
   result: Exclude<DisableAccountResult, 'missing'>,
   actor: string | null,
 ): Promise<void> {
-  let reason = input.reason;
-  let by = actor;
+  const data: Record<string, string | boolean> =
+    result === 'disabled'
+      ? { reason: input.reason, ...(actor === null ? {} : { actor }) }
+      : await repeatData(store, input, actor);
 
-  if (result === 'already') {
-    // The kept state, so the row says why the account is closed. A read
-    // that fails or finds it opened again leaves this call's own values.
-    const kept = await store.findDisabled(input.userId).catch(() => null);
+  await core.emit({ type: 'account.disabled', userId: input.userId, data }, input.meta);
+}
 
-    if (kept) {
-      reason = kept.reason;
-      by = kept.actor;
-    }
-  }
+/** The data of a repeat's row: the kept state when it can be read, and the repeat's own values. */
+async function repeatData<U extends AuthUser>(
+  store: DisablingUserStore<U>,
+  input: DisableAccountInput,
+  actor: string | null,
+): Promise<Record<string, string | boolean>> {
+  const kept = await store.findDisabled(input.userId).catch(() => null);
 
-  await core.emit(
-    {
-      type: 'account.disabled',
-      userId: input.userId,
-      data: {
-        reason,
-        ...(by === null ? {} : { actor: by }),
-        ...(result === 'already' ? { repeat: true } : {}),
-      },
-    },
-    input.meta,
-  );
+  return {
+    ...(kept
+      ? { reason: kept.reason, ...(kept.actor === null ? {} : { actor: kept.actor }) }
+      : { keptUnread: true }),
+    repeat: true,
+    repeatReason: input.reason,
+    ...(actor === null ? {} : { repeatBy: actor }),
+  };
 }
 
 /**
