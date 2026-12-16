@@ -94,3 +94,26 @@ export function configMilliseconds(name: string, value: unknown, fallback: Durat
     throw new AuthConfigError(`${name} must be a duration, such as '15m' or a number of seconds`);
   }
 }
+
+/**
+ * The longest lifetime a cookie may be given from config, in days. Browsers
+ * cap `Max-Age` at 400 days anyway, and a number past about 1e21 seconds
+ * serialises in exponent notation (`Max-Age=1e+21`), which a browser drops.
+ */
+export const COOKIE_LIFETIME_CEILING_DAYS = 400;
+
+const COOKIE_LIFETIME_CEILING_MS = COOKIE_LIFETIME_CEILING_DAYS * 86_400_000;
+
+/**
+ * `configMilliseconds` for a lifetime that reaches a cookie `Max-Age`: also
+ * refuses anything above `COOKIE_LIFETIME_CEILING_DAYS`, so a cookie builder
+ * never writes a value a browser would ignore.
+ */
+export function configCookieLifetime(name: string, value: unknown, fallback: Duration): number {
+  const ms = configMilliseconds(name, value, fallback);
+
+  if (ms > COOKIE_LIFETIME_CEILING_MS)
+    throw new AuthConfigError(`${name} must be at most ${COOKIE_LIFETIME_CEILING_DAYS} days`);
+
+  return ms;
+}

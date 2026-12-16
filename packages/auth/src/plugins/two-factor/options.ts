@@ -6,7 +6,11 @@
 import { TOKEN_PURPOSE } from '../../crypto/purposes';
 import type { AuthUser } from '../../ports/stores';
 import type { SecretCipher, TwoFactorStore } from '../../ports/two-factor';
-import { assertFunction, configMilliseconds } from '../../shared/config-checks';
+import {
+  assertFunction,
+  configCookieLifetime,
+  configMilliseconds,
+} from '../../shared/config-checks';
 import type { Duration } from '../../shared/duration';
 import { AuthConfigError } from '../../shared/errors';
 import { frozenUser } from '../../shared/frozen';
@@ -344,7 +348,7 @@ function resolveTrustedDevices(
   if (option !== undefined && option !== null && typeof option !== 'object')
     throw new AuthConfigError('twoFactor: trustedDevices must be false or an object');
 
-  const ttlMs = configMilliseconds('twoFactor: trustedDevices.ttl', option?.ttl, '30d');
+  const ttlMs = configCookieLifetime('twoFactor: trustedDevices.ttl', option?.ttl, '30d');
   const maxPerUser = option?.maxPerUser ?? 5;
 
   if (ttlMs <= 0) throw new AuthConfigError('twoFactor: trustedDevices.ttl must be positive');

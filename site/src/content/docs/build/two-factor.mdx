@@ -41,7 +41,7 @@ Generate each key with `openssl rand -base64 32` and keep it with your other sec
 | `enforcementStanding` | `'live'` | `'at-issue'` (or `{ mode: 'at-issue', version?, maxAge? }`): with `enforcement`, a session issued unrestricted skips the per-request reads for `maxAge` (default `'1d'`); see [Standing decided at issue](#standing-decided-at-issue). |
 | `enrollmentWindow` | `'10m'` | How long a pending secret from `enroll` accepts its confirmation code; positive, at most `'24h'`. See [Settings and step-up](#settings-and-step-up). |
 | `stepUpWindow` | `'10m'` | How long a code proved in a session counts for sensitive actions. |
-| `trustedDevices` | `{ ttl: '30d', maxPerUser: 5 }` | `false` turns "remember this device" off (and stops honouring devices trusted before). `ttl` must be at least a minute (the allowed clock skew) shorter than the session store's `epochTtlMs` (the Redis store's `epochTtl`). |
+| `trustedDevices` | `{ ttl: '30d', maxPerUser: 5 }` | `false` turns "remember this device" off (and stops honouring devices trusted before). `ttl` is at most 400 days and must be at least a minute (the allowed clock skew) shorter than the session store's `epochTtlMs` (the Redis store's `epochTtl`). |
 | `attempts` | 5 per `'15m'` | Code checks per user, from every IP together, before the factor locks. |
 | `perIp` | 10 per `'1m'` | Code checks per IP. |
 | `importedRecoveryCodes` | none | `{ hash }`: accept recovery codes carried over from your earlier scheme. See [Moving existing TOTP users over](#moving-existing-totp-users-over). |
