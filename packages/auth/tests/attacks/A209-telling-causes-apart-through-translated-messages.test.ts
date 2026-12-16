@@ -1,4 +1,4 @@
-// A208: telling the causes of a refusal apart through its translated message.
+// A209: telling the causes of a refusal apart through its translated message.
 //
 // An attacker who cannot read the internal reason of a refusal reads the
 // message the app shows instead: if an unknown address, a wrong password and
@@ -114,7 +114,7 @@ function literalCodes(): string[] {
   ];
 }
 
-describe('A208: telling the causes of a refusal apart through its translated message', () => {
+describe('A209: telling the causes of a refusal apart through its translated message', () => {
   it('holds every code a flow can return, by the flow result types', () => {
     // A plugin or flow that returned a code of its own type would add it here.
     expectTypeOf<Exclude<Returned, AuthErrorCode>>().toEqualTypeOf<never>();

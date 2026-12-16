@@ -43,10 +43,10 @@ The device-code plugin's `poll` answers a CLI with RFC 8628 error codes (`author
 
 ## Check it works
 
-Typecheck your app: a language map without every code, or a mail map without every event type, fails it. In the package, `tests/primitives/result-codes.test.ts` and attack test A208 hold the guarantees this guide relies on.
+Typecheck your app: a language map without every code, or a mail map without every event type, fails it. In the package, `tests/primitives/result-codes.test.ts` and attack test A209 hold the guarantees this guide relies on.
 
 | Test | Passes when |
 | --- | --- |
 | `tsc` on your app | every `satisfies ResultMessages` and `satisfies MailTemplates` map is complete |
 | `result-codes.test.ts` | every code has a meaning, a message and flows that exist; `messageFor` falls back from the locale to its language to English; every mail event field is listed and every placeholder names one |
-| `A208-telling-causes-apart-through-translated-messages.test.ts` | every code a flow's result type can carry is in the catalogue; an unknown address, a wrong password, a malformed address and a locked account show one message, in English and in a translation; a reason passed where a code belongs shows the `internal` message |
+| `A209-telling-causes-apart-through-translated-messages.test.ts` | every code a flow's result type can carry is in the catalogue; an unknown address, a wrong password, a malformed address and a locked account show one message, in English and in a translation; no audit reason the library writes, computed ones included, is spelled like a code, so each one passed where a code belongs shows the `internal` message |
