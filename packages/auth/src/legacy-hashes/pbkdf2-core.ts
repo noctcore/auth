@@ -1,10 +1,12 @@
 /**
  * PBKDF2 (RFC 8018) with HMAC-SHA-256 or HMAC-SHA-512.
  *
- * Web Crypto does the work. A runtime whose Web Crypto refuses an input (an
- * empty password, or an iteration count above a limit of its own) falls back
- * to this module's loop over `@oslojs/crypto`'s HMAC, which is slower but
- * gives the same bytes. scrypt uses that loop for its single iteration.
+ * Web Crypto does the work, natively. A runtime whose Web Crypto refuses an
+ * input (Cloudflare's deployed Workers refuse more than 100,000 iterations)
+ * gets an error, not a JavaScript loop: the loop blocks the event loop, and
+ * 100,000 iterations take 0.2 to 0.9 s with SHA-256 and 15 to 45 s with
+ * SHA-512 (Bun and Deno, measured). scrypt uses the loop, `pbkdf2Sync`, for
+ * its single iteration only.
  */
 import { hmac } from '@oslojs/crypto/hmac';
 import { SHA256, SHA512 } from '@oslojs/crypto/sha2';
@@ -50,7 +52,7 @@ export function pbkdf2Sync(
   return out;
 }
 
-/** PBKDF2 through Web Crypto, or `pbkdf2Sync` where Web Crypto refuses the input. */
+/** PBKDF2 through Web Crypto; rejects where the runtime's Web Crypto refuses the input. */
 export async function pbkdf2(
   digest: Pbkdf2Digest,
   password: Uint8Array,
@@ -58,25 +60,20 @@ export async function pbkdf2(
   iterations: number,
   length: number,
 ): Promise<Uint8Array> {
-  try {
-    // Copies on an ArrayBuffer of their own, which is what Web Crypto takes.
-    const key = await globalThis.crypto.subtle.importKey(
-      'raw',
-      Uint8Array.from(password),
-      'PBKDF2',
-      false,
-      ['deriveBits'],
-    );
+  // Copies on an ArrayBuffer of their own, which is what Web Crypto takes.
+  const key = await globalThis.crypto.subtle.importKey(
+    'raw',
+    Uint8Array.from(password),
+    'PBKDF2',
+    false,
+    ['deriveBits'],
+  );
 
-    const bits = await globalThis.crypto.subtle.deriveBits(
-      { name: 'PBKDF2', hash: digest, salt: Uint8Array.from(salt), iterations },
-      key,
-      length * 8,
-    );
+  const bits = await globalThis.crypto.subtle.deriveBits(
+    { name: 'PBKDF2', hash: digest, salt: Uint8Array.from(salt), iterations },
+    key,
+    length * 8,
+  );
 
-    return new Uint8Array(bits);
-  } catch {
-    // An input this runtime's Web Crypto refuses: the same result, computed here.
-    return pbkdf2Sync(digest, password, salt, iterations, length);
-  }
+  return new Uint8Array(bits);
 }

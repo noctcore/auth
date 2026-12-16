@@ -1,6 +1,7 @@
 // The PBKDF2 verifier: RFC 7914's PBKDF2-HMAC-SHA256 vectors (and SHA-512 from
-// hashlib) on both the Web Crypto path and the JavaScript fallback, known
-// answers in passlib, PHC and Django encodings, strict format detection.
+// hashlib) through Web Crypto and the JavaScript loop scrypt uses, known
+// answers in passlib, PHC and Django encodings, strict format detection, and
+// a refusal (not a JavaScript loop) where Web Crypto refuses the count.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { pbkdf2Verifier } from '../../src/legacy-hashes';
@@ -23,8 +24,8 @@ describe('PBKDF2: RFC 7914 section 11 and hashlib', () => {
     expect(encodeLowerHex(key)).toBe(v.key);
   });
 
-  // The fallback is slow by design (SHA-512 on BigInt on some engines), so it
-  // gets the vectors with few iterations; the path is the same for any count.
+  // The loop is slow (SHA-512 on BigInt on some engines), so it gets the
+  // vectors with few iterations; scrypt only ever runs it once.
   it.each(PBKDF2_RAW.filter((v) => v.iterations <= 2))(
     'derives $digest, $iterations iterations, in JavaScript',
     (v) => {
@@ -34,16 +35,16 @@ describe('PBKDF2: RFC 7914 section 11 and hashlib', () => {
     },
   );
 
-  it('falls back to JavaScript when Web Crypto refuses, with the same bytes', async () => {
+  it('rejects when Web Crypto refuses, instead of running the count in JavaScript', async () => {
     const [vector] = PBKDF2_RAW as unknown as [(typeof PBKDF2_RAW)[number]];
 
     vi.spyOn(globalThis.crypto.subtle, 'deriveBits').mockRejectedValue(
-      new DOMException('iteration count above the cap', 'NotSupportedError'),
+      new DOMException('iteration counts above 100000 are not supported', 'NotSupportedError'),
     );
 
-    const key = await pbkdf2(vector.digest, utf8(vector.password), utf8(vector.salt), 1, 64);
-
-    expect(encodeLowerHex(key)).toBe(vector.key);
+    await expect(
+      pbkdf2(vector.digest, utf8(vector.password), utf8(vector.salt), 1, 64),
+    ).rejects.toThrow('not supported');
   });
 
   it('derives keys that are not a whole number of blocks', async () => {
@@ -59,6 +60,18 @@ describe('pbkdf2Verifier: known answers', () => {
     expect(verifier.recognises(hash)).toBe(true);
     expect(await verifier.verify(hash, password)).toBe(true);
     expect(await verifier.verify(hash, `${password}!`)).toBe(false);
+  });
+});
+
+describe('pbkdf2Verifier: a count the runtime refuses', () => {
+  it('refuses the right password, without a throw, where Web Crypto refuses the count', async () => {
+    // As Cloudflare's deployed Workers do above 100,000 iterations.
+    vi.spyOn(globalThis.crypto.subtle, 'deriveBits').mockRejectedValue(
+      new DOMException('iteration counts above 100000 are not supported', 'NotSupportedError'),
+    );
+
+    expect(verifier.recognises(djangoVector.hash)).toBe(true);
+    expect(await verifier.verify(djangoVector.hash, djangoVector.password)).toBe(false);
   });
 });
 
