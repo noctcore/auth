@@ -725,7 +725,7 @@ Source: `packages/auth-prisma/src/user-store.ts`, `index.ts`.
 
 #### Guarding writes with `writeWhere`
 
-To close an account (a ban, a suspension, a fraud hold, a dormant account), use the disabled state instead: name `fields.disabledAt` and call `auth.accounts.disable`, which every flow refuses and which ends the account's sessions, links and keys. See [Closing accounts](/auth/build/closing-accounts/).
+To close an account (a ban, a suspension, a fraud hold, a dormant account), use the disabled state instead: name `fields.disabledAt` and call `auth.accounts.disable`, which stops every sign-in of the account and ends its sessions, links and keys. See [Closing accounts](/auth/build/closing-accounts/).
 
 `writeWhere` is for a narrower case: a condition of your own that a row must still meet when the store writes a new password hash, a verified mark or an email change. The store guards its reads and writes with `deletedAt` only. A `beforePasswordReset` hook runs before the token is spent and the hash is written, so a row that stops meeting your condition in between would still get the new password. `writeWhere` puts the condition in the same UPDATE as the write:
 

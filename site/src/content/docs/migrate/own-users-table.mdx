@@ -56,7 +56,7 @@ Now map each column of the old table onto the four:
 | A verified flag or a verification time | `emailVerified` | Carry `true` over only when the old system proved the mailbox. A row you cannot vouch for is `false`. Never mark a row verified to make something work: a provider sign-in auto-links to an existing account only when its local address is verified (with `autoLink` on), so a wrong `true` hands the account to whoever controls that address at a provider. A finished password reset verifies the address by default (`passwordReset.markEmailVerified`). |
 | The password hash | `passwordHash` | Keep the stored string exactly: the verifiers read the exact spelling. See [Password hashes](#password-hashes). A null column means no password sign-in. |
 | A deleted marker | `deletedAt` | The store treats a row with a value there as not found. Map the deletion time onto it. |
-| A closed, banned or suspended marker | `disabledAt`, `disabledReason`, `disabledBy` | The disabled state: every flow refuses the account, which keeps its row. Carry the closing time, your reason code and who closed it over, then map `disabledAt`. See [Closing accounts](/auth/build/closing-accounts/). |
+| A closed, banned or suspended marker | `disabledAt`, `disabledReason`, `disabledBy` | The disabled state: the account cannot sign in or get a session, and keeps its row. Carry the closing time, your reason code and who closed it over, then map `disabledAt`. See [Closing accounts](/auth/build/closing-accounts/). |
 
 </div>
 
