@@ -158,6 +158,65 @@ describe('accounts.disable and the two-factor plugin', () => {
   });
 });
 
+describe('accounts.disable racing the two-factor plugin', () => {
+  it('a disable that lands after stepUp read the state still lets its proof spend a recovery code', async () => {
+    const t = twoFactorApp();
+    const { session, userId, recoveryCodes } = await t.enrolled();
+    const codes = await t.store.countRecoveryCodes(userId);
+    const find = t.store.findFactor.bind(t.store);
+
+    // The state lands after the session check, when the proof is checked.
+    t.store.findFactor = async (id) => {
+      await stateOnly(t, userId);
+
+      return find(id);
+    };
+
+    const stepped = await t.auth.twoFactor.stepUp({
+      session,
+      proof: { kind: 'recovery-code', code: recoveryCodes[0] ?? '' },
+      meta: meta(),
+    });
+
+    expect(stepped.ok).toBe(true);
+    expect(await t.stores.users.findDisabled(userId)).not.toBeNull();
+    expect(await t.store.countRecoveryCodes(userId)).toBe(codes - 1);
+  });
+
+  it('a confirmation whose take-back throws leaves the factor confirmed', async () => {
+    const t = twoFactorApp();
+    const { session } = await t.signedIn();
+    const { userId } = session;
+    const started = await t.auth.twoFactor.enroll({ session, meta: meta() });
+
+    if (!started.ok) throw new Error('enroll failed');
+
+    const replace = t.store.replaceRecoveryCodes.bind(t.store);
+
+    // The state lands once the factor and its codes are written; the
+    // take-back's delete then fails.
+    t.store.replaceRecoveryCodes = async (id, hashes) => {
+      await replace(id, hashes);
+      await stateOnly(t, userId);
+    };
+
+    t.store.deleteFactor = async () => {
+      throw new Error('two-factor store down');
+    };
+
+    await expect(
+      t.auth.twoFactor.confirmEnrollment({
+        session,
+        code: t.codeFor(started.value.secret),
+        meta: meta(),
+      }),
+    ).rejects.toThrow('two-factor store down');
+
+    expect((await t.store.findFactor(userId))?.confirmed).toBe(true);
+    expect(await t.store.countRecoveryCodes(userId)).toBeGreaterThan(0);
+  });
+});
+
 describe('accounts.disable and the OAuth plugin', () => {
   it('drops the stored provider tokens and keeps the link', async () => {
     const t = await oauthApp();
@@ -431,6 +490,38 @@ describe('accounts.disable and the invitations plugin', () => {
 
     expect(await t.store.listByScope(INVITE_SCOPE, t.clock.now())).toHaveLength(1);
     expect(t.onAccept).not.toHaveBeenCalled();
+  });
+
+  it('an invitation stored after the disable cannot be accepted until the inviter is enabled', async () => {
+    const t = invitationApp();
+    const inviter = await t.user({ canInvite: true });
+    const invited = await t.user({ email: 'grace@example.com' });
+    const later = await t.user({ email: 'lin@example.com' });
+
+    // As stored by a request that read the account as open before the state.
+    const kept = await t.invite(inviter, 'grace@example.com');
+    const tried = await t.invite(inviter, 'lin@example.com');
+
+    await stateOnly(t, inviter.userId);
+
+    expect(
+      await t.auth.invitations.accept({ session: later.session, token: tried.token, meta: meta() }),
+    ).toMatchObject({ ok: false, code: 'invalid_token', reason: 'inviter_disabled' });
+
+    await t.auth.accounts.enable({ userId: inviter.userId });
+
+    // The one an accept tried while the inviter was disabled was withdrawn.
+    expect(
+      await t.auth.invitations.accept({ session: later.session, token: tried.token, meta: meta() }),
+    ).toMatchObject({ ok: false, code: 'invalid_token' });
+
+    expect(
+      await t.auth.invitations.accept({
+        session: invited.session,
+        token: kept.token,
+        meta: meta(),
+      }),
+    ).toMatchObject({ ok: true });
   });
 
   it('a session of an account whose state was written alone creates, lists and revokes no invitation', async () => {
