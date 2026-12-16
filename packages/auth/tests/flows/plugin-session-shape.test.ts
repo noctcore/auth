@@ -1,12 +1,14 @@
 // A plain JavaScript caller can hand a plugin method something that is not a
-// session object at all. The methods that read their session through
-// `requireActingSession` before they read anything off it answer that as a
-// session that is not live, instead of throwing a TypeError.
+// session object at all. The methods below answer that as a session that is
+// not live, with no audit row naming a user, instead of
+// throwing a TypeError or reading a user id off it: through
+// `requireActingSession`, or a shape check before the session is read.
 import { describe, expect, it } from 'vitest';
 
 import { apiKeyApp } from '../api-keys/setup';
 import { deviceApp } from '../device-code/setup';
 import { invitationApp } from '../invitations/setup';
+import type { EmailDomainPolicy } from '../../src';
 import { membershipApp } from '../membership/setup';
 import { meta } from './setup';
 import { oauthApp } from '../oauth/setup';
@@ -67,6 +69,8 @@ async function methods(session: never) {
         startedOnMyDevice: true,
         meta: meta(),
       }),
+    'deviceCode.lookup': () =>
+      device.auth.deviceCode.lookup({ session, userCode: 'ABCD-EFGH', meta: meta() }),
     'deviceCode.deny': () =>
       device.auth.deviceCode.deny({ session, userCode: 'ABCD-EFGH', meta: meta() }),
     'oauth.providerTokens': () => links.auth.oauth.providerTokens({ session, provider: 'acme' }),
@@ -128,4 +132,64 @@ describe('a plugin method given a value that is not a session object', () => {
       expect(row).not.toHaveProperty('userId');
     },
   );
+});
+
+describe('invitations.accept given a value that is not a session object', () => {
+  /** An app with a live invitation for bob, and the domain policy to deny it later. */
+  async function pendingInvite() {
+    const denied = new Set<string>();
+    const domainPolicy: EmailDomainPolicy = (domain) => (denied.has(domain) ? 'deny' : 'allow');
+    const t = invitationApp({}, { email: { domainPolicy } });
+    const inviter = await t.user({ canInvite: true });
+    const { token } = await t.invite(inviter, 'bob@example.com');
+
+    return { t, token, denied };
+  }
+
+  it.each([
+    ['a string', 'a-session-id'],
+    ['an object without a user id', { id: 'x' }],
+    ['an object with a non-string user id', { id: 'x', userId: 1 }],
+    ['an object without an id', { userId: 'victim' }],
+  ])('answers session_expired for %s, after the token checks', async (_, value) => {
+    const { t, token } = await pendingInvite();
+    const before = t.audit.events.length;
+
+    expect(
+      await t.auth.invitations.accept({ session: value as never, token, meta: meta() }),
+    ).toEqual(NOT_LIVE);
+
+    for (const row of t.audit.events.slice(before)) expect(row).not.toHaveProperty('userId');
+
+    // A token that is no live invitation still answers first.
+    expect(
+      await t.auth.invitations.accept({
+        session: value as never,
+        token: 'x'.repeat(43),
+        meta: meta(),
+      }),
+    ).toMatchObject({ ok: false, code: 'invalid_token' });
+  });
+
+  it('names no user on a denied domain refusal for an object without an id', async () => {
+    const { t, token, denied } = await pendingInvite();
+
+    denied.add('example.com');
+
+    const before = t.audit.events.length;
+
+    expect(
+      await t.auth.invitations.accept({
+        session: { userId: 'victim' } as never,
+        token,
+        meta: meta(),
+      }),
+    ).toMatchObject({ ok: false, code: 'email_domain_not_allowed' });
+
+    const rows = t.audit.events.slice(before);
+
+    expect(rows).toContainEqual(expect.objectContaining({ reason: 'email_domain_denied' }));
+
+    for (const row of rows) expect(row).not.toHaveProperty('userId');
+  });
 });

@@ -38,6 +38,7 @@ import type { NormalizedEmail } from '../../shared/email';
 import { frozenUser, readableId, viewWith } from '../../shared/frozen';
 import { ok, type AuthResult } from '../../shared/errors';
 import type { RequestMeta } from '../../shared/meta';
+import { unnamedSession } from '../../shared/session-shape';
 import {
   allowed,
   deadActor,
@@ -85,6 +86,8 @@ export async function acceptInvitation<A>(
   if (!found.ok) return found;
 
   const invitation = found.value;
+  // A value that is no session object names no user to put on a row.
+  const unnamed = session ? unnamedSession(session) : null;
 
   // Before the account is read: the answer is the same whoever holds the address.
   if (deniedDomain(r, invitation))
@@ -92,9 +95,11 @@ export async function acceptInvitation<A>(
       r,
       'email_domain_not_allowed',
       'email_domain_denied',
-      session?.userId ?? null,
+      unnamed ? null : (session?.userId ?? null),
       meta,
     );
+
+  if (unnamed) return unnamed;
 
   // After the token checks, so every token that is not a live invitation
   // answers the same; before the account is read or anything is spent.
