@@ -197,7 +197,7 @@ jobs:
     timeout-minutes: 15
     services:
       postgres:
-        image: postgres:17-alpine
+        image: public.ecr.aws/docker/library/postgres:17-alpine
         env:
           POSTGRES_USER: auth
           POSTGRES_PASSWORD: auth
@@ -242,12 +242,12 @@ jobs:
     timeout-minutes: 20
     services:
       redis:
-        image: redis:7.4-alpine
+        image: public.ecr.aws/docker/library/redis:7.4-alpine
         ports: ['6379:6379']
         options: >-
           --health-cmd "redis-cli ping" --health-interval 2s --health-timeout 2s --health-retries 20
       postgres:
-        image: postgres:17-alpine
+        image: public.ecr.aws/docker/library/postgres:17-alpine
         env:
           POSTGRES_USER: auth
           POSTGRES_PASSWORD: auth
@@ -281,4 +281,22 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('examples/*/package.json') }}
+      # The kits run in parallel and each one used to run apt for the system
+      # libraries, so two apt-get runs met on its lock. Install them once here;
+      # the kits' install-browser scripts then only download the browser. The
+      # step runs from one kit, which is right only while every kit pins the same
+      # @playwright/test: scripts/check-kits.ts enforces that. A failed attempt is
+      # retried (the kits used to retry), and three failures fail the step.
+      - name: Install the browser system libraries once
+        working-directory: examples/nextjs-prisma
+        run: |
+          ok=0
+          for i in 1 2 3; do
+            if bunx playwright install --with-deps chromium; then ok=1; break; fi
+            echo "playwright install failed (attempt $i of 3)"
+            sleep 15
+          done
+          [ "$ok" = 1 ] || { echo "::error::playwright install failed three times"; exit 1; }
+      - name: Tell the kits the system libraries are installed
+        run: echo "NOCTCORE_PLAYWRIGHT_DEPS_INSTALLED=1" >> "$GITHUB_ENV"
       - run: bun run test:integration

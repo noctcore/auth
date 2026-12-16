@@ -560,6 +560,29 @@ export function packageProblems(
   return problems;
 }
 
+/**
+ * Problems with the kits' `@playwright/test` versions. The `integration` job in
+ * ci.yml installs the browser system libraries once, from one kit, for all of
+ * them, so every kit that declares the package must pin the same version.
+ */
+export function playwrightVersionProblems(manifests: ReadonlyMap<string, KitPackage>): string[] {
+  const versions = new Map<string, string[]>();
+
+  for (const [directory, manifest] of manifests) {
+    const range = { ...manifest.dependencies, ...manifest.devDependencies }['@playwright/test'];
+
+    if (range !== undefined) versions.set(range, [...(versions.get(range) ?? []), directory]);
+  }
+
+  if (versions.size <= 1) return [];
+
+  const found = [...versions].map(([range, kits]) => `${range} (${kits.join(', ')})`).join('; ');
+
+  return [
+    `examples/*/package.json: kits pin different @playwright/test versions: ${found}. The integration job installs the browser system libraries once for all of them, so use one version`,
+  ];
+}
+
 /** Problems with the kits.json entries against the folders and the kits' dependencies. */
 export function manifestEntryProblems(
   kits: readonly Kit[],
@@ -764,6 +787,8 @@ export function checkTree(options: { readonly stackVersions?: boolean } = {}): s
     );
 
   const problems = manifestEntryProblems(kits, directories, manifests, sitePageExists);
+
+  problems.push(...playwrightVersionProblems(manifests));
 
   for (const kit of kits) {
     if (!directories.includes(kit.directory)) continue;
