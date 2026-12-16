@@ -345,11 +345,7 @@ const NO_TOKENS: StoredProviderTokens = {
  * issue for it gets from the core (`invalid_credentials`, a wrong
  * password's), so the provider door tells no more than the core does.
  */
-async function disabledSignIn(
-  r: Runtime,
-  userId: string,
-  meta: RequestMeta,
-): Promise<AuthFailure> {
+async function disabledSignIn(r: Runtime, userId: string, meta: RequestMeta): Promise<AuthFailure> {
   await r.core.emit(
     { type: 'login.failure', userId, reason: DISABLED_REASON, data: { via: 'oauth' } },
     meta,

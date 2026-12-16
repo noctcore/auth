@@ -200,6 +200,7 @@ describe('accounts.disable and the OAuth plugin', () => {
       }),
     ]);
   });
+
   /** A user signed in once through `acme` as `s`, with the tokens kept sealed. */
   async function linkedWithTokens() {
     const t = await oauthApp({ plugin: { tokens: { cipher: testCipher().cipher } } });
@@ -249,6 +250,7 @@ describe('accounts.disable and the OAuth plugin', () => {
 
     expect((await t.signIn('s')).ok).toBe(false);
     expect(raced).toBe(true);
+
     expect(await t.store.find('acme', 's')).toMatchObject({
       accessToken: null,
       refreshToken: null,
@@ -299,7 +301,6 @@ describe('accounts.disable and the OAuth plugin', () => {
 
     expect((await t.store.listByUser(user.userId)).map((a) => a.subject)).toEqual(['kept']);
   });
-
 });
 
 describe('accounts.disable and the invitations plugin', () => {
