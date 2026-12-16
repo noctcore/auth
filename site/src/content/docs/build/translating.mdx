@@ -11,12 +11,12 @@ Flows answer with a result code, never with a sentence: `invalid_token`, `rate_l
 
 ## Result messages
 
-Write one complete map per language and check it with `satisfies ResultMessages`. The type has one key per code plus `internal`, so the build fails when a map misses a code, including a code a new release adds. Pass the maps to `messageFor` with the user's locale: it looks the locale up as given (`pt-BR`), then by its language alone (`pt`), and answers the English default when neither has a map.
+Write one complete map per language and check it with `satisfies ResultMessages`. The type has one key per code plus `internal`, so the build fails when a map misses a code, including a code a new release adds. Pass the maps to `messageFor` with the user's locale: it looks the locale up whole (`pt-BR`), then by its language alone (`pt`), in any case (`pt-br` finds `pt-BR`), and answers the English default when neither has a map.
 
 <Code code={messagesTs} lang="ts" title="src/messages.ts" />
 
 - **Send the code, translate where it is shown.** A server answers `toPublicError(failure)`, which is `{ code }` (and `retryAfterSeconds` on `rate_limited` and a temporary `account_locked`). Translate on the client with the same map, or on the server when it renders the page. Never send `failure.reason`: it is the audit trail's.
-- **Unknown strings answer `internal`.** A string that is not a code (a code from a newer server, a typo, a reason someone passed by mistake) gets the `internal` message, never the string itself. `internal` is also what the framework adapters answer for a server fault, such as a store that is down, so give it a real sentence.
+- **Unknown strings answer `internal`.** A string that is not a code (a code from a newer server, a typo, the tRPC adapter's `invalid_input` or `not_found`) gets the `internal` message, never the string itself. So does every audit reason the library writes, if one is passed by mistake: none is spelled like a code, and the attack suite checks all of them, computed ones included (A209). A reason your own hook gives `refuse` is yours; spell it apart from the codes too. `internal` is also what the framework adapters answer for a server fault, such as a store that is down, so give it a real sentence.
 - **Format the wait yourself.** The messages are static. When the answer carries `retryAfterSeconds`, add the wait in the user's language next to the message (`Intl.RelativeTimeFormat` does it).
 
 ## Codes that must keep one message

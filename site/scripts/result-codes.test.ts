@@ -3,28 +3,21 @@
 // each audit reason a row names is one the package source writes, the pages
 // render the tables, and the translation guide names exactly the codes the
 // catalogue marks enumeration-safe.
-import { readdirSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'bun:test';
 import { RESULT_CODES } from '../../packages/auth/src/shared/result-codes';
+import {
+  auditReasons,
+  literalOf,
+  matches,
+  shapeOf,
+} from '../../packages/auth/tests/attacks/audit-reasons';
 import { codeRowId, troubleshooting } from '../src/components/reference/result-codes';
 import { REPO, SITE } from './learn-checks';
 
 const DOCS = join(SITE, 'src/content/docs');
 const doc = (path: string) => readFileSync(join(DOCS, path), 'utf8');
-
-/** The package source, test kit excluded, as one string. */
-function packageSource(dir = join(REPO, 'packages/auth/src')): string {
-  return readdirSync(dir, { withFileTypes: true })
-    .map((entry) => {
-      const path = join(dir, entry.name);
-
-      if (entry.isDirectory()) return entry.name === 'testing' ? '' : packageSource(path);
-
-      return entry.name.endsWith('.ts') ? readFileSync(path, 'utf8') : '';
-    })
-    .join('\n');
-}
 
 const codes = Object.keys(RESULT_CODES).sort();
 
@@ -33,19 +26,38 @@ describe('result codes on the troubleshooting page', () => {
     expect(Object.keys(troubleshooting).sort()).toEqual(codes);
   });
 
-  it('names only audit reasons the package source writes', () => {
-    const text = packageSource();
-    const unknown = Object.entries(troubleshooting).flatMap(([code, row]) =>
-      [...row.reasons.matchAll(/`([^`]+)`/gu)]
-        .map(([, reason = '']) => reason)
-        // `rate_limited:<door>` is written from a template: check its fixed part.
-        .map((reason) => reason.split('<')[0] ?? '')
-        .filter((fixed) => fixed !== '' && !text.includes(`'${fixed}`) && !text.includes(`\`${fixed}`))
-        .map((fixed) => `${code}: ${fixed}`),
-    );
+  it(
+    'names only audit reasons the package writes, read from its types',
+    () => {
+      // The walk of attack A209: every reason a failure can carry, as a
+      // literal or a pattern (`rate_limited:<door>` is filled in at run time).
+      const { patterns } = auditReasons();
+      const unknown = Object.entries(troubleshooting).flatMap(([code, row]) =>
+        [...row.reasons.matchAll(/`([^`]+)`/gu)]
+          .map(([, reason = '']) => reason)
+          .filter((reason) => {
+            // A `<door>` part stands for any text: the row is right when the
+            // walk finds a reason of that shape, written out or as a pattern.
+            const parts = reason.split(/<[^>]+>/u);
+            const shape = new RegExp(
+              `^${parts.map((part) => part.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')).join('.+')}$`,
+              'u',
+            );
 
-    expect(unknown).toEqual([]);
-  });
+            return !patterns.some(
+              (pattern) =>
+                matches(pattern, reason) ||
+                shape.test(literalOf(pattern) ?? '') ||
+                shapeOf(pattern) === parts.join('*'),
+            );
+          })
+          .map((reason) => `${code}: ${reason}`),
+      );
+
+      expect(unknown).toEqual([]);
+    },
+    60_000,
+  );
 
   it('gives every row a cause and a fix, and links only to anchors the page has', () => {
     const page = doc('start/troubleshooting.mdx');
@@ -76,6 +88,21 @@ describe('the result code reference and the translation guide', () => {
     expect(page).toContain('<ResultCodeTable view="reference" />');
     expect(page).toContain('<DevicePollTable />');
     expect(page).toContain('<MailEventTable />');
+  });
+
+  it('lists exactly the messages the tRPC adapter answers for requests that reach no flow', () => {
+    const source = readFileSync(join(REPO, 'packages/auth-trpc/src/errors.ts'), 'utf8');
+    const fixed = /const FIXED_MESSAGES[^{]*\{([^}]+)\}/u.exec(source)?.[1] ?? '';
+    const sent = [
+      ...[...fixed.matchAll(/:\s*'([a-z_]+)'/gu)].map(([, code]) => code),
+      ...[...source.matchAll(/message: '([a-z_]+)'/gu)].map(([, code]) => code),
+    ].filter((code) => code !== 'internal');
+    const page = doc('reference/result-codes.mdx');
+    const section = page.slice(page.indexOf('## Codes the adapters add'), page.indexOf('## Device-code'));
+    const listed = [...section.matchAll(/^\| `([a-z_]+)`/gmu)].map(([, code]) => code);
+
+    expect(sent.length).toBeGreaterThan(6);
+    expect([...listed].sort()).toEqual([...new Set(sent)].sort());
   });
 
   it('lists exactly the enumeration-safe codes of the catalogue', () => {

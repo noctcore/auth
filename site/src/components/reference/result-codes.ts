@@ -8,7 +8,8 @@
  * Every cell is one line of inline Markdown (`code`, [links](/auth/...),
  * **bold**). The `satisfies` below fails the site typecheck when a code has
  * no row, and site/scripts/result-codes.test.ts fails when a row names an
- * audit reason the package source does not write.
+ * audit reason the package does not write (read from the source types, the
+ * same walk as attack A208). No reason is spelled like a code.
  *
  * Adding a code to the catalogue is a one-place change in the package; the
  * build then asks for its row here.
@@ -32,7 +33,7 @@ export function codeRowId(code: string): string {
 export const troubleshooting = {
   invalid_credentials: {
     reasons:
-      '`unknown_user`, `wrong_password`, `password_not_set`, `locked`, `permanently_locked`, `ip_daily_budget`, a hook refusal',
+      '`unknown_user`, `wrong_password`, `no_password`, `email_malformed`, `email_non_ascii`, `locked`, `permanently_locked`, `ip_daily_budget`, a hook refusal',
     cause:
       'Any refused sign-in after the captcha and the door limit: the answer is the same on purpose, so it cannot tell an attacker which addresses have accounts.',
     fix: 'Read the audit trail (`login.failure` and its reason) to find which one it was; see [A locked account](#locked-account). Never show the reason to the user.',
@@ -45,13 +46,13 @@ export const troubleshooting = {
     fix: 'Ask for a new code or link; see [A code or link is refused](#invalid-token).',
   },
   invalid_email: {
-    reasons: '`invalid_email`, `email_unchanged`',
+    reasons: '`email_malformed`, `email_unchanged`',
     cause:
       'The address does not parse as an email address, or an email change names the address the account already has.',
     fix: 'Check the input on the client before sending it; on an email change, ask for a different address.',
   },
   email_not_ascii: {
-    reasons: '`email_not_ascii`',
+    reasons: '`email_non_ascii`',
     cause: 'The app set the `ascii` email policy and the address has a non-ASCII character.',
     fix: 'Ask for an ASCII address, or change `email.normalize` if your users need such addresses.',
   },
@@ -67,7 +68,7 @@ export const troubleshooting = {
     fix: 'Choose a longer password; check the length on the client with `@noctcore/auth/password-policy`.',
   },
   password_too_long: {
-    reasons: '`password_too_long`',
+    reasons: '`password_over_max_length`',
     cause: 'The new password is longer than `password.policy.maxLength`.',
     fix: 'Choose a shorter password; check the length on the client with `@noctcore/auth/password-policy`.',
   },
@@ -77,19 +78,19 @@ export const troubleshooting = {
     fix: 'Choose another password; see [A password is refused as breached](#breached-password).',
   },
   password_not_set: {
-    reasons: '`password_not_set`',
+    reasons: '`no_password`',
     cause:
       'The signed-in account has no password (it signs in through a provider only), so there is nothing to check.',
     fix: 'Offer a password reset to set one, or skip the password step for such accounts.',
   },
   email_in_use: {
-    reasons: '`email_in_use`, `email_change_taken`, `email_revert_address_taken`',
+    reasons: '`email_taken`, `email_change_taken`, `email_revert_address_taken`',
     cause:
       'The address has an account: at sign-up only with `registration.revealExisting`, at an email change only after the new mailbox was proved.',
     fix: 'Ask the user to sign in instead, or to pick another address.',
   },
   email_unverified: {
-    reasons: '`email_unverified`',
+    reasons: '`email_not_verified`',
     cause:
       'The signed-in account has not verified its address, and the action needs it (linking a provider, accepting an invitation).',
     fix: 'Send the user through email verification first.',
@@ -106,7 +107,7 @@ export const troubleshooting = {
     fix: 'Render the captcha again and send a fresh token with the request; see [Captcha](/auth/learn/captcha/).',
   },
   captcha_unavailable: {
-    reasons: '`captcha_unavailable`',
+    reasons: '`captcha_unreachable`',
     cause: 'The captcha provider did not answer (an outage or a timeout).',
     fix: 'Ask the user to try again in a moment, and watch the provider status.',
   },
@@ -119,7 +120,7 @@ export const troubleshooting = {
   },
   session_expired: {
     reasons:
-      '`session_not_active`, `session_not_live`, `user_missing`, `link_session_mismatch`, `verification_session_required`',
+      '`session_past_expiry`, `session_idle`, `session_revoked`, `session_not_active`, `session_not_live`, `user_missing`, `link_session_mismatch`, `verification_session_required`',
     cause: 'No live session: none was sent, it expired or was revoked, or its user is gone.',
     fix: 'Send the user to sign in; see [The cookie is not kept](#cookie-not-kept) and [A session that was valid is gone](#session-gone).',
   },
@@ -148,18 +149,18 @@ export const troubleshooting = {
   },
   forbidden: {
     reasons:
-      '`not_allowed`, `scope_not_granted`, `too_many_keys`, `unknown_client`, `factor_active`, a hook refusal',
+      '`not_allowed`, `scope_not_granted`, `too_many_keys`, `unknown_client`, `factor_active`, `email_not_verified` (accepting an invitation), a hook refusal',
     cause:
       'A hook or a plugin check refused the action; in the adapters, a CSRF check refused the request.',
     fix: 'Read the audit trail for the reason; for a refused `POST` see [CSRF refused](#csrf-forbidden).',
   },
   self_target: {
-    reasons: '`self_target`',
+    reasons: '`target_is_actor`',
     cause: 'A membership admin action names the acting user.',
     fix: 'Let another admin make the change.',
   },
   last_admin: {
-    reasons: '`last_admin`',
+    reasons: '`would_remove_last_admin`',
     cause: 'The change would leave the scope with no admin.',
     fix: 'Make another member an admin first; see [Membership guards](/auth/build/membership/).',
   },
@@ -171,7 +172,7 @@ export const troubleshooting = {
     fix: 'Start the flow again on the same host and browser; see [OAuth state is missing or does not match](#oauth-state).',
   },
   oauth_link_required: {
-    reasons: '`email_in_use`, `address_held`',
+    reasons: '`email_taken`, `address_held`',
     cause:
       'An account with the provider address exists, and the linking rules do not let this sign-in attach to it.',
     fix: 'Ask the user to sign in with their own method, then link the provider from the account settings.',
@@ -183,7 +184,7 @@ export const troubleshooting = {
     fix: 'Unlink it from the other account first, or sign in to that account.',
   },
   last_sign_in_method: {
-    reasons: '`last_sign_in_method`',
+    reasons: '`only_sign_in_method`',
     cause: 'Unlinking the provider would leave the account with no way to sign in.',
     fix: 'Set a password or link another provider before unlinking this one.',
   },
