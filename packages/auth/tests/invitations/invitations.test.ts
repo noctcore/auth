@@ -244,7 +244,7 @@ describe('invitations create', () => {
 
     expect(
       await t.auth.invitations.create({ ...input, session: inviter.session, email: 'nope' }),
-    ).toMatchObject({ ok: false, code: 'invalid_email', reason: 'invalid_email' });
+    ).toMatchObject({ ok: false, code: 'invalid_email', reason: 'email_malformed' });
 
     const ghost = { ...inviter.session, userId: 'ghost' } as StoredSession<Record<string, never>>;
 
@@ -261,7 +261,7 @@ describe('invitations create', () => {
     expect(t.mailer.last('invitation')).toBeUndefined();
 
     expect(t.audit.events.filter((e) => e.type === 'invitation.refused')).toEqual([
-      expect.objectContaining({ userId: inviter.userId, reason: 'invalid_email' }),
+      expect.objectContaining({ userId: inviter.userId, reason: 'email_malformed' }),
       expect.objectContaining({ userId: 'ghost', reason: 'inviter_missing' }),
       expect.objectContaining({ userId: other.userId, reason: 'not_allowed' }),
     ]);
@@ -601,7 +601,7 @@ describe('invitations accept', () => {
 
     expect(
       await t.auth.invitations.accept({ session: bob.session, token, meta: meta() }),
-    ).toMatchObject({ code: 'forbidden', reason: 'email_unverified' });
+    ).toMatchObject({ code: 'forbidden', reason: 'email_not_verified' });
 
     const ghost = { ...bob.session, userId: 'ghost' } as StoredSession<Record<string, never>>;
 
@@ -627,13 +627,13 @@ describe('invitations accept', () => {
     expect(await t.auth.invitations.accept({ session: bob.session, token, meta: meta() })).toEqual({
       ok: false,
       code: 'forbidden',
-      reason: 'email_unverified',
+      reason: 'email_not_verified',
     });
 
     expect(await t.auth.invitations.accept({ session: null, token, meta: meta() })).toEqual({
       ok: false,
       code: 'forbidden',
-      reason: 'email_unverified',
+      reason: 'email_not_verified',
     });
   });
 
@@ -1149,7 +1149,7 @@ describe('invitations register', () => {
     expect(await t.auth.invitations.register({ token, password: PASSWORD, meta: meta() })).toEqual({
       ok: false,
       code: 'email_in_use',
-      reason: 'email_in_use',
+      reason: 'email_taken',
     });
 
     expect(await t.store.listByScope(SCOPE, t.clock.now())).toHaveLength(1);
@@ -1166,12 +1166,12 @@ describe('invitations register', () => {
     expect(await t.auth.invitations.register({ token, password: PASSWORD, meta: meta() })).toEqual({
       ok: false,
       code: 'email_in_use',
-      reason: 'email_in_use',
+      reason: 'email_taken',
     });
 
     // The same audit row as a taken address: no account id, nothing about the hold.
     expect(t.audit.events.at(-1)).toEqual(
-      expect.objectContaining({ type: 'invitation.refused', reason: 'email_in_use' }),
+      expect.objectContaining({ type: 'invitation.refused', reason: 'email_taken' }),
     );
 
     expect(t.audit.events.at(-1)).not.toHaveProperty('userId');
@@ -1268,7 +1268,7 @@ describe('invitations register', () => {
     expect(await t.auth.invitations.register({ token, password: PASSWORD, meta: meta() })).toEqual({
       ok: false,
       code: 'email_in_use',
-      reason: 'email_in_use',
+      reason: 'email_taken',
     });
 
     expect(await t.store.listByScope(SCOPE, t.clock.now())).toEqual([]);

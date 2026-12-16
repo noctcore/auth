@@ -16,7 +16,7 @@
  * Guide: Learn, "Second factors"; Build, "Two-factor".
  */
 import { CHALLENGE_PURPOSE } from './options';
-import { issueRecoveryCodes, totpStep } from './proofs';
+import { issueRecoveryCodes, totpStep, type ProofRefusal } from './proofs';
 import { clientTag, factorAccount, gateAttempt, limitIp, refused, type Runtime } from './runtime';
 import { recordStepUp } from './step-up';
 import { encodeTotpSecret, generateTotpSecret, totpUri } from './totp';
@@ -44,7 +44,7 @@ export type EnrollInput<A> =
 
 export type ConfirmResult =
   | { readonly ok: true; readonly recoveryCodes: string[] }
-  | { readonly ok: false; readonly reason: string };
+  | { readonly ok: false; readonly reason: ProofRefusal };
 
 /** Generates and stores a pending secret for a signed-in user or an enrollment challenge. */
 export async function enroll<A>(
@@ -149,7 +149,7 @@ export async function confirmPending(
     readonly userId: string;
     readonly account: string;
     readonly code: string;
-    readonly blocked: string | null;
+    readonly blocked: ProofRefusal | null;
     readonly meta: RequestMeta;
   },
 ): Promise<ConfirmResult> {
@@ -166,7 +166,7 @@ export async function confirmPending(
       : null;
 
   const step = await totpStep(runtime, pending, request.code);
-  const failure = (reason: string): ConfirmResult => ({ ok: false, reason });
+  const failure = (reason: ProofRefusal): ConfirmResult => ({ ok: false, reason });
 
   if (request.blocked !== null) return failure(request.blocked);
   if (!gate.allowed) return failure('factor_locked');

@@ -155,7 +155,15 @@ export class AuthCore<U extends AuthUser, A> implements PluginContext<U, A> {
   parseEmail(input: unknown): AuthResult<NormalizedEmail> {
     const verdict = this.#deps.emails(input);
 
-    return verdict.ok ? ok(verdict.email) : fail(verdict.reason, verdict.reason);
+    if (verdict.ok) return ok(verdict.email);
+
+    // The verdict names the public code; the audit reason is spelled apart
+    // from every code, so a flow that answers another code (login answers
+    // `invalid_credentials`) keeps a reason that `messageFor` cannot read.
+    return fail(
+      verdict.reason,
+      verdict.reason === 'invalid_email' ? 'email_malformed' : 'email_non_ascii',
+    );
   }
 
   admitsDomain(email: NormalizedEmail): boolean {
@@ -368,7 +376,7 @@ export class AuthCore<U extends AuthUser, A> implements PluginContext<U, A> {
     if (verdict === 'pass') return null;
 
     return verdict === 'unavailable'
-      ? fail('captcha_unavailable', 'captcha_unavailable')
+      ? fail('captcha_unavailable', 'captcha_unreachable')
       : fail('captcha_failed', 'captcha_rejected');
   }
 
@@ -401,7 +409,7 @@ export class AuthCore<U extends AuthUser, A> implements PluginContext<U, A> {
     const verdict = checkPasswordPolicy(password, this.policy);
 
     if (verdict === 'too_short') return fail('weak_password', 'password_too_short');
-    if (verdict === 'too_long') return fail('password_too_long', 'password_too_long');
+    if (verdict === 'too_long') return fail('password_too_long', 'password_over_max_length');
 
     const normalized = normalizePassword(password);
 

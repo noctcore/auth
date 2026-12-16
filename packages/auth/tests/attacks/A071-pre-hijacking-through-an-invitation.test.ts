@@ -24,7 +24,7 @@ describe('A071: collecting an invitation with an unverified account (pre-hijacki
 
     expect(
       await t.auth.invitations.accept({ session: squatter.session, token, meta: meta() }),
-    ).toEqual({ ok: false, code: 'forbidden', reason: 'email_unverified' });
+    ).toEqual({ ok: false, code: 'forbidden', reason: 'email_not_verified' });
 
     expect(
       await t.auth.invitations.register({ token, password: PASSWORD, meta: meta() }),

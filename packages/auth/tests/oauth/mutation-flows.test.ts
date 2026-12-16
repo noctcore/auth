@@ -91,11 +91,11 @@ describe('the audit rows of a refused authorize', () => {
 
     expect(
       await app.auth.oauth.authorizeLink({ session: bob.session, provider: 'acme', meta: meta() }),
-    ).toMatchObject({ ok: false, code: 'email_unverified', reason: 'email_unverified' });
+    ).toMatchObject({ ok: false, code: 'email_unverified', reason: 'email_not_verified' });
 
     expect(events(app).at(-1)).toMatchObject({
       type: 'oauth.link_refused',
-      reason: 'email_unverified',
+      reason: 'email_not_verified',
       userId: bob.userId,
     });
 

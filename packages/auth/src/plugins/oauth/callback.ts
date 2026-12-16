@@ -29,7 +29,7 @@ import { secretsEqual } from '../../crypto/hash';
 import type { CookieSpec } from '../../http/cookie';
 import type { StoredSession } from '../../ports/stores';
 import { describeError } from '../../shared/describe-error';
-import { fail, type AuthResult } from '../../shared/errors';
+import { externalReason, fail, type AuthResult } from '../../shared/errors';
 import type { RequestMeta } from '../../shared/meta';
 
 /** The callback's query: a `URLSearchParams`, or a record such as a framework's parsed query. */
@@ -122,9 +122,11 @@ async function finish<A>(
       ),
     );
   } catch (error) {
+    // A provider's own reason is kept for the audit row only when it reads
+    // like one and not like a result code.
     const reason =
       error instanceof OAuthError && REASON_PATTERN.test(error.reason)
-        ? error.reason
+        ? externalReason(error.reason, 'exchange_failed')
         : 'exchange_failed';
 
     core.logger.warn('OAuth code exchange refused', {

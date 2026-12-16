@@ -356,11 +356,11 @@ describe('the audit rows of an auto-link', () => {
     expect(await app.signIn('s')).toMatchObject({
       ok: false,
       code: 'oauth_link_required',
-      reason: 'email_in_use',
+      reason: 'email_taken',
     });
 
     expect(rows(app, 'oauth.link_refused')).toEqual([
-      { type: 'oauth.link_refused', reason: 'email_in_use' },
+      { type: 'oauth.link_refused', reason: 'email_taken' },
     ]);
 
     const held = await oauthApp();

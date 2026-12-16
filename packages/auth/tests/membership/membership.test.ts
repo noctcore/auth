@@ -182,12 +182,12 @@ describe('membership changeRole', () => {
     const helper = await t.member('member');
     const demoted = await t.auth.membership.changeRole({ ...acting(helper, lone), role: 'member' });
 
-    expect(demoted).toEqual({ ok: false, code: 'last_admin', reason: 'last_admin' });
+    expect(demoted).toEqual({ ok: false, code: 'last_admin', reason: 'would_remove_last_admin' });
     expect(await t.sessionOf(lone.token)).not.toBeNull();
 
     expect(t.audit.events.at(-1)).toMatchObject({
       type: 'membership.refused',
-      reason: 'last_admin',
+      reason: 'would_remove_last_admin',
       data: { scope: SCOPE, target: lone.userId, action: 'change-role' },
     });
   });

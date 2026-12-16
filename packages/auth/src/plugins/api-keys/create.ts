@@ -508,7 +508,11 @@ async function atCapacity(
 async function settled(
   r: Runtime,
   plan: Plan,
-): Promise<{ readonly code: 'session_expired' | 'forbidden'; readonly reason: string } | null> {
+): Promise<
+  | { readonly code: 'session_expired'; readonly reason: 'session_not_active' }
+  | { readonly code: 'forbidden'; readonly reason: 'too_many_keys' }
+  | null
+> {
   if (!(await sessionLive(r, plan.sessionId, plan.owner.id)))
     return { code: 'session_expired', reason: 'session_not_active' };
 

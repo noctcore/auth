@@ -113,7 +113,7 @@ export async function acceptInvitation<A>(
   if (!userEmail || userEmail !== r.core.normalizeEmail(invitation.email))
     return refused(r, 'forbidden', 'email_mismatch', user.id, meta);
 
-  if (!user.emailVerified) return refused(r, 'forbidden', 'email_unverified', user.id, meta);
+  if (!user.emailVerified) return refused(r, 'forbidden', 'email_not_verified', user.id, meta);
 
   const spent = await spend(r, invitation, user.id, meta);
 
@@ -154,7 +154,7 @@ export async function registerByInvitation<A>(
   // before it moves the address, so a confirm that lands between the two
   // reads is seen by one of them.
   if ((await r.core.findCredentialByEmail(email)) || (await r.core.isAddressHeld(email)))
-    return refused(r, 'email_in_use', 'email_in_use', null, meta);
+    return refused(r, 'email_in_use', 'email_taken', null, meta);
 
   const spent = await spend(r, invitation, null, meta);
 
@@ -163,7 +163,7 @@ export async function registerByInvitation<A>(
   const created = await r.core.users.create({ email, passwordHash: hashed.value });
 
   // An account appeared for the address between the lookup and here: the invitation is spent.
-  if (!created) return refused(r, 'email_in_use', 'email_in_use', null, meta);
+  if (!created) return refused(r, 'email_in_use', 'email_taken', null, meta);
 
   // A frozen view, id and email pinned, taken before anything else reads the
   // store's object: no hook can point the membership or the session at

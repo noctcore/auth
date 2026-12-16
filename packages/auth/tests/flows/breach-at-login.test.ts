@@ -488,7 +488,7 @@ describe('the breach check at login', () => {
 
     expect(refusals.map((r) => !r.ok && r.reason)).toEqual([
       'password_too_short',
-      'password_too_long',
+      'password_over_max_length',
       'password_breached',
     ]);
   });

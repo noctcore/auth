@@ -112,10 +112,10 @@ describe('a link from a session', () => {
       await app.finish(app.idp.approve(second.url, 's'), app.cookieHeader(second), {
         session: ada.session,
       }),
-    ).toMatchObject({ code: 'email_unverified', reason: 'email_unverified' });
+    ).toMatchObject({ code: 'email_unverified', reason: 'email_not_verified' });
 
     expect(rows(app, 'oauth.link_refused')).toEqual([
-      { type: 'oauth.link_refused', userId: ada.userId, reason: 'email_unverified' },
+      { type: 'oauth.link_refused', userId: ada.userId, reason: 'email_not_verified' },
     ]);
 
     app.audit.events.length = 0;
@@ -190,7 +190,7 @@ describe('unlinking and listing', () => {
     expect(await only.auth.oauth.unlink({ session, provider: 'acme', meta: meta() })).toMatchObject(
       {
         code: 'last_sign_in_method',
-        reason: 'last_sign_in_method',
+        reason: 'only_sign_in_method',
       },
     );
 

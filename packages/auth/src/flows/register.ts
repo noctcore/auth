@@ -103,12 +103,12 @@ export async function register<U extends AuthUser, A>(
         {
           type: 'register.refused',
           ...(existing ? { userId: existing.id } : {}),
-          reason: 'email_in_use',
+          reason: 'email_taken',
         },
         meta,
       );
 
-      return fail('email_in_use', 'email_in_use');
+      return fail('email_in_use', 'email_taken');
     }
 
     // Everything after the insert that differs from a new address runs off

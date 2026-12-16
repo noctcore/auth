@@ -248,7 +248,7 @@ async function proveCurrentPassword<U extends AuthUser, A>(
   const credential = await core.users.findCredentialById(session.userId);
 
   if (!credential) return fail('session_expired', 'user_missing');
-  if (!credential.passwordHash) return fail('password_not_set', 'password_not_set');
+  if (!credential.passwordHash) return fail('password_not_set', 'no_password');
 
   if (core.throttle.sessionProofs === 'door')
     return proveAtDoor(core, credential, credential.passwordHash, password, meta, door);

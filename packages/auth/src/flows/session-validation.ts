@@ -8,13 +8,15 @@ import type { FlowSettings } from './settings';
 import type { AuthCore } from '../core/auth-core';
 import {
   firstRefusal,
+  refuse,
+  type Refusal,
   type SessionStanding,
   type TwoFactorStanding,
   type ValidatedSession,
 } from '../core/hooks';
 import type { Clock } from '../ports/clock';
 import type { AuthUser, StoredSession } from '../ports/stores';
-import { fail, ok, type AuthErrorCode, type AuthFailure, type AuthResult } from '../shared/errors';
+import { fail, ok, type AuthFailure, type AuthResult } from '../shared/errors';
 import type { RequestMeta } from '../shared/meta';
 
 export async function validateRequest<U extends AuthUser, A>(
@@ -23,7 +25,12 @@ export async function validateRequest<U extends AuthUser, A>(
 ): Promise<AuthResult<ValidatedSession<A>>> {
   const result = await core.sessions.validate(input.token, { touch: input.touch ?? true });
 
-  if (!result.ok) return fail('session_expired', `session_${result.reason}`);
+  // `session_expired` is also a result code: its audit reason is spelled apart.
+  if (!result.ok)
+    return fail(
+      'session_expired',
+      result.reason === 'expired' ? 'session_past_expiry' : `session_${result.reason}`,
+    );
 
   // Without hooks, nothing to copy: this runs on every request.
   if (core.hooks.onSessionValidate.length === 0 && core.hooks.sessionStanding.length === 0)
@@ -35,12 +42,7 @@ export async function validateRequest<U extends AuthUser, A>(
   const view = core.readOnlySession(result.session, 'validate');
 
   if (!view.ok)
-    return revokeRefused(
-      core,
-      result.session,
-      { code: 'session_expired', reason: view.reason },
-      input.meta,
-    );
+    return revokeRefused(core, result.session, refuse(view.reason, 'session_expired'), input.meta);
 
   const refusal = await firstRefusal(core.hooks.onSessionValidate, {
     session: view.value,
@@ -58,7 +60,7 @@ export async function validateRequest<U extends AuthUser, A>(
 async function revokeRefused<U extends AuthUser, A>(
   core: AuthCore<U, A>,
   session: StoredSession<A>,
-  refusal: { readonly code: AuthErrorCode; readonly reason: string },
+  refusal: Refusal,
   meta: RequestMeta | undefined,
 ): Promise<AuthFailure> {
   const ids = await core.sessions.revoke(session.userId, [session.id]);

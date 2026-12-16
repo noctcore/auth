@@ -166,7 +166,7 @@ async function authorize<A>(
 ): Promise<AuthResult<StoredMember | null>> {
   const actorId = input.session.userId;
 
-  if (actorId === input.userId) return refused(r, input, 'self_target', 'self_target', action);
+  if (actorId === input.userId) return refused(r, input, 'self_target', 'target_is_actor', action);
 
   const live = await r.core.sessions.findActive(input.session.id);
 
@@ -224,7 +224,8 @@ function refusedWrite<A>(
   write: Exclude<MemberWrite, 'done'>,
   action: MemberAction,
 ): Promise<AuthFailure> {
-  if (write === 'last_admin') return refused(r, input, 'last_admin', 'last_admin', action);
+  if (write === 'last_admin')
+    return refused(r, input, 'last_admin', 'would_remove_last_admin', action);
 
   return refused(
     r,
