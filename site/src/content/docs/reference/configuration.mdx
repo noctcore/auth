@@ -176,7 +176,7 @@ The oldest sessions beyond `session.maxPerUser` are evicted after the new one is
 
 - The library's own doors (revoking devices, second-factor enrollment, step-up) read it from the live session in the store.
 - Your own routes can ask for it with `auth.requireFreshAuth(session)`, which checks the object you pass, so pass the session `validateRequest` just returned.
-- Plugins have `context.requireFreshLiveSession(session)`, which re-reads it.
+- Plugins have `context.requireFreshLiveSession(session)`, which re-reads it, and `context.requireActingSession(session, { fresh: true })`, which also refuses a session of a [disabled](/auth/build/closing-accounts/) account first: use that one before a plugin writes for the session's user.
 
 `session.requireFreshAuth` turns the check off at one or both session management doors, for an app where "sign out that device" and "sign out everywhere else" are plain self-service actions behind a live session:
 

@@ -110,7 +110,7 @@ Each one supplies only its endpoints and the identity; the state, PKCE S256, the
 | `callback({ provider, params, cookieHeader, session?, meta })` | `{ kind: 'session', session, created }`, `{ kind: 'challenge', challenge, methods }` or `{ kind: 'linked' }`, each with `returnTo`; and always `clearStateCookie` | `oauth_failed`, `oauth_link_required`, `oauth_account_in_use`, `email_unverified` (a link flow whose account's address is unverified), `account_locked`, `fresh_auth_required`, `rate_limited`, `email_domain_not_allowed` (a new account's address is at a domain `email.domainPolicy` denies), and any refusal of the session |
 | `unlink({ session, provider, meta })` | | `fresh_auth_required`, `forbidden` (not linked), `last_sign_in_method` |
 | `accounts(session)` | the linked providers, without tokens | `session_expired` |
-| `providerTokens({ session, provider })` | the decrypted tokens, or `null` when none are kept | `session_expired` |
+| `providerTokens({ session, provider })` | the decrypted tokens, or `null` when none are kept | `session_expired` (also a session of a [disabled](/auth/build/closing-accounts/) account) |
 
 Every way a callback can fail on the provider's side (a bad state, a provider error, a refused ID token) answers the same `oauth_failed`; the reason is in the audit trail, never in the answer. `oauth_link_required` means an account already holds the address and may not be linked automatically: tell the user to sign in their usual way and link the provider from their settings. It gives away that the address has an account, which the provider's own verification makes acceptable: only someone who controls that verified address at the provider sees it.
 
