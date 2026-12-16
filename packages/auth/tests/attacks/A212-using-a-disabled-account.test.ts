@@ -238,6 +238,37 @@ describe('A212: using an account after the app disabled it', () => {
     ).toMatchObject({ ok: false, reason: 'device_not_trusted' });
   });
 
+  it('with revealDisabled, a disabled account with a second factor is challenged like any other, and named only after the factor', async () => {
+    const t = twoFactorApp({}, { accounts: { revealDisabled: true } });
+    const { secret, userId } = await t.enrolled();
+
+    await t.auth.accounts.disable({ userId, reason: 'banned' });
+
+    // The password alone: the answer an enabled account with a factor gets.
+    const login = await t.auth.login({ email: EMAIL, password: PASSWORD, meta: meta() });
+
+    expect(login).toMatchObject({ ok: true, value: { kind: 'challenge' } });
+
+    if (!login.ok || login.value.kind !== 'challenge') throw new Error('expected a challenge');
+
+    const wrong = await t.auth.twoFactor.verifyChallenge({
+      challenge: login.value.challenge,
+      proof: { kind: 'totp', code: t.codeFor(secret, 10) },
+      meta: meta(),
+    });
+
+    expect(wrong).toMatchObject({ ok: false, code: 'invalid_second_factor' });
+
+    const right = await t.auth.twoFactor.verifyChallenge({
+      challenge: login.value.challenge,
+      proof: { kind: 'totp', code: t.codeFor(secret) },
+      meta: meta(),
+    });
+
+    expect(right).toMatchObject({ ok: false, code: 'account_disabled' });
+    expect(await t.stores.sessions.listByUser(userId)).toEqual([]);
+  });
+
   it('a disabled account cannot accept an invitation, with or without a session', async () => {
     const t = invitationApp({ acceptWithoutSession: true });
     const inviter = await t.user({ canInvite: true });
