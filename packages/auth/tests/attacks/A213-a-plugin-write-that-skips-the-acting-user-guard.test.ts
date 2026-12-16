@@ -37,6 +37,7 @@ import { meta } from '../flows/setup';
 import { invitationApp, SCOPE as INVITE_SCOPE } from '../invitations/setup';
 import { acting, membershipApp } from '../membership/setup';
 import { oauthApp } from '../oauth/setup';
+import { hasLocalFilesAndSockets } from '../runtimes/runtime';
 import { twoFactorApp } from '../two-factor/setup';
 
 /** How a plugin method stands to the guard. */
@@ -518,7 +519,8 @@ const GUARDED = Object.entries(RULES).flatMap(([plugin, methods]) =>
 );
 
 describe('A213: a plugin write for the user of a session that skips the acting-user guard', () => {
-  it('classifies every plugin and every method it installs', async () => {
+  // workerd has no file system to list the plugin directories from.
+  it.skipIf(!hasLocalFilesAndSockets)('classifies every plugin directory', () => {
     const dirs = readdirSync(new URL('../../src/plugins/', import.meta.url), {
       withFileTypes: true,
     })
@@ -527,7 +529,9 @@ describe('A213: a plugin write for the user of a session that skips the acting-u
       .sort();
 
     expect(dirs).toEqual(Object.keys(PLUGIN_KEYS).sort());
+  });
 
+  it('classifies every method each plugin installs', async () => {
     const flows = await installedFlows();
 
     for (const key of Object.values(PLUGIN_KEYS))
