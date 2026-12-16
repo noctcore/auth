@@ -22,8 +22,8 @@
 // Not stopped: cookies for four other still-imported accounts use up the
 //   shared reserve (probe L), one cookie for an account whose stored value is
 //   the owner's (one fixed salt, one password) takes the owner's own reserve
-//   place (probe M), and so does a stolen copy of the owner's cookie, and the verifies already started
-//   when a native scrypt first fails at run time wait without limit in their JavaScript fallback
+//   place (probe M), and so does a stolen copy of the owner's cookie, and the sign-ins admitted
+//   before a native scrypt first fails at run time (their verify may start after it) wait without limit in their JavaScript fallback
 //   (tests/legacy-hashes/migrating-hasher.test.ts); later sign-ins take a place through `admit` once
 //   the scrypt verifier reports `runsOnJavaScript` (tests/legacy-hashes/scrypt.test.ts).
 // Learn: Passwords (/auth/learn/passwords/)

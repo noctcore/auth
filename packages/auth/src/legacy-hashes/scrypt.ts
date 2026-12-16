@@ -10,10 +10,17 @@ import {
   decodeRadix64,
   utf8,
 } from './encoding';
-import { findNativeScrypt, scryptMemory, scryptWith, type ScryptParameters } from './scrypt-core';
-import type { BoundWork, LegacyHashVerifier } from './verifier';
+import {
+  findNativeScrypt,
+  nativeAcceptsScrypt,
+  scryptMemory,
+  scryptWith,
+  type ScryptParameters,
+} from './scrypt-core';
+import type { BoundWork, HasherLogger, LegacyHashVerifier } from './verifier';
 import { bytesEqual } from '../crypto/hash';
 import { assertBoolean, assertCount } from '../shared/config-checks';
+import { errorClassName } from '../shared/describe-error';
 import { AuthConfigError } from '../shared/errors';
 
 /**
@@ -53,16 +60,17 @@ export interface ScryptVerifierOptions {
 const native = findNativeScrypt();
 
 /**
- * Set by the first native scrypt failure in this module instance (a bundle
+ * Set by the first native scrypt failure on parameters the native scrypt
+ * should accept (`nativeAcceptsScrypt`), in this module instance (a bundle
  * that holds two copies of the package has two), for every verifier made from
  * it. From then on the JavaScript is what runs, so `runsOnJavaScript` says so
- * and a sign-in takes a refusable place before its attempt is counted.
+ * and a sign-in takes a refusable place before its attempt is counted. A row
+ * the native scrypt refuses for its own parameters never sets it.
  */
 let nativeFailed = false;
 
-const markNativeFailed = () => {
-  nativeFailed = true;
-};
+/** Set once the first failure is logged, by a verifier that has a logger. */
+let failureLogged = false;
 
 const DEFAULT_MAX_MEMORY = 64 * 1024 * 1024;
 const DEFAULT_MAX_PARALLELISM = 16;
@@ -224,10 +232,12 @@ function assertColonHex(format: ScryptColonHexFormat, limits: Limits): void {
  * It uses the runtime's native `crypto.scrypt` where there is one (Node,
  * Bun, Deno, workerd with `nodejs_compat`), and plain JavaScript elsewhere,
  * so it runs on every runtime the core runs on. If the native scrypt fails
- * at run time (a runtime that caps its memory below the verifier's bound),
- * the verify that meets the failure finishes in JavaScript, and from then on
- * every verifier of this module instance in the process computes in
- * JavaScript. The JavaScript runs in
+ * at run time (a runtime that caps its memory below the verifier's bound, say),
+ * the verify that meets the failure finishes in JavaScript, one warning is
+ * logged (the cost, block size, parallelism and error class only), and from
+ * then on every verifier of this module instance computes in JavaScript. A
+ * row the native scrypt refuses for its own parameters (OpenSSL needs N below
+ * 2^(16r)) is computed in JavaScript without that. The JavaScript runs in
  * slices that hand the event loop back between them, as bcrypt does: the
  * CPU is the same (N = 2^16, r = 8: about 0.2 s on Bun), but other requests
  * go on while it runs.
@@ -245,6 +255,29 @@ export function scryptVerifier(options?: ScryptVerifierOptions | null): LegacyHa
   };
 
   const parsers = [parsePhc, parseDjango];
+  let logger: HasherLogger | undefined;
+
+  const onNativeFailure = (parsed: Parsed, error: unknown) => {
+    nativeFailed = true;
+
+    if (failureLogged || !logger) return;
+
+    failureLogged = true;
+
+    try {
+      logger.warn(
+        "scrypt hash: this runtime's native scrypt failed on parameters it should accept, so scrypt sign-ins now compute in JavaScript in this process until it restarts, and may be refused with rate_limited under load.",
+        {
+          cost: parsed.cost,
+          blockSize: parsed.blockSize,
+          parallelism: parsed.parallelism,
+          error: errorClassName(error),
+        },
+      );
+    } catch {
+      // A logger that throws never turns a verify into a thrown one.
+    }
+  };
 
   if (options.colonHex !== undefined && options.colonHex !== null) {
     assertColonHex(options.colonHex, limits);
@@ -274,11 +307,21 @@ export function scryptVerifier(options?: ScryptVerifierOptions | null): LegacyHa
     name: 'scrypt',
     recognises: (stored) => parse(stored) !== undefined,
     // The native scrypt computes off the JavaScript thread. Where there is none, the
-    // JavaScript runs and takes a place. The verify that meets the first native failure
-    // asks `bound` for a place for the JavaScript it falls back to (it was admitted as
-    // native, so it may wait without limit); after it, the native one is no longer
-    // tried and this says true, so later sign-ins are admitted and may be refused.
-    runsOnJavaScript: () => native === undefined || nativeFailed,
+    // JavaScript runs and takes a place, and so does a row the native one refuses for its
+    // parameters. A sign-in admitted before the first native failure on a row it should
+    // accept was admitted as native, and its JavaScript fallback may wait without limit;
+    // after the failure the native one is no longer tried and this says true, so later
+    // sign-ins are admitted and may be refused.
+    runsOnJavaScript(stored) {
+      if (native === undefined || nativeFailed) return true;
+
+      const parsed = parse(stored);
+
+      return parsed !== undefined && !nativeAcceptsScrypt(parsed);
+    },
+    useLogger(next) {
+      logger = next;
+    },
     async verify(stored, password, bound?: BoundWork) {
       const parsed = parse(stored);
 
@@ -287,13 +330,13 @@ export function scryptVerifier(options?: ScryptVerifierOptions | null): LegacyHa
       const input = utf8(parsed.nfkc ? password.normalize('NFKC') : password);
 
       const key = await scryptWith(
-        nativeFailed ? undefined : native,
+        nativeFailed || !nativeAcceptsScrypt(parsed) ? undefined : native,
         input,
         parsed.salt,
         parsed,
         parsed.key.length,
         bound,
-        markNativeFailed,
+        (error) => onNativeFailure(parsed, error),
       );
 
       return bytesEqual(key, parsed.key);
