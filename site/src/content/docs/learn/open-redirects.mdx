@@ -52,12 +52,16 @@ The value is parsed with the URL parser against the configured origin, and only 
 | Control characters and surrounding space | `/<tab>/evil.example`, ` //evil.example` |
 | A path that resolves to a leading `//` | `/app/..//evil.example` |
 | An encoded slash, backslash, percent sign or control character in the path | `/%2f%2fevil.example`, `/%252f%252fevil.example` |
+| A path that does not decode cleanly: a `%` without two hex digits after it, or an overlong byte sequence | `/%%32%66evil.example`, `/%c0%afevil.example` |
 | User info, even empty | `https://app.example@evil.example`, `https://@app.example/` |
+| More than two slashes after the scheme, which the parser skips | `https:///user:pass@docs.example/x`, `HTTPS:///@docs.example/` |
 | Any scheme but `http` and `https` | `javascript:alert(document.cookie)`, `data:text/html,...`, `file:` |
 | A value with no leading `/` and no scheme | `evil.example`, `settings` |
 | A value longer than the limit | over 1024 characters |
 
 A query or a fragment may hold an encoded slash: the browser never reads a host there.
+
+The length limit is on the value that arrives. The returned target can be longer: the parser percent-encodes spaces and characters outside ASCII, so a value at the limit can come back longer than it.
 
 ### A fallback, never an error
 

@@ -14,6 +14,8 @@ From `@noctcore/auth`. Returns a string, never throws for the value:
 - `value` whole when it is an absolute `http` or `https` URL on an origin in `options.allow`;
 - `options.fallback` for anything else: a refused value, `null`, `undefined`, a number, an array.
 
+The value is refused when it is longer than 1024 characters. That limit is on the input: the returned target can be longer, because the parser percent-encodes spaces and characters outside ASCII.
+
 ```ts
 import { safeReturnTo } from '@noctcore/auth';
 
