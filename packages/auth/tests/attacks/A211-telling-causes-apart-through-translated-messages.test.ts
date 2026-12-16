@@ -27,7 +27,9 @@
 //   of those it cannot resolve; it does not follow a value that reaches
 //   those types from a type without `reason` (a cast from `object`, a record
 //   or a narrower type), unless that value is such an object literal, nor a
-//   reason changed after the object is built).
+//   reason changed after the object is built). The same walk pairs each
+//   reason with every code a flow answers it under, re-coding followed, for
+//   the troubleshooting rows (site/scripts/result-codes.test.ts).
 // Learn: Enumeration (/auth/learn/enumeration/)
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -225,6 +227,98 @@ describe('A211: telling the causes of a refusal apart through its translated mes
       expect(answered).toEqual(new Set([DEFAULT_RESULT_MESSAGES.internal]));
 
       expectTypeOf<keyof ResultMessages>().toEqualTypeOf<AuthErrorCode | 'internal'>();
+    },
+  );
+
+  it.skipIf(!hasLocalFilesAndSockets)(
+    'pairs every reason with each code a flow answers it under, following re-coding',
+    { timeout: 60_000 },
+    async () => {
+      const { auditReasons, shapeOf } = await import('./audit-reasons');
+      const PAIRS = join(HERE, 'reason-walk', 'pairs');
+      const FIXTURES = 'tests/attacks/reason-walk/pairs/';
+
+      const walk = auditReasons(
+        readdirSync(PAIRS)
+          .filter((name) => name.endsWith('.ts'))
+          .map((name) => join(PAIRS, name)),
+      );
+
+      // The source: every failure is paired, and a reason the walk can name
+      // is never left at a code it cannot (only an app hook's own refusal is).
+      const source = walk.pairs.filter(
+        (pair) => !pair.at.startsWith('tests/') && !pair.reason?.at.startsWith('tests/'),
+      );
+
+      expect(walk.unpaired.filter((at) => !at.startsWith(FIXTURES))).toEqual([]);
+      expect(source.filter((pair) => pair.code === undefined && pair.reason)).toEqual([]);
+      expect(source.length).toBeGreaterThan(400);
+
+      const pairsOf = (code: string) =>
+        new Set(
+          source
+            .filter((pair) => pair.code === code)
+            .map((pair) => pair.reason && shapeOf(pair.reason)),
+        );
+
+      // Re-coding in the source: login answers the email parser's reasons as
+      // `invalid_credentials`, session validation answers a default-coded
+      // hook refusal (a permanent lock) as `session_expired`, and a password
+      // reset prefixes a hook's reason and keeps its code.
+      expect(pairsOf('invalid_email')).toContain('email_malformed');
+      expect(pairsOf('invalid_credentials')).toContain('email_malformed');
+      expect(pairsOf('session_expired')).toContain('permanently_locked');
+      expect(pairsOf('session_expired')).toContain(undefined);
+      expect(pairsOf('invalid_token')).toContain('reset_email_revert_lockout');
+      expect(pairsOf('invalid_token')).not.toContain('email_revert_lockout');
+
+      // The fixtures: the pairs each one must yield, and none other.
+      const fixture = (name: string) =>
+        walk.pairs
+          .filter((pair) => pair.at.startsWith(`${FIXTURES}${name}:`))
+          .map(
+            (pair) =>
+              `${pair.code ?? '*'} ${pair.reason ? shapeOf(pair.reason) : 'a hook refusal'}`,
+          )
+          .filter((pair) => pair.includes('fixture_') || pair.endsWith('a hook refusal'));
+
+      const expected: Record<string, readonly string[]> = {
+        'recode-call.ts': [
+          'invalid_email fixture_recode_call',
+          'invalid_credentials fixture_recode_call',
+        ],
+        'recode-parameter.ts': ['forbidden fixture_parameter_a', 'last_admin fixture_parameter_b'],
+        'recode-same-value.ts': ['session_expired fixture_same_a', 'forbidden fixture_same_b'],
+        'recode-interface.ts': ['invalid_token fixture_interface', 'forbidden fixture_interface'],
+        'recode-hook-list.ts': [
+          'email_in_use a hook refusal',
+          'email_in_use fixture_hook_registered',
+        ],
+        'recode-let-rest.ts': ['invalid_token fixture_let_rest', 'forbidden fixture_let_rest'],
+        'recode-string-helper.ts': [
+          'invalid_token fixture_helper_many',
+          'invalid_token fixture_helper_one',
+        ],
+        'recode-union-object.ts': ['session_expired fixture_union_a', 'forbidden fixture_union_b'],
+      };
+
+      for (const [name, pairs] of Object.entries(expected))
+        expect(new Set(fixture(name)), name).toEqual(new Set(pairs));
+
+      // A failure the walk cannot follow is reported, never skipped.
+      const reported = new Set(
+        walk.unpaired
+          .filter((at) => at.startsWith(FIXTURES))
+          .map((at) => at.slice(FIXTURES.length).replace(/:.*$/u, '')),
+      );
+
+      expect(reported).toEqual(new Set(['unpaired-callback.ts', 'unpaired-hook-list.ts']));
+
+      expect(
+        readdirSync(PAIRS)
+          .filter((name) => name.endsWith('.ts'))
+          .sort(),
+      ).toEqual([...Object.keys(expected), ...reported].sort());
     },
   );
 
