@@ -118,7 +118,7 @@ export function migratingHasher(options: MigratingHasherOptions): RecognisingHas
   const ownHash = (stored: unknown): stored is string =>
     typeof stored === 'string' && current.recognises(stored);
 
-  return {
+  const hasher: RecognisingHasher = {
     hash: (password) => current.hash(password),
     recognises: (stored) =>
       ownHash(stored) || (typeof stored === 'string' && legacyFor(stored) !== undefined),
@@ -131,7 +131,10 @@ export function migratingHasher(options: MigratingHasherOptions): RecognisingHas
         if (verifier) return (await verifier.verify(stored, password)) === true;
 
         // No format matches exactly: refuse, after the work of a real check.
-        await current.verify(await dummyHashFor(current), password);
+        // The dummy is the one login uses for an unknown address (cached per
+        // hasher, and this hasher's `hash` is `current.hash`), so the first
+        // use in a process costs no extra hash.
+        await current.verify(await dummyHashFor(hasher), password);
       } catch {
         // The contract: a hash that cannot be used is a refusal, never a throw.
       }
@@ -140,4 +143,6 @@ export function migratingHasher(options: MigratingHasherOptions): RecognisingHas
     },
     needsRehash: (stored) => !ownHash(stored) || current.needsRehash(stored),
   };
+
+  return hasher;
 }

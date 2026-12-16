@@ -1,7 +1,8 @@
 // migratingHasher: which verifier reads a stored value, the rehash it asks
 // for, the dummy work for a value nothing reads, its startup checks, and a
 // sign-in that turns an imported hash into the current format. The attacks
-// (73-byte bcrypt, timing, malformed rows, a failed rehash write) are A213.
+// (72-byte bcrypt, timing, malformed rows, a failed rehash write, the event
+// loop) are A211.
 import { describe, expect, it, vi } from 'vitest';
 
 import {
@@ -82,7 +83,7 @@ describe('migratingHasher: routing', () => {
   it('refuses a value nothing recognises after one current verify against its dummy hash', async () => {
     const { current, verified } = counting();
     const hasher = migratingHasher({ current, legacy });
-    const dummy = await dummyHashFor(current);
+    const dummy = await dummyHashFor(hasher);
 
     for (const stored of ['', 'garbage', '$2b$05$short', '$argon2id$v=19$m=1,t=1,p=1$x$y']) {
       verified.length = 0;
@@ -91,6 +92,19 @@ describe('migratingHasher: routing', () => {
       expect(verified).toStrictEqual([dummy]);
       expect(hasher.needsRehash(stored)).toBe(true);
     }
+  });
+
+  it('shares the dummy hash login uses, so the first unknown value costs no extra hash', async () => {
+    const base = plainHasher();
+    const hash = vi.fn((password: string) => base.hash(password));
+    const hasher = migratingHasher({ current: { ...base, hash }, legacy });
+
+    // Login's unknown-address path, then an unreadable row: one hash between them.
+    const dummy = await dummyHashFor(hasher);
+
+    expect(await hasher.verify('garbage', 'pw')).toBe(false);
+    expect(hash).toHaveBeenCalledTimes(1);
+    expect(await dummyHashFor(hasher)).toBe(dummy);
   });
 
   it('takes a verifier that throws or answers oddly as a refusal', async () => {

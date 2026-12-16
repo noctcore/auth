@@ -70,7 +70,9 @@ interface Limits {
   readonly maxParallelism: number;
 }
 
-const isPowerOfTwo = (n: number) => n > 1 && (n & (n - 1)) === 0;
+/** A safe-integer check: `&` would read only the low 32 bits of a larger N. */
+const isPowerOfTwo = (n: number) =>
+  Number.isSafeInteger(n) && n > 1 && 2 ** Math.round(Math.log2(n)) === n;
 
 function withinLimits(p: ScryptParameters, limits: Limits): boolean {
   return (
