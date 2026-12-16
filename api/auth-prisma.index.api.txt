@@ -185,8 +185,11 @@ PrismaUserStore [class]<U extends AuthUser = AuthUser>
     findCredentialById(id: string): Promise<WithPasswordHash<U> | null>
     markEmailVerified(id: string, email: NormalizedEmail): Promise<boolean>
     private bulkInsert
+    private clearDisabled
+    private exists
     private guardedUpdate
     private live
+    private readDisabled
     private readonly f
     private readonly options
     private readonly selectUser
@@ -195,6 +198,10 @@ PrismaUserStore [class]<U extends AuthUser = AuthUser>
     private toUser
     private withHash
     private writable
+    private writeDisabled
+    readonly disableAccount?: (id: string, state: DisabledAccount) => Promise<DisableAccountResult>
+    readonly enableAccount?: (id: string) => Promise<EnableAccountResult>
+    readonly findDisabled?: (id: string) => Promise<DisabledAccount | null>
     setPasswordHash(id: string, passwordHash: string, options?: { readonly expected?: string | null; readonly email?: NormalizedEmail; }): Promise<boolean>
 PrismaUserStoreOptions [interface]<U extends AuthUser>
     readonly createData?: (input: { email: NormalizedEmail; }) => Record<string, unknown>
@@ -206,6 +213,9 @@ PrismaUserStoreOptions [interface]<U extends AuthUser>
     readonly writeWhere?: Readonly<Record<string, unknown>>
 UserFields [interface]
     readonly deletedAt?: string | null
+    readonly disabledAt?: string | null
+    readonly disabledBy?: string
+    readonly disabledReason?: string
     readonly email?: string
     readonly emailVerified?: string
     readonly id?: string
