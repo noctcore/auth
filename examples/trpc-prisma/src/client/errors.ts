@@ -21,6 +21,7 @@ export const AUTH_ERROR_MESSAGES: Readonly<Record<AuthErrorCode, string>> = {
   email_in_use: 'An account already uses this address.',
   email_unverified: 'Confirm your email address first, then try again.',
   account_locked: 'Too many failed sign-ins. The account is locked for now.',
+  account_disabled: 'This account is closed. Contact support if you think this is a mistake.',
   captcha_failed: 'The captcha check failed. Try again.',
   captcha_unavailable: 'The captcha service is not answering. Try again in a moment.',
   rate_limited: 'Too many attempts. Wait a little and try again.',
