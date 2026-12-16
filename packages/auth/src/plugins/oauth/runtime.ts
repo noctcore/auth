@@ -6,6 +6,7 @@ import { loopbackOriginsOf } from './base-url';
 import { createHttp } from './http';
 import type { OAuthSettings } from './options';
 import type { OAuthProvider, ProviderContext } from './provider';
+import { DISABLED_REASON } from '../../core/hooks';
 import type { PluginContext } from '../../core/plugin-context';
 import { KEYED_HASH_PURPOSE, TOKEN_PURPOSE } from '../../crypto/purposes';
 import type { AuthEventType } from '../../ports/audit';
@@ -64,6 +65,22 @@ export async function refused(
   await r.core.emit({ type, ...(userId === undefined ? {} : { userId }), reason }, meta);
 
   return fail(code, reason);
+}
+
+/**
+ * The refusal of a session-bound call (a link, an unlink) for an account the
+ * app disabled, before it writes anything: `session_expired`, as the core's
+ * flows answer a session of a closed account. Null for an open account.
+ */
+export async function refusedIfDisabled(
+  r: Runtime,
+  userId: string,
+  meta: RequestMeta | undefined,
+  type: AuthEventType = 'oauth.failed',
+): Promise<AuthFailure | null> {
+  if (!(await r.core.isAccountDisabled(userId))) return null;
+
+  return refused(r, 'session_expired', DISABLED_REASON, meta, userId, type);
 }
 
 /**
