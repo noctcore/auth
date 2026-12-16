@@ -32,6 +32,14 @@ model User {
   passwordHash  String?
   deletedAt     DateTime?
   createdAt     DateTime  @default(now())
+
+  // The disabled state (Build, "Closing accounts"): set by auth.accounts.disable.
+  disabledAt     DateTime?
+  disabledReason String?
+  disabledBy     String?
+  // The app's own records, for the dormant account job.
+  lastSeenAt      DateTime?
+  dormantNoticeAt DateTime?
 }
 
 // Copied from @noctcore/auth-prisma/prisma/auth.prisma.

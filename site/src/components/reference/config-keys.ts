@@ -317,6 +317,15 @@ export const registration: readonly ConfigRow[] = [
   },
 ];
 
+export const accounts: readonly ConfigRow[] = [
+  {
+    key: 'accounts.revealDisabled',
+    type: 'boolean',
+    default: '`false`',
+    does: 'Answer `account_disabled` to a sign-in of a disabled account once its password and second factor proved correct, instead of `invalid_credentials`. Needs a user store with the disabled state. See [Closing accounts](/auth/build/closing-accounts/).',
+  },
+];
+
 export const emailVerification: readonly ConfigRow[] = [
   {
     key: 'emailVerification.kind',
@@ -1050,7 +1059,7 @@ export const prismaStoresOptions: readonly ConfigRow[] = [
     key: 'fields',
     type: 'UserFields',
     default: '`id`, `email`, `emailVerified`, `passwordHash`, `deletedAt`',
-    does: 'Column names on your user model. `deletedAt: null` turns soft deletion off.',
+    does: 'Column names on your user model. `deletedAt: null` turns soft deletion off. `disabledAt` (off unless named) gives the store the disabled state, with `disabledReason` and `disabledBy` beside it: see [Closing accounts](/auth/build/closing-accounts/).',
   },
   {
     key: 'select',
@@ -1074,7 +1083,7 @@ export const prismaStoresOptions: readonly ConfigRow[] = [
     key: 'writeWhere',
     type: 'Record<string, unknown>',
     default: 'none',
-    does: 'A Prisma `where` a row must also match to take a new password hash, a verified mark or an email change, such as `{ closedAt: null }` for an account your app closed. It is in the same UPDATE, so an account closed after your `beforePasswordReset` hook still refuses the write. Reads, login and an email revert are left alone. Startup refuses anything but a plain, non-empty object without `undefined` inside. See [Accounts your app closed](#accounts-your-app-closed).',
+    does: 'A Prisma `where` a row must also match to take a new password hash, a verified mark or an email change, such as `{ leftOrgAt: null }`. It is in the same UPDATE, so a row that stops matching after your `beforePasswordReset` hook still refuses the write. Reads, login and an email revert are left alone. Startup refuses anything but a plain, non-empty object without `undefined` inside. See [Guarding writes with `writeWhere`](#guarding-writes-with-writewhere).',
   },
 ];
 

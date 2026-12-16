@@ -34,6 +34,10 @@ const minLength = Number(policyDefaults?.[1]);
 const maxLength = Number(policyDefaults?.[2]);
 const CREATE = 'auth/src/create-auth.ts';
 const minConfigurableLength = num(CREATE, /policy\.minLength < (\d+)\)/u);
+// Only `true` turns it on, so left out it is off.
+const revealDisabledOff = /revealDisabled: config\.accounts\?\.revealDisabled === true,/u.test(
+  source(CREATE),
+);
 const minSecretBytes = num('auth/src/crypto/keys.ts', /const MIN_SECRET_BYTES = (\d+);/u);
 
 const BREACH = 'auth/src/password/breach.ts';
@@ -252,6 +256,9 @@ const EXPECTED: Record<string, Record<string, string>> = {
     'session-cookie-samesite': str(cookieSameSite),
   },
   email: { 'email-normalize': str(defaultPolicy), 'email-domainpolicy': 'none' },
+  accounts: {
+    'accounts-revealdisabled': revealDisabledOff ? lit(false) : 'not read from the source',
+  },
   registration: {
     'registration-revealexisting': lit(setting('revealExisting \\?\\? (\\w+)')),
     'registration-autologin': lit(setting('autoLogin \\?\\? (\\w+)')),

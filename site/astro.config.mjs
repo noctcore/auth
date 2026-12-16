@@ -221,6 +221,7 @@ export default defineConfig({
             { label: 'Email change', link: '/build/email-change/' },
             { label: 'Email domains', link: '/build/email-domains/' },
             { label: 'Membership guards', link: '/build/membership/' },
+            { label: 'Closing accounts', link: '/build/closing-accounts/' },
             { label: 'Invitations', link: '/build/invitations/' },
             { label: 'Generic OIDC', link: '/build/oidc/' },
             { label: 'Google', link: '/build/google/' },

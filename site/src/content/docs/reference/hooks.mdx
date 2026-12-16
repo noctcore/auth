@@ -5,7 +5,7 @@ description: Every hook the core calls, when it runs, whether it may refuse or c
 
 import { Aside } from '@astrojs/starlight/components';
 
-A hook is a function the core calls at a fixed point of a flow. Hooks come from the `hooks` option of `createAuth` and from plugins (`hooks` on a plugin). Each seam takes one function or a list; the lists run in order, plugins first and then the app (`mergeHooks` in `core/hooks.ts`). The page lists the 17 names of `HookName`.
+A hook is a function the core calls at a fixed point of a flow. Hooks come from the `hooks` option of `createAuth` and from plugins (`hooks` on a plugin). Each seam takes one function or a list; the lists run in order, plugins first and then the app (`mergeHooks` in `core/hooks.ts`). The page lists the 18 names of `HookName`.
 
 A hook that refuses returns `refuse(reason, code)`. The `code` reaches the client and defaults to `invalid_credentials`; the `reason` goes to the audit row only. A hook can add a refusal or an attribute, never skip a core check: the core runs its own checks before and after the hooks whatever they return. The full story of the frozen views and the order inside a sign-in is in [What the hooks do](/auth/reference/configuration/#what-the-hooks-do); the order of events in a request is in [The request lifecycle](/auth/learn/request-lifecycle/).
 
@@ -15,8 +15,9 @@ A hook that refuses returns `refuse(reason, code)`. The `code` reaches the clien
   `beforePasswordResetRequest`, runs off the response path, so a throw never rejects the request:
   it is logged, or it rejects the job on your queue. `validateRequest` rejects the same way when an `onSessionValidate` or
   `sessionStanding` hook throws ([A190](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A190-a-broken-store-or-hook-read-as-signed-in.test.ts)).
-  Five hooks are wrapped, and the rows say what a throw does there: `secondFactorActive` (on the
-  OAuth path), `secureAccount`, `onSessionsRevoked`, `onPermanentLock` and `onBreachedPassword`.
+  Six hooks are wrapped, and the rows say what a throw does there: `secondFactorActive` (on the
+  OAuth path), `secureAccount`, `onSessionsRevoked`, `onPermanentLock`, `onBreachedPassword` and
+  `onAccountDisabled`.
 </Aside>
 
 ## Reading the tables
@@ -73,6 +74,7 @@ A hook that refuses returns `refuse(reason, code)`. The `code` reaches the clien
 | Hook | Runs | Refuse or change | Awaited | Receives | Guide |
 | --- | --- | --- | --- | --- | --- |
 | `secureAccount` | When the owner takes the account back or locks it down: reason `password-reset`, `email-reverted`, `password-change` or `revoke-all`. It runs twice inside the revocation, before the sessions are revoked and again after. | Neither. A hook that throws fails the flow once the sessions are revoked: every hook still runs, and the first error is thrown. | Awaited on the response path. Make it idempotent. | `{ userId, reason }`. Plain values. | [Account linking](/auth/learn/account-linking/), [API keys](/auth/learn/api-keys/), [Email change](/auth/learn/email-change/) |
+| `onAccountDisabled` | When `auth.accounts.disable` closes an account, after its sessions are revoked and its links and codes voided; again on every repeated `disable`. The plugins end what they hold here: API keys, stored provider tokens, trusted devices and a pending second-factor enrolment, the invitations the account sent. | Neither. A hook that throws makes `disable` throw `AccountStepError` with step `hooks`: every hook still runs, and the call is safe to repeat. | Awaited, inside the admin call, not on a user's request. Make it idempotent, and restore nothing on `enable`. | `{ userId }`. A plain value. | [Closing accounts](/auth/build/closing-accounts/) |
 | `onPermanentLock` | When the opt-in permanent lockout tier locks an account; only for an address that has an account. | Neither. | Background, not dropped by `maxPending`. An error is logged and the next hook still runs. | `{ userId, email, meta }`. Plain values. | [Brute force and lockout](/auth/learn/brute-force-and-lockout/) |
 | `onBreachedPassword` | When a correct password at login is on the breach list (`password.breachCheckAtLogin`): once a year at most per account and stored password hash. | Neither: the sign-in is not refused. | Background, not dropped by `maxPending`. An error is logged and the next hook still runs. | `{ userId, email, meta }`. Plain values. | [Passwords](/auth/learn/passwords/), [Mail](/auth/build/mail/) |
 
@@ -95,6 +97,7 @@ Each row is read against `AuthHooks` in `packages/auth/src/core/hooks.ts` and th
 | `beforeEmailChange` | `flows/email-change.ts` |
 | `beforeSensitiveAction` | `plugins/api-keys/create.ts`, `plugins/device-code/approve.ts` |
 | `afterRegister` | `flows/register.ts`, `plugins/oauth/linking.ts`, `plugins/invitations/accept.ts` |
+| `onAccountDisabled` | `flows/accounts.ts` (`runDisableHooks`) |
 | `onPermanentLock` | `flows/lock-notice.ts` (`runPermanentLockHooks`) |
 | `onBreachedPassword` | `flows/breach-at-login.ts` (`runHooks`) |
 | `secureAccount` | `core/auth-core.ts` (`revokeAllSessions`, `#secureAccount`) |

@@ -76,6 +76,7 @@ The counter is the source of truth; deleting sessions only reclaims space.
 | [A097](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A097-reviving-a-revoked-session-through-the-legacy-store.test.ts) | Bringing back a revoked session through the legacy store an app adopts sessions from | `session/legacy-sessions.ts` |
 | [A116](https://github.com/noctcore/auth/blob/main/packages/auth-prisma/tests/attacks/A116-a-login-racing-revoke-all-on-postgres.test.ts) | Keeping a session alive through a login that races a revoke-all on the Postgres store | `auth-prisma/session-store.ts` |
 | [A119](https://github.com/noctcore/auth/blob/main/packages/auth-prisma/tests/attacks/A119-touching-a-revoked-session-on-postgres.test.ts) | Bringing a revoked session back through a touch on the Postgres store | `auth-prisma/session-store.ts` |
+| [A212](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A212-using-a-disabled-account.test.ts) | Using an account after the app disabled it, through a sign-in racing the disable or anything it held before | `flows/accounts.ts`, `core/auth-core.ts`, `flows/login.ts` |
 
 </div>
 

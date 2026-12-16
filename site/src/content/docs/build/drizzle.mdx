@@ -94,6 +94,7 @@ Whenever a schema name comes from the environment or configuration (whether from
 - The hash is read only by the two credential lookups, and your `toUser` never sees it.
 - `select`, `toUser` and `createData` give you your own user type and fill your required columns on sign-up (`createData` is keyed like `db.insert(table).values()`).
 - `writeWhere` is added through AND to the password, verified-mark and email-change writes. Reads, login and an email revert are left alone.
+- `authDisabledColumns()` adds `disabled_at`, `disabled_reason` and `disabled_by`. Map `columns.disabledAt` to give the store the disabled state that `auth.accounts.disable` writes (the two others are the table's columns of those keys unless you map them): see [Closing accounts](/auth/build/closing-accounts/). Off unless mapped.
 - Keep the email column on PostgreSQL's default, deterministic collation (not `citext`), so a lookup matches the address byte for byte.
 
 ### Columns to leave out of your own selects
