@@ -71,6 +71,7 @@ import { resolveEmailDomainPolicy } from './shared/email-domains';
 import { AuthConfigError } from './shared/errors';
 import type { RequestMeta } from './shared/meta';
 import { DEVICE_CLOCK_SKEW_MS } from './shared/clock-skew';
+import { errorClassName } from './shared/describe-error';
 import { DoorRules } from './throttle/door-rules';
 import { Throttle } from './throttle/throttle';
 import { OneTimeTokens } from './tokens/one-time-tokens';
@@ -237,6 +238,16 @@ export function createAuth<
   // A port that throws is logged, never thrown into a flow (guarded-metrics.ts).
   const metrics = guardedMetrics(appMetrics, logger);
   const background = new BackgroundTasks(logger, metrics, config.background);
+
+  // What a hasher cannot say in its answer goes to the app's log (a PBKDF2
+  // count the runtime refuses). Not the default silent logger: a hasher that
+  // reports once would spend its one line on a logger that drops it. One
+  // that throws here still hashes.
+  try {
+    if (logger !== silentLogger) config.password.hasher.useLogger?.(logger);
+  } catch (error) {
+    logger.error('The password hasher refused the logger', { error: errorClassName(error) });
+  }
 
   const emails = resolveEmailNormalizer(config.email?.normalize, (message, details) =>
     logger.error(message, details ?? {}),

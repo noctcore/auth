@@ -8,6 +8,8 @@ import { pbkdf2Verifier } from '../../src/legacy-hashes';
 import { encodeLowerHex, utf8 } from '../../src/legacy-hashes/encoding';
 import { pbkdf2, pbkdf2Sync } from '../../src/legacy-hashes/pbkdf2-core';
 import { AuthConfigError } from '../../src/shared/errors';
+import { plainHasher } from '../../src/testing';
+import { meta, setup } from '../flows/setup';
 import { PBKDF2, PBKDF2_RAW } from './vectors';
 
 const verifier = pbkdf2Verifier();
@@ -72,6 +74,157 @@ describe('pbkdf2Verifier: a count the runtime refuses', () => {
 
     expect(verifier.recognises(djangoVector.hash)).toBe(true);
     expect(await verifier.verify(djangoVector.hash, djangoVector.password)).toBe(false);
+  });
+});
+
+describe('pbkdf2Verifier: telling the operator about a count the runtime refuses', () => {
+  // The once-per-module-instance flag lives in the module: each test takes a fresh copy.
+  async function fresh() {
+    vi.resetModules();
+
+    return import('../../src/legacy-hashes');
+  }
+
+  const refuse = () =>
+    vi
+      .spyOn(globalThis.crypto.subtle, 'deriveBits')
+      .mockRejectedValue(
+        new DOMException('iteration counts above 100000 are not supported', 'NotSupportedError'),
+      );
+
+  const logger = () => ({ warn: vi.fn(), error: vi.fn() });
+
+  it('logs the first refusal of a module instance once, with the digest and the count only', async () => {
+    const { pbkdf2Verifier: make } = await fresh();
+    const log = logger();
+    const [first, second] = [make(), make()];
+
+    first.useLogger?.(log);
+    second.useLogger?.(log);
+    refuse();
+
+    expect(await first.verify(djangoVector.hash, djangoVector.password)).toBe(false);
+    expect(await first.verify(djangoVector.hash, djangoVector.password)).toBe(false);
+    expect(await second.verify(djangoVector.hash, djangoVector.password)).toBe(false);
+
+    expect(log.warn).toHaveBeenCalledTimes(1);
+
+    expect(log.warn).toHaveBeenCalledWith(expect.stringContaining('maxIterations'), {
+      digest: 'SHA-256',
+      iterations: 1000,
+      error: expect.any(String) as unknown,
+    });
+
+    const line = JSON.stringify(log.warn.mock.calls);
+    const [, , salt, key] = djangoVector.hash.split('$') as [string, string, string, string];
+
+    for (const secret of [djangoVector.password, djangoVector.hash, salt, key])
+      expect(line).not.toContain(secret);
+  });
+
+  it('reaches the app logger from createAuth through migratingHasher, with no user id', async () => {
+    const { migratingHasher: migrating, pbkdf2Verifier: make, hmacPepperVerifier } = await fresh();
+    const log = logger();
+
+    const env = setup({
+      logger: log,
+      password: {
+        hasher: migrating({
+          current: plainHasher(),
+          // Behind a pepper too: the wrapper hands the logger on.
+          legacy: [
+            hmacPepperVerifier({ hash: 'SHA-256', encoding: 'hex', key: 'pepper', inner: make() }),
+            make(),
+          ],
+        }),
+        breachCheck: false,
+      },
+    });
+
+    const user = await env.stores.users.create({
+      email: 'django@example.com' as never,
+      passwordHash: djangoVector.hash,
+    });
+
+    if (!user) throw new Error('not created');
+
+    refuse();
+
+    const login = await env.auth.login({
+      email: 'django@example.com',
+      password: djangoVector.password,
+      meta: meta(),
+    });
+
+    expect(!login.ok && login.code).toBe('invalid_credentials');
+    expect(log.warn).toHaveBeenCalledTimes(1);
+    expect(log.warn.mock.calls[0]?.[0]).toContain('PBKDF2');
+    expect(JSON.stringify(log.warn.mock.calls)).not.toContain(user.id);
+  });
+
+  it('does not spend its one line on the default silent logger of createAuth', async () => {
+    const { migratingHasher: migrating, pbkdf2Verifier: make } = await fresh();
+    const verifier = make();
+
+    // No `logger` in the config: createAuth would use its silent one, which drops the line.
+    const env = setup({
+      password: {
+        hasher: migrating({ current: plainHasher(), legacy: [verifier] }),
+        breachCheck: false,
+      },
+    });
+
+    await env.stores.users.create({
+      email: 'django@example.com' as never,
+      passwordHash: djangoVector.hash,
+    });
+
+    refuse();
+
+    const login = await env.auth.login({
+      email: 'django@example.com',
+      password: djangoVector.password,
+      meta: meta(),
+    });
+
+    expect(!login.ok && login.code).toBe('invalid_credentials');
+
+    // A real logger given later still gets the first line.
+    const log = logger();
+
+    verifier.useLogger?.(log);
+    expect(await verifier.verify(djangoVector.hash, djangoVector.password)).toBe(false);
+    expect(log.warn).toHaveBeenCalledTimes(1);
+  });
+
+  it('logs nothing without a logger, and a logger that throws leaves the refusal a refusal', async () => {
+    const { pbkdf2Verifier: make } = await fresh();
+    const silent = make();
+
+    refuse();
+    expect(await silent.verify(djangoVector.hash, djangoVector.password)).toBe(false);
+
+    const throwing = make();
+
+    throwing.useLogger?.({
+      warn: () => {
+        throw new Error('log sink down');
+      },
+      error: () => undefined,
+    });
+
+    expect(await throwing.verify(djangoVector.hash, djangoVector.password)).toBe(false);
+  });
+
+  it('logs nothing while Web Crypto runs the count', async () => {
+    const { pbkdf2Verifier: make } = await fresh();
+    const log = logger();
+    const verifier = make();
+
+    verifier.useLogger?.(log);
+    expect(await verifier.verify(djangoVector.hash, djangoVector.password)).toBe(true);
+    expect(await verifier.verify(djangoVector.hash, 'a wrong password')).toBe(false);
+    expect(log.warn).not.toHaveBeenCalled();
   });
 });
 

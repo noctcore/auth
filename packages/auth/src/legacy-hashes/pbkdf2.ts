@@ -11,9 +11,10 @@ import {
   utf8,
 } from './encoding';
 import { pbkdf2, type Pbkdf2Digest } from './pbkdf2-core';
-import type { LegacyHashVerifier } from './verifier';
+import type { HasherLogger, LegacyHashVerifier } from './verifier';
 import { bytesEqual } from '../crypto/hash';
 import { assertCount } from '../shared/config-checks';
+import { errorClassName } from '../shared/describe-error';
 
 export interface Pbkdf2VerifierOptions {
   /**
@@ -37,6 +38,33 @@ interface Parsed {
   readonly iterations: number;
   readonly salt: Uint8Array;
   readonly key: Uint8Array;
+}
+
+/**
+ * Set once a Web Crypto refusal is logged: one line per copy of this module
+ * (a bundle that carries two copies logs twice), not one per sign-in. A
+ * verifier without a logger does not spend it.
+ */
+let refusalLogged = false;
+
+/**
+ * Logs the first Web Crypto refusal of this module instance, so the operator learns
+ * why those sign-ins fail as a wrong password. The line names the digest, the
+ * count and the error's class: never the password, the hash or a user id.
+ */
+function logRefusal(logger: HasherLogger | undefined, parsed: Parsed, error: unknown): void {
+  if (refusalLogged || !logger) return;
+
+  refusalLogged = true;
+
+  try {
+    logger.warn(
+      "PBKDF2 hash refused: this runtime's Web Crypto will not run its iteration count, so the sign-in failed as a wrong password. Set pbkdf2Verifier({ maxIterations }) to the runtime's limit and send these users a password reset.",
+      { digest: parsed.digest, iterations: parsed.iterations, error: errorClassName(error) },
+    );
+  } catch {
+    // A logger that throws never turns a refusal into a thrown verify.
+  }
 }
 
 const DIGESTS: Readonly<Record<string, Pbkdf2Digest>> = { sha256: 'SHA-256', sha512: 'SHA-512' };
@@ -118,7 +146,10 @@ function parseDjango(stored: string, maxIterations: number): Parsed | undefined 
  * iterations: 0.1 to 0.3 s of CPU in native code, 0.3 to 0.4 s with SHA-512).
  * Where Web Crypto refuses the count (Cloudflare's deployed Workers refuse
  * more than 100,000) the hash is refused, never computed in JavaScript, so
- * those users reset.
+ * those users reset. The first refusal in this module instance is logged through the
+ * app's logger (`createAuth`'s `logger`, passed on by `migratingHasher`;
+ * with no `logger` given, nothing is logged and nothing is spent), with the
+ * digest and the count only.
  *
  * Guide: Build, "Migrating an existing app".
  */
@@ -127,6 +158,7 @@ export function pbkdf2Verifier(options?: Pbkdf2VerifierOptions | null): LegacyHa
   assertCount('pbkdf2Verifier: maxIterations', options.maxIterations);
 
   const maxIterations = options.maxIterations ?? DEFAULT_MAX_ITERATIONS;
+  let logger: HasherLogger | undefined;
 
   const parse = (stored: unknown): Parsed | undefined => {
     if (typeof stored !== 'string') return undefined;
@@ -144,7 +176,12 @@ export function pbkdf2Verifier(options?: Pbkdf2VerifierOptions | null): LegacyHa
 
   return {
     name: 'pbkdf2',
+    // Web Crypto computes off the JavaScript thread, so the bound on verifies skips it.
+    runsOnJavaScript: () => false,
     recognises: (stored) => parse(stored) !== undefined,
+    useLogger(next) {
+      logger = next;
+    },
     async verify(stored, password) {
       const parsed = parse(stored);
 
@@ -160,8 +197,10 @@ export function pbkdf2Verifier(options?: Pbkdf2VerifierOptions | null): LegacyHa
         );
 
         return bytesEqual(derived, parsed.key);
-      } catch {
+      } catch (error) {
         // This runtime's Web Crypto refuses the count: a refusal, not seconds of JavaScript.
+        logRefusal(logger, parsed, error);
+
         return false;
       }
     },

@@ -640,8 +640,10 @@ OutcomeHook [type]<O> = (outcome: O) => void | Promise<void>
 parseCookieHeader [function]: (header: string | null | undefined) => Map<string, string>
 parseTrustProxy [function]: (raw: string | undefined) => number | string | false
 PasswordHasher [interface]
+    admit?(hash: string, options?: { readonly trusted?: boolean; }): VerifyAdmission | null | undefined
     hash(password: string): Promise<string>
     needsRehash(hash: string): boolean
+    useLogger?(logger: Logger): void
     verify(hash: string, password: string): Promise<boolean>
 PasswordPolicy [interface]
     readonly maxLength: number
@@ -737,9 +739,11 @@ RateLimitRule [interface]
     readonly window: Duration
 readCsrfCookies [function]: (csrf: CsrfSettings, cookieHeader: string | null | undefined) => CsrfCookies
 RecognisingHasher [interface]
+    admit?(hash: string, options?: { readonly trusted?: boolean; }): VerifyAdmission | null | undefined
     hash(password: string): Promise<string>
     needsRehash(hash: string): boolean
     recognises(hash: string): boolean
+    useLogger?(logger: Logger): void
     verify(hash: string, password: string): Promise<boolean>
 Refusal [interface]
     readonly code: AuthErrorCode
@@ -1066,6 +1070,9 @@ ValidatedSession [type]<A> = StoredSession<A> & SessionStanding
 ValidateResult [type]<A> = { readonly ok: true; readonly session: StoredSession<A>; } | { readonly ok: false; readonly reason: SessionRefusal; }
 VerifiedEmail [interface]<A>
     readonly session: IssuedSession<A> | null
+VerifyAdmission [interface]
+    cancel(): void
+    verify(password: string): Promise<boolean>
 verifyCsrfToken [function]: (input: { cookieToken: string | null | undefined; headerToken: string | null | undefined; binding: string; secrets: readonly Uint8Array[]; }) => boolean
 verifyDeviceToken [function]: (key: Uint8Array, token: unknown, check: DeviceCheck) => string | null
 VerifyEmailMail [type] = { readonly type: 'verify-email'; readonly to: string; readonly userId: string; readonly expiresAt: Date; readonly dedupeKey: string; } & ({ /** `code`: the digits to type. */ readonly code: string; readonly url?: never; } | { /** `link`: the link to open. */ readonly url: string; readonly code?: never; } | { /** `both`: the digits to type, the same verification as `url`. */ readonly code: string; /** `both`: the link to open, the same verification as `code`. */ readonly url: string; })

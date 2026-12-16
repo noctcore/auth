@@ -26,9 +26,9 @@ import {
   type SessionCookieConfig,
 } from '../http/cookie';
 import type { BreachVerdict } from '../password/breach';
-import type { PasswordHasher } from '../password/hasher';
+import type { PasswordHasher, VerifyAdmission } from '../password/hasher';
 import { checkPasswordPolicy, normalizePassword, type PasswordPolicy } from '../password/policy';
-import { verifyPasswordHash } from '../password/verify';
+import { admitPasswordVerify, verifyPasswordHash } from '../password/verify';
 import type { AuthEvent } from '../ports/audit';
 import type { CaptchaDoor } from '../ports/captcha';
 import type { Clock } from '../ports/clock';
@@ -428,8 +428,24 @@ export class AuthCore<U extends AuthUser, A> implements PluginContext<U, A> {
   async verifyPassword(
     passwordHash: string | null | undefined,
     password: string,
+    admission?: VerifyAdmission,
   ): Promise<boolean> {
-    return verifyPasswordHash(this.hasher, this.policy, passwordHash, password);
+    return verifyPasswordHash(this.hasher, this.policy, passwordHash, password, admission);
+  }
+
+  /**
+   * A place for `verifyPassword` on these values under the hasher's bound on
+   * verifies at once (`PasswordHasher.admit`): null when there is none,
+   * undefined when the check is not bounded. Login takes it before it counts
+   * the attempt. `trusted`: the sign-in presents a valid trusted-device
+   * cookie for the account.
+   */
+  admitPasswordVerify(
+    passwordHash: string | null | undefined,
+    password: string,
+    trusted = false,
+  ): VerifyAdmission | null | undefined {
+    return admitPasswordVerify(this.hasher, this.policy, passwordHash, password, trusted);
   }
 
   async hashNewPassword(

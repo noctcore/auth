@@ -7,6 +7,8 @@
  *
  * Guide: Learn, "Passwords".
  */
+import type { Logger } from '../ports/logger';
+
 export interface PasswordHasher {
   hash(password: string): Promise<string>;
   /** False for a wrong password AND for a stored hash it cannot parse; never throws for either. */
@@ -17,6 +19,35 @@ export interface PasswordHasher {
    * cost later upgrades every active account without a migration.
    */
   needsRehash(hash: string): boolean;
+  /**
+   * Optional. A place for one verify of `hash` under a bound the hasher keeps
+   * on verifies at once, taken before the work starts: null when there is no
+   * place (login then answers `rate_limited` before it counts the attempt),
+   * undefined when the hash is not bounded. Never throws. `migratingHasher`
+   * has it for its legacy formats that compute on the JavaScript thread.
+   * `trusted` is true when the sign-in presents a valid trusted-device cookie
+   * for the account: the hasher may then give it a place from a reserve
+   * beyond its bounds (`migratingHasher`: one per stored hash, four in all), so a flood that fills them does not refuse the owner while that reserve lasts.
+   */
+  admit?(
+    hash: string,
+    options?: { readonly trusted?: boolean },
+  ): VerifyAdmission | null | undefined;
+  /**
+   * Optional. `createAuth` calls it once with the app's logger, when the app
+   * gave it one (never with the default silent logger), for a hasher
+   * with something to report that its answer cannot carry (a PBKDF2 count the
+   * runtime refuses). The line never holds a password, a hash or a user id.
+   */
+  useLogger?(logger: Logger): void;
+}
+
+/** A place one verify holds under a hasher's bound (`PasswordHasher.admit`). */
+export interface VerifyAdmission {
+  /** Whether `password` matches the hash the place was taken for. Call it once. */
+  verify(password: string): Promise<boolean>;
+  /** Gives the place back unused. Does nothing once `verify` was called. */
+  cancel(): void;
 }
 
 /**

@@ -240,6 +240,9 @@ InvitationStore [interface]
     findByHash(hash: string): Promise<StoredInvitation | null>
     listByScope(scope: string, now: number): Promise<StoredInvitation[]>
     revoke(scope: string, id: string): Promise<boolean>
+Logger [interface]
+    error(message: string, context?: Record<string, unknown>): void
+    warn(message: string, context?: Record<string, unknown>): void
 Mailer [interface]
     send(event: AuthMailEvent): Promise<void>
 MailRequestMeta [interface]
@@ -254,8 +257,10 @@ MembershipStore [interface]
 MemberWrite [type] = 'done' | 'missing' | 'stale' | 'last_admin'
 NormalizedEmail [type] = string & { readonly __normalizedEmail: true; }
 PasswordHasher [interface]
+    admit?(hash: string, options?: { readonly trusted?: boolean; }): VerifyAdmission | null | undefined
     hash(password: string): Promise<string>
     needsRehash(hash: string): boolean
+    useLogger?(logger: Logger): void
     verify(hash: string, password: string): Promise<boolean>
 ProviderAccountStore [interface]
     find(provider: string, subject: string): Promise<StoredProviderAccount | null>
@@ -265,9 +270,11 @@ ProviderAccountStore [interface]
     unlink(input: { readonly userId: string; readonly provider: string; readonly requireAnother: boolean; /** Remove the account only when it is this subject's. */ readonly subject?: string; }): Promise<UnlinkResult>
     unlinkAll(userId: string): Promise<string[]>
 RecognisingHasher [interface]
+    admit?(hash: string, options?: { readonly trusted?: boolean; }): VerifyAdmission | null | undefined
     hash(password: string): Promise<string>
     needsRehash(hash: string): boolean
     recognises(hash: string): boolean
+    useLogger?(logger: Logger): void
     verify(hash: string, password: string): Promise<boolean>
 RequestMeta [interface]
     readonly ip: string
@@ -392,5 +399,8 @@ UserStore [interface]<U extends AuthUser = AuthUser>
     findDisabled?(id: string): Promise<DisabledAccount | null>
     markEmailVerified(id: string, email: NormalizedEmail): Promise<boolean>
     setPasswordHash(id: string, passwordHash: string, options?: { readonly expected?: string | null; readonly email?: NormalizedEmail; }): Promise<boolean>
+VerifyAdmission [interface]
+    cancel(): void
+    verify(password: string): Promise<boolean>
 VerifyEmailMail [type] = { readonly type: 'verify-email'; readonly to: string; readonly userId: string; readonly expiresAt: Date; readonly dedupeKey: string; } & ({ /** `code`: the digits to type. */ readonly code: string; readonly url?: never; } | { /** `link`: the link to open. */ readonly url: string; readonly code?: never; } | { /** `both`: the digits to type, the same verification as `url`. */ readonly code: string; /** `both`: the link to open, the same verification as `code`. */ readonly url: string; })
 WithPasswordHash [type]<U> = U & { readonly passwordHash: string | null; }

@@ -27,8 +27,8 @@ const withColonHex = scryptVerifier({ colonHex: BETTER_AUTH });
 const [phc, , django] = SCRYPT as [(typeof SCRYPT)[number], unknown, (typeof SCRYPT)[number]];
 
 describe('scrypt: RFC 7914 section 12', () => {
-  it.each(SCRYPT_RFC7914)('derives the key for "$password"', (vector) => {
-    const key = scrypt(utf8(vector.password), utf8(vector.salt), vector, 64);
+  it.each(SCRYPT_RFC7914)('derives the key for "$password"', async (vector) => {
+    const key = await scrypt(utf8(vector.password), utf8(vector.salt), vector, 64);
 
     expect(encodeLowerHex(key)).toBe(vector.key);
   });
@@ -46,11 +46,51 @@ describe('scrypt: the native path and the JavaScript fallback', () => {
     expect(encodeLowerHex(await scryptWith(undefined, ...args))).toBe(small.key);
   });
 
+  it('hands the event loop back between slices of the JavaScript fallback', async () => {
+    // RFC 7914's third vector: N = 16384, r = 8, p = 1.
+    const vector = SCRYPT_RFC7914.find((v) => v.cost === 16_384) as (typeof SCRYPT_RFC7914)[number];
+    let ticks = 0;
+    const ticker = setInterval(() => ticks++, 0);
+    let key: Uint8Array;
+
+    try {
+      key = await scryptWith(undefined, utf8(vector.password), utf8(vector.salt), vector, 64);
+    } finally {
+      clearInterval(ticker);
+    }
+
+    // Timers ran while it computed (16 slices at r = 8), and the bytes are still scrypt's.
+    expect(ticks).toBeGreaterThan(3);
+    expect(encodeLowerHex(key)).toBe(vector.key);
+  });
+
   it('falls back to JavaScript when the native scrypt fails', async () => {
     const failing: NativeScrypt = (_p, _s, _l, _o, done) =>
       done(new Error('memory limit exceeded'), new Uint8Array());
 
     expect(encodeLowerHex(await scryptWith(failing, ...args))).toBe(small.key);
+  });
+
+  it('asks `bound` for a place only for the JavaScript it computes', async () => {
+    const places: string[] = [];
+
+    const bound = <T>(work: () => Promise<T>): Promise<T> => {
+      places.push('place');
+
+      return work();
+    };
+
+    const failing: NativeScrypt = (_p, _s, _l, _o, done) => done(new Error('no'), new Uint8Array());
+
+    const working: NativeScrypt = (_p, _s, length, _o, done) =>
+      done(null, new Uint8Array(length).fill(1));
+
+    await scryptWith(working, ...args, bound);
+    expect(places).toHaveLength(0);
+
+    expect(encodeLowerHex(await scryptWith(failing, ...args, bound))).toBe(small.key);
+    expect(encodeLowerHex(await scryptWith(undefined, ...args, bound))).toBe(small.key);
+    expect(places).toHaveLength(2);
   });
 
   it('passes N, r, p and a memory bound with room for the parameters', async () => {
@@ -111,7 +151,7 @@ describe('scryptVerifier: known answers', () => {
 
   it('reads a colon-hex salt as bytes when told to', async () => {
     const salt = utf8('0123456789abcdef');
-    const key = scrypt(utf8('pw'), salt, { cost: 16, blockSize: 1, parallelism: 1 }, 32);
+    const key = await scrypt(utf8('pw'), salt, { cost: 16, blockSize: 1, parallelism: 1 }, 32);
     const stored = `${encodeLowerHex(salt)}:${encodeLowerHex(key)}`;
     const params = { cost: 16, blockSize: 1, parallelism: 1, keyLength: 32 } as const;
 
@@ -131,7 +171,7 @@ describe('scryptVerifier: known answers', () => {
   it('NFKC-normalises the password for colon hex when asked to', async () => {
     const salt = '00112233445566778899aabbccddeeff';
 
-    const key = scrypt(
+    const key = await scrypt(
       utf8('fix me 1'),
       utf8(salt),
       { cost: 16, blockSize: 1, parallelism: 1 },

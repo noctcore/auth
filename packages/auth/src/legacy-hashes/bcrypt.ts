@@ -16,6 +16,7 @@
 import { PI_HEX } from './blowfish-pi';
 import { BCRYPT_BASE64, decodeRadix64, encodeRadix64, utf8 } from './encoding';
 import type { LegacyHashVerifier } from './verifier';
+import { yieldToEventLoop } from './yield';
 import { bytesEqual } from '../crypto/hash';
 import { assertCount } from '../shared/config-checks';
 import { AuthConfigError } from '../shared/errors';
@@ -201,23 +202,6 @@ class Cycle {
   }
 }
 
-/**
- * Hands the event loop back with a macrotask: other requests and timers run
- * before the next slice. `setImmediate` where it runs after pending I/O and
- * timers (Node, Bun, workerd with `nodejs_compat`), else `setTimeout(0)`.
- * Deno has `setImmediate` but runs it ahead of its timers (a 0 ms interval
- * waited 125 ms during a cost 12 verify, measured), so Deno takes `setTimeout`.
- */
-function yieldToEventLoop(): Promise<void> {
-  const host = globalThis as { Deno?: unknown; setImmediate?: (callback: () => void) => unknown };
-
-  return new Promise((resolve) => {
-    if (typeof host.setImmediate === 'function' && host.Deno === undefined)
-      host.setImmediate(resolve);
-    else setTimeout(resolve, 0);
-  });
-}
-
 /** The 31-character digest bcrypt stores for `key` (with its NUL), `salt` and `cost`. */
 async function digestOf(key: Uint8Array, salt: Uint8Array, cost: number): Promise<string> {
   const keyCycle = new Cycle(key);
@@ -294,6 +278,7 @@ export function bcryptVerifier(options?: BcryptVerifierOptions | null): LegacyHa
 
   return {
     name: 'bcrypt',
+    runsOnJavaScript: () => true,
     maxPasswordBytes: BCRYPT_MAX_PASSWORD_BYTES,
     recognises: (stored) => typeof stored === 'string' && parse(stored, maxCost) !== undefined,
     verify: (stored, password) => check(stored, password, maxCost),
