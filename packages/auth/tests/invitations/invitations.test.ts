@@ -267,6 +267,33 @@ describe('invitations create', () => {
     ]);
   });
 
+  it('refuses a session that is no longer live, before any count or write', async () => {
+    const t = invitationApp();
+    const inviter = await t.user({ canInvite: true });
+    const { invitation } = await t.invite(inviter, 'kept@example.com');
+    const mails = t.mailer.sent.length;
+
+    await t.auth.logout({ token: inviter.token, meta: meta() });
+
+    const base = { session: inviter.session, scope: SCOPE, meta: meta() };
+    const refusal = { ok: false, code: 'session_expired', reason: 'session_not_live' };
+
+    expect(await t.auth.invitations.create({ ...base, email: 'bob@example.com' })).toMatchObject(
+      refusal,
+    );
+
+    expect(await t.auth.invitations.list(base)).toMatchObject(refusal);
+    expect(await t.auth.invitations.revoke({ ...base, id: invitation.id })).toMatchObject(refusal);
+    expect(await t.store.listByScope(SCOPE, t.clock.now())).toHaveLength(1);
+    expect(t.mailer.sent).toHaveLength(mails);
+
+    expect(t.audit.events.at(-1)).toMatchObject({
+      type: 'invitation.refused',
+      userId: inviter.userId,
+      reason: 'session_not_live',
+    });
+  });
+
   it('refuses when authorize throws or answers anything but true, and logs no address', async () => {
     const { errors, logger } = recordingLogger();
     let answer: unknown = 'yes';
@@ -414,8 +441,11 @@ describe('invitations list and revoke', () => {
 
     t.clock.advance(7 * DAY);
 
+    // The first session has expired by now: list as someone signed in since.
+    const later = await t.user({ canInvite: true });
+
     expect(
-      await t.auth.invitations.list({ session: inviter.session, scope: SCOPE, meta: meta() }),
+      await t.auth.invitations.list({ session: later.session, scope: SCOPE, meta: meta() }),
     ).toEqual({ ok: true, value: [] });
   });
 
@@ -1235,7 +1265,8 @@ describe('invitations register', () => {
     // The hold lives as long as the revert link (7 days by default).
     t.clock.advance(7 * DAY + 1);
 
-    const ada = await t.invite(inviter, 'ada@example.com');
+    // The inviter's session has expired by now: invite from a new one.
+    const ada = await t.invite(await t.user({ canInvite: true }), 'ada@example.com');
 
     expect(
       await t.auth.invitations.register({ token: ada.token, password: PASSWORD, meta: meta() }),
@@ -1394,7 +1425,12 @@ describe('invitations after revocation', () => {
     expect(await t.store.listByScope(SCOPE, t.clock.now())).toHaveLength(1);
     expect(await t.store.listByScope('org_2', t.clock.now())).toEqual([]);
 
-    await t.invite(inviter, 'bob@example.com', 'org_2');
+    const again = await t.auth.login({ email: inviter.email, password: PASSWORD, meta: meta() });
+
+    if (!again.ok || again.value.kind !== 'session') throw new Error('login failed');
+
+    // The scoped revocation ended the first session too: invite from the new one.
+    await t.invite({ session: again.value.session.session }, 'bob@example.com', 'org_2');
     await t.auth.context.revokeAllSessions(inviter.userId, 'password-change');
 
     expect(await t.store.listByScope(SCOPE, t.clock.now())).toEqual([]);

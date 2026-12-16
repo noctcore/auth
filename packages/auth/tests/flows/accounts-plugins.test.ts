@@ -13,7 +13,8 @@ import {
 } from '../../src/testing';
 import { apiKeyApp } from '../api-keys/setup';
 import { deviceApp } from '../device-code/setup';
-import { invitationApp } from '../invitations/setup';
+import { invitationApp, SCOPE as INVITE_SCOPE } from '../invitations/setup';
+import { acting, membershipApp, SCOPE as MEMBER_SCOPE } from '../membership/setup';
 import { oauthApp } from '../oauth/setup';
 import { testCipher, twoFactorApp } from '../two-factor/setup';
 import { meta } from './setup';
@@ -365,6 +366,63 @@ describe('accounts.disable and the invitations plugin', () => {
       expect(t.onAccept).not.toHaveBeenCalled();
     },
   );
+
+  it('a session of an account whose state was written alone creates, lists and revokes no invitation', async () => {
+    const t = invitationApp();
+    const inviter = await t.user({ canInvite: true });
+    const { invitation } = await t.invite(inviter, 'kept@example.com');
+    const mails = t.mailer.sent.length;
+
+    await stateOnly(t, inviter.userId);
+
+    const refusal = { ok: false, code: 'session_expired', reason: 'disabled_account' };
+    const base = { session: inviter.session, scope: INVITE_SCOPE, meta: meta() };
+
+    expect(await t.auth.invitations.create({ ...base, email: 'grace@example.com' })).toMatchObject(
+      refusal,
+    );
+
+    expect(await t.auth.invitations.list(base)).toMatchObject(refusal);
+    expect(await t.auth.invitations.revoke({ ...base, id: invitation.id })).toMatchObject(refusal);
+
+    expect((await t.store.listByScope(INVITE_SCOPE, t.clock.now())).map((i) => i.id)).toEqual([
+      invitation.id,
+    ]);
+
+    expect(t.mailer.sent).toHaveLength(mails);
+  });
+});
+
+describe('accounts.disable and the membership plugin', () => {
+  it('an actor whose state was written alone adds, changes and removes nobody', async () => {
+    const t = membershipApp();
+    const admin = await t.member('admin');
+    const target = await t.member('member');
+    const outsider = await t.member(null);
+
+    await stateOnly(t, admin.userId);
+
+    const refusal = { ok: false, code: 'session_expired', reason: 'disabled_account' };
+
+    expect(
+      await t.auth.membership.add({ ...acting(admin, outsider), role: 'member' }),
+    ).toMatchObject(refusal);
+
+    expect(
+      await t.auth.membership.changeRole({ ...acting(admin, target), role: 'admin' }),
+    ).toMatchObject(refusal);
+
+    expect(await t.auth.membership.remove(acting(admin, target))).toMatchObject(refusal);
+
+    expect(await t.store.findMember(MEMBER_SCOPE, outsider.userId)).toBeNull();
+    expect((await t.store.findMember(MEMBER_SCOPE, target.userId))?.role).toBe('member');
+
+    expect(t.audit.events.at(-1)).toMatchObject({
+      type: 'membership.refused',
+      reason: 'disabled_account',
+      data: { action: 'remove' },
+    });
+  });
 });
 
 describe('accounts.disable and the device-code plugin', () => {
