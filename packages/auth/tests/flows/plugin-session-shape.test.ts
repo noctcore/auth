@@ -1,8 +1,9 @@
 // A plain JavaScript caller can hand a plugin method something that is not a
 // session object at all. The methods below answer that as a session that is
-// not live, with no audit row naming a user, instead of
-// throwing a TypeError or reading a user id off it: through
-// `requireActingSession`, or a shape check before the session is read.
+// not live, instead of throwing a TypeError or reading a user id off it,
+// through `requireActingSession` or a shape check before the session is read.
+// No audit row names a user; the methods with a shape check write their own
+// refusal row.
 import { describe, expect, it } from 'vitest';
 
 import { apiKeyApp } from '../api-keys/setup';
@@ -15,6 +16,23 @@ import { oauthApp } from '../oauth/setup';
 import { twoFactorApp } from '../two-factor/setup';
 
 const NOT_LIVE = { ok: false, code: 'session_expired', reason: 'session_not_active' };
+
+/** The methods whose shape check writes their own refusal row. */
+const RECORDED = [
+  'invitations.create',
+  'invitations.list',
+  'invitations.revoke',
+  'membership.add',
+  'membership.changeRole',
+  'membership.remove',
+  'oauth.accounts',
+  'oauth.providerTokens',
+  'twoFactor.disable',
+  'twoFactor.regenerateRecoveryCodes',
+  'apiKeys.list',
+  'apiKeys.revoke',
+  'apiKeys.revokeAll',
+];
 
 /** Each method, called with `session` in place of a session object. */
 async function methods(session: never) {
@@ -103,7 +121,22 @@ describe('a plugin method given a value that is not a session object', () => {
     const { calls, audits } = await methods(value as never);
     const answers: Record<string, unknown> = {};
 
-    for (const [name, call] of Object.entries(calls)) answers[name] = await call();
+    const rowsWritten: Record<string, number> = {};
+
+    const refusals = () =>
+      audits.flatMap((audit) => audit.events).filter((row) => row.reason === 'session_not_active')
+        .length;
+
+    for (const [name, call] of Object.entries(calls)) {
+      const before = refusals();
+
+      answers[name] = await call();
+      rowsWritten[name] = refusals() - before;
+    }
+
+    // The methods this check was added to record the refusal, as a refusal of
+    // theirs always is: one row, naming no user.
+    for (const name of RECORDED) expect([name, rowsWritten[name]]).toEqual([name, 1]);
 
     expect(answers).toEqual(Object.fromEntries(Object.keys(calls).map((name) => [name, NOT_LIVE])));
 
@@ -159,7 +192,13 @@ describe('invitations.accept given a value that is not a session object', () => 
       await t.auth.invitations.accept({ session: value as never, token, meta: meta() }),
     ).toEqual(NOT_LIVE);
 
-    for (const row of t.audit.events.slice(before)) expect(row).not.toHaveProperty('userId');
+    const rows = t.audit.events.slice(before);
+
+    expect(rows).toEqual([
+      expect.objectContaining({ type: 'invitation.refused', reason: 'session_not_active' }),
+    ]);
+
+    expect(rows[0]).not.toHaveProperty('userId');
 
     // A token that is no live invitation still answers first.
     expect(
@@ -191,5 +230,31 @@ describe('invitations.accept given a value that is not a session object', () => 
     expect(rows).toContainEqual(expect.objectContaining({ reason: 'email_domain_denied' }));
 
     for (const row of rows) expect(row).not.toHaveProperty('userId');
+  });
+});
+
+describe('invitations.accept with acceptWithoutSession on', () => {
+  it.each([
+    ['undefined', undefined],
+    ['an empty string', ''],
+    ['zero', 0],
+  ])('accepts nothing for %s: only null means no session', async (_, value) => {
+    const t = invitationApp({ acceptWithoutSession: true });
+    const inviter = await t.user({ canInvite: true });
+
+    await t.user({ email: 'bob@example.com' });
+
+    const { token } = await t.invite(inviter, 'bob@example.com');
+
+    expect(
+      await t.auth.invitations.accept({ session: value as never, token, meta: meta() }),
+    ).toEqual(NOT_LIVE);
+
+    expect(t.onAccept).not.toHaveBeenCalled();
+
+    // The invitation is still there for null, the caller with no session.
+    expect(await t.auth.invitations.accept({ session: null, token, meta: meta() })).toMatchObject({
+      ok: true,
+    });
   });
 });

@@ -88,7 +88,8 @@ export async function disable<A>(
   const { session, meta } = input;
   const unnamed = unnamedSession(session);
 
-  if (unnamed) return unnamed;
+  if (unnamed)
+    return refused(runtime, 'two_factor.refused', unnamed.code, unnamed.reason, null, meta);
 
   const user = await core.users.findById(session.userId);
 
@@ -189,7 +190,8 @@ export async function regenerateRecoveryCodes<A>(
   const { session, meta } = input;
   const unnamed = unnamedSession(session);
 
-  if (unnamed) return unnamed;
+  if (unnamed)
+    return refused(runtime, 'two_factor.refused', unnamed.code, unnamed.reason, null, meta);
 
   const factor = await runtime.store.findFactor(session.userId);
 

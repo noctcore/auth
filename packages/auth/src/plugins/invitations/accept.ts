@@ -86,8 +86,9 @@ export async function acceptInvitation<A>(
   if (!found.ok) return found;
 
   const invitation = found.value;
-  // A value that is no session object names no user to put on a row.
-  const unnamed = session ? unnamedSession(session) : null;
+  // Only `null` means no session: any other value that is no session object
+  // (`undefined`, `''` and `0` too) is refused below and names no user.
+  const unnamed = session === null ? null : unnamedSession(session);
 
   // Before the account is read: the answer is the same whoever holds the address.
   if (deniedDomain(r, invitation))
@@ -99,7 +100,7 @@ export async function acceptInvitation<A>(
       meta,
     );
 
-  if (unnamed) return unnamed;
+  if (unnamed) return refused(r, unnamed.code, unnamed.reason, null, meta);
 
   // After the token checks, so every token that is not a live invitation
   // answers the same; before the account is read or anything is spent.
