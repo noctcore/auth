@@ -59,6 +59,34 @@ const NOT_ANSWERED: readonly { code: string; reason: string; why: string }[] = [
     reason: `*_second_factor_${cause}`,
     why: 'the prefixed reasons come from checkProof, never from confirmPending, the only place that returns this cause (two-factor hooks demandProof, verifyProof)',
   })),
+  // A redemption status read from its declared type: tokens/one-time-tokens.ts
+  // peekLink answers only unknown, expired or valid, redeemLink only unknown,
+  // consumed, expired or valid; exhausted and mismatch come only from redeemCode.
+  ...['exhausted', 'mismatch'].map((status) => ({
+    code: 'invalid_token',
+    reason: `email_revert_${status}`,
+    why: 'email-change.ts revertEmailChange reads the status from peekLink and finishRevert from redeemLink, neither of which answers it',
+  })),
+  ...['exhausted', 'mismatch'].map((status) => ({
+    code: 'invalid_token',
+    reason: `grant_${status}`,
+    why: 'api-keys/create.ts createFromGrant reads the status from redeemLink, which never answers it',
+  })),
+  ...['consumed', 'exhausted', 'mismatch'].map((status) => ({
+    code: 'invalid_token',
+    reason: `reset_${status}`,
+    why: 'password-reset.ts inspectPasswordReset and resetPassword read the status from peekLink, which never answers it',
+  })),
+  ...['exhausted', 'mismatch'].map((status) => ({
+    code: 'invalid_token',
+    reason: `reset_lost_race_${status}`,
+    why: 'password-reset.ts resetPassword reads the lost race status from redeemLink, which never answers it',
+  })),
+  {
+    code: 'oauth_failed',
+    reason: 'state_exhausted',
+    why: 'oauth/callback.ts finish reads the state status from redeemLink, which never answers exhausted',
+  },
 ];
 
 describe('result codes on the troubleshooting page', () => {
