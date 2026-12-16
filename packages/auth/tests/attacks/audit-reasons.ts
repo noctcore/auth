@@ -55,30 +55,47 @@
 //
 // It also pairs each reason with the result codes it is answered under (the
 // troubleshooting rows are checked against the pairs). Every failure the
-// source writes (a `fail` call, or an object literal with a `code`) is
-// worked out as code and reason together: a parameter is read from each
-// call of its function, the same call for every parameter; a failure read
-// from a call (`parsed.reason`, `refusal.code`) is followed into the returns
-// of the function called, or of the class method behind an interface
-// member, with one choice for every read of one value; a `let` through its
-// `=` assignments, `const { a, ...rest } = failure` through `failure`, a
-// string through the returns of the function that makes it, and
-// `x === 'a' ? b : c` decided when both sides are known. So a reason is
-// paired with the code it is written with and with every code a flow
-// re-codes it to. A refusal (`refuse`, a `Refusal` literal) is paired only
-// where a failure is built from it: a hook called from a hook list
-// (`for (const hook of core.hooks.loginChallenge)`, or a list handed to
-// `firstRefusal`) answers the refusals of the hooks registered on that list
-// in an object literal typed `HookInput`, and an app hook's (any reason at
-// any code; "a hook refusal" on the page). Anything it cannot follow there
-// (a callback, a list it cannot name, an interface method no class
-// implements, a string of a type that is not made of literals) is reported
-// as unpaired, and the tests fail on it; a template part it cannot follow
-// matches anything, as above. The one reviewed exception is
-// RECODED_BY_EVERY_CALLER. Not checked: that a failure written with a code
-// ever reaches the client with that code, and a failure handed on through a
-// type with no `code` and `reason` (a cast from `object`, as above). The
-// fixtures in reason-walk/pairs/ are the shapes it follows or must report.
+// source writes (a `fail` call, or an object literal with a `reason`, a
+// `code` or a spread, written where a failure is expected) is worked out as
+// code and reason together: a parameter is read from each call of its
+// function, the same call for every parameter; a failure read from a call
+// (`parsed.reason`, `refusal.code`) is followed into the returns of the
+// function called, or of the class method behind an interface member, with
+// one choice for every read of one value; a spread (`{ ...parsed, code }`)
+// through the failure it copies, the keys written after it laid over it; a
+// `let` through its initializer and its `=` assignments,
+// `const { a, ...rest } = failure` through `failure`, a string through the
+// returns of the function that makes it, and `x === 'a' ? b : c` decided
+// when both sides are known. So a reason is paired with the code it is
+// written with and with every code a flow re-codes it to.
+//
+// The pairs are an over-approximation: a string the walk does not trace to
+// where it is built is read from its declared type (every member of a
+// union), and an `if` around a `return` is not read, so a reason can be
+// paired with a code its own path never reaches. The docs test trims such
+// pairs with a reviewed list (NOT_ANSWERED in
+// site/scripts/result-codes.test.ts), each entry checked against the code.
+//
+// A refusal (`refuse`, a `Refusal` literal) is paired only where a failure
+// is built from it: a hook called from a hook list (`for (const hook of
+// core.hooks.loginChallenge)`, or a list handed to `firstRefusal`) answers
+// the refusals of the hooks registered on that list in an object literal
+// typed `HookInput` (a spread in one of a literal written in place, or of
+// `a ? { ... } : { ... }`, included), and an app hook's (any reason at any
+// code; "a hook refusal" on the page). Anything it cannot follow there is
+// reported as unpaired, and the tests fail on it: a callback, a list it
+// cannot name, an interface method no class implements, a string of a type
+// that is not made of literals, a failure behind a type parameter,
+// `unknown`, `any` or `object`, a loop variable (`for (let x of list)`) or a
+// `let` never given a value, and a spread of hooks that is no literal
+// written in place. A template part it cannot follow matches anything, as
+// above. The one reviewed exception is RECODED_BY_EVERY_CALLER: its calls
+// are listed (`recodedCalls`), and each caller must hold the result in a
+// `const` and read its reason only after fixed text in a template, or it is
+// unpaired. Not checked: that a failure written with a code ever reaches the
+// client with that code, and a failure handed on through a type with no
+// `code` and `reason` (a cast from `object`, as above). The fixtures in
+// reason-walk/pairs/ are the shapes it follows or must report.
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
@@ -125,6 +142,11 @@ export interface AuditReasons {
   readonly pairs: readonly ReasonPair[];
   /** Failures whose code or reason the pairing cannot follow. */
   readonly unpaired: readonly string[];
+  /**
+   * Each call of a RECODED_BY_EVERY_CALLER function: `path name` of the
+   * function it is in, and the fixed text the caller puts before its reason.
+   */
+  readonly recodedCalls: readonly string[];
   /** Places where a reason comes from something the walk cannot follow. */
   readonly unresolved: readonly string[];
   /** How many reasons, door arguments and object literals, were walked. */
@@ -724,6 +746,17 @@ export function auditReasons(extra: readonly string[] = []): AuditReasons {
 
     walkedObjects.add(object);
 
+    // Paired with its code: a literal with a `reason`, a `code` or a spread
+    // (`{ ...parsed, code: 'forbidden' }` re-codes the failure it copies).
+    if (
+      object.properties.some(
+        (p) =>
+          ts.isSpreadAssignment(p) ||
+          (p.name !== undefined && ['reason', 'code'].includes(keyOf(p.name) ?? '')),
+      )
+    )
+      written.push(object);
+
     for (const property of object.properties) {
       if (ts.isSpreadAssignment(property)) {
         // A record (`Record<string, string>`): its type lists no keys, so
@@ -747,8 +780,6 @@ export function auditReasons(extra: readonly string[] = []): AuditReasons {
       }
 
       if (key !== 'reason') continue;
-
-      written.push(object);
 
       if (ts.isPropertyAssignment(property)) reasons.push(property.initializer);
       else if (ts.isShorthandPropertyAssignment(property)) reasons.push(property.name);
@@ -786,6 +817,8 @@ export function auditReasons(extra: readonly string[] = []): AuditReasons {
     else unresolved.push(where(reason));
   }
 
+  const recoded = RECODED_BY_EVERY_CALLER.map(({ path, name }) => functionIn(path, name));
+
   const { pairs, unpaired } = pairReasons({
     checker,
     written,
@@ -800,9 +833,80 @@ export function auditReasons(extra: readonly string[] = []): AuditReasons {
     refuse: refuseDoor,
     guard,
     objects,
-    recoded: RECODED_BY_EVERY_CALLER.map(({ path, name }) => functionIn(path, name)),
+    recoded,
     classes,
   });
+
+  // The callers of a RECODED_BY_EVERY_CALLER function: each holds the
+  // result in a `const`, reads its reason only after fixed text in a
+  // template (`session_${view.reason}`), and reads it nowhere else as a
+  // failure (only `view.ok`, or `view` where the type says it succeeded).
+  // Anything else is unpaired.
+  const recodedCalls: string[] = [];
+
+  for (const fn of recoded) {
+    if (usedAsValue(fn)) unpaired.push(`${where(fn)} (a re-coded function used as a value)`);
+
+    for (const call of callsOf.get(fn) ?? []) {
+      const holder = call.parent;
+      const caller = ts.findAncestor(holder, (n) => isFunction(n) && nameOf(n) !== undefined);
+
+      if (
+        !ts.isVariableDeclaration(holder) ||
+        !ts.isIdentifier(holder.name) ||
+        !(ts.getCombinedNodeFlags(holder) & ts.NodeFlags.Const) ||
+        !caller ||
+        !isFunction(caller)
+      ) {
+        unpaired.push(`${where(call)} (a re-coded failure the walk cannot follow)`);
+        continue;
+      }
+
+      const symbol = checker.getSymbolAtLocation(holder.name);
+      const prefixes = new Set<string>();
+
+      const visit = (n: ts.Node): void => {
+        if (ts.isIdentifier(n) && n !== holder.name && checker.getSymbolAtLocation(n) === symbol) {
+          const access = ts.isPropertyAccessExpression(n.parent) ? n.parent : undefined;
+          const span = access?.parent;
+          const template = span?.parent;
+
+          if (
+            access?.name.text === 'reason' &&
+            span &&
+            ts.isTemplateSpan(span) &&
+            template &&
+            ts.isTemplateExpression(template)
+          ) {
+            const index = template.templateSpans.indexOf(span);
+
+            const before =
+              index === 0
+                ? template.head.text
+                : (template.templateSpans[index - 1]?.literal.text ?? '');
+
+            if (before.length > 0) prefixes.add(before);
+            else unpaired.push(`${where(n)} (a re-coded reason read with no prefix)`);
+          } else if (
+            access?.name.text !== 'ok' &&
+            membersOf(checker.getTypeAtLocation(n)).some((t) => t.getProperty('reason'))
+          )
+            unpaired.push(`${where(n)} (a re-coded failure read as it is)`);
+        }
+
+        ts.forEachChild(n, visit);
+      };
+
+      visit(caller);
+
+      if (prefixes.size === 0)
+        unpaired.push(`${where(call)} (a re-coded failure whose reason is never read)`);
+
+      recodedCalls.push(
+        `${where(call).replace(/:\d+$/u, '')} ${nameOf(caller)?.getText()} ${[...prefixes].join(' ')}`,
+      );
+    }
+  }
 
   return {
     patterns,
@@ -810,6 +914,7 @@ export function auditReasons(extra: readonly string[] = []): AuditReasons {
     sinks: reasons.length,
     pairs,
     unpaired: [...new Set(unpaired)],
+    recodedCalls,
   };
 }
 
@@ -921,6 +1026,18 @@ function pairReasons(inputs: PairInputs): { pairs: ReasonPair[]; unpaired: strin
   const isFailureType = (type: ts.Type): boolean =>
     membersOf(type).some(
       (t) => t.getProperty('code') !== undefined && t.getProperty('reason') !== undefined,
+    );
+
+  /** Whether `type` (or a member of it) is a type parameter, `unknown`, `any` or `object`. */
+  const opaque = (type: ts.Type): boolean =>
+    membersOf(type).some(
+      (t) =>
+        (t.flags &
+          (ts.TypeFlags.TypeParameter |
+            ts.TypeFlags.Unknown |
+            ts.TypeFlags.Any |
+            ts.TypeFlags.NonPrimitive)) !==
+        0,
     );
 
   /** Runs `read` without reporting what it cannot follow. */
@@ -1124,8 +1241,9 @@ function pairReasons(inputs: PairInputs): { pairs: ReasonPair[]; unpaired: strin
   /**
    * The values a variable holds: a `const`'s initializer, or a `let`'s
    * initializer and every value assigned to it with `=` in its scope.
-   * Undefined when it is not a variable, or a `let` is written any other way
-   * (`+=`, a destructuring assignment).
+   * Undefined when it is not a variable, it is a loop's (`for (let x of
+   * list)`: the loop gives it values no `=` shows), or a `let` is written any
+   * other way (`+=`, a destructuring assignment) or never given a value.
    */
   const valuesOf = (node: ts.Identifier): ts.Expression[] | undefined => {
     const symbol = valueOf(node);
@@ -1134,7 +1252,9 @@ function pairReasons(inputs: PairInputs): { pairs: ReasonPair[]; unpaired: strin
     if (
       !declaration ||
       !ts.isVariableDeclaration(declaration) ||
-      !ts.isIdentifier(declaration.name)
+      !ts.isIdentifier(declaration.name) ||
+      ts.isForOfStatement(declaration.parent.parent) ||
+      ts.isForInStatement(declaration.parent.parent)
     )
       return undefined;
 
@@ -1181,7 +1301,7 @@ function pairReasons(inputs: PairInputs): { pairs: ReasonPair[]; unpaired: strin
 
     if (scope) visit(scope);
 
-    return followed ? values : undefined;
+    return followed && values.length > 0 ? values : undefined;
   };
 
   /**
@@ -1348,8 +1468,18 @@ function pairReasons(inputs: PairInputs): { pairs: ReasonPair[]; unpaired: strin
 
     if (ts.isObjectLiteralExpression(node)) return written(node, choices, next);
 
+    const type = checker.getTypeAtLocation(node);
+
+    // A type that hides what it holds (a type parameter, `unknown`, `any`,
+    // `object`): it can be a failure the walk cannot see, so it is reported.
+    if (opaque(type)) {
+      unpaired.push(`${where(node)} (a failure behind a type the walk cannot read)`);
+
+      return undefined;
+    }
+
     // Only what can be a failure: `null`, `ok(...)` and the like add nothing.
-    if (!isFailureType(checker.getTypeAtLocation(node))) return [];
+    if (!isFailureType(type)) return [];
 
     if (ts.isCallExpression(node)) return called(node, choices, next);
 
@@ -1610,15 +1740,40 @@ function pairReasons(inputs: PairInputs): { pairs: ReasonPair[]; unpaired: strin
    */
   const registrations = new Map<string, ts.Expression[]>();
 
-  for (const object of inputs.objects) {
-    const type = checker.getContextualType(object);
+  const registered = new Set<ts.Node>();
 
-    if (!type || !membersOf(type).some((t) => t.aliasSymbol?.name === 'HookInput')) continue;
+  const register = (object: ts.ObjectLiteralExpression): void => {
+    if (registered.has(object)) return;
+
+    registered.add(object);
 
     for (const property of object.properties) {
+      // A spread of a literal written in place registers its hooks (each
+      // branch of `a ? { ... } : {}`); of anything else, hooks the walk
+      // cannot list.
+      if (ts.isSpreadAssignment(property)) {
+        const spread = (node: ts.Expression): void => {
+          const inner = unwrap(node);
+
+          if (inner) spread(inner);
+          else if (ts.isObjectLiteralExpression(node)) register(node);
+          else if (ts.isConditionalExpression(node)) {
+            spread(node.whenTrue);
+            spread(node.whenFalse);
+          } else unpaired.push(`${where(property)} (a spread of hooks the walk cannot list)`);
+        };
+
+        spread(property.expression);
+
+        continue;
+      }
+
       const key = property.name ? inputs.keyOf(property.name) : undefined;
 
-      if (!key || ts.isSpreadAssignment(property)) continue;
+      if (!key) {
+        unpaired.push(`${where(property)} (a hook list the walk cannot name)`);
+        continue;
+      }
 
       const value = ts.isPropertyAssignment(property)
         ? property.initializer
@@ -1635,6 +1790,12 @@ function pairReasons(inputs: PairInputs): { pairs: ReasonPair[]; unpaired: strin
         ...values.map((v) => v ?? (property as unknown as ts.Expression)),
       ]);
     }
+  };
+
+  for (const object of inputs.objects) {
+    const type = checker.getContextualType(object);
+
+    if (type && membersOf(type).some((t) => t.aliasSymbol?.name === 'HookInput')) register(object);
   }
 
   /** The function a registered hook is: written in place, or named. */

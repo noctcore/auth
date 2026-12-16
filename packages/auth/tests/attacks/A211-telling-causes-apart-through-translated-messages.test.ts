@@ -28,8 +28,9 @@
 //   those types from a type without `reason` (a cast from `object`, a record
 //   or a narrower type), unless that value is such an object literal, nor a
 //   reason changed after the object is built). The same walk pairs each
-//   reason with every code a flow answers it under, re-coding followed, for
-//   the troubleshooting rows (site/scripts/result-codes.test.ts).
+//   reason with the codes a flow can answer it under, re-coding followed,
+//   for the troubleshooting rows (site/scripts/result-codes.test.ts); the
+//   pairs are an over-approximation, trimmed there by a reviewed list.
 // Learn: Enumeration (/auth/learn/enumeration/)
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -272,6 +273,15 @@ describe('A211: telling the causes of a refusal apart through its translated mes
       expect(pairsOf('invalid_token')).toContain('reset_email_revert_lockout');
       expect(pairsOf('invalid_token')).not.toContain('email_revert_lockout');
 
+      // The one reviewed exception: every caller of `tryFrozenView` puts its
+      // own prefix before the reason, and these four are all its callers.
+      expect([...walk.recodedCalls].sort()).toEqual([
+        'core/auth-core.ts readOnlySession session_',
+        'plugins/api-keys/create.ts handedOver session_',
+        'plugins/device-code/approve.ts checkApprover session_',
+        'shared/frozen.ts frozenUser user_',
+      ]);
+
       // The fixtures: the pairs each one must yield, and none other.
       const fixture = (name: string) =>
         walk.pairs
@@ -300,6 +310,15 @@ describe('A211: telling the causes of a refusal apart through its translated mes
           'invalid_token fixture_helper_one',
         ],
         'recode-union-object.ts': ['session_expired fixture_union_a', 'forbidden fixture_union_b'],
+        'recode-spread-code.ts': [
+          'invalid_email fixture_spread_code',
+          'forbidden fixture_spread_code',
+        ],
+        'recode-spread-refusal.ts': ['self_target fixture_spread_refusal'],
+        'recode-hook-conditional.ts': [
+          'fresh_auth_required a hook refusal',
+          'fresh_auth_required fixture_hook_conditional',
+        ],
       };
 
       for (const [name, pairs] of Object.entries(expected))
@@ -312,7 +331,16 @@ describe('A211: telling the causes of a refusal apart through its translated mes
           .map((at) => at.slice(FIXTURES.length).replace(/:.*$/u, '')),
       );
 
-      expect(reported).toEqual(new Set(['unpaired-callback.ts', 'unpaired-hook-list.ts']));
+      expect(reported).toEqual(
+        new Set([
+          'unpaired-callback.ts',
+          'unpaired-hook-list.ts',
+          'unpaired-hook-spread.ts',
+          'unpaired-let-loop-failure.ts',
+          'unpaired-let-loop-reason.ts',
+          'unpaired-generic-wrapper.ts',
+        ]),
+      );
 
       expect(
         readdirSync(PAIRS)
