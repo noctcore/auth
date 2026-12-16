@@ -1,12 +1,12 @@
 // The bcrypt verifier: known answers from reference implementations, the
-// 72-byte and NUL refusals, strict format detection and its options. The
-// attacks through sign-in are A213.
-import { describe, expect, it } from 'vitest';
+// 72-byte and NUL refusals, strict format detection, its options and the
+// event loop during a verify. The attacks through sign-in are A211.
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { PI_HEX } from '../../src/legacy-hashes/blowfish-pi';
 import { BCRYPT_MAX_PASSWORD_BYTES, bcryptVerifier } from '../../src/legacy-hashes';
 import { AuthConfigError } from '../../src/shared/errors';
-import { BCRYPT, BCRYPT_OVER_72 } from './vectors';
+import { BCRYPT, BCRYPT_EXACTLY_72, BCRYPT_OVER_72 } from './vectors';
 
 const bcrypt = bcryptVerifier();
 const [first] = BCRYPT as [(typeof BCRYPT)[number]];
@@ -63,21 +63,29 @@ describe('bcryptVerifier: known answers', () => {
 
 describe('bcryptVerifier: what bcrypt cannot tell apart is refused', () => {
   it('refuses a password over 72 bytes that the reference accepts', async () => {
-    expect(BCRYPT_MAX_PASSWORD_BYTES).toBe(72);
+    expect(BCRYPT_MAX_PASSWORD_BYTES).toBe(71);
     expect(await bcrypt.verify(BCRYPT_OVER_72.hash, BCRYPT_OVER_72.password)).toBe(false);
+  });
 
-    // Its first 72 bytes are the whole key bcrypt hashed, and they verify.
+  it('refuses the first 72 bytes of a longer password, which the reference accepts too', async () => {
+    // Those 72 bytes are the whole key bcrypt hashed: the reference verifies them.
     expect(await bcrypt.verify(BCRYPT_OVER_72.hash, BCRYPT_OVER_72.password.slice(0, 72))).toBe(
-      true,
+      false,
     );
   });
 
-  it('counts the limit in UTF-8 bytes, not characters', async () => {
-    const { hash } = BCRYPT.find((v) => v.password === 'a'.repeat(72)) as (typeof BCRYPT)[number];
+  it('refuses a password of exactly 72 bytes, and any longer one with the same start', async () => {
+    const { hash, password } = BCRYPT_EXACTLY_72;
 
-    expect(await bcrypt.verify(hash, 'a'.repeat(72))).toBe(true);
-    expect(await bcrypt.verify(hash, `${'a'.repeat(72)}a`)).toBe(false);
-    // 71 characters, 73 bytes: the first 72 bytes are not even the right ones.
+    expect(await bcrypt.verify(hash, password)).toBe(false);
+    expect(await bcrypt.verify(hash, `${password}zzz`)).toBe(false);
+  });
+
+  it('counts the limit in UTF-8 bytes, not characters', async () => {
+    const { hash } = BCRYPT.find((v) => v.password === 'a'.repeat(71)) as (typeof BCRYPT)[number];
+
+    expect(await bcrypt.verify(hash, 'a'.repeat(71))).toBe(true);
+    // 71 characters, 72 bytes: refused like any 72-byte password.
     expect(await bcrypt.verify(hash, `${'a'.repeat(70)}é`)).toBe(false);
   });
 
@@ -96,7 +104,7 @@ describe('bcryptVerifier: strict format', () => {
     ['the prefix only', '$2b$'],
     ['a one-digit cost', `$2b$5$${salt}${digest}`],
     ['cost 03', `$2b$03$${salt}${digest}`],
-    ['cost 16 above the default maximum', `$2b$16$${salt}${digest}`],
+    ['cost 13 above the default maximum', `$2b$13$${salt}${digest}`],
     ['cost 32', `$2b$32$${salt}${digest}`],
     ['a short salt', `$2b$05$${salt.slice(1)}${digest}`],
     ['a short digest', `$2b$05$${salt}${digest.slice(1)}`],
@@ -121,12 +129,58 @@ describe('bcryptVerifier: strict format', () => {
   });
 });
 
+describe('bcryptVerifier: the event loop during a verify', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  // Cost 10 is 1,024 rounds of the key schedule, tens of milliseconds even in a JIT.
+  const slow = BCRYPT.find((v) => v.hash.startsWith('$2y$10$')) as (typeof BCRYPT)[number];
+
+  async function eventsDuringVerify(): Promise<string[]> {
+    const events: string[] = [];
+    const timer = setTimeout(() => events.push('timer'), 0);
+    const verified = await bcrypt.verify(slow.hash, slow.password);
+
+    clearTimeout(timer);
+    events.push(`verified ${verified}`);
+
+    return events;
+  }
+
+  it('lets a timer run before the verify finishes', async () => {
+    expect(await eventsDuringVerify()).toEqual(['timer', 'verified true']);
+  });
+
+  it('yields with setTimeout where the runtime has no setImmediate', async () => {
+    vi.stubGlobal('setImmediate', undefined);
+
+    expect(await eventsDuringVerify()).toEqual(['timer', 'verified true']);
+  });
+
+  it('yields with setTimeout on Deno, whose setImmediate runs ahead of its timers', async () => {
+    const immediate = vi.fn((callback: () => void) => setTimeout(callback, 0));
+
+    vi.stubGlobal('Deno', {});
+    vi.stubGlobal('setImmediate', immediate);
+
+    expect(await eventsDuringVerify()).toEqual(['timer', 'verified true']);
+    expect(immediate).not.toHaveBeenCalled();
+  });
+});
+
 describe('bcryptVerifier: options', () => {
   it('reads a higher cost when maxCost allows it', () => {
     const hash = '$2b$16$CCCCCCCCCCCCCCCCCCCCC.E5YPO9kmyuRGyh0XouQYb4YMJKvyOeW';
 
     expect(bcryptVerifier({ maxCost: 16 }).recognises(hash)).toBe(true);
     expect(bcryptVerifier(null).recognises(hash)).toBe(false);
+  });
+
+  it('reads cost 12 by default and nothing above it', () => {
+    const at = (cost: string) =>
+      `$2b$${cost}$CCCCCCCCCCCCCCCCCCCCC.E5YPO9kmyuRGyh0XouQYb4YMJKvyOeW`;
+
+    expect(bcrypt.recognises(at('12'))).toBe(true);
+    expect(bcrypt.recognises(at('13'))).toBe(false);
   });
 
   it.each([0, 3, 32, 1.5, Number.NaN, '12'])('refuses maxCost %s', (maxCost) => {

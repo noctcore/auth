@@ -9,7 +9,7 @@ pbkdf2Verifier
 scryptVerifier
 
 ## declarations
-BCRYPT_MAX_PASSWORD_BYTES [const]: 72
+BCRYPT_MAX_PASSWORD_BYTES [const]: 71
 bcryptVerifier [function]: (options?: BcryptVerifierOptions | null) => LegacyHashVerifier
 BcryptVerifierOptions [interface]
     readonly maxCost?: number

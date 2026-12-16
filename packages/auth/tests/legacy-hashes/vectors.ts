@@ -54,11 +54,6 @@ export const BCRYPT: readonly Vector[] = [
     source: PHP,
   },
   {
-    password: 'a'.repeat(72),
-    hash: '$2b$04$TL9UQXa/vlTd1ZkxScwlr.DUYzMz8C4CUxte.i0NLQBGVvhHhKG02',
-    source: PHP,
-  },
-  {
     password: 'a'.repeat(71),
     hash: '$2b$04$TL9UQXa/vlTd1ZkxScwlr.Ap9osLcWTEnh1GZlkHGh66WkRJ7zu2m',
     source: PHP,
@@ -74,6 +69,17 @@ export const BCRYPT: readonly Vector[] = [
     source: 'Apache htpasswd -nbB -C 5',
   },
 ];
+
+/**
+ * A password of exactly 72 bytes: bcrypt keys Blowfish with those 72 bytes
+ * and no closing NUL, so every longer password that starts with them has the
+ * same hash. The verifier must refuse it (and them).
+ */
+export const BCRYPT_EXACTLY_72 = {
+  password: 'a'.repeat(72),
+  hash: '$2b$04$TL9UQXa/vlTd1ZkxScwlr.DUYzMz8C4CUxte.i0NLQBGVvhHhKG02',
+  source: PHP,
+} as const satisfies Vector;
 
 /**
  * crypt_blowfish's test vector for a 98-byte password, which it (and PHP)
@@ -185,6 +191,17 @@ export const PBKDF2_RAW = [
     key: '07aaa8d907714eada5ae237a7b044e591385144ca4220d508349bc42e506d65a561cb5b5b3d44d5b7744a6388195a9ea9d6a4c7e36c1924c38018e8415d9a28a',
   },
 ] as const;
+
+/**
+ * A Django PBKDF2 hash above 100,000 iterations, the most Cloudflare's
+ * deployed Workers take through Web Crypto. Django's format, written with
+ * Python's hashlib.pbkdf2_hmac (OpenSSL).
+ */
+export const PBKDF2_ABOVE_100K = {
+  password: 'above the workers cap',
+  hash: 'pbkdf2_sha256$150000$runtimeSalt150k$cg2WgxxbiqV22+ynGfflr/DNHz060EVcbz7saaJyNkc=',
+  source: 'Python hashlib.pbkdf2_hmac in Django encoding',
+} as const satisfies Vector;
 
 export const PBKDF2: readonly Vector[] = [
   {
