@@ -697,8 +697,12 @@ export function auditReasons(extra: readonly string[] = []): AuditReasons {
     }
   };
 
+  // Offsets only compare within one file: a node elsewhere is never inside a door.
   const insideDoor = (node: ts.Node): boolean =>
-    doors.some(({ fn }) => node.pos >= fn.pos && node.end <= fn.end);
+    doors.some(
+      ({ fn }) =>
+        node.getSourceFile() === fn.getSourceFile() && node.pos >= fn.pos && node.end <= fn.end,
+    );
 
   // A failure, refusal or event built outside a door: every object literal,
   // and every value handed on (returned, passed, assigned) where one is
