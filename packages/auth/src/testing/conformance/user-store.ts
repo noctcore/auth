@@ -428,7 +428,9 @@ const ROUNDS = 5;
  * and the layering rule stays as it is). That the core reads the epoch before
  * the disabled state, mints on that epoch and reads the state again after
  * admission is proven through `createAuth` in
- * `tests/flows/login-mint-fence.test.ts`, which fails when either is removed.
+ * `tests/flows/login-mint-fence.test.ts`, which fails when the mint no longer
+ * runs on an epoch read before the last read of the disabled state, or when
+ * the re-check after admission is removed.
  */
 async function mintFence(
   store: UserStore,

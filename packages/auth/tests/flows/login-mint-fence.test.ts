@@ -1,14 +1,17 @@
 /**
  * The mint fence through `createAuth`: a sign-in that read the account before
  * `auth.accounts.disable` landed and mints after it gets no live session.
- * Two parts of the core hold it, and each case below fails if its part is
- * removed:
+ * Two parts of the core hold it:
  *
- * - the epoch is read BEFORE the disabled state and the mint runs on that
- *   epoch (`flows/login.ts`, `issueSession` in `core/auth-core.ts`), so a
- *   disable that lands after the last read of the state is fenced by the mint;
+ * - the mint runs on an epoch read before the last read of the disabled
+ *   state, so a disable that lands after that read is fenced by the mint.
+ *   `flows/login.ts` and `issueSession` in `core/auth-core.ts` each pin such
+ *   an epoch and back each other up: the first case fails when the mint no
+ *   longer runs on one (both pins removed, or the mint ignores the epoch),
+ *   not when only one of the two pins is removed;
  * - the disabled state is read again after admission (`issueSession`), so a
  *   disable whose state is written but whose epoch is not yet moved is seen.
+ *   The second case fails when that re-check is removed.
  *
  * The user store conformance suite proves a store reads its own writes at
  * once; this is the proof that the core reads in that order.
