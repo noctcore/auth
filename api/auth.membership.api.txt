@@ -263,6 +263,7 @@ PluginContext [interface]<U extends AuthUser, A>
     readonly metrics: Metrics
     readonly policy: PasswordPolicy
     readonly random: RandomSource
+    readonly revealDisabled: boolean
     readonly sessions: SessionAccess<A>
     readonly throttle: Throttle
     readonly tokens: OneTimeTokens
