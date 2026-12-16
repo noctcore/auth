@@ -1,17 +1,16 @@
-// Every audit reason the library can put on a failure, a hook refusal or an
+// The audit reasons the library puts on a failure, a hook refusal or an
 // audit event, read from the types of the source (A211). The source is
 // packages/auth/src and the src of the tRPC, NestJS and Next.js adapters.
 //
-// A reason reaches a failure through two doors: `fail(code, reason)`
-// (shared/errors.ts) and a hook's `refuse(reason, code)` (core/hooks.ts).
-// Every other value written where an `AuthFailure`, a `Refusal` or an
-// `AuthEvent` is expected is a third: an object literal, or a value handed on
-// (returned, passed, assigned, listed) whose type, or any member of its union,
-// or what its promise resolves to, has one of those `reason`s. Such a value is
-// followed to the object literals it is built from (through parentheses,
-// `as`, `await`, `a ? b : c`, `??`, `||`, a `const` and a spread) and their
-// `reason` is walked; so is a value cast to one of those types. This loads the source with the TypeScript compiler and
-// works out every string each reason can be:
+// What it follows: the reasons in `fail(code, reason)` (shared/errors.ts) and
+// `refuse(reason, code)` (core/hooks.ts) calls, and in object literals
+// written, returned, passed or cast where an `AuthFailure`, a `Refusal` or an
+// `AuthEvent` is expected (as a member of a union, or what a promise resolves
+// to, too). A value handed on to such a place is followed to the literals it
+// is built from (through parentheses, casts, `await`, `a ? b : c`, `??`,
+// `||`, a `const` and a spread) when its type brings a `reason`. It fails on
+// any of those it cannot resolve. This loads the source with the TypeScript
+// compiler and works out every string each reason it follows can be:
 //
 // - a type that is a string literal, a union of them, or a template literal
 //   type: its literals, or its pattern (a `${string}` part matches anything);
@@ -33,20 +32,23 @@
 // A key is read by its text, so `reason`, `'reason'` and `['reason']` are
 // the same key.
 //
-// Anything else (a plain `string` from somewhere this cannot follow, a value
-// that brings a `reason` from a call or a parameter, a callback, a computed
-// key that is not one known string) is reported as unresolved, and the test
+// Anything else it meets there (a plain `string` from somewhere this cannot
+// follow, a value that brings a `reason` from a call or a parameter, a
+// callback, a computed key that is not one known string, a spread of a
+// record whose keys are not listed) is reported as unresolved, and the test
 // fails on it: the fix is a literal type at its declaration, so the reasons
 // stay enumerable. So is a `fail` or `refuse` an adapter imports from
 // anywhere but the source, a door called with a spread at or before its
 // reason, and a door used as a value (`fail.call`, `fail.apply`, `fail.bind`,
 // or passed or stored), renamed imports included.
 //
-// Not followed: a write after the value is built (`Object.assign(failure,
-// ...)`, or a cast to a mutable shape and then `.reason =`), and a spread of
-// a record with an index signature inside a cast, whose keys the types do not
-// list. The fixtures in reason-walk/
-// are the shapes this once skipped; the test fails unless each is flagged.
+// Not followed: a value that reaches those types from a type without
+// `reason`, unless it is an object literal (`const o: object = ...` then
+// `o as AuthFailure`, a record or `Object.fromEntries(...)` cast to one, a
+// value of a narrower type), and a reason changed after the object is built
+// (`Object.assign(failure, ...)`, or a cast to a mutable shape and then
+// `.reason =`). The fixtures in reason-walk/ are the shapes this once
+// skipped; the test fails unless each is flagged.
 // The device-code poll's own answer `reason` is not walked (it sits behind
 // an RFC 8628 error, never a result code), but the audit event it writes is.
 // An app's own hook reasons are the app's: `refuse` takes any string.
@@ -594,18 +596,27 @@ export function auditReasons(extra: readonly string[] = []): AuditReasons {
    * walked; a value that brings a reason from anywhere else is unresolved.
    */
   const follow = (node: ts.Expression, seen: ReadonlySet<ts.Node>): void => {
-    if (seen.has(node) || !bringsReason(checker.getTypeAtLocation(node))) return;
+    if (seen.has(node)) return;
 
     const next = new Set(seen).add(node);
 
+    // A literal, and the casts around one, are walked whatever their type
+    // says: a cast through `object`, a `Pick` or `{ ok: false }` drops the
+    // literal's `reason` from its type, and a computed key lists none.
     if (
       ts.isParenthesizedExpression(node) ||
       ts.isAsExpression(node) ||
+      ts.isTypeAssertionExpression(node) ||
       ts.isSatisfiesExpression(node) ||
-      ts.isNonNullExpression(node) ||
-      ts.isAwaitExpression(node)
+      ts.isNonNullExpression(node)
     )
       return follow(node.expression, next);
+
+    if (ts.isObjectLiteralExpression(node)) return walkObject(node, next);
+
+    if (!bringsReason(checker.getTypeAtLocation(node))) return;
+
+    if (ts.isAwaitExpression(node)) return follow(node.expression, next);
 
     if (ts.isConditionalExpression(node)) {
       follow(node.whenTrue, next);
@@ -622,8 +633,6 @@ export function auditReasons(extra: readonly string[] = []): AuditReasons {
 
       return follow(node.right, next);
     }
-
-    if (ts.isObjectLiteralExpression(node)) return walkObject(node, next);
 
     const declaration = ts.isIdentifier(node) ? valueOf(node)?.valueDeclaration : undefined;
 
@@ -660,7 +669,16 @@ export function auditReasons(extra: readonly string[] = []): AuditReasons {
 
     for (const property of object.properties) {
       if (ts.isSpreadAssignment(property)) {
-        follow(property.expression, seen);
+        // A record (`Record<string, string>`): its type lists no keys, so
+        // one of them can be `reason`.
+        if (
+          membersOf(checker.getTypeAtLocation(property.expression)).some(
+            (t) => t.getStringIndexType() !== undefined,
+          )
+        )
+          unresolved.push(`${where(property)} (a spread of a record whose keys are not listed)`);
+        else follow(property.expression, seen);
+
         continue;
       }
 
