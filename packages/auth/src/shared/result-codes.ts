@@ -322,7 +322,11 @@ export const DEFAULT_RESULT_MESSAGES: ResultMessages = Object.freeze({
 });
 
 export interface MessageForOptions {
-  /** A BCP 47 tag (`pl`, `pt-BR`). Looked up as given, then by its language alone. */
+  /**
+   * A BCP 47 tag (`pl`, `pt-BR`). Looked up whole, then by its language
+   * alone; case does not matter (BCP 47 tags are case-insensitive), so
+   * `pt-br` finds a `pt-BR` map.
+   */
   readonly locale?: string;
   /**
    * The app's messages, one complete map per locale (`{ pl: plMessages }`).
@@ -338,10 +342,15 @@ function localeMessages(options: MessageForOptions): Partial<ResultMessages> | u
 
   if (!messages || typeof locale !== 'string') return undefined;
 
-  const language = locale.split(/[-_]/u)[0] ?? locale;
+  const wanted = locale.toLowerCase();
+  const language = wanted.split(/[-_]/u)[0] ?? wanted;
+  // Own keys only, so `__proto__` or `toString` never name a map.
+  const tags = Object.keys(messages);
 
-  for (const tag of [locale, language]) {
-    if (own(messages, tag)) return messages[tag];
+  for (const tag of [wanted, language]) {
+    const found = tags.find((key) => key.toLowerCase() === tag);
+
+    if (found !== undefined) return messages[found];
   }
 
   return undefined;

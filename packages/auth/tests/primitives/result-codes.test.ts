@@ -156,6 +156,20 @@ describe('messageFor', () => {
     );
   });
 
+  it('matches the locale and its language whatever their case, as BCP 47 tags are', () => {
+    const ptBr = { ...pl, invalid_token: 'pt-BR' } satisfies ResultMessages;
+    const messages = { PL: pl, 'pt-BR': ptBr };
+
+    expect(messageFor('invalid_token', { locale: 'pt-br', messages })).toBe('pt-BR');
+    expect(messageFor('invalid_token', { locale: 'PT-BR', messages })).toBe('pt-BR');
+    expect(messageFor('invalid_token', { locale: 'pl', messages })).toBe('pl:invalid_token');
+    expect(messageFor('invalid_token', { locale: 'pl-pl', messages })).toBe('pl:invalid_token');
+
+    expect(messageFor('invalid_token', { locale: 'TOSTRING', messages })).toBe(
+      RESULT_CODES.invalid_token.message,
+    );
+  });
+
   it('falls back to the English message when a map built at run time lacks the code', () => {
     const { invalid_token: _dropped, ...partial } = pl;
     const messages = { pl: partial as ResultMessages };
