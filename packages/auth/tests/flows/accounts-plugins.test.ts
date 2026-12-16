@@ -63,6 +63,7 @@ describe('accounts.disable and the API keys plugin', () => {
       reason: 'disabled_account',
     });
 
+    // From a session, the answer of a session that ended.
     expect(
       await t.auth.apiKeys.create({
         session: owner.session,
@@ -71,7 +72,31 @@ describe('accounts.disable and the API keys plugin', () => {
         expiresIn: '30d',
         meta: meta(),
       }),
+    ).toMatchObject({ ok: false, code: 'session_expired', reason: 'disabled_account' });
+  });
+
+  it('a grant approved before the state was written mints no key', async () => {
+    const t = apiKeyApp();
+    const owner = await t.user('admin');
+
+    const grant = await t.auth.apiKeys.authorizeCreation({
+      session: owner.session,
+      name: 'cli',
+      scopes: ['repo:read'],
+      expiresIn: '30d',
+      meta: meta(),
+    });
+
+    if (!grant.ok) throw new Error('authorizeCreation failed');
+
+    await stateOnly(t, owner.userId);
+
+    // No session here: the answer of an owner who is gone.
+    expect(
+      await t.auth.apiKeys.createFromGrant({ grant: grant.value.grant, meta: meta() }),
     ).toMatchObject({ ok: false, code: 'forbidden', reason: 'disabled_account' });
+
+    expect(await t.store.listByUser(owner.userId)).toEqual([]);
   });
 
   it('a key store that fails fails the hooks step, and a repeat finishes it', async () => {

@@ -130,9 +130,11 @@ export async function ownerPermits(
 
 /**
  * The session as the store holds it now, when it is live and still the same
- * user's; null otherwise. Every flow that acts for a signed-in owner reads the
- * session this way, so a key (which has no session) or a hand-built session
- * object can never act as one.
+ * user's; null otherwise, so a key (which has no session) or a hand-built
+ * session object can never act as one. For the owner's flows that only take
+ * keys away or list them (`list`, `revoke`, `revokeAll`): they act for a
+ * disabled account too. Creating a key reads the session through
+ * `requireActingSession` instead.
  */
 export async function liveSession<A>(
   r: Runtime,
