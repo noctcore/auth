@@ -663,6 +663,15 @@ describe('invitations accept', () => {
       userId: bob.userId,
     });
 
+    // A live session whose account is gone from the user store.
+    const gone = await t.user({ email: 'gone@example.com' });
+
+    await t.stores.users.softDelete(gone.userId);
+
+    expect(
+      await t.auth.invitations.accept({ session: gone.session, token, meta: meta() }),
+    ).toMatchObject({ code: 'forbidden', reason: 'user_missing' });
+
     expect(await t.store.listByScope(SCOPE, t.clock.now())).toHaveLength(1);
     expect(t.onAccept).not.toHaveBeenCalled();
   });
