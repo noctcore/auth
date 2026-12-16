@@ -115,7 +115,7 @@ describe('login edges', () => {
     expect(result).toMatchObject({
       ok: false,
       code: 'invalid_credentials',
-      reason: 'password_not_set',
+      reason: 'no_password',
     });
   });
 

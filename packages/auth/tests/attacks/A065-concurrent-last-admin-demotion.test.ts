@@ -66,7 +66,7 @@ describe('A065: leaving a scope without an admin by demoting or removing the las
     );
 
     expect(results.filter((r) => !r.ok)).toEqual([
-      { ok: false, code: 'last_admin', reason: 'last_admin' },
+      { ok: false, code: 'last_admin', reason: 'would_remove_last_admin' },
     ]);
 
     expect(await admins(t)).toBe(1);

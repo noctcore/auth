@@ -24,7 +24,7 @@ describe('A066: acting on yourself through the membership flows', () => {
       role: 'owner',
     });
 
-    expect(promoted).toEqual({ ok: false, code: 'self_target', reason: 'self_target' });
+    expect(promoted).toEqual({ ok: false, code: 'self_target', reason: 'target_is_actor' });
     expect((await t.store.findMember('org_1', member.userId))?.role).toBe('member');
   });
 

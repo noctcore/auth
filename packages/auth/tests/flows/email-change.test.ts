@@ -63,7 +63,7 @@ describe('requestEmailChange', () => {
 
     expect(
       await t.auth.requestEmailChange({ session, newEmail: 'not an address', meta: meta() }),
-    ).toMatchObject({ ok: false, code: 'invalid_email', reason: 'invalid_email' });
+    ).toMatchObject({ ok: false, code: 'invalid_email', reason: 'email_malformed' });
 
     expect(
       await t.auth.requestEmailChange({ session, newEmail: 'ADA@example.com', meta: meta() }),
@@ -80,7 +80,7 @@ describe('requestEmailChange', () => {
 
     expect(
       t.audit.events.filter((e) => e.type === 'email.change_failed').map((e) => e.reason),
-    ).toEqual(['invalid_email', 'email_unchanged', 'stale_authentication']);
+    ).toEqual(['email_malformed', 'email_unchanged', 'stale_authentication']);
   });
 
   it('answers a missing user as an ended session', async () => {

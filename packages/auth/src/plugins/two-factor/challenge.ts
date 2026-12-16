@@ -29,6 +29,7 @@ import {
   checkProof,
   reportImportedCode,
   rotateImportedSet,
+  type ProofRefusal,
   type SecondFactorProof,
 } from './proofs';
 import { clientTag, factorAccount, limitIp, refused, type Runtime } from './runtime';
@@ -171,7 +172,7 @@ type Proved =
       /** An imported recovery code passed: replace the set once the session is issued. */
       readonly replaceImported: boolean;
     }
-  | { readonly ok: false; readonly reason: string };
+  | { readonly ok: false; readonly reason: ProofRefusal };
 
 /** Finishes a challenged login: checks the proof, spends the challenge, issues the session. */
 export async function verifyChallenge<A>(
@@ -195,7 +196,7 @@ export async function verifyChallenge<A>(
   const userId = peek.status === 'valid' ? peek.userId : null;
   const data = peek.status === 'valid' ? peek.data : {};
 
-  const blocked =
+  const blocked: ProofRefusal | null =
     peek.status !== 'valid'
       ? `challenge_${peek.status}`
       : !perChallenge.allowed
@@ -323,7 +324,7 @@ async function prove(
   challenge: {
     readonly userId: string | null;
     readonly account: string;
-    readonly blocked: string | null;
+    readonly blocked: ProofRefusal | null;
     readonly enrolling: string | null;
     readonly epoch: number;
   },

@@ -65,7 +65,7 @@ describe('A061: registering the old address so the revert has nowhere to go', ()
     expect(await t.auth.register({ email: OWNER, password: PASSWORD, meta: meta() })).toEqual({
       ok: false,
       code: 'email_in_use',
-      reason: 'email_in_use',
+      reason: 'email_taken',
     });
   });
 
@@ -135,7 +135,7 @@ describe('A061: registering the old address so the revert has nowhere to go', ()
     expect(await t.auth.invitations.register({ token, password: PASSWORD, meta: meta() })).toEqual({
       ok: false,
       code: 'email_in_use',
-      reason: 'email_in_use',
+      reason: 'email_taken',
     });
 
     expect(await t.stores.users.findCredentialByEmail(OWNER as never)).toBeNull();

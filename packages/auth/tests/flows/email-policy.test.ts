@@ -18,7 +18,7 @@ describe('the ascii policy in the flows', () => {
     expect(await t.auth.register({ email: ZOE_NFC, password: PASSWORD, meta: meta() })).toEqual({
       ok: false,
       code: 'email_not_ascii',
-      reason: 'email_not_ascii',
+      reason: 'email_non_ascii',
     });
 
     expect(await t.auth.requestPasswordReset({ email: ZOE_NFC, meta: meta() })).toMatchObject({
@@ -38,12 +38,12 @@ describe('the ascii policy in the flows', () => {
     expect(await t.auth.login({ email: ZOE_NFC, password: PASSWORD, meta: meta() })).toEqual({
       ok: false,
       code: 'invalid_credentials',
-      reason: 'email_not_ascii',
+      reason: 'email_non_ascii',
     });
 
     expect(t.audit.events.at(-1)).toMatchObject({
       type: 'login.failure',
-      reason: 'email_not_ascii',
+      reason: 'email_non_ascii',
     });
   });
 
@@ -169,7 +169,7 @@ describe('a custom normaliser that throws after startup', () => {
     expect(login).toMatchObject({
       ok: false,
       code: 'invalid_credentials',
-      reason: 'invalid_email',
+      reason: 'email_malformed',
     });
 
     expect(errors).toEqual([

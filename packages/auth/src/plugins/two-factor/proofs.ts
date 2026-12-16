@@ -55,7 +55,27 @@ export type ProofCheck =
       /** The proof was a recovery code imported from the app's earlier scheme. */
       readonly imported: boolean;
     }
-  | { readonly ok: false; readonly reason: string };
+  | { readonly ok: false; readonly reason: ProofRefusal };
+
+/**
+ * Why a second-factor proof was refused: the audit reason, never sent to the
+ * client. A closed union, so every reason stays known to the type checker
+ * (the attack suite reads them from here, A208).
+ */
+export type ProofRefusal =
+  | `challenge_${string}`
+  | 'challenge_exhausted'
+  | 'client_mismatch'
+  | 'enrollment_required'
+  | 'device_not_trusted'
+  | 'factor_locked'
+  | 'no_factor'
+  | 'malformed_recovery_code'
+  | 'wrong_recovery_code'
+  | 'wrong_code'
+  | 'code_replayed'
+  | 'no_pending_enrollment'
+  | 'enrollment_race';
 
 const SIX_DIGITS = /^\d{6}$/u;
 const WHITESPACE = /\s/gu;
@@ -74,7 +94,7 @@ export interface ProofRequest {
   readonly account: string;
   readonly proof: SecondFactorProof;
   /** A refusal decided before the check: applied after the reads, before any write. */
-  readonly blocked: string | null;
+  readonly blocked: ProofRefusal | null;
   readonly meta: RequestMeta;
   /**
    * The login challenge: it replaces the set when an imported code passes,
@@ -92,7 +112,7 @@ export async function checkProof(runtime: Runtime, request: ProofRequest): Promi
   // Only a confirmed factor of a named user guards anything.
   const owner = factor?.confirmed === true ? request.userId : null;
 
-  const failure = (reason: string): ProofCheck => ({ ok: false, reason });
+  const failure = (reason: ProofRefusal): ProofCheck => ({ ok: false, reason });
   let imported = false;
 
   if (request.proof.kind === 'recovery-code') {

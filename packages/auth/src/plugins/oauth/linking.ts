@@ -559,7 +559,7 @@ export async function loginWithIdentity<A>(
 
   // An account appeared for the address between the lookup and here.
   if (!created)
-    return refused(r, 'oauth_link_required', 'email_in_use', meta, undefined, 'oauth.link_refused');
+    return refused(r, 'oauth_link_required', 'email_taken', meta, undefined, 'oauth.link_refused');
 
   // An account the core cannot view gets nothing more: not verified, no
   // hooks, no link. The store has no delete, so it stays, inert.
@@ -654,7 +654,14 @@ export async function linkIdentity<A>(
   const user = view.value;
 
   if (!user.emailVerified)
-    return refused(r, 'email_unverified', 'email_unverified', meta, user.id, 'oauth.link_refused');
+    return refused(
+      r,
+      'email_unverified',
+      'email_not_verified',
+      meta,
+      user.id,
+      'oauth.link_refused',
+    );
 
   const existing = await store.find(provider.id, identity.subject);
 
@@ -721,7 +728,7 @@ export async function unlink<A>(r: Runtime, input: UnlinkInput<A>): Promise<Auth
 
   if (result === 'missing') return refused(r, 'forbidden', 'not_linked', meta, userId);
   if (result === 'last')
-    return refused(r, 'last_sign_in_method', 'last_sign_in_method', meta, userId);
+    return refused(r, 'last_sign_in_method', 'only_sign_in_method', meta, userId);
 
   await core.emit(
     { type: 'oauth.unlinked', userId, data: { provider: String(input.provider) } },

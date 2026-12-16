@@ -14,7 +14,7 @@
  *
  * Guide: Learn, "Enumeration".
  */
-import type { AuthErrorCode } from './result-codes';
+import { DEFAULT_RESULT_MESSAGES, type AuthErrorCode } from './result-codes';
 
 export type { AuthErrorCode } from './result-codes';
 
@@ -49,6 +49,18 @@ export function fail(
   return extra?.retryAfterSeconds === undefined
     ? { ok: false, code, reason }
     : { ok: false, code, reason, retryAfterSeconds: extra.retryAfterSeconds };
+}
+
+/**
+ * An audit reason that came from outside the library (a provider's
+ * `OAuthError`), or `fallback` when it is spelled like a result code or
+ * `internal`. No reason the library writes reads as a code, so an app that
+ * passed a reason to `messageFor` by mistake gets the `internal` message, not
+ * the message of another code.
+ */
+export function externalReason(reason: string, fallback: string): string {
+  // The message keys: every code, and `internal`.
+  return Object.hasOwn(DEFAULT_RESULT_MESSAGES, reason) ? fallback : reason;
 }
 
 /** The part of a failure that may be sent to the client. */

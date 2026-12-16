@@ -51,7 +51,10 @@ export type EmailPolicy = 'standard' | 'ascii' | 'unicode';
  */
 export type EmailNormalizer = (email: string) => string | null;
 
-/** Why an address was refused: the reason, and the public code it is answered with. */
+/**
+ * Why an address was refused, as the public code it is answered with. The
+ * audit reason is spelled apart from it (`parseEmail`), as every reason is.
+ */
 export type EmailRefusal = 'invalid_email' | 'email_not_ascii';
 
 export type EmailVerdict =

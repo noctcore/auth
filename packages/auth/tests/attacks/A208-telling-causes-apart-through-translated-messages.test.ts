@@ -7,11 +7,20 @@
 // returned a code the catalogue does not hold and the app fell back to
 // printing it), the message would name the account state the code hides.
 //
+// The same holds when an app passes a failure's audit `reason` to
+// `messageFor` by mistake: no reason the library writes is spelled like a
+// code, so every reason answers the `internal` message. A reason spelled like
+// a code would answer that code's message: `password_not_set` behind login's
+// `invalid_credentials` would tell a social-only account from an unknown one.
+//
 // Stopped by: shared/result-codes.ts (`AuthErrorCode` is the catalogue's
 //   keys, so no flow can return an uncatalogued code; `ResultMessages` is
 //   keyed by code, never by reason, so the causes one code stands for share
 //   one message; `messageFor` answers `internal` for any other string, never
-//   the string itself), shared/errors.ts.
+//   the string itself), shared/errors.ts (`externalReason` keeps a
+//   provider's reason only when it is not spelled like a code), and the
+//   reasons themselves, each spelled apart from every code (walked from the
+//   source types by audit-reasons.ts).
 // Learn: Enumeration (/auth/learn/enumeration/)
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -27,6 +36,7 @@ import {
   type DevicePollError,
   type ResultMessages,
 } from '../../src';
+import { externalReason } from '../../src/shared/errors';
 import type { PurposeWorld } from './purpose-world';
 import { EMAIL, meta, PASSWORD, registered, settled, setup } from './support';
 import type { MembershipApp } from '../membership/setup';
@@ -88,27 +98,20 @@ function sources(dir: string): string[] {
 }
 
 /**
- * Each `fail('code', 'reason')`, `refuse('reason', 'code')` and plugin
- * `refused(runtime, ['event.type',] 'code', 'reason')` with literal arguments.
+ * The code of each `fail('code', ...)`, `refuse(..., 'code')` and plugin
+ * `refused(runtime, ['event.type',] 'code', ...)` written as a literal. The
+ * reasons are walked from the types instead (audit-reasons.ts).
  */
-function literalFailures(): { code: string; reason: string | undefined }[] {
+function literalCodes(): string[] {
   const text = sources(SRC).join('\n');
 
-  const fails = [...text.matchAll(/\bfail\(\s*'([a-z_]+)'(?:,\s*'([a-z_.]+)')?/gu)].map(
-    ([, code = '', reason]) => ({ code, reason }),
-  );
-
-  const refusals = [...text.matchAll(/\brefuse\(\s*'([a-z_.]+)',\s*'([a-z_]+)'/gu)].map(
-    ([, reason, code = '']) => ({ code, reason }),
-  );
-
-  const plugins = [
-    ...text.matchAll(
-      /\brefused\(\s*\w+,\s*(?:'[a-z_]+\.[a-z_.]+',\s*)?'([a-z_]+)'(?:,\s*'([a-z_.]+)')?/gu,
+  return [
+    ...[...text.matchAll(/\bfail\(\s*'([a-z_]+)'/gu)].map(([, code = '']) => code),
+    ...[...text.matchAll(/\brefuse\(\s*'[a-z_.]+',\s*'([a-z_]+)'/gu)].map(([, code = '']) => code),
+    ...[...text.matchAll(/\brefused\(\s*\w+,\s*(?:'[a-z_]+\.[a-z_.]+',\s*)?'([a-z_]+)'/gu)].map(
+      ([, code = '']) => code,
     ),
-  ].map(([, code = '', reason]) => ({ code, reason }));
-
-  return [...fails, ...refusals, ...plugins];
+  ];
 }
 
 describe('A208: telling the causes of a refusal apart through its translated message', () => {
@@ -126,40 +129,71 @@ describe('A208: telling the causes of a refusal apart through its translated mes
   it.skipIf(!hasLocalFilesAndSockets)(
     'holds every code the source refuses with, and every catalogued code is one the source uses',
     () => {
-      const failures = literalFailures();
+      const codes = literalCodes();
       const catalogued = new Set<string>(Object.keys(RESULT_CODES));
 
       const text = sources(SRC)
         .filter((file) => !file.includes('export const RESULT_CODES'))
         .join('\n');
 
-      expect(failures.length).toBeGreaterThan(150);
-
-      expect([...new Set(failures.map((f) => f.code))].filter((c) => !catalogued.has(c))).toEqual(
-        [],
-      );
+      expect(codes.length).toBeGreaterThan(150);
+      expect([...new Set(codes)].filter((c) => !catalogued.has(c))).toEqual([]);
 
       expect([...catalogued].filter((code) => !text.includes(`'${code}'`))).toEqual([]);
     },
   );
 
   it.skipIf(!hasLocalFilesAndSockets)(
-    'gives no audit reason a message key: the keys are the codes and internal',
-    () => {
-      // A few reasons are spelled like another code (`oauth_link_required`
-      // with the reason `email_in_use`); those keys belong to the code, and
-      // the reason itself never crosses the wire.
-      const keys = new Set(Object.keys(DEFAULT_RESULT_MESSAGES));
+    'spells no audit reason like a code, computed reasons included, so each one answers internal',
+    { timeout: 60_000 },
+    async () => {
+      // Loads the TypeScript compiler, so only where the files are readable.
+      const { auditReasons, literalOf, matches, shapeOf } = await import('./audit-reasons');
+      const { patterns, unresolved, sinks } = auditReasons();
+      const keys = Object.keys(DEFAULT_RESULT_MESSAGES);
 
-      const reasons = literalFailures()
-        .filter((f) => f.reason !== undefined && !Object.hasOwn(RESULT_CODES, f.reason))
-        .map((f) => f.reason ?? '');
+      // Every reason was followed to its literals or its pattern.
+      expect(unresolved).toEqual([]);
+      expect(sinks).toBeGreaterThan(100);
+      expect(patterns.length).toBeGreaterThan(300);
 
-      expect(reasons.length).toBeGreaterThan(50);
-      expect([...new Set(reasons)].filter((reason) => keys.has(reason))).toEqual([]);
+      // The walk reaches computed reasons: login's cause, the email verdict,
+      // a refused helper's argument, a template.
+      const shapes = new Set(patterns.map(shapeOf));
+
+      for (const reason of [
+        'no_password',
+        'email_malformed',
+        'email_non_ascii',
+        'email_not_verified',
+        'email_taken',
+        'rate_limited:login',
+        'second_factor_required:*',
+      ])
+        expect(shapes, reason).toContain(reason);
+
+      const colliding = patterns
+        .filter((pattern) => keys.some((key) => matches(pattern, key)))
+        .map((pattern) => `${shapeOf(pattern)} at ${pattern.at}`);
+
+      expect(colliding).toEqual([]);
+
+      const literals = patterns.flatMap((pattern) => literalOf(pattern) ?? []);
+      const answered = new Set(literals.map((reason) => messageFor(reason as AuthErrorCode)));
+
+      expect(literals.length).toBeGreaterThan(200);
+      expect(answered).toEqual(new Set([DEFAULT_RESULT_MESSAGES.internal]));
+
       expectTypeOf<keyof ResultMessages>().toEqualTypeOf<AuthErrorCode | 'internal'>();
     },
   );
+
+  it('keeps a provider reason spelled like a code out of the audit trail', () => {
+    expect(externalReason('id_token_expired', 'exchange_failed')).toBe('id_token_expired');
+    expect(externalReason('password_not_set', 'exchange_failed')).toBe('exchange_failed');
+    expect(externalReason('internal', 'exchange_failed')).toBe('exchange_failed');
+    expect(externalReason('toString', 'exchange_failed')).toBe('toString');
+  });
 
   it('shows an unknown address, a wrong password, a malformed address and a locked account one message', async () => {
     const { auth } = await registered();
@@ -194,6 +228,13 @@ describe('A208: telling the causes of a refusal apart through its translated mes
 
     // Four different causes inside, so the test does exercise four.
     expect(new Set(reasons).size).toBe(4);
+    expect(reasons).toContain('email_malformed');
+
+    // Passed to `messageFor` by mistake, each reason answers `internal`.
+    expect(new Set(reasons.map((r) => messageFor(r as AuthErrorCode)))).toEqual(
+      new Set([DEFAULT_RESULT_MESSAGES.internal]),
+    );
+
     expect(new Set(shown)).toEqual(new Set([RESULT_CODES.invalid_credentials.message]));
     expect(new Set(translated)).toEqual(new Set(['pl invalid_credentials']));
   });

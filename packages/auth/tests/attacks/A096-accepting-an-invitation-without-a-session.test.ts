@@ -47,7 +47,7 @@ describe('A096: accepting an invitation without a session', () => {
     expect(await t.auth.invitations.accept({ session: null, token, meta: meta() })).toEqual({
       ok: false,
       code: 'forbidden',
-      reason: 'email_unverified',
+      reason: 'email_not_verified',
     });
 
     expect(

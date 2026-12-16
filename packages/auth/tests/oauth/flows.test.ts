@@ -491,7 +491,7 @@ describe('oauth sign-in', () => {
 
     expect(await app.signIn('s')).toMatchObject({
       code: 'oauth_link_required',
-      reason: 'email_in_use',
+      reason: 'email_taken',
     });
   });
 
@@ -744,7 +744,7 @@ describe('oauth link from a session', () => {
       await app.auth.oauth.authorizeLink({ session: bob.session, provider: 'acme', meta: meta() }),
     ).toMatchObject({
       code: 'email_unverified',
-      reason: 'email_unverified',
+      reason: 'email_not_verified',
     });
 
     await app.link(ada.session, 's');
@@ -866,7 +866,7 @@ describe('oauth link from a session', () => {
       await app.finish(app.idp.approve(second.url, 's'), app.cookieHeader(second), {
         session: ada.session,
       }),
-    ).toMatchObject({ code: 'email_unverified', reason: 'email_unverified' });
+    ).toMatchObject({ code: 'email_unverified', reason: 'email_not_verified' });
   });
 
   it('answers linked again for the same subject, and refuses a subject another account holds', async () => {

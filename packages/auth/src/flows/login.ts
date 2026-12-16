@@ -134,7 +134,7 @@ export async function login<U extends AuthUser, A>(
       ? 'unknown_user'
       : credential.passwordHash
         ? 'wrong_password'
-        : 'password_not_set';
+        : 'no_password';
 
     await emitFailure(core, credential, reason, meta);
 

@@ -177,7 +177,14 @@ export async function authorizeLink<A>(
 
   // An account whose own address is unverified links nothing (it may be a pre-hijacker's).
   if (!user.emailVerified)
-    return refused(r, 'email_unverified', 'email_unverified', meta, user.id, 'oauth.link_refused');
+    return refused(
+      r,
+      'email_unverified',
+      'email_not_verified',
+      meta,
+      user.id,
+      'oauth.link_refused',
+    );
 
   const held = await r.store.listByUser(user.id);
 
