@@ -111,7 +111,7 @@ A format that is not in the list needs a verifier of your own (`name`, `recognis
 
 </div>
 
-The four limits in the caution of that guide apply (NFC-normalised passwords, no minimum length at sign-in, cost differences that can tell an old account from an unknown one, and a pepper change that is not detected), and so does its query for the hashes not yet upgraded.
+The five limits in the caution of that guide apply (NFC-normalised passwords, no minimum length at sign-in, cost differences that can tell an old account from an unknown one, a pepper change that is not detected, and old passwords that cannot be checked: bcrypt passwords of 72 bytes or more, and PBKDF2 above 100,000 iterations on deployed Workers, whose users reset), and so does its query for the hashes not yet upgraded.
 
 ## Second factors
 
