@@ -103,6 +103,11 @@ export function invitations<A = Record<string, never>>(options: InvitationsOptio
       }) => {
         if (!KEEPS_INVITATIONS.has(reason)) await options.store.deleteByInviter(userId, scope);
       },
+      // A closed account's pending invitations go, in every scope; a store
+      // failure fails `disable` (the revocation above only logs one).
+      onAccountDisabled: async ({ userId }: { userId: string }) => {
+        await options.store.deleteByInviter(userId);
+      },
     },
     flows: (context) => {
       if (runtime) throw new AuthConfigError('invitations: one plugin instance per createAuth');

@@ -22,6 +22,7 @@
 import { deviceHash, grantToken, isDeviceCode } from './codes';
 import { MAX_SLOW_DOWNS, SLOW_DOWN_STEP_MS } from './options';
 import type { KeyCredential, Runtime } from './runtime';
+import { DISABLED_REASON } from '../../core/hooks';
 import type { Decision, PendingLogin } from '../../ports/device-logins';
 import type { AuthFailure } from '../../shared/errors';
 import type { RequestMeta } from '../../shared/meta';
@@ -232,6 +233,7 @@ async function session(
   const owner = await r.core.users.findById(decision.userId);
 
   if (!owner) return { reason: 'owner_missing' };
+  if (await r.core.isAccountDisabled(owner.id)) return { reason: DISABLED_REASON };
 
   const user = r.core.readOnlyUser(owner, 'device-code-poll');
 

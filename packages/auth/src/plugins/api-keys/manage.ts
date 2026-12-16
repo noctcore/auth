@@ -7,6 +7,7 @@
  * `revokeLeaked` the door for a secret scanner's report of a leaked key.
  */
 import { parseKey } from './format';
+import { ACCOUNT_DISABLED_REVOCATION, DISABLED_REASON } from '../../core/hooks';
 import {
   liveSession,
   refused,
@@ -140,6 +141,21 @@ export async function revokeWhileSecuring(
   if (removed === null) throw new Error('apiKeys: keys not revoked while securing the account');
 
   await recordRevokedAll(r, { userId, reason: `sessions_${reason}` }, removed.length);
+}
+
+/**
+ * Revokes every key of an account `auth.accounts.disable` closed (the
+ * `onAccountDisabled` hook), whatever `revokeWithSessions` lists: a key is a
+ * credential the account holds. The store is asked twice; a second failure
+ * writes an audit row and throws, so `disable` reports its `hooks` step for
+ * the caller to repeat.
+ */
+export async function revokeForDisabled(r: Runtime, userId: string): Promise<void> {
+  const removed = await revokeOrRecord(r, userId, ACCOUNT_DISABLED_REVOCATION);
+
+  if (removed === null) throw new Error('apiKeys: keys not revoked for the disabled account');
+
+  await recordRevokedAll(r, { userId, reason: DISABLED_REASON }, removed.length);
 }
 
 /**

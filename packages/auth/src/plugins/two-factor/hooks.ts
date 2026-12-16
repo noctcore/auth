@@ -41,6 +41,8 @@
  *   `sessionStanding` reads (enforcement.ts).
  * - `onSessionsRevoked`: a password change, a reset, revoke-all and the like
  *   also delete the trusted devices (they are already void by the epoch).
+ * - `onAccountDisabled`: a closed account loses its trusted devices and a
+ *   pending enrolment (a confirmed factor stays).
  *
  * Guide: Learn, "Second factors".
  */
@@ -115,7 +117,22 @@ export function twoFactorHooks(
     onSessionsRevoked: async ({ userId, reason }) => {
       if (!KEEPS_TRUSTED_DEVICES.has(reason)) await runtime().store.deleteTrustedDevices(userId);
     },
+    onAccountDisabled: ({ userId }) => endForDisabled(runtime(), userId),
   };
+}
+
+/**
+ * What a disabled account loses here: its trusted devices (again, failing
+ * `disable` this time when the store does) and a pending enrolment, which
+ * would otherwise let a session minted after `enable` finish setting up a
+ * secret chosen before. A confirmed factor stays, like the password.
+ */
+async function endForDisabled(runtime: Runtime, userId: string): Promise<void> {
+  await runtime.store.deleteTrustedDevices(userId);
+
+  const factor = await runtime.store.findFactor(userId);
+
+  if (factor && !factor.confirmed) await runtime.store.deleteFactor(userId);
 }
 
 /** A session whose `twoFactorStanding` another hook replaced: refused, and logged for the operator. */

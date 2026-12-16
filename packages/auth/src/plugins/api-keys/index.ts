@@ -40,6 +40,7 @@ import {
   revokeAllForUser,
   revokeApiKey,
   revokeLeaked,
+  revokeForDisabled,
   revokeWhileSecuring,
   revokeWithSessions,
   type RevokeApiKeyInput,
@@ -94,6 +95,10 @@ export function apiKeys<A = Record<string, never>>(options: ApiKeysOptions) {
       onSessionsRevoked: async ({ userId, reason }: { userId: string; reason: string }) => {
         if (runtime && settings.revokeWithSessions.has(reason))
           await revokeWithSessions(runtime, userId, reason);
+      },
+      // A closed account keeps no key, whatever `revokeWithSessions` lists.
+      onAccountDisabled: async ({ userId }: { userId: string }) => {
+        if (runtime) await revokeForDisabled(runtime, userId);
       },
     },
     flows: (context) => {

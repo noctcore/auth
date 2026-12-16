@@ -805,6 +805,24 @@ export async function providerTokens<A>(
 }
 
 /**
+ * The `onAccountDisabled` step: forgets every provider token kept for the
+ * user. The links stay, like the password: after `enable` the owner signs in
+ * through the provider again, and that sign-in stores fresh tokens. Throws
+ * on a store failure, which fails the `hooks` step of `disable`.
+ */
+export async function dropProviderTokens(r: Runtime, userId: string): Promise<void> {
+  for (const account of await r.store.listByUser(userId)) {
+    if (account.accessToken === null && account.refreshToken === null) continue;
+
+    await r.store.setTokens(account.provider, account.subject, {
+      accessToken: null,
+      refreshToken: null,
+      accessTokenExpiresAt: null,
+    });
+  }
+}
+
+/**
  * The `secureAccount` step: removes every provider link of the user, with an
  * `oauth.unlinked` row for each. A recovery (`password-reset`,
  * `email-reverted`) always does: the mailbox owner takes the account back,

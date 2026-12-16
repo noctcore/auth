@@ -147,6 +147,7 @@ export const KNOWN_REASONS: ReadonlySet<string> = new Set([
   'two-factor-standing',
   'membership-changed',
   'oauth-link-raced',
+  'account-disabled',
 ]);
 
 /**
@@ -158,6 +159,7 @@ export const DEFAULT_REVOKE_WITH_SESSIONS: readonly RevocationReason[] = [
   'email-reverted',
   'password-reset',
   'oauth-link-raced',
+  'account-disabled',
 ];
 
 /** The longest a creation grant may live: the cap on a device code. */

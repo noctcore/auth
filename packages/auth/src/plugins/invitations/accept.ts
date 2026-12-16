@@ -25,6 +25,7 @@
  * or two browsers cannot both accept, and both check the inviter again first
  * (unless `recheckInviter` is off).
  */
+import { DISABLED_REASON } from '../../core/hooks';
 import type { IssuedSession } from '../../core/plugin-context';
 import { isTokenShape } from '../../crypto/random';
 import type { StoredInvitation } from '../../ports/invitations';
@@ -106,6 +107,10 @@ export async function acceptInvitation<A>(
   if (!frozen.ok) return refused(r, 'forbidden', frozen.reason, session?.userId ?? null, meta);
 
   const user = frozen.value;
+
+  // A disabled account joins nothing: the answer of a missing one.
+  if (await r.core.isAccountDisabled(user.id))
+    return refused(r, 'forbidden', DISABLED_REASON, session?.userId ?? null, meta);
 
   // core.normalizeEmail answers null for an invalid address; two nulls are no match.
   const userEmail = r.core.normalizeEmail(user.email);
