@@ -1,6 +1,6 @@
 // The scrypt verifier: RFC 7914's vectors for the core, known answers in the
 // PHC, Django and colon-hex encodings, strict format detection and options.
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { scryptVerifier } from '../../src/legacy-hashes';
 import { encodeLowerHex, utf8 } from '../../src/legacy-hashes/encoding';
@@ -11,6 +11,7 @@ import {
   scryptWith,
 } from '../../src/legacy-hashes/scrypt-core';
 import { AuthConfigError } from '../../src/shared/errors';
+import { plainHasher } from '../../src/testing';
 import { SCRYPT, SCRYPT_BETTER_AUTH, SCRYPT_RFC7914 } from './vectors';
 
 const BETTER_AUTH = {
@@ -310,5 +311,89 @@ describe('scryptVerifier: options', () => {
   it('takes null as no options', () => {
     expect(scryptVerifier(null).recognises(phc.hash)).toBe(true);
     expect(scryptVerifier({ colonHex: null as never }).recognises(phc.hash)).toBe(true);
+  });
+});
+
+describe('scrypt: a native scrypt that fails at run time', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.resetModules();
+  });
+
+  // A fresh copy of the legacy-hashes modules, whose `node:crypto` scrypt is `scrypt`.
+  async function freshWith(scrypt: NativeScrypt | undefined) {
+    const real = process.getBuiltinModule.bind(process);
+
+    vi.spyOn(process, 'getBuiltinModule').mockImplementation(((id: string) =>
+      id === 'node:crypto' ? { scrypt } : real(id as 'node:crypto')) as typeof real);
+
+    vi.resetModules();
+
+    return import('../../src/legacy-hashes');
+  }
+
+  const failing = () => {
+    const calls: number[] = [];
+
+    const native: NativeScrypt = (_p, _s, _l, _o, done) => (
+      calls.push(1),
+      done(new Error('memory limit exceeded'), new Uint8Array())
+    );
+
+    return { native, calls };
+  };
+
+  it('reports JavaScript from the first failure on, in the module instance, and stops asking the native one', async () => {
+    const { native, calls } = failing();
+    const fresh = await freshWith(native);
+    const first = fresh.scryptVerifier();
+    const second = fresh.scryptVerifier();
+
+    expect(first.runsOnJavaScript?.(phc.hash)).toBe(false);
+    expect(second.runsOnJavaScript?.(phc.hash)).toBe(false);
+
+    // The verify that meets the failure still finishes, in JavaScript.
+    expect(await first.verify(phc.hash, phc.password)).toBe(true);
+    expect(calls).toHaveLength(1);
+
+    expect(first.runsOnJavaScript?.(phc.hash)).toBe(true);
+    expect(second.runsOnJavaScript?.(phc.hash)).toBe(true);
+
+    expect(await second.verify(phc.hash, phc.password)).toBe(true);
+    expect(await second.verify(phc.hash, 'wrong')).toBe(false);
+    expect(calls).toHaveLength(1);
+  });
+
+  it('keeps reporting a place-free native verify while the native scrypt works', async () => {
+    const fresh = await freshWith((_p, _s, length, _o, done) => done(null, new Uint8Array(length)));
+    const verifier = fresh.scryptVerifier();
+
+    expect(await verifier.verify(phc.hash, phc.password)).toBe(false);
+    expect(verifier.runsOnJavaScript?.(phc.hash)).toBe(false);
+  });
+
+  it('gives later sign-ins a refusable place through admit once the native scrypt has failed', async () => {
+    const { native } = failing();
+    const fresh = await freshWith(native);
+
+    const hasher = fresh.migratingHasher({
+      current: plainHasher(),
+      legacy: [fresh.scryptVerifier()],
+      maxConcurrentVerifies: 1,
+      maxQueuedVerifies: 4,
+      maxVerifiesPerAccount: 1,
+    });
+
+    // Native at first: no place, so no refusal.
+    expect(hasher.admit?.(phc.hash)).toBeUndefined();
+    expect(await hasher.verify(phc.hash, phc.password)).toBe(true);
+
+    const place = hasher.admit?.(phc.hash);
+
+    expect(place).toBeTruthy();
+    // One place per stored hash: the next sign-in on it is refused, not left waiting.
+    expect(hasher.admit?.(phc.hash)).toBeNull();
+    expect(await place?.verify(phc.password)).toBe(true);
+    expect(hasher.admit?.(phc.hash)).toBeTruthy();
   });
 });

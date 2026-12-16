@@ -52,6 +52,18 @@ export interface ScryptVerifierOptions {
 
 const native = findNativeScrypt();
 
+/**
+ * Set by the first native scrypt failure in this module instance (a bundle
+ * that holds two copies of the package has two), for every verifier made from
+ * it. From then on the JavaScript is what runs, so `runsOnJavaScript` says so
+ * and a sign-in takes a refusable place before its attempt is counted.
+ */
+let nativeFailed = false;
+
+const markNativeFailed = () => {
+  nativeFailed = true;
+};
+
 const DEFAULT_MAX_MEMORY = 64 * 1024 * 1024;
 const DEFAULT_MAX_PARALLELISM = 16;
 const MIN_KEY = 16;
@@ -211,7 +223,11 @@ function assertColonHex(format: ScryptColonHexFormat, limits: Limits): void {
  *
  * It uses the runtime's native `crypto.scrypt` where there is one (Node,
  * Bun, Deno, workerd with `nodejs_compat`), and plain JavaScript elsewhere,
- * so it runs on every runtime the core runs on. The JavaScript runs in
+ * so it runs on every runtime the core runs on. If the native scrypt fails
+ * at run time (a runtime that caps its memory below the verifier's bound),
+ * the verify that meets the failure finishes in JavaScript, and from then on
+ * every verifier of this module instance in the process computes in
+ * JavaScript. The JavaScript runs in
  * slices that hand the event loop back between them, as bcrypt does: the
  * CPU is the same (N = 2^16, r = 8: about 0.2 s on Bun), but other requests
  * go on while it runs.
@@ -258,16 +274,27 @@ export function scryptVerifier(options?: ScryptVerifierOptions | null): LegacyHa
     name: 'scrypt',
     recognises: (stored) => parse(stored) !== undefined,
     // The native scrypt computes off the JavaScript thread. Where there is none, the
-    // JavaScript runs and takes a place; where it fails at run time, `verify` asks
-    // for a place for the JavaScript it falls back to.
-    runsOnJavaScript: () => native === undefined,
+    // JavaScript runs and takes a place. The verify that meets the first native failure
+    // asks `bound` for a place for the JavaScript it falls back to (it was admitted as
+    // native, so it may wait without limit); after it, the native one is no longer
+    // tried and this says true, so later sign-ins are admitted and may be refused.
+    runsOnJavaScript: () => native === undefined || nativeFailed,
     async verify(stored, password, bound?: BoundWork) {
       const parsed = parse(stored);
 
       if (!parsed || typeof password !== 'string') return false;
 
       const input = utf8(parsed.nfkc ? password.normalize('NFKC') : password);
-      const key = await scryptWith(native, input, parsed.salt, parsed, parsed.key.length, bound);
+
+      const key = await scryptWith(
+        nativeFailed ? undefined : native,
+        input,
+        parsed.salt,
+        parsed,
+        parsed.key.length,
+        bound,
+        markNativeFailed,
+      );
 
       return bytesEqual(key, parsed.key);
     },
