@@ -36,8 +36,10 @@ export interface AppConfig {
   readonly github: GitHubApp | null;
   /**
    * The end-to-end suite's stand-in for GitHub (e2e/fake-github.ts): the
-   * OAuth plugin's requests to github.com go there instead. Refused in
-   * production unless APP_ENV=test.
+   * OAuth plugin's requests to github.com go there instead, and so does the
+   * browser, so it decides where the browser is sent as well as where the
+   * server calls. Refused in production unless APP_ENV=test, which disables
+   * that guard.
    */
   readonly githubStandIn: string | null;
 }
