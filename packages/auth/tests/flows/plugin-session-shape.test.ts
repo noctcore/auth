@@ -59,4 +59,18 @@ describe('a plugin method given a value that is not a session object', () => {
 
     expect(answers).toEqual(Object.fromEntries(Object.keys(calls).map((name) => [name, NOT_LIVE])));
   });
+
+  it.each([
+    ['null', null],
+    ['a string', 'a-session-id'],
+  ])(
+    'answers an unknown provider for %s on oauth.authorizeLink, without throwing',
+    async (_, value) => {
+      const links = await oauthApp();
+
+      await expect(
+        links.auth.oauth.authorizeLink({ session: value as never, provider: 'nope', meta: meta() }),
+      ).resolves.toMatchObject({ ok: false, code: 'oauth_failed', reason: 'unknown_provider' });
+    },
+  );
 });
