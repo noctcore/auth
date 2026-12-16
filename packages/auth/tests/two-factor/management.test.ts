@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { AuthConfigError, createAuth, type Duration } from '../../src';
 import { twoFactor } from '../../src/plugins/two-factor';
@@ -327,6 +327,95 @@ describe('managing the factor', () => {
         code: 'fresh_auth_required',
       },
     );
+  });
+});
+
+describe('status and trusted devices read the session live', () => {
+  const NOT_LIVE = { ok: false, code: 'session_expired', reason: 'session_not_active' };
+
+  /** A user with a factor and a trusted device, and a second user. */
+  async function withDevice(t: ReturnType<typeof twoFactorApp>) {
+    const victim = await t.enrolled('grace@example.com');
+    const owner = await t.enrolled();
+
+    await t.auth.twoFactor.verifyChallenge({
+      challenge: (await t.challenged('grace@example.com')).challenge,
+      proof: { kind: 'totp', code: t.codeFor(victim.secret) },
+      rememberDevice: true,
+      meta: meta(),
+    });
+
+    return { victim, owner };
+  }
+
+  it("refuses the status for a session that is not live, another user's, or no session", async () => {
+    const t = twoFactorApp();
+    const { victim, owner } = await withDevice(t);
+    const handBuilt = { ...owner.session, userId: victim.userId };
+
+    expect(await t.auth.twoFactor.status(handBuilt)).toEqual(NOT_LIVE);
+    expect(await t.auth.twoFactor.status(null as never)).toEqual(NOT_LIVE);
+
+    await t.auth.logout({ token: owner.token, meta: meta() });
+
+    expect(await t.auth.twoFactor.status(owner.session)).toEqual(NOT_LIVE);
+  });
+
+  it('refuses the status for a session of a disabled account', async () => {
+    const t = twoFactorApp();
+    const { session } = await t.enrolled();
+
+    await t.stores.users.disableAccount(session.userId, {
+      disabledAt: t.clock.now(),
+      reason: 'banned',
+      actor: null,
+    });
+
+    expect(await t.auth.twoFactor.status(session)).toEqual({
+      ok: false,
+      code: 'session_expired',
+      reason: 'disabled_account',
+    });
+  });
+
+  it("forgets no device for a session that is not live, another user's, or no session", async () => {
+    const t = twoFactorApp();
+    const { victim, owner } = await withDevice(t);
+    const forget = vi.spyOn(t.store, 'deleteTrustedDevices');
+    const handBuilt = { ...owner.session, userId: victim.userId };
+
+    expect(
+      await t.auth.twoFactor.revokeTrustedDevices({ session: handBuilt, meta: meta() }),
+    ).toEqual(NOT_LIVE);
+    expect(
+      await t.auth.twoFactor.revokeTrustedDevices({ session: null as never, meta: meta() }),
+    ).toEqual(NOT_LIVE);
+
+    await t.auth.logout({ token: victim.token, meta: meta() });
+
+    expect(
+      await t.auth.twoFactor.revokeTrustedDevices({ session: victim.session, meta: meta() }),
+    ).toEqual(NOT_LIVE);
+
+    expect(forget).not.toHaveBeenCalled();
+    expect(t.audit.types()).not.toContain('two_factor.trusted_devices_revoked');
+  });
+
+  it('forgets the devices for a live session of a disabled account', async () => {
+    const t = twoFactorApp();
+    const { victim } = await withDevice(t);
+    const forget = vi.spyOn(t.store, 'deleteTrustedDevices');
+
+    await t.stores.users.disableAccount(victim.userId, {
+      disabledAt: t.clock.now(),
+      reason: 'banned',
+      actor: null,
+    });
+
+    expect(
+      await t.auth.twoFactor.revokeTrustedDevices({ session: victim.session, meta: meta() }),
+    ).toEqual(OK);
+    expect(forget).toHaveBeenCalledWith(victim.userId);
   });
 });
 
