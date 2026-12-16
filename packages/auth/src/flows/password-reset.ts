@@ -36,6 +36,7 @@ import {
   type FlowSettings,
 } from './settings';
 import type { AuthCore } from '../core/auth-core';
+import { DISABLED_REASON } from '../core/hooks';
 import { mailMeta } from '../ports/mail';
 import type { AuthUser } from '../ports/stores';
 import type { NormalizedEmail } from '../shared/email';
@@ -94,7 +95,10 @@ export async function verifyPasswordResetCode<U extends AuthUser, A>(
 
   // The code names the address it was mailed to; the ticket carries it on.
   // (A valid redemption always names the account the address found.)
-  const refusal = user ? resetAddressRefusal(redemption.data, user) : 'user_missing';
+  const refusal = !user
+    ? 'user_missing'
+    : (resetAddressRefusal(redemption.data, user) ??
+      ((await core.isAccountDisabled(user.id)) ? DISABLED_REASON : null));
 
   if (!user || refusal) {
     const reason = refusal ?? 'user_missing';
@@ -171,6 +175,9 @@ export async function inspectPasswordReset<U extends AuthUser, A>(
   const found = await core.users.findById(peek.userId);
 
   if (!found) return inspectFailed(core, peek.userId, 'user_missing', meta);
+
+  if (await core.isAccountDisabled(found.id))
+    return inspectFailed(core, peek.userId, DISABLED_REASON, meta);
 
   const moved = resetAddressRefusal(peek.data, found);
 
@@ -257,6 +264,10 @@ export async function resetPassword<U extends AuthUser, A>(
   const credential = await core.users.findCredentialById(peek.userId);
 
   if (!credential) return failed(core, peek.userId, 'user_missing', meta);
+
+  // A disabled account sets no password, whenever its link was minted.
+  if (await core.isAccountDisabled(credential.id))
+    return failed(core, peek.userId, DISABLED_REASON, meta);
 
   const found = publicUser(credential);
 

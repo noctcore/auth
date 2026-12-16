@@ -59,6 +59,12 @@ export interface CoreDependencies<U extends AuthUser, A> {
   readonly pluginKeys: readonly [Uint8Array, ...Uint8Array[]];
   /** How recent a credential proof must be for a sensitive action. */
   readonly freshAuthAgeMs: number;
+  /**
+   * `accounts.revealDisabled`: a sign-in of a disabled account answers
+   * `account_disabled` once its password (and second factor) proved correct,
+   * instead of `invalid_credentials`.
+   */
+  readonly revealDisabled: boolean;
   readonly clock: Clock;
   readonly random: RandomSource;
   readonly logger: Logger;

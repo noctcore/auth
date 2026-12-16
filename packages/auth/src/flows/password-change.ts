@@ -15,7 +15,7 @@ import { permanentLockRefusal } from './permanent-lock';
 import { closeAfterWrite, writePasswordHash } from './password-write';
 import { publicUser } from './settings';
 import type { AuthCore } from '../core/auth-core';
-import { firstRefusal } from '../core/hooks';
+import { DISABLED_REASON, firstRefusal } from '../core/hooks';
 import type { IssuedSession } from '../core/plugin-context';
 import { mailMeta } from '../ports/mail';
 import type { AuthUser, StoredSession, WithPasswordHash } from '../ports/stores';
@@ -248,6 +248,7 @@ async function proveCurrentPassword<U extends AuthUser, A>(
   const credential = await core.users.findCredentialById(session.userId);
 
   if (!credential) return fail('session_expired', 'user_missing');
+  if (await core.isAccountDisabled(credential.id)) return fail('session_expired', DISABLED_REASON);
   if (!credential.passwordHash) return fail('password_not_set', 'no_password');
 
   if (core.throttle.sessionProofs === 'door')

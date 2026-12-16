@@ -64,7 +64,19 @@ export type RevocationReason =
   | 'locked-permanently'
   /** The two-factor plugin's sweep: a factor is required, the grace window is over and none is set up. */
   | 'two-factor-required'
+  /** `auth.accounts.disable` closed the account. */
+  | 'account-disabled'
   | (string & {});
+
+/**
+ * The audit reason of anything refused because `auth.accounts.disable`
+ * closed the account. Never a client code: the client gets the answer of a
+ * wrong password, a spent link or an ended session.
+ */
+export const DISABLED_REASON = 'disabled_account';
+
+/** The revocation reason `auth.accounts.disable` reports to `onSessionsRevoked`. */
+export const ACCOUNT_DISABLED_REVOCATION = 'account-disabled';
 
 /**
  * The revocations through which the owner takes an account back or locks it
@@ -338,6 +350,18 @@ export interface AuthHooks<U extends AuthUser, A> {
    */
   secureAccount: (context: { userId: string; reason: SecuringReason }) => MaybePromise<void>;
   /**
+   * `auth.accounts.disable` closed the account: end here every credential
+   * of the account that lives outside the core (API keys, provider tokens,
+   * trusted devices, a pending second-factor enrolment). Runs after the
+   * account's sessions are revoked and its links and codes voided, so a
+   * credential made before then is ended here. Must be idempotent: a
+   * repeated `disable` runs it again. Awaited; every hook runs even after
+   * one throws, and then `disable` throws `AccountStepError` with step
+   * `hooks`, for the caller to repeat it. Never restore anything on enable:
+   * the user signs in again.
+   */
+  onAccountDisabled: (context: { userId: string }) => MaybePromise<void>;
+  /**
    * Sessions ended: close their sockets, drop caches. Errors are logged, never
    * thrown into the flow. Reason `evicted`: a new session pushed these past
    * `session.maxPerUser`; it fires once per issued session that evicted any,
@@ -393,6 +417,7 @@ const HOOK_NAMES: readonly HookName[] = [
   'onPermanentLock',
   'onBreachedPassword',
   'secureAccount',
+  'onAccountDisabled',
   'onSessionsRevoked',
 ];
 

@@ -188,6 +188,14 @@ export interface PluginContext<U extends AuthUser, A> {
    */
   isAddressHeld(email: NormalizedEmail): Promise<boolean>;
   /**
+   * Whether `auth.accounts.disable` closed this account (false when the user
+   * store holds no disabled state). Every session is refused for a disabled
+   * account at `issueSession` already; a plugin flow that grants something
+   * else (a key, an approval, an accepted invitation) asks this first and
+   * refuses with the answer it gives an unknown or deleted account.
+   */
+  isAccountDisabled(userId: string): Promise<boolean>;
+  /**
    * A frozen view of `user` for hooks: its id and email read once and
    * pinned, so no hook can point a later hook, a write or a session at
    * another account. A plugin that hands a user to hooks takes one view here

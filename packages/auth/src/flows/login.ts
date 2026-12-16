@@ -23,7 +23,11 @@
  *    so the lockout's next answer cannot tell the two apart;
  * 5. a locked account still pays for the password verify, and the lock notice
  *    (audit row and owner mail) runs off the response path;
- * 6. the opt-in breach check at login (`password.breachCheckAtLogin`) starts
+ * 6. a disabled account (`auth.accounts.disable`) with a correct password is
+ *    refused like a wrong one, its state read for every address after the
+ *    epoch; only `accounts.revealDisabled` answers `account_disabled`, and
+ *    only after the correct password;
+ * 7. the opt-in breach check at login (`password.breachCheckAtLogin`) starts
  *    last, only for a login that answers with a challenge or a session, and
  *    runs off the response path: it never refuses or slows a sign-in.
  *
@@ -36,6 +40,7 @@ import { sendLockNotice } from './lock-notice';
 import { rehash } from './rehash';
 import { publicUser } from './settings';
 import type { AuthCore } from '../core/auth-core';
+import { DISABLED_REASON } from '../core/hooks';
 import type { IssuedSession } from '../core/plugin-context';
 import { NO_SUCH_USER_ID, type AuthUser } from '../ports/stores';
 import { fail, ok, type AuthFailure, type AuthResult } from '../shared/errors';
@@ -94,6 +99,8 @@ export async function login<U extends AuthUser, A>(
   const found = await core.findCredentialByEmail(email);
   const epoch = await core.sessions.readEpoch(found?.id ?? NO_SUCH_USER_ID);
   const credential = await core.users.findCredentialById(found?.id ?? NO_SUCH_USER_ID);
+  // After the epoch: a disable that lands after this read is ended at mint.
+  const disabled = await core.isAccountDisabled(credential?.id ?? NO_SUCH_USER_ID);
   const deviceId = core.verifyDevice(credential?.id ?? NO_SUCH_USER_ID, epoch, input.deviceToken);
   // The client IP's failure budget across every account (`login-daily`): a
   // slot is reserved here and handed back only by a correct password. Spent,
@@ -139,6 +146,17 @@ export async function login<U extends AuthUser, A>(
     await emitFailure(core, credential, reason, meta);
 
     return fail('invalid_credentials', reason);
+  }
+
+  // A disabled account with its correct password does what a wrong password
+  // does: the same audit row, the attempt the gate reserved stays spent.
+  // Only `accounts.revealDisabled` names it, and only now, after the password.
+  if (disabled) {
+    await emitFailure(core, credential, DISABLED_REASON, meta);
+
+    const code = core.revealDisabled ? 'account_disabled' : 'invalid_credentials';
+
+    return refusedAsWrong(core, credential, account, gate, fail(code, DISABLED_REASON), meta);
   }
 
   // A frozen view, id and email pinned: a `loginChallenge` hook can change

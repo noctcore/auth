@@ -80,3 +80,37 @@ export function toPublicError(failure: AuthFailure): {
 export class AuthConfigError extends Error {
   override readonly name = 'AuthConfigError';
 }
+
+/** A step of `auth.accounts.disable` or `enable`, in the order they run. */
+export type AccountStep = 'state' | 'sessions' | 'tokens' | 'hooks';
+
+/**
+ * Thrown by `auth.accounts.disable` and `enable` when a step failed. Every
+ * step still ran (`disable` ends what it can); `step` is the first that
+ * failed and `failedSteps` all of them, and `cause` that step's error. Both
+ * calls are safe to repeat: call again until it returns. Never sent to a
+ * client.
+ */
+export class AccountStepError extends Error {
+  override readonly name = 'AccountStepError';
+  readonly step: AccountStep;
+  readonly failedSteps: readonly AccountStep[];
+  readonly userId: string;
+
+  constructor(
+    userId: string,
+    failures: readonly { readonly step: AccountStep; readonly error: unknown }[],
+    options: { readonly cause?: unknown } = {},
+  ) {
+    const [first] = failures;
+    const steps = failures.map((failure) => failure.step);
+
+    super(`Account step failed: ${steps.join(', ')}; call again to finish`, {
+      cause: options.cause ?? first?.error,
+    });
+
+    this.userId = userId;
+    this.step = first?.step ?? 'state';
+    this.failedSteps = Object.freeze(steps);
+  }
+}

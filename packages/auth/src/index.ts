@@ -36,10 +36,12 @@ export type {
   EmailDomainRules,
 } from './shared/email-domains';
 export {
+  AccountStepError,
   AuthConfigError,
   fail,
   ok,
   toPublicError,
+  type AccountStep,
   type AuthErrorCode,
   type AuthFailure,
   type AuthResult,
@@ -158,7 +160,10 @@ export type {
   AuthUser,
   CounterStore,
   CounterWindow,
+  DisableAccountResult,
+  DisabledAccount,
   EmailChangeResult,
+  EnableAccountResult,
   SessionCreateOptions,
   SessionCreateResult,
   SessionStore,
@@ -244,6 +249,7 @@ export {
 export type { IssuedSession, IssueOptions, PluginContext } from './core/plugin-context';
 export type { LoginInput, LoginOutcome } from './flows/login';
 export type { LockTarget } from './flows/lockout-admin';
+export type { AccountStatus, DisableAccountInput, EnableAccountInput } from './flows/accounts';
 export type { RegisterInput, RegisterOutcome } from './flows/register';
 export type { PasswordResetInspection } from './flows/password-reset';
 export type { VerifiedEmail } from './flows/email-verification';

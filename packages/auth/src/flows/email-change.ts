@@ -46,7 +46,7 @@ import { addressHolder, releaseAddress, reserveAddress } from './email-reservati
 import { permanentLockRefusal } from './permanent-lock';
 import { PURPOSE, RESET_PURPOSES, type FlowSettings } from './settings';
 import type { AuthCore } from '../core/auth-core';
-import { firstRefusal } from '../core/hooks';
+import { DISABLED_REASON, firstRefusal } from '../core/hooks';
 import type { IssuedSession } from '../core/plugin-context';
 import { mailMeta } from '../ports/mail';
 import type { AuthUser, EmailChangeResult, StoredSession, UserStore } from '../ports/stores';
@@ -129,6 +129,9 @@ export async function requestEmailChange<U extends AuthUser, A>(
   const found = await core.users.findById(session.userId);
 
   if (!found) return fail('session_expired', 'user_missing');
+
+  if (await core.isAccountDisabled(session.userId))
+    return changeFailed(core, session.userId, fail('session_expired', DISABLED_REASON), meta);
 
   // Frozen views, id and email pinned: no hook can steer a later hook's check
   // (a step-up on the session, a factor of the user) or what is written and
@@ -360,6 +363,10 @@ async function finishChange<U extends AuthUser, A>(
       fail('invalid_token', 'email_change_address_changed'),
       meta,
     );
+
+  // A disabled account moves nowhere, whenever its link or code was mailed.
+  if (await core.isAccountDisabled(user.id))
+    return changeFailed(core, user.id, fail('invalid_token', DISABLED_REASON), meta);
 
   // `email.domainPolicy` again: it can change between the request and the
   // confirm (a function policy without a restart). The code is spent, like
