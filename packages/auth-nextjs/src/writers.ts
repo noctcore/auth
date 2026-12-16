@@ -47,7 +47,9 @@ export interface SessionWriter {
    * Writes a core `CookieSpec` (such as an OAuth state cookie from
    * `authorizeLink`) with its exact attributes (`httpOnly`, `secure`,
    * `sameSite`, `path`, `maxAge` and any `__Host-` prefix). As a guard rail
-   * against app mistakes, refuses malformed names, paths or values and the
+   * against app mistakes, refuses malformed names, paths or values, a
+   * `sameSite` other than `'lax'`, `'strict'` or `'none'`, a `maxAge` that is
+   * not a safe integer (so it never serialises as `1e+21`), and the
    * session, trusted-device, two-factor remembered-device, CSRF and
    * pre-session cookie names with an `AuthConfigError`: use `setSession` or
    * `signOut` for those so the CSRF binding stays in step.

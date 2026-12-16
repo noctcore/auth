@@ -39,7 +39,7 @@ import { generateToken, isTokenShape, type RandomSource } from '../crypto/random
 import type { Clock } from '../ports/clock';
 import type { Logger } from '../ports/logger';
 import type { SessionStore, StoredSession } from '../ports/stores';
-import { configMilliseconds } from '../shared/config-checks';
+import { configCookieLifetime, configMilliseconds } from '../shared/config-checks';
 import { toMilliseconds } from '../shared/duration';
 import { AuthConfigError } from '../shared/errors';
 import { storableText } from '../shared/text';
@@ -59,9 +59,9 @@ export class SessionManager<A> {
     private readonly random: RandomSource,
     private readonly logger: Logger,
   ) {
-    this.absoluteTtlMs = configMilliseconds('session.absoluteTtl', options.absoluteTtl, '24h');
+    this.absoluteTtlMs = configCookieLifetime('session.absoluteTtl', options.absoluteTtl, '24h');
 
-    this.rememberMeTtlMs = configMilliseconds(
+    this.rememberMeTtlMs = configCookieLifetime(
       'session.rememberMeTtl',
       options.rememberMeTtl,
       '30d',

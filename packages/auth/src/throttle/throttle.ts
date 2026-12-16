@@ -76,6 +76,7 @@ import {
   assertBoolean,
   assertList,
   assertOneOf,
+  configCookieLifetime,
   configMilliseconds,
 } from '../shared/config-checks';
 import { AuthConfigError } from '../shared/errors';
@@ -135,7 +136,7 @@ export class Throttle {
     this.perAccountIp = windowRule(name('perAccountIp'), options.perAccountIp, 5, '15m');
     this.perAccount = windowRule(name('perAccount'), options.perAccount, 10, '15m');
     this.perDevice = windowRule(name('perDevice'), options.perDevice, 5, '15m');
-    this.deviceMaxAgeMs = configMilliseconds(name('deviceMaxAge'), options.deviceMaxAge, '30d');
+    this.deviceMaxAgeMs = configCookieLifetime(name('deviceMaxAge'), options.deviceMaxAge, '30d');
     this.baseLockMs = configMilliseconds(name('baseLock'), options.baseLock, '5m');
     this.maxLockMs = configMilliseconds(name('maxLock'), options.maxLock, '1h');
     this.quietPeriodMs = configMilliseconds(name('quietPeriod'), options.quietPeriod, '24h');

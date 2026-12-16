@@ -214,13 +214,13 @@ export const session: readonly ConfigRow[] = [
     key: 'session.absoluteTtl',
     type: 'Duration',
     default: "`'24h'`",
-    does: 'A session without "remember me" ends this long after sign-in, however active it is.',
+    does: 'A session without "remember me" ends this long after sign-in, however active it is. At most 400 days.',
   },
   {
     key: 'session.rememberMeTtl',
     type: 'Duration',
     default: "`'30d'`",
-    does: "The absolute lifetime with \"remember me\". At most the session store's `maxSessionTtlMs`.",
+    does: "The absolute lifetime with \"remember me\". At most 400 days and the session store's `maxSessionTtlMs`.",
   },
   {
     key: 'session.idleTimeout',
@@ -502,7 +502,7 @@ export const lockout: readonly ConfigRow[] = [
     key: 'throttle.lockout.deviceMaxAge',
     type: 'Duration',
     default: "`'30d'`",
-    does: "The oldest trusted-device cookie accepted, checked on use. At least a minute (the clock skew a device cookie is allowed) shorter than the session store's `epochTtlMs`.",
+    does: "The oldest trusted-device cookie accepted, checked on use. At most 400 days, and at least a minute (the clock skew a device cookie is allowed) shorter than the session store's `epochTtlMs`.",
   },
   {
     key: 'throttle.lockout.permanent',
