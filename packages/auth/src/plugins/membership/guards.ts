@@ -21,7 +21,8 @@
  *    it at mint, or it was minted on the first bump's epoch and dies now.
  *    Adding a member and setting the role a member already holds never revoke.
  *
- * Every flow first reads the acting session through `requireActingSession`:
+ * Every flow reads the acting session through `requireActingSession` before
+ * any store call (only the not-yourself refusal comes first):
  * a revoked, expired or idle session, one of another user, or one of an
  * account the app disabled acts on nothing. A request that read the account
  * as open before the disabled state was written is past this check and can

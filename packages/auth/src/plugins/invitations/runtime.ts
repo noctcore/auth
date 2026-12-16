@@ -112,10 +112,13 @@ export async function refused(
 /**
  * The acting session, checked by `requireActingSession`: null when it is
  * live and its account open, else the `session_expired` refusal (reason
- * `session_not_live` or `disabled_account`). Runs before any count or write,
- * so a revoked session, or one of a disabled account that its revocation
- * missed, creates, revokes and accepts nothing. A request that read the
- * account as open before the disabled state was written is not stopped here.
+ * `session_not_live` or `disabled_account`). `create`, `list` and `revoke`
+ * call it before any throttle count or store write; `accept` calls it after
+ * its per-IP count and the token and domain checks (a refused token writes
+ * its audit row first), before it reads the account or spends anything. So a
+ * revoked session, or one of a disabled account that its revocation missed,
+ * creates, revokes and accepts nothing. A request that read the account as
+ * open before the disabled state was written is not stopped here.
  */
 export async function deadActor<A>(
   r: Runtime,
