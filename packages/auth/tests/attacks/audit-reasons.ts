@@ -32,7 +32,8 @@ import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 
 const PACKAGE = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
-const SRC = join(PACKAGE, 'src') + '/';
+// The compiler names files with forward slashes, on Windows too.
+const SRC = `${join(PACKAGE, 'src').replaceAll('\\', '/')}/`;
 
 /** Matches any run of characters inside a pattern. */
 const ANY = Symbol('any');
