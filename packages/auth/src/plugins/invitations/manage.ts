@@ -3,12 +3,14 @@
  *
  * `create` never reads the invited address from the user store, so its answer
  * and its mail are the same for an address with an account and one without.
- * Creating needs a session, the app's `authorize`, and room in three windows
+ * Every call needs a live session of an account the app has not disabled.
+ * Creating needs that session, the app's `authorize`, and room in three windows
  * (per IP, per inviter, per address); a second live invitation for the same
  * scope and address sends no mail.
  */
 import {
   allowed,
+  deadActor,
   limit,
   refused,
   view,
@@ -79,6 +81,10 @@ export async function createInvitation<A>(
   const inviter = await r.core.users.findById(session.userId);
 
   if (!inviter) return refused(r, 'forbidden', 'inviter_missing', session.userId, meta);
+
+  const dead = await deadActor(r, session, meta);
+
+  if (dead) return dead;
 
   const limited =
     (await limit(r, 'ip', r.core.throttle.ipKey(meta.ip), r.settings.perIp, meta)) ??
@@ -170,7 +176,7 @@ export async function revokeInvitation<A>(
   return ok(undefined);
 }
 
-/** The session's user, read from the store, must pass `authorize` for this action. */
+/** The session's user, read from the store, must act live and pass `authorize` for this action. */
 async function permit<A>(
   r: Runtime,
   input: ListInvitationsInput<A>,
@@ -183,6 +189,10 @@ async function permit<A>(
   const user = await r.core.users.findById(session.userId);
 
   if (!user) return refused(r, 'forbidden', 'inviter_missing', session.userId, meta);
+
+  const dead = await deadActor(r, session, meta);
+
+  if (dead) return dead;
 
   if (!(await allowed(r, { user, scope, action })))
     return refused(r, 'forbidden', 'not_allowed', user.id, meta);

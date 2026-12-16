@@ -22,9 +22,11 @@
  *    Adding a member and setting the role a member already holds never revoke.
  *
  * Every flow first reads the acting session live from the store: a revoked,
- * expired or idle session, or one of another user, acts on nothing.
+ * expired or idle session, one of another user, or one of an account the app
+ * disabled acts on nothing.
  */
 import type { MemberAction, MembershipSettings } from './options';
+import { DISABLED_REASON } from '../../core/hooks';
 import type { PluginContext } from '../../core/plugin-context';
 import type { MembershipStore, MemberWrite, StoredMember } from '../../ports/membership';
 import type { AuthUser, StoredSession } from '../../ports/stores';
@@ -172,6 +174,11 @@ async function authorize<A>(
 
   if (live?.userId !== actorId)
     return refused(r, input, 'session_expired', 'session_not_live', action);
+
+  // An actor the app disabled (a session its revocation missed, or a request
+  // that raced the disable) acts on nothing either.
+  if (await r.core.isAccountDisabled(actorId))
+    return refused(r, input, 'session_expired', DISABLED_REASON, action);
 
   // A scope, user id or role a database could not hold (a NUL, a lone
   // surrogate) is refused before any membership store call.

@@ -6,7 +6,8 @@ import type { AttemptRule, InvitationRequest, InvitationsSettings } from './opti
 import type { PluginContext } from '../../core/plugin-context';
 import type { AuthEventType } from '../../ports/audit';
 import type { InvitationStore, StoredInvitation } from '../../ports/invitations';
-import type { AuthUser } from '../../ports/stores';
+import type { AuthUser, StoredSession } from '../../ports/stores';
+import { DISABLED_REASON } from '../../core/hooks';
 import { sha256Hex } from '../../crypto/hash';
 import { KEYED_HASH_PURPOSE } from '../../crypto/purposes';
 import { describeError } from '../../shared/describe-error';
@@ -106,4 +107,26 @@ export async function refused(
   await r.core.emit({ type, ...(userId === null ? {} : { userId }), reason }, meta);
 
   return fail(code, reason);
+}
+
+/**
+ * The inviter's session, read live, of an account the app has not disabled:
+ * null when it acts, else the `session_expired` refusal. Runs before any
+ * count or write, so a revoked session, or one of a disabled account that its
+ * revocation missed or that a request raced, creates and revokes nothing.
+ */
+export async function deadActor<A>(
+  r: Runtime,
+  session: StoredSession<A>,
+  meta: RequestMeta,
+): Promise<AuthFailure | null> {
+  const live = await r.core.sessions.findActive(session.id);
+
+  if (live?.userId !== session.userId)
+    return refused(r, 'session_expired', 'session_not_live', session.userId, meta);
+
+  if (await r.core.isAccountDisabled(session.userId))
+    return refused(r, 'session_expired', DISABLED_REASON, session.userId, meta);
+
+  return null;
 }
