@@ -10,6 +10,11 @@
  * removed from `clients` cannot be looked up or approved (`unknown_client`);
  * it can still be denied.
  *
+ * Approving reads the session through `requireActingSession`, so a session
+ * of an account the app disabled approves nothing; looking a code up and
+ * denying a login read only that it is live, on purpose: they grant nothing,
+ * so a session of a disabled account its revocation missed can still deny.
+ *
  * Approving needs more, in this order: the user's explicit statement that
  * they started this login on their own device (`startedOnMyDevice: true`;
  * a code someone sent them is the attack), fresh authentication, and the
@@ -35,7 +40,7 @@ import {
   type Runtime,
 } from './runtime';
 import type { PendingLogin } from '../../ports/device-logins';
-import { DISABLED_REASON, firstRefusal } from '../../core/hooks';
+import { firstRefusal } from '../../core/hooks';
 import type { StoredSession } from '../../ports/stores';
 import { ok, type AuthFailure, type AuthResult } from '../../shared/errors';
 import { tryFrozenView } from '../../shared/frozen';
@@ -85,12 +90,22 @@ interface Found<A> {
   readonly device: string;
 }
 
-/** The live session, the throttles, then the code: what every browser step starts with. */
-async function find<A>(r: Runtime, input: DeviceCodeInput<A>): Promise<AuthResult<Found<A>>> {
+/**
+ * The live session, the throttles, then the code: what every browser step
+ * starts with. `acting` (an approval) also refuses a session of a disabled
+ * account, before any count.
+ */
+async function find<A>(
+  r: Runtime,
+  input: DeviceCodeInput<A>,
+  acting = false,
+): Promise<AuthResult<Found<A>>> {
   const { meta } = input;
-  const live = await liveSession(r, input.session);
+  const session = await sessionOf(r, input, acting);
 
-  if (!live) return refused(r, 'session_expired', 'session_not_active', null, meta);
+  if (!session.ok) return session;
+
+  const live = session.value;
 
   // Counted before the code is compared, right or wrong, each window by one
   // atomic increment: a concurrent burst gets no more comparisons than the
@@ -116,6 +131,28 @@ async function find<A>(r: Runtime, input: DeviceCodeInput<A>): Promise<AuthResul
   if (!code || !found) return invalid(r, live.userId, meta);
 
   return ok({ live, ...found });
+}
+
+/** The live session, through `requireActingSession` when `acting`; a refusal is recorded. */
+async function sessionOf<A>(
+  r: Runtime,
+  input: DeviceCodeInput<A>,
+  acting: boolean,
+): Promise<AuthResult<StoredSession<A>>> {
+  if (!acting) {
+    const live = await liveSession(r, input.session);
+
+    return live ? ok(live) : refused(r, 'session_expired', 'session_not_active', null, input.meta);
+  }
+
+  const checked = await r.core.requireActingSession(input.session);
+
+  if (checked.ok) return ok(checked.value as StoredSession<A>);
+
+  // A session the store does not hold live names no user the row can trust.
+  const userId = checked.reason === 'session_not_active' ? null : input.session.userId;
+
+  return refused(r, checked.code, checked.reason, userId, input.meta);
 }
 
 /**
@@ -159,7 +196,7 @@ export async function approveDeviceLogin<A>(
 
   // The live session and the throttles come first, so a refusal row below
   // names a user the store vouched for, and a malformed approval counts.
-  const found = await find(r, input);
+  const found = await find(r, input, true);
 
   if (!found.ok) return found;
 
@@ -287,9 +324,6 @@ async function checkApprover<A>(
   const owner = await r.core.users.findById(live.userId);
 
   if (!owner) return refused(r, 'session_expired', 'owner_missing', live.userId, meta);
-
-  if (await r.core.isAccountDisabled(owner.id))
-    return refused(r, 'session_expired', DISABLED_REASON, live.userId, meta);
 
   // Frozen views, id and email pinned: no hook can point a later one at
   // another account or session.
