@@ -5,6 +5,7 @@ description: Mapping the tables of another TypeScript auth library onto the user
 
 import { Aside, Code } from '@astrojs/starlight/components';
 import GuideSummary from '../../../components/docs/GuideSummary.astro';
+import hashFormatsTs from '../../../../snippets/migrate/hash-formats.ts?raw';
 import importUsersTs from '../../../../snippets/migrate/import-users.ts?raw';
 import importProviderAccountsTs from '../../../../snippets/migrate/import-provider-accounts.ts?raw';
 
@@ -41,6 +42,28 @@ Two public pages say a little about their tables. This guide relies on no more t
 
 The Auth.js page does not say where a password hash is stored, and neither page states a hash format. Read the hash column and its format from your own table and the library's documentation before you plan the password.
 
+## Password hashes
+
+The shipped verifiers in `@noctcore/auth/legacy-hashes` read these formats, behind `migratingHasher`, and the sign-in that proves the password rewrites each as Argon2id:
+
+<div class="nc-stack">
+
+| Stored value | Verifier | Sample |
+| ------------ | -------- | ------ |
+| `$2a$`, `$2b$` or `$2y$` bcrypt | `bcryptVerifier()` | `fromBcrypt` |
+| `pbkdf2_sha256$` or `pbkdf2_sha512$` (Django) | `pbkdf2Verifier()` | `fromPbkdf2` |
+| `$pbkdf2-sha256$<rounds>$` (passlib) or `$pbkdf2-sha256$i=<rounds>$` (PHC), and `-sha512` | `pbkdf2Verifier()` | `fromPbkdf2` |
+| `$scrypt$ln=..,r=..,p=..$` (passlib's PHC form) or `scrypt$` (Django) | `scryptVerifier()` | `fromScrypt` |
+| `<salt hex>:<key hex>` scrypt with parameters in code (Better Auth) | `scryptVerifier({ colonHex })` | `fromBetterAuth` |
+| Any of these over an HMAC of the password (a pepper) | `hmacPepperVerifier({ inner })` | `fromPepperedBcrypt` |
+| Several of these in one column | each, in one list | `fromMixedTable` |
+
+</div>
+
+Better Auth's own code (the `password` module of `@better-auth/utils`, read at version 0.5.3) writes scrypt as `<salt hex>:<key hex>` with N 16384, r 16, p 1, a 64-byte key, the salt's hex text as the salt and the password in NFKC: that is `fromBetterAuth` below. Its documentation does not state the format, so check it against the version you run: a few rows through `hasher.recognises` and a sign-in with a known password. If your library hashed with something else, match the stored strings against the list.
+
+<Code code={hashFormatsTs} lang="ts" title="src/hasher.ts" />
+
 ## Map the tables
 
 <div class="nc-stack">
@@ -48,7 +71,7 @@ The Auth.js page does not say where a password hash is stored, and neither page 
 | The old library has | Here | Note |
 | ------------------- | ---- | ---- |
 | A user table: id, email, verified flag | The user table | Import with the sample `planImport` and `importUsers`, or map your table with `fields` or `columns`. See [From your own users table](/auth/migrate/own-users-table/). |
-| A password hash, in the user table or in a credential account row | `passwordHash` on the user | The hasher seam reads the old format. A credential account row is not a provider account: take its hash, and do not link it. |
+| A password hash, in the user table or in a credential account row | `passwordHash` on the user | A legacy verifier reads the old format: see [Password hashes](#password-hashes). A credential account row is not a provider account: take its hash, and do not link it. |
 | Account rows that name an OAuth provider and the provider's id for the person | `AuthProviderAccount`: `provider`, `subject`, `userId`, `issuer` | See [Linked provider accounts](#linked-provider-accounts). |
 | Stored OAuth tokens: access, refresh, ID token, scope, expiry | Not imported | See below. |
 | Session rows | Not imported | A forced re-login, or `adoptLegacySessions`. |
@@ -82,9 +105,9 @@ A provider account is identified by the provider and the provider's own stable i
 ## Cutover
 
 1. Import users, then provider accounts, then second factors and memberships. The old library still serves every request.
-2. Deploy the slices in the order of [Migrating an existing app](/auth/build/migrating-an-app/#build-it-slice-by-slice). Sessions and login first, with the hasher that reads the old format.
+2. Deploy the slices in the order of [Migrating an existing app](/auth/build/migrating-an-app/#build-it-slice-by-slice). Sessions and login first, with the migrating hasher that reads the old format.
 3. Users who sign in through a provider find their imported link and sign in. Users with a password sign in with the old password once, and are rewritten as Argon2id.
-4. After the window, email the accounts that never signed in a reset, delete the old branch of the hasher, remove the session wrapper if you used one, and drop the old tables.
+4. After the window, email the accounts that never signed in a reset, pass `argon2id()` as the hasher again, remove the session wrapper if you used one, and drop the old tables.
 
 ## Rollback
 
