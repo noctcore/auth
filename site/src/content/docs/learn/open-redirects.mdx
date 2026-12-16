@@ -1,0 +1,101 @@
+---
+title: Open redirects
+description: Why a returnTo or next parameter is an open redirect when passed on, and how safeReturnTo parses it against the configured origin instead of matching a pattern.
+---
+
+import { Aside, Code } from '@astrojs/starlight/components';
+import InShort from '../../../components/docs/InShort.astro';
+import openRedirectsTs from '../../../../snippets/learn/open-redirects.ts?raw';
+
+<InShort>
+  <Fragment slot="threat">
+    A `returnTo` or `next` parameter passed on as it came lets a link on your own domain end on a
+    look-alike site.
+  </Fragment>
+  <Fragment slot="rule">
+    Parse the value against the origin from config, keep only a path there or a URL on an allowed
+    origin, and send everything else to a required fallback.
+  </Fragment>
+  <Fragment slot="where">`http/return-to.ts`, called as `safeReturnTo(value, options)`.</Fragment>
+</InShort>
+
+## What goes wrong
+
+After a sign-in, a sign-out, a verification or a provider callback, an app sends the browser back to where it was. Where it was arrives in the request, as `?returnTo=/settings` or `?next=/settings`, so the attacker writes it too.
+
+**The link vouches for the attacker.** A link to `https://app.example/sign-in?returnTo=https://evil.example` is on the real domain with a real certificate. The victim signs in, and the app itself sends them to a copy of its own sign-in page that asks for the password or the second factor "again".
+
+**A pattern check misses spellings.** "Starts with `/`" lets through `//evil.example`, which a browser reads as another host. Browsers read a backslash as a slash (`/\evil.example`), drop a tab inside the value (`/<tab>/evil.example`), and resolve dot segments (`/app/..//evil.example`). A server that decodes the path once more turns an encoded slash into `//evil.example`. User info moves the host (`https://app.example@evil.example`), unicode dots spell a host (`evil。example`), and `javascript:` or `data:` runs script on the app's origin.
+
+There is no diagram on this page: the point is the list of shapes, and the table under the rule says it better.
+
+## The rule
+
+The value is parsed with the URL parser against the configured origin, and only two shapes come out.
+
+### Parse against the configured origin
+
+`safeReturnTo(value, { origin, allow, fallback })` resolves the value with the platform's URL parser against `origin`, the app's own origin from config. It never reads the `Host` or `X-Forwarded-Host` header: a request can name any host it likes there, and the helper has no request to read one from.
+
+### Two shapes pass
+
+- **A path on the origin**: one leading `/`, resolved (dot segments gone) and returned with its query and fragment, `/settings?tab=keys#new`.
+- **An absolute `http` or `https` URL**: on the origin it is returned as its path; on an origin listed in `allow` (scheme, host and port, exactly) it is returned whole.
+
+### Everything else is the fallback
+
+| Refused | Example |
+| ------- | ------- |
+| Another host, port or scheme of the app | `https://evil.example`, `http://app.example/` |
+| Protocol-relative | `//evil.example`, `///evil.example` |
+| Backslashes anywhere | `/\evil.example`, `https:\\evil.example` |
+| Control characters and surrounding space | `/<tab>/evil.example`, ` //evil.example` |
+| A path that resolves to a leading `//` | `/app/..//evil.example` |
+| An encoded slash, backslash, percent sign or control character in the path | `/%2f%2fevil.example`, `/%252f%252fevil.example` |
+| User info, even empty | `https://app.example@evil.example`, `https://@app.example/` |
+| Any scheme but `http` and `https` | `javascript:alert(document.cookie)`, `data:text/html,...`, `file:` |
+| A value with no leading `/` and no scheme | `evil.example`, `settings` |
+| A value longer than the limit | over 1024 characters |
+
+A query or a fragment may hold an encoded slash: the browser never reads a host there.
+
+### A fallback, never an error
+
+The fallback is required. A refused value, a missing one, a repeated parameter or a value that is not a string all give the fallback, so a refusal never ends on an error page that echoes the value back. The options are checked when `returnToCheck(options)` builds the check: an origin that is not a plain `http` or `https` origin, or a fallback the check would refuse, throws an `AuthConfigError` at startup.
+
+### The same check in the adapters and the OAuth plugin
+
+- **NestJS:** `@ReturnTo(options)` reads `?returnTo=` (or the `param` you name) from the raw request URL and hands the handler the checked value.
+- **tRPC:** `returnToInput(options)` is a Zod schema for a procedure's input; anything it refuses parses to the fallback, not to an input error.
+- **OAuth plugin:** the `returnTo` a flow starts with goes through the same check, paths only, before the plugin's allowlist (see [Account linking](/auth/learn/account-linking/)).
+
+<Aside type="caution" title="Redirect only to what the check returned">
+  Build the `Location` header from the returned value alone. Prepending your origin to it
+  (`${origin}${returnTo}`) breaks for a URL on an allowed origin, and appending anything after it
+  brings back the problem the check removed.
+</Aside>
+
+## In code
+
+<Code code={openRedirectsTs} lang="ts" title="open-redirects.ts" />
+
+## Where the package and the guide differ
+
+The guide has no page on open redirects. The package treats the return location as part of auth because every sign-in, sign-out and provider callback carries one, and each app writing its own check is how the spellings above slip through.
+
+## Attack tests
+
+<div class="nc-attacks">
+
+| Test | Attack | Stopped by |
+| ---- | ------ | ---------- |
+| [A207](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A207-an-open-redirect-through-a-return-location.test.ts) | An open redirect through a return location, across a table of known payloads | `http/return-to.ts`, `plugins/oauth/return-to.ts` |
+| [A136](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A136-open-redirect-through-the-oauth-return-path.test.ts) | An open redirect through the OAuth post-login return path | `plugins/oauth/return-to.ts` |
+
+</div>
+
+## Further reading
+
+- [Unvalidated Redirects and Forwards Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Unvalidated_Redirects_and_Forwards_Cheat_Sheet.html) in the OWASP Cheat Sheet Series.
+- [The URL Standard](https://url.spec.whatwg.org/), for how browsers parse backslashes, tabs and dot segments.
+- [Return locations](/auth/reference/return-to/) in the reference.

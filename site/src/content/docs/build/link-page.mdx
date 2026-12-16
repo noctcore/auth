@@ -37,7 +37,7 @@ The sample below is the reset page. The other three are the same document with a
 
 ## The page
 
-`NONCE` stands in for the per-response nonce from the headers below. The `#spec` element is JSON. Its `redirectTo`, when you set one, has to be a path on this origin. The script checks the normalized path again before it navigates, the same rule as `sameOriginPath` in the example.
+`NONCE` stands in for the per-response nonce from the headers below. The `#spec` element is JSON. Its `redirectTo`, when you set one, has to be a path on this origin. Set it from the core's [`safeReturnTo`](/auth/reference/return-to/), as the example's second-factor route does. The script checks the normalized path again before it navigates.
 
 <Code code={linkPageHtml} lang="html" title="link-page.html" />
 
