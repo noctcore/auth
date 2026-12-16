@@ -28,8 +28,8 @@ import type { CookieSpec } from '../../http/cookie';
 import { NO_SUCH_USER_ID, type StoredSession } from '../../ports/stores';
 import { describeError } from '../../shared/describe-error';
 import { ok, type AuthResult } from '../../shared/errors';
-import { sessionUserId } from '../../shared/session-shape';
 import type { RequestMeta } from '../../shared/meta';
+import { sessionUserId } from '../../shared/session-shape';
 
 export interface AuthorizeInput {
   /** The provider id. */

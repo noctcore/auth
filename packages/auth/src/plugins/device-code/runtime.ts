@@ -11,6 +11,7 @@ import type { AuthUser, StoredSession } from '../../ports/stores';
 import { fail, type AuthErrorCode, type AuthFailure } from '../../shared/errors';
 import { sameIp } from '../../shared/ip-canonical';
 import type { RequestMeta } from '../../shared/meta';
+import { unnamedSession } from '../../shared/session-shape';
 import type { GrantFlows } from '../api-keys/grants';
 
 // The plugin is written against any app's user and attribute types.
@@ -95,8 +96,7 @@ export async function liveSession<A>(
   r: Runtime,
   session: StoredSession<A> | null | undefined,
 ): Promise<StoredSession<A> | null> {
-  if (typeof session !== 'object' || session === null || typeof session.id !== 'string')
-    return null;
+  if (!session || unnamedSession(session)) return null;
 
   const live = await r.core.sessions.findActive(session.id);
 
