@@ -30,7 +30,7 @@ The guides build on [Migrating an existing app](/auth/build/migrating-an-app/). 
    | The old system holds | Here | How |
    | -------------------- | ---- | --- |
    | Users: id, email, verified flag | The user table: `id`, `email`, `emailVerified` | The user store. [Own users table](/auth/migrate/own-users-table/#map-the-columns) shows the column map. |
-   | A password hash | The user table's `passwordHash`, as it was stored | The hasher seam reads the old format and the sign-in that proves the password rewrites it as Argon2id. See [Existing password hashes](/auth/build/migrating-an-app/#existing-password-hashes). |
+   | A password hash | The user table's `passwordHash`, as it was stored | A shipped legacy verifier reads the old format and the sign-in that proves the password rewrites it as Argon2id. See [Existing password hashes](/auth/build/migrating-an-app/#existing-password-hashes). |
    | TOTP seeds and recovery codes | The two-factor store | [Moving existing TOTP users over](/auth/build/two-factor/#moving-existing-totp-users-over) |
    | Linked accounts at identity providers | The provider account store | `link`, with the provider's own id for the person. See [From another TypeScript auth library](/auth/migrate/other-typescript-libraries/#linked-provider-accounts). |
    | Sessions | Not imported | One forced re-login, or `adoptLegacySessions`. See [Switching from your own sessions](/auth/build/store-adapter/#switching-from-your-own-sessions). |
@@ -38,7 +38,7 @@ The guides build on [Migrating an existing app](/auth/build/migrating-an-app/). 
 
    </div>
 
-   Password hash formats other than the ones your own hasher reads are not built in. Built-in verifiers for imported formats are planned, tracked in [#498](https://github.com/noctcore/auth/issues/498).
+   The shipped verifiers read bcrypt (`$2a$`, `$2b$`, `$2y$`), scrypt (passlib's PHC form, Django's, and a colon-hex form such as Better Auth's), PBKDF2 with SHA-256 or SHA-512 (passlib, PHC and Django) and an HMAC-peppered form of any of them. Each guide lists them with a sample per format; another format needs a verifier of your own.
 
 2. ### Import
 
@@ -54,7 +54,7 @@ The guides build on [Migrating an existing app](/auth/build/migrating-an-app/). 
    - Sessions: the wrapper adopts an old session the first time its cookie arrives, or everyone signs in once.
    - Everything else moves in the slices of [Migrating an existing app](/auth/build/migrating-an-app/#build-it-slice-by-slice), one deploy each.
 
-   End the window on a date you chose: email the accounts that never signed in a password reset, delete the old branch of the hasher, and remove the session wrapper once `maxTtl` has passed.
+   End the window on a date you chose: email the accounts that never signed in a password reset, pass `argon2id()` as the hasher again, and remove the session wrapper once `maxTtl` has passed.
 
 4. ### Keep a way back
 
