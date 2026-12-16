@@ -9,20 +9,25 @@
 // again, a member it added while closed.
 //
 // Stopped by: core/auth-core.ts (`requireActingSession`: the session read live,
-//   then the disabled state, then freshness when asked, before anything is
-//   written), and every plugin method marked `guarded` below, which reads its
-//   session through it before its first store write. The table classifies every
-//   method of every plugin under src/plugins: a new plugin or method fails this
-//   test until it is classified, and a method left out of the guard is listed
-//   with the reason it may act for a disabled account (it only reads, or only
-//   takes away).
+//   then the disabled state, then freshness when asked; it writes nothing), and
+//   every plugin method marked `guarded` below, which reads its session through
+//   it before any store write, throttle count or audit row of its own, but the
+//   ones its case declares with a reason (a per-IP count every call makes, the
+//   OAuth callback's one-time state). The table classifies every method of
+//   every plugin under src/plugins: a new plugin or method fails this test
+//   until it is classified, a method whose input takes a session cannot be
+//   filed as taking none (a type check), and a method left out of the guard is
+//   listed with the reason it may act for a disabled account (it only reads,
+//   or only takes away).
 // Learn: Revocation races and the epoch fence (/auth/learn/revocation-races/)
 import { readdirSync } from 'node:fs';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 
 import { AuthCore } from '../../src/core/auth-core';
+import type { StoredSession } from '../../src/ports/stores';
 import {
   MemoryApiKeyStore,
+  MemoryCounterStore,
   MemoryInvitationStore,
   MemoryMembershipStore,
   MemoryProviderAccountStore,
@@ -49,12 +54,12 @@ type Rule =
   /** Takes no session of the user it acts for (a sign-in, a grant, a token, an admin call). */
   | { readonly kind: 'no-session' };
 
-const guarded: Rule = { kind: 'guarded' };
-const noSession: Rule = { kind: 'no-session' };
-const allowed = (why: string): Rule => ({ kind: 'allowed', why });
+const guarded = { kind: 'guarded' } as const satisfies Rule;
+const noSession = { kind: 'no-session' } as const satisfies Rule;
+const allowed = (why: string) => ({ kind: 'allowed', why }) as const satisfies Rule;
 
 /** Every method of every plugin's flows, by the key it is installed under. */
-const RULES: Readonly<Record<string, Readonly<Record<string, Rule>>>> = {
+const RULES = {
   apiKeys: {
     create: guarded,
     authorizeCreation: guarded,
@@ -106,13 +111,15 @@ const RULES: Readonly<Record<string, Readonly<Record<string, Rule>>>> = {
     requireStepUp: guarded,
     disable: guarded,
     regenerateRecoveryCodes: guarded,
-    status: allowed('reads the factor state only'),
-    revokeTrustedDevices: allowed('only takes trusted devices away; grants nothing'),
+    status: guarded,
+    revokeTrustedDevices: allowed(
+      'reads the session live, but lets a disabled account through: it only takes trusted devices away',
+    ),
     sweepUnenrolled: noSession,
     refreshStanding: noSession,
     readTrustedDeviceToken: noSession,
   },
-};
+} as const satisfies Readonly<Record<string, Readonly<Record<string, Rule>>>>;
 
 /** The key each plugin directory's flows are installed under. */
 const PLUGIN_KEYS: Readonly<Record<string, string>> = {
@@ -141,17 +148,26 @@ const STORES = [
   MemoryMembershipStore,
   MemoryProviderAccountStore,
   MemoryTwoFactorStore,
+  MemoryCounterStore,
 ];
 
 const READ = /^(find|list|count|get)/u;
 
+/** For a throttle count, which counter: the key without its subject (`rl:two-factor:<ip>` is `rl:two-factor`). */
+const counterOf = (store: unknown, key: unknown) =>
+  store === MemoryCounterStore && typeof key === 'string'
+    ? `(${key.split(':').slice(0, 2).join(':')})`
+    : '';
+
 /**
  * Records, in order, every `requireActingSession` call (with the id of the
- * session it was given) and every store write, until the mocks are restored.
+ * session it was given), every store write (a throttle count included) and
+ * every audit row, until the mocks are restored.
  */
 function record(): string[] {
   const events: string[] = [];
   const guard = AuthCore.prototype.requireActingSession;
+  const emit = AuthCore.prototype.emit;
 
   vi.spyOn(AuthCore.prototype, 'requireActingSession').mockImplementation(function (
     this: AuthCore<never, never>,
@@ -160,6 +176,15 @@ function record(): string[] {
     events.push(`guard:${String((args[0] as { id?: unknown } | null)?.id)}`);
 
     return guard.apply(this, args);
+  });
+
+  vi.spyOn(AuthCore.prototype, 'emit').mockImplementation(function (
+    this: AuthCore<never, never>,
+    ...args: Parameters<typeof emit>
+  ) {
+    events.push(`audit:${args[0].type}`);
+
+    return emit.apply(this, args);
   });
 
   for (const store of STORES) {
@@ -172,7 +197,7 @@ function record(): string[] {
       if (READ.test(name) || method?.constructor.name !== 'AsyncFunction') continue;
 
       vi.spyOn(proto, name).mockImplementation(function (this: unknown, ...args: unknown[]) {
-        events.push(`write:${store.name}.${name}`);
+        events.push(`write:${store.name}.${name}${counterOf(store, args[0])}`);
 
         return method.apply(this, args);
       });
@@ -201,14 +226,15 @@ async function stateOnly(
 /**
  * One guarded method, set up so that the call succeeds for an open account:
  * the session it acts with, how to write the disabled state alone, the call,
- * and the writes the flow makes on its own before it reaches the session (the
- * OAuth callback spends its one-time state first), with the reason.
+ * and, in order, every store write, throttle count and audit row the flow
+ * makes on purpose before it reaches the guard, with the reason. Anything
+ * else before the guard fails the case.
  */
 interface Case {
   readonly session: { readonly id: string };
   readonly disable: () => Promise<void>;
   readonly call: () => Promise<unknown>;
-  readonly before?: { readonly writes: readonly string[]; readonly why: string };
+  readonly before?: { readonly events: readonly string[]; readonly why: string };
 }
 
 const CASES: Readonly<Record<string, () => Promise<Case>>> = {
@@ -311,6 +337,10 @@ const CASES: Readonly<Record<string, () => Promise<Case>>> = {
       session: invited.session,
       disable: () => stateOnly(t, invited.userId),
       call: () => t.auth.invitations.accept({ session: invited.session, token, meta: meta() }),
+      before: {
+        events: ['write:MemoryCounterStore.increment(rl:invitation-ip)'],
+        why: 'every accept counts on the per-IP limit before it reads the token, a dead session too',
+      },
     };
   },
   'membership.add': async () => {
@@ -355,6 +385,10 @@ const CASES: Readonly<Record<string, () => Promise<Case>>> = {
       disable: () => stateOnly(t, user.userId),
       call: () =>
         t.auth.oauth.authorizeLink({ session: user.session, provider: 'acme', meta: meta() }),
+      before: {
+        events: ['write:MemoryCounterStore.increment(rl:oauth-authorize-ip)'],
+        why: 'every authorize call counts on the per-IP limit first, a dead session too',
+      },
     };
   },
   'oauth.callback': async () => {
@@ -378,8 +412,12 @@ const CASES: Readonly<Record<string, () => Promise<Case>>> = {
       disable: () => stateOnly(t, user.userId),
       call: () => t.finish(params, t.cookieHeader(begun.value), { session: user.session }),
       before: {
-        writes: ['write:MemoryTokenStore.consume'],
-        why: 'the callback spends its one-time state before it reads anything else',
+        events: [
+          'write:MemoryCounterStore.increment(rl:oauth-callback-ip)',
+          'write:MemoryTokenStore.consume',
+          'write:MemoryCounterStore.increment(rl:oauth-account)',
+        ],
+        why: 'every callback counts on the per-IP limit, spends its one-time state and counts on the provider identity limit before it reads the session',
       },
     };
   },
@@ -422,6 +460,10 @@ const CASES: Readonly<Record<string, () => Promise<Case>>> = {
       session,
       disable: () => stateOnly(t, session.userId),
       call: () => t.auth.twoFactor.enroll({ session, meta: meta() }),
+      before: {
+        events: ['write:MemoryCounterStore.increment(rl:two-factor)'],
+        why: 'every call counts on the per-IP limit first, a dead session too',
+      },
     };
   },
   'twoFactor.confirmEnrollment': async () => {
@@ -437,6 +479,10 @@ const CASES: Readonly<Record<string, () => Promise<Case>>> = {
       session,
       disable: () => stateOnly(t, session.userId),
       call: () => t.auth.twoFactor.confirmEnrollment({ session, code, meta: meta() }),
+      before: {
+        events: ['write:MemoryCounterStore.increment(rl:two-factor)'],
+        why: 'every call counts on the per-IP limit first, a dead session too',
+      },
     };
   },
   'twoFactor.stepUp': async () => {
@@ -452,6 +498,10 @@ const CASES: Readonly<Record<string, () => Promise<Case>>> = {
           proof: { kind: 'totp', code: t.codeFor(secret) },
           meta: meta(),
         }),
+      before: {
+        events: ['write:MemoryCounterStore.increment(rl:two-factor)'],
+        why: 'every call counts on the per-IP limit first, a dead session too',
+      },
     };
   },
   'twoFactor.requireStepUp': async () => {
@@ -474,6 +524,16 @@ const CASES: Readonly<Record<string, () => Promise<Case>>> = {
       call: () => t.auth.twoFactor.disable({ session, meta: meta() }),
     };
   },
+  'twoFactor.status': async () => {
+    const t = twoFactorApp();
+    const { session } = await t.enrolled();
+
+    return {
+      session,
+      disable: () => stateOnly(t, session.userId),
+      call: () => t.auth.twoFactor.status(session),
+    };
+  },
   'twoFactor.regenerateRecoveryCodes': async () => {
     const t = twoFactorApp();
     const { session } = await t.enrolled();
@@ -486,15 +546,11 @@ const CASES: Readonly<Record<string, () => Promise<Case>>> = {
   },
 };
 
-/** The store writes among `events`, but those the case makes on its own before the session. */
-function writesIn(scenario: Case, events: readonly string[]): string[] {
-  const own = new Set(scenario.before?.writes ?? []);
-
-  return events.filter((event) => event.startsWith('write:') && !own.has(event));
-}
+const isWrite = (event: string) => event.startsWith('write:');
+const isWriteOrAudit = (event: string) => isWrite(event) || event.startsWith('audit:');
 
 /** Every plugin's flows, from an app with that plugin installed. */
-async function installedFlows(): Promise<Record<string, object>> {
+async function installedFlows() {
   const keys = apiKeyApp();
   const device = deviceApp();
   const invites = invitationApp();
@@ -511,6 +567,50 @@ async function installedFlows(): Promise<Record<string, object>> {
     twoFactor: factors.auth.twoFactor,
   };
 }
+
+type Flows = Awaited<ReturnType<typeof installedFlows>>;
+
+/** Whether one argument type is a session, or an input object with a `session`. */
+type SessionArg<T> =
+  T extends Omit<StoredSession, 'attributes'>
+    ? true
+    : T extends object
+      ? 'session' extends keyof T
+        ? true
+        : false
+      : false;
+
+/** Whether any argument of a flows method takes a session. */
+type TakesSession<F> = F extends (...args: infer P) => unknown
+  ? true extends SessionArg<P[number]>
+    ? true
+    : false
+  : false;
+
+/** The methods of `R` classified as `K`. */
+type Classified<R, K> = { [M in keyof R]: R[M] extends { readonly kind: K } ? M : never }[keyof R];
+
+/** Methods filed as `no-session` whose input names a session, as `plugin.method`. */
+type MisfiledNoSession = {
+  [P in keyof typeof RULES & keyof Flows]: {
+    [M in Classified<(typeof RULES)[P], 'no-session'> & keyof Flows[P]]: TakesSession<
+      Flows[P][M]
+    > extends true
+      ? `${P}.${M & string}`
+      : never;
+  }[Classified<(typeof RULES)[P], 'no-session'> & keyof Flows[P]];
+}[keyof typeof RULES & keyof Flows];
+
+/** Methods filed as `guarded` or `allowed` whose input takes no session, as `plugin.method`. */
+type MisfiledSession = {
+  [P in keyof typeof RULES & keyof Flows]: {
+    [M in Classified<(typeof RULES)[P], 'guarded' | 'allowed'> & keyof Flows[P]]: TakesSession<
+      Flows[P][M]
+    > extends true
+      ? never
+      : `${P}.${M & string}`;
+  }[Classified<(typeof RULES)[P], 'guarded' | 'allowed'> & keyof Flows[P]];
+}[keyof typeof RULES & keyof Flows];
 
 const GUARDED = Object.entries(RULES).flatMap(([plugin, methods]) =>
   Object.entries(methods)
@@ -531,13 +631,35 @@ describe('A213: a plugin write for the user of a session that skips the acting-u
     expect(dirs).toEqual(Object.keys(PLUGIN_KEYS).sort());
   });
 
+  it('classifies the same plugins in the key map, the rules and the installed apps', async () => {
+    const flows: Record<string, unknown> = await installedFlows();
+    const keys = Object.values(PLUGIN_KEYS).sort();
+
+    expect(Object.keys(RULES).sort()).toEqual(keys);
+    expect(Object.keys(flows).sort()).toEqual(keys);
+
+    // Each plugin's flows are installed and have methods to classify.
+    for (const key of keys) {
+      const installed = flows[key];
+
+      expect({ [key]: typeof installed }).toEqual({ [key]: 'object' });
+      expect({ [key]: methodsOf(installed as object).length > 0 }).toEqual({ [key]: true });
+    }
+  });
+
   it('classifies every method each plugin installs', async () => {
-    const flows = await installedFlows();
+    const flows: Record<string, object> = await installedFlows();
+    const rules: Record<string, object> = RULES;
 
     for (const key of Object.values(PLUGIN_KEYS))
       expect({ [key]: methodsOf(flows[key] ?? {}) }).toEqual({
-        [key]: Object.keys(RULES[key] ?? {}).sort(),
+        [key]: Object.keys(rules[key] ?? {}).sort(),
       });
+  });
+
+  it('files a method as no-session only when its input names no session', () => {
+    expectTypeOf<MisfiledNoSession>().toEqualTypeOf<never>();
+    expectTypeOf<MisfiledSession>().toEqualTypeOf<never>();
   });
 
   it('gives every method left out of the guard its reason, and every guarded one a case', () => {
@@ -570,7 +692,9 @@ describe('A213: a plugin write for the user of a session that skips the acting-u
       const guardAt = events.indexOf(`guard:${scenario.session.id}`);
 
       expect(guardAt).toBeGreaterThanOrEqual(0);
-      expect(writesIn(scenario, events.slice(0, guardAt))).toEqual([]);
+      expect(events.slice(0, guardAt).filter(isWriteOrAudit)).toEqual(
+        scenario.before?.events ?? [],
+      );
     },
   );
 
@@ -594,8 +718,10 @@ describe('A213: a plugin write for the user of a session that skips the acting-u
         reason: 'disabled_account',
       });
 
+      // Only the writes the case declares before the guard; the refusal's
+      // own audit row is not a write for the account.
       expect(events).toContain(`guard:${scenario.session.id}`);
-      expect(writesIn(scenario, events)).toEqual([]);
+      expect(events.filter(isWrite)).toEqual((scenario.before?.events ?? []).filter(isWrite));
     },
   );
 });
