@@ -3,13 +3,15 @@
  * package never writes bcrypt.
  *
  * bcrypt reads at most 72 bytes of a password and many implementations stop
- * at the first NUL byte, so a longer password, or one with a NUL, would
- * verify when only its start is right. This verifier refuses both instead:
- * it still runs the full key schedule (so the refusal takes as long as a real
- * check) and then answers false whatever the result.
+ * at the first NUL byte, so a password of 72 bytes or more, or one with a
+ * NUL, would verify for anyone who knows only its start. This verifier
+ * refuses both instead: it still runs the full key schedule (so the refusal
+ * takes as long as a real check) and then answers false whatever the result.
  *
  * Pure JavaScript (Blowfish's expensive key schedule, Provos and Mazieres,
- * 1999), so it runs on every runtime the core runs on, workers included.
+ * 1999), so it runs on every runtime the core runs on, workers included. The
+ * schedule runs in slices with a macrotask between them, so a verify never
+ * holds the event loop for more than a few milliseconds at a time.
  */
 import { PI_HEX } from './blowfish-pi';
 import { BCRYPT_BASE64, decodeRadix64, encodeRadix64, utf8 } from './encoding';
@@ -21,16 +23,30 @@ import { AuthConfigError } from '../shared/errors';
 export interface BcryptVerifierOptions {
   /**
    * The highest cost (log2 of the rounds) a stored hash may carry. A hash
-   * above it is not recognised, so a row with an absurd cost cannot stall a
-   * sign-in. Default 15, at most 31.
+   * above it is not recognised, and is refused after the work of an unknown
+   * address instead. Default 12, the highest default of the common bcrypt
+   * writers (Laravel, Django, Devise, PHP 8.4); each step doubles the CPU a
+   * sign-in costs. At most 31.
    */
   readonly maxCost?: number;
 }
 
-/** bcrypt keys Blowfish with at most 72 bytes; a longer password is refused, never truncated. */
-export const BCRYPT_MAX_PASSWORD_BYTES = 72;
+/**
+ * The longest password bcrypt tells apart from others, in UTF-8 bytes: it
+ * keys Blowfish with 72 bytes, the last of them the closing NUL for a
+ * 71-byte password, so a password of 72 bytes or more is refused.
+ */
+export const BCRYPT_MAX_PASSWORD_BYTES = 71;
 
-const DEFAULT_MAX_COST = 15;
+/** The bytes bcrypt keys Blowfish with. */
+const KEY_BYTES = 72;
+const DEFAULT_MAX_COST = 12;
+/**
+ * Expensive rounds per slice of the key schedule. One round is two key
+ * expansions (about 0.08 ms in a JIT), so a slice holds the event loop for
+ * about 2.5 ms.
+ */
+const ROUNDS_PER_SLICE = 32;
 const MIN_COST = 4;
 const FORMAT = /^\$2[aby]\$(\d{2})\$([./A-Za-z0-9]{22})([./A-Za-z0-9]{31})$/u;
 
@@ -185,15 +201,35 @@ class Cycle {
   }
 }
 
+/**
+ * Hands the event loop back with a macrotask: other requests and timers run
+ * before the next slice. `setImmediate` where it runs after pending I/O and
+ * timers (Node, Bun, workerd with `nodejs_compat`), else `setTimeout(0)`.
+ * Deno has `setImmediate` but runs it ahead of its timers (a 0 ms interval
+ * waited 125 ms during a cost 12 verify, measured), so Deno takes `setTimeout`.
+ */
+function yieldToEventLoop(): Promise<void> {
+  const host = globalThis as { Deno?: unknown; setImmediate?: (callback: () => void) => unknown };
+
+  return new Promise((resolve) => {
+    if (typeof host.setImmediate === 'function' && host.Deno === undefined)
+      host.setImmediate(resolve);
+    else setTimeout(resolve, 0);
+  });
+}
+
 /** The 31-character digest bcrypt stores for `key` (with its NUL), `salt` and `cost`. */
-function digestOf(key: Uint8Array, salt: Uint8Array, cost: number): string {
+async function digestOf(key: Uint8Array, salt: Uint8Array, cost: number): Promise<string> {
   const keyCycle = new Cycle(key);
   const saltCycle = new Cycle(salt);
   const blowfish = new Blowfish();
+  const rounds = 2 ** cost;
 
   blowfish.expand(keyCycle, saltCycle);
 
-  for (let round = 0; round < 2 ** cost; round++) {
+  for (let round = 0; round < rounds; round++) {
+    if (round > 0 && round % ROUNDS_PER_SLICE === 0) await yieldToEventLoop();
+
     blowfish.expand(keyCycle.reset(), null);
     blowfish.expand(saltCycle.reset(), null);
   }
@@ -203,28 +239,29 @@ function digestOf(key: Uint8Array, salt: Uint8Array, cost: number): string {
 }
 
 /**
- * The key bcrypt hashes: the UTF-8 bytes and a closing NUL, cut at 72 bytes
- * (a password of exactly 72 bytes loses only the NUL, as in every bcrypt).
- * `refused` is set for a password bcrypt cannot tell apart from another.
+ * The key bcrypt hashes: the UTF-8 bytes and a closing NUL, cut at 72 bytes.
+ * `refused` is set for a password bcrypt cannot tell apart from another: 72
+ * bytes or more (the NUL, or more, is cut, so every password with the same
+ * first 72 bytes has the same key) or one with a NUL (C bcrypt stops there).
  */
 function keyFor(password: string): { key: Uint8Array; refused: boolean } {
   const bytes = utf8(password);
   const refused = bytes.length > BCRYPT_MAX_PASSWORD_BYTES || bytes.includes(0);
-  const key = new Uint8Array(Math.min(bytes.length, BCRYPT_MAX_PASSWORD_BYTES) + 1);
+  const key = new Uint8Array(Math.min(bytes.length, KEY_BYTES) + 1);
 
-  key.set(bytes.subarray(0, BCRYPT_MAX_PASSWORD_BYTES));
+  key.set(bytes.subarray(0, KEY_BYTES));
 
-  return { key: key.subarray(0, BCRYPT_MAX_PASSWORD_BYTES), refused };
+  return { key: key.subarray(0, KEY_BYTES), refused };
 }
 
-function check(stored: unknown, password: unknown, maxCost: number): boolean {
+async function check(stored: unknown, password: unknown, maxCost: number): Promise<boolean> {
   const parsed = typeof stored === 'string' ? parse(stored, maxCost) : undefined;
 
   if (!parsed || typeof password !== 'string') return false;
 
   const { key, refused } = keyFor(password);
   // The full work even for a refused password, so a refusal takes as long as a check.
-  const digest = digestOf(key, parsed.salt, parsed.cost);
+  const digest = await digestOf(key, parsed.salt, parsed.cost);
 
   return bytesEqual(utf8(digest), utf8(parsed.digest)) && !refused;
 }
@@ -235,8 +272,14 @@ function check(stored: unknown, password: unknown, maxCost: number): boolean {
  * (`$2x$`, `$2$`, a salt or digest that is not the one canonical spelling, a
  * cost outside 4 to `maxCost`) is not recognised.
  *
- * A password longer than 72 bytes in UTF-8, or one that holds a NUL, never
- * verifies: bcrypt would only have looked at the start of it.
+ * A password of 72 bytes or more in UTF-8, or one that holds a NUL, never
+ * verifies: bcrypt cannot tell it from every other password with the same
+ * first 72 bytes (or the same bytes before the NUL). Users whose old
+ * password was that long reset it.
+ *
+ * Each verify runs 2^cost rounds of Blowfish's key schedule in JavaScript
+ * (cost 12: about 0.3 s of CPU, measured on Bun and Deno), in slices that
+ * yield to the event loop, so other requests go on while it runs.
  *
  * Guide: Build, "Migrating an existing app".
  */
@@ -253,6 +296,6 @@ export function bcryptVerifier(options?: BcryptVerifierOptions | null): LegacyHa
     name: 'bcrypt',
     maxPasswordBytes: BCRYPT_MAX_PASSWORD_BYTES,
     recognises: (stored) => typeof stored === 'string' && parse(stored, maxCost) !== undefined,
-    verify: (stored, password) => Promise.resolve(check(stored, password, maxCost)),
+    verify: (stored, password) => check(stored, password, maxCost),
   };
 }
