@@ -20,8 +20,14 @@
  * Guide: Learn, "Second factors".
  */
 import { checkProof, type SecondFactorProof } from './proofs';
-import { factorAccount, limitIp, refused, unguardedAccount, type Runtime } from './runtime';
-import { DISABLED_REASON } from '../../core/hooks';
+import {
+  actingSession,
+  factorAccount,
+  limitIp,
+  refused,
+  unguardedAccount,
+  type Runtime,
+} from './runtime';
 import type { StoredSession } from '../../ports/stores';
 import { fail, ok, type AuthResult } from '../../shared/errors';
 import type { RequestMeta } from '../../shared/meta';
@@ -58,18 +64,15 @@ export async function requireStepUp<A>(
   runtime: Runtime,
   session: StoredSession<A>,
 ): Promise<AuthResult<void>> {
-  const live = await runtime.core.requireFreshLiveSession(session);
+  // A session of a disabled account (one its revocation missed) passes no
+  // step-up: it cannot remove the factor or take new recovery codes.
+  const live = await runtime.core.requireActingSession(session, { fresh: true });
 
   if (!live.ok) return live;
 
-  // A session of a disabled account (one its revocation missed) passes no
-  // step-up: it cannot remove the factor or take new recovery codes.
-  if (await runtime.core.isAccountDisabled(session.userId))
-    return fail('session_expired', DISABLED_REASON);
+  const factor = await runtime.store.findFactor(live.value.userId);
 
-  const factor = await runtime.store.findFactor(session.userId);
-
-  if (factor?.confirmed !== true || (await hasStepUp(runtime, session))) return ok();
+  if (factor?.confirmed !== true || (await hasStepUp(runtime, live.value))) return ok();
 
   return fail('second_factor_required', 'step_up_required');
 }
@@ -154,24 +157,16 @@ export async function stepUp<A>(
   runtime: Runtime,
   input: { session: StoredSession<A>; proof: SecondFactorProof; meta: RequestMeta },
 ): Promise<AuthResult<{ expiresAt: number }>> {
-  const { session, meta } = input;
+  const { meta } = input;
   const limited = await limitIp(runtime, meta);
 
   if (limited) return limited;
 
-  const live = await runtime.core.sessions.findActive(session.id);
+  const live = await actingSession(runtime, input.session, meta, false);
 
-  if (live?.userId !== session.userId) return fail('session_expired', 'session_not_active');
+  if (!live.ok) return live;
 
-  if (await runtime.core.isAccountDisabled(session.userId))
-    return refused(
-      runtime,
-      'two_factor.refused',
-      'session_expired',
-      DISABLED_REASON,
-      session.userId,
-      meta,
-    );
+  const session = live.value;
 
   const check = await checkProof(runtime, {
     userId: session.userId,

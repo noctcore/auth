@@ -7,7 +7,7 @@
 //
 // Stopped by: plugins/two-factor/step-up.ts (a proof per session id, with an expiry on the
 //   server clock, 10 minutes by default; checked together with fresh authentication read
-//   from the live session in the store, core/auth-core.ts `requireFreshLiveSession`; a
+//   from the live session in the store, core/auth-core.ts `requireActingSession`; a
 //   re-issued session starts without one), plugins/two-factor/challenge.ts (a trusted
 //   device records none), flows/password-change.ts (the hooks and the write read frozen
 //   views of the user and the session, so two hooks cannot point the check elsewhere).
