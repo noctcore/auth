@@ -63,7 +63,8 @@ export interface InvitationsOptions {
   /**
    * Check `authorize` for the inviter again on accept, with the invitation's
    * scope, address and payload. Default true: an inviter who lost the right
-   * (or the account) since sending leaves nothing acceptable behind.
+   * (or the account) since sending leaves nothing acceptable behind. An
+   * inviter the app disabled (`auth.accounts.disable`) is refused either way.
    */
   readonly recheckInviter?: boolean;
   /**
