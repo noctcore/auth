@@ -29,6 +29,34 @@ export type WithPasswordHash<U> = U & { readonly passwordHash: string | null };
  */
 export type EmailChangeResult = 'changed' | 'taken' | 'stale';
 
+/**
+ * A closed account, as `UserStore.disableAccount` stores it and
+ * `findDisabled` reads it back. Admin data: `reason` and `actor` reach the
+ * audit row and `auth.accounts.status`, never a client.
+ */
+export interface DisabledAccount {
+  /** When the account was disabled, in ms since the epoch. */
+  readonly disabledAt: number;
+  /** The app's own reason code (`banned`, `fraud_hold`, `dormant`). */
+  readonly reason: string;
+  /** Who disabled it (an admin's id), or null when no one was named. */
+  readonly actor: string | null;
+}
+
+/**
+ * What `UserStore.disableAccount` did: `disabled` when this call wrote the
+ * state; `already` when the account was disabled before (nothing written,
+ * the first state kept); `missing` when there is no live user.
+ */
+export type DisableAccountResult = 'disabled' | 'already' | 'missing';
+
+/**
+ * What `UserStore.enableAccount` did: `enabled` when this call cleared the
+ * state; `already` when the account was not disabled; `missing` when there
+ * is no live user.
+ */
+export type EnableAccountResult = 'enabled' | 'already' | 'missing';
+
 export interface UserStore<U extends AuthUser = AuthUser> {
   /**
    * Live users only: a soft-deleted user is not found. Must match the address
@@ -84,6 +112,27 @@ export interface UserStore<U extends AuthUser = AuthUser> {
       readonly clearPassword?: boolean;
     },
   ): Promise<EmailChangeResult>;
+  /**
+   * The account's disabled state, or null when it is enabled, missing or
+   * soft-deleted. Read after every `disableAccount` that resolved, never
+   * from a cache or a lagging replica: the flows read it after the
+   * revocation epoch, and `auth.accounts.disable` writes it before the epoch
+   * moves, so a sign-in that read it before the write is ended at mint by
+   * the epoch fence and one that reads it after is refused. The disabled
+   * state methods are optional, all three or none: `auth.accounts` needs
+   * them and throws `AuthConfigError` without them.
+   */
+  findDisabled?(id: string): Promise<DisabledAccount | null>;
+  /**
+   * Writes the disabled state only while the account is enabled, in one
+   * statement (a compare-and-set): of concurrent calls exactly one gets
+   * `disabled`, the others `already`, and the first state stays. Never on a
+   * missing or soft-deleted user. Reads by id or address still find a
+   * disabled user: the flows refuse it themselves.
+   */
+  disableAccount?(id: string, state: DisabledAccount): Promise<DisableAccountResult>;
+  /** Clears the disabled state, in one statement. */
+  enableAccount?(id: string): Promise<EnableAccountResult>;
 }
 
 export interface StoredSession<A = unknown> {
