@@ -422,6 +422,13 @@ const ROUNDS = 5;
  * is read at once, by every connection. The fence holds when no sign-in
  * holds a live session once the disable returned, every session left in
  * the store sits behind the user's epoch, and a sign-in after it is refused.
+ *
+ * This proves the store half only: the read order here is a copy of the
+ * core's, not the core's own code (`src/testing` may not import `createAuth`,
+ * and the layering rule stays as it is). That the core reads the epoch before
+ * the disabled state, mints on that epoch and reads the state again after
+ * admission is proven through `createAuth` in
+ * `tests/flows/login-mint-fence.test.ts`, which fails when either is removed.
  */
 async function mintFence(
   store: UserStore,
