@@ -68,14 +68,21 @@ describe('accounts.disable', () => {
 
     expect(late).toHaveLength(0);
 
-    const again = await t.auth.accounts.disable({ userId: t.userId, reason: 'dormant' });
+    const again = await t.auth.accounts.disable({
+      userId: t.userId,
+      reason: 'dormant',
+      actor: 'admin_9',
+    });
 
     expect(again).toEqual({ result: 'already' });
 
-    // The repeat's row records the state that holds, not the repeat's reason.
+    // The repeat's row records the state that holds, and who ran the repeat
+    // and why apart from it.
     expect(t.audit.events.filter((e) => e.type === 'account.disabled')).toEqual([
       expect.objectContaining({ data: { reason: 'banned' } }),
-      expect.objectContaining({ data: { reason: 'banned', repeat: true } }),
+      expect.objectContaining({
+        data: { reason: 'banned', repeat: true, repeatReason: 'dormant', repeatBy: 'admin_9' },
+      }),
     ]);
 
     expect(await t.auth.accounts.status(t.userId)).toMatchObject({ reason: 'banned' });
@@ -112,9 +119,35 @@ describe('accounts.disable', () => {
     expect(t.audit.events.filter((e) => e.type === 'account.disabled')).toEqual([
       expect.objectContaining({
         userId: t.userId,
-        data: { reason: 'banned', actor: 'admin_7', repeat: true },
+        data: { reason: 'banned', actor: 'admin_7', repeat: true, repeatReason: 'dormant' },
       }),
     ]);
+  });
+
+  it('a repeat whose read of the kept state fails says so and claims no kept reason', async () => {
+    const t = await signedIn();
+
+    await t.auth.accounts.disable({ userId: t.userId, reason: 'banned', actor: 'admin_7' });
+
+    const find = t.stores.users.findDisabled.bind(t.stores.users);
+
+    t.stores.users.findDisabled = async () => {
+      throw new Error('connection reset');
+    };
+
+    expect(
+      await t.auth.accounts.disable({ userId: t.userId, reason: 'dormant', actor: 'admin_9' }),
+    ).toEqual({ result: 'already' });
+
+    t.stores.users.findDisabled = find;
+
+    expect(t.audit.events.filter((e) => e.type === 'account.disabled')[1]).toMatchObject({
+      data: { repeat: true, keptUnread: true, repeatReason: 'dormant', repeatBy: 'admin_9' },
+    });
+
+    expect(t.audit.events.filter((e) => e.type === 'account.disabled')[1]?.data).not.toHaveProperty(
+      'reason',
+    );
   });
 
   it('answers missing for no such user and runs nothing', async () => {
