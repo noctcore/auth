@@ -85,16 +85,18 @@
 // code; "a hook refusal" on the page). Anything it cannot follow there is
 // reported as unpaired, and the tests fail on it: a callback, a list it
 // cannot name, an interface method no class implements, a string of a type
-// that is not made of literals, a failure behind a type parameter,
-// `unknown`, `any` or `object`, a loop variable (`for (let x of list)`) or a
+// that is not made of literals, a failure behind a type parameter (also
+// awaited, as in `Promise<T>`), `unknown`, `any` or `object`, a loop variable (`for (let x of list)`) or a
 // `let` never given a value, and a spread of hooks that is no literal
 // written in place. A template part it cannot follow matches anything, as
 // above. The one reviewed exception is RECODED_BY_EVERY_CALLER: its calls
 // are listed (`recodedCalls`), and each caller must hold the result in a
 // `const` and read its reason only after fixed text in a template, or it is
 // unpaired. Not checked: that a failure written with a code ever reaches the
-// client with that code, and a failure handed on through a type with no
-// `code` and `reason` (a cast from `object`, as above). The fixtures in
+// client with that code, a failure handed on through a type with no
+// `code` and `reason` (a cast from `object`, as above), and a failure object
+// literal built where no failure is expected (held in an untyped `const`,
+// then returned): its code is not paired. The fixtures in
 // reason-walk/pairs/ are the shapes it follows or must report.
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -1028,12 +1030,16 @@ function pairReasons(inputs: PairInputs): { pairs: ReasonPair[]; unpaired: strin
       (t) => t.getProperty('code') !== undefined && t.getProperty('reason') !== undefined,
     );
 
-  /** Whether `type` (or a member of it) is a type parameter, `unknown`, `any` or `object`. */
+  /**
+   * Whether `type` (or a member of it, once awaited) is a type parameter, a
+   * conditional type such as `Awaited<T>`, `unknown`, `any` or `object`.
+   */
   const opaque = (type: ts.Type): boolean =>
-    membersOf(type).some(
+    membersOf(checker.getAwaitedType(type) ?? type).some(
       (t) =>
         (t.flags &
           (ts.TypeFlags.TypeParameter |
+            ts.TypeFlags.Conditional |
             ts.TypeFlags.Unknown |
             ts.TypeFlags.Any |
             ts.TypeFlags.NonPrimitive)) !==

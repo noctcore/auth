@@ -339,6 +339,7 @@ describe('A211: telling the causes of a refusal apart through its translated mes
           'unpaired-let-loop-failure.ts',
           'unpaired-let-loop-reason.ts',
           'unpaired-generic-wrapper.ts',
+          'unpaired-generic-async-wrapper.ts',
         ]),
       );
 
