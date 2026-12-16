@@ -245,7 +245,7 @@ describe('A211: telling the causes of a refusal apart through its translated mes
           .map((name) => join(PAIRS, name)),
       );
 
-      // The source: every failure is paired, and a reason the walk can name
+      // The source: every failure the walk follows is paired, and a reason the walk can name
       // is never left at a code it cannot (only an app hook's own refusal is).
       const source = walk.pairs.filter(
         (pair) => !pair.at.startsWith('tests/') && !pair.reason?.at.startsWith('tests/'),
@@ -324,7 +324,7 @@ describe('A211: telling the causes of a refusal apart through its translated mes
       for (const [name, pairs] of Object.entries(expected))
         expect(new Set(fixture(name)), name).toEqual(new Set(pairs));
 
-      // A failure the walk cannot follow is reported, never skipped.
+      // Each shape the header lists as unfollowable is reported, never skipped.
       const reported = new Set(
         walk.unpaired
           .filter((at) => at.startsWith(FIXTURES))

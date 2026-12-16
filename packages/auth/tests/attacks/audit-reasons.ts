@@ -1008,7 +1008,8 @@ function returnsOf(fn: FunctionLike): ts.Expression[] {
 }
 
 /**
- * Pairs every failure and hook refusal the source writes with the result
+ * Pairs each failure and hook refusal the source writes that it follows (see
+ * the header for what it does not) with the result
  * code it is answered under: the code it is written with, and the code of
  * every failure or refusal built from it (`fail(code, x.reason)`, or a code
  * read from another failure). A failure read from a call is followed into
