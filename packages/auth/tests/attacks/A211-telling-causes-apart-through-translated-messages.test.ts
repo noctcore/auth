@@ -19,12 +19,15 @@
 //   one message; `messageFor` answers `internal` for any other string, never
 //   the string itself), shared/errors.ts (`externalReason` keeps a
 //   provider's reason only when it is not spelled like a code), and the
-//   reasons themselves, each spelled apart from every code (walked from the
+//   reasons themselves, spelled apart from every code (checked from the
 //   source types of the package and the tRPC, NestJS and Next.js adapters
-//   by audit-reasons.ts: every reason given where a failure, a hook
-//   refusal or an audit event is built, through a fail or refuse call or an
-//   object literal; a reason written after the object is built, or spread
-//   in from a record with an index signature inside a cast, is not followed).
+//   by audit-reasons.ts: it follows the reasons in fail and refuse calls
+//   and in object literals written, returned, passed or cast where a
+//   failure, a hook refusal or an audit event is expected, and fails on any
+//   of those it cannot resolve; it does not follow a value that reaches
+//   those types from a type without `reason` (a cast from `object`, a record
+//   or a narrower type), unless that value is such an object literal, nor a
+//   reason changed after the object is built).
 // Learn: Enumeration (/auth/learn/enumeration/)
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -149,7 +152,7 @@ describe('A211: telling the causes of a refusal apart through its translated mes
   );
 
   it.skipIf(!hasLocalFilesAndSockets)(
-    'spells no audit reason like a code, computed reasons included, so each one answers internal',
+    'spells no audit reason the walk follows like a code, so each one answers internal',
     { timeout: 60_000 },
     async () => {
       // Loads the TypeScript compiler, so only where the files are readable.
