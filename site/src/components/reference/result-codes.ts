@@ -10,8 +10,11 @@
  * no row, and site/scripts/result-codes.test.ts fails when a row names an
  * audit reason the walk of attack A211 does not pair with its code, or
  * misses one it does (read from the source types: the code a failure is
- * written with, and every code a flow re-codes it to). No reason is spelled
- * like a code.
+ * written with, and every code a flow re-codes it to). The walk's pairs are
+ * an over-approximation: the test leaves out a reviewed list of pairs no
+ * path answers (NOT_ANSWERED), and a row may not name them. A `<...>` part
+ * may only match reasons the walk pairs with the row's code. No reason is
+ * spelled like a code.
  *
  * Adding a code to the catalogue is a one-place change in the package; the
  * build then asks for its row here.
@@ -42,7 +45,7 @@ export const troubleshooting = {
   },
   invalid_token: {
     reasons:
-      '`unknown_token`, `expired_token`, `already_spent`, `malformed_token`, `user_missing`, `disabled_account`, `verification_<cause>`, `email_change_<cause>`, `email_revert_<cause>`, `reset_<cause>`, `reset_code_<cause>`, `grant_<cause>`, `enroll_challenge`, `invalid_api_key`, `api_key_expired`, `api_key_missing`, `key_in_<where>`, `key_id_taken`, `owner_missing`, `owner_inactive`, `user_code_invalid`, `invitation_email_invalid`, `inviter_disabled`, `inviter_not_allowed`',
+      '`unknown_token`, `expired_token`, `already_spent`, `malformed_token`, `user_missing`, `disabled_account`, `verification_expired`, `verification_unknown`, `verification_consumed`, `verification_exhausted`, `verification_mismatch`, `verification_address_changed`, `verification_disabled_account`, `verification_user_<cause>`, `verification_write_refused`, `email_change_expired`, `email_change_unknown`, `email_change_consumed`, `email_change_exhausted`, `email_change_mismatch`, `email_change_stale`, `email_change_address_changed`, `email_revert_expired`, `email_revert_unknown`, `email_revert_consumed`, `email_revert_exhausted`, `email_revert_mismatch`, `email_revert_stale`, `email_revert_address_moved`, `reset_expired`, `reset_unknown`, `reset_consumed`, `reset_exhausted`, `reset_mismatch`, `reset_user_<cause>`, `reset_disabled_account`, `reset_address_missing`, `reset_address_changed`, `reset_email_revert_lockout`, `reset_lost_race_<state>`, `reset_write_failed`, `reset_write_refused`, `reset_code_<cause>`, `grant_<cause>`, `enroll_challenge`, `invalid_api_key`, `api_key_expired`, `api_key_missing`, `key_in_<where>`, `key_id_taken`, `owner_missing`, `owner_inactive`, `user_code_invalid`, `invitation_email_invalid`, `inviter_disabled`, `inviter_not_allowed`',
     cause:
       'A code, link or grant that is unknown, expired, used, replaced by a newer one or out of guesses, or whose account changed since it was made (another address, disabled, gone); or an API key that does not check out. A reason that starts with a flow (`verification_`, `reset_`, `email_change_`) names the cause after it.',
     fix: 'Ask for a new code or link; see [A code or link is refused](#invalid-token).',
@@ -98,7 +101,7 @@ export const troubleshooting = {
     fix: 'Send the user through email verification first.',
   },
   account_locked: {
-    reasons: '`locked`, `permanently_locked`, `account_ip_budget`, `device_budget`',
+    reasons: '`locked`, `permanently_locked`, `device_budget`',
     cause:
       'Only with `throttle.lockout.revealLocked` at login (known and unknown addresses alike), or a permanently locked account at a provider sign-in.',
     fix: 'Wait for `retryAfterSeconds`, reset the password, or clear the lock with `auth.lockout.clear`; see [A locked account](#locked-account).',
@@ -121,7 +124,7 @@ export const troubleshooting = {
   },
   rate_limited: {
     reasons:
-      "`rate_limited:<door>`, and the plugins' `rate_limited:api-key-<door>`, `rate_limited:device-<door>`, `rate_limited:oauth-<door>`; `reset_rate_limited:<door>` for a second-factor limit behind a password reset",
+      "`rate_limited:<door>`, and the plugins' `rate_limited:api-key-<door>`, `rate_limited:device-<door>`, `rate_limited:oauth-<door>`; `reset_rate_limited:two-factor` for the second-factor limit behind a password reset",
     cause:
       'A door limit or a plugin limit is spent for this client or this account; a shared proxy address spends one budget for everyone.',
     fix: 'Wait for `retryAfterSeconds`; if everyone is limited together, see [Wrong client IP behind a proxy](#wrong-client-ip).',
@@ -141,16 +144,16 @@ export const troubleshooting = {
   },
   second_factor_required: {
     reasons:
-      '`step_up_required`, `second_factor_required:<via>`, `<action>_second_factor_missing`, `reset_<action>_second_factor_missing`',
+      '`step_up_required`, `second_factor_required:<via>`, `<action>_second_factor_missing`, `reset_reset_second_factor_missing`',
     cause:
       'The two-factor plugin wants a second-factor proof for this action, and the request carried none.',
     fix: 'Ask for the authenticator code and send it as the `secondFactor` proof; see [Two-factor](/auth/build/two-factor/).',
   },
   invalid_second_factor: {
     reasons:
-      '`wrong_code`, `code_replayed`, `wrong_recovery_code`, `malformed_recovery_code`, `factor_locked`, `no_factor`, `no_pending_enrollment`, `enrollment_required`, `enrollment_race`, `challenge_<cause>`, `client_mismatch`, `device_not_trusted`, `user_missing`, `disabled_account`, `<action>_second_factor_<cause>`, `reset_<action>_second_factor_<cause>`',
+      '`wrong_code`, `code_replayed`, `wrong_recovery_code`, `malformed_recovery_code`, `factor_locked`, `no_factor`, `no_pending_enrollment`, `enrollment_required`, `enrollment_race`, `challenge_<cause>`, `client_mismatch`, `device_not_trusted`, `user_missing`, `<action>_second_factor_wrong_code`, `<action>_second_factor_code_replayed`, `<action>_second_factor_wrong_recovery_code`, `<action>_second_factor_malformed_recovery_code`, `<action>_second_factor_factor_locked`, `<action>_second_factor_no_factor`',
     cause:
-      'The second-factor code or recovery code is wrong, already used, or the factor is locked after too many guesses; or the challenge is gone or was started by another client. A reason that starts with an action (`password_change_`, `reset_`) answers the proof a hook asked for.',
+      'The second-factor code or recovery code is wrong, already used, or the factor is locked after too many guesses; or the challenge is gone or was started by another client. A reason that starts with an action (`password_change_`, `email_change_`, and `reset_reset_` behind a password reset) answers the proof a hook asked for.',
     fix: 'Ask for a new code from the authenticator app; after a lock, wait or use a recovery code.',
   },
   two_factor_enrollment_required: {
