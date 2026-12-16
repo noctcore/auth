@@ -17,12 +17,22 @@ DEFAULT_ARGON2ID [const]: { readonly memoryCost: 19456; readonly timeCost: 3; re
 OWASP_ARGON2ID [const]: { readonly memoryCost: 19456; readonly timeCost: 2; readonly parallelism: 1; }
 
 ## types reached through the exports (not exported by name)
+Logger [interface]
+    error(message: string, context?: Record<string, unknown>): void
+    warn(message: string, context?: Record<string, unknown>): void
 PasswordHasher [interface]
+    admit?(hash: string, options?: { readonly trusted?: boolean; }): VerifyAdmission | null | undefined
     hash(password: string): Promise<string>
     needsRehash(hash: string): boolean
+    useLogger?(logger: Logger): void
     verify(hash: string, password: string): Promise<boolean>
 RecognisingHasher [interface]
+    admit?(hash: string, options?: { readonly trusted?: boolean; }): VerifyAdmission | null | undefined
     hash(password: string): Promise<string>
     needsRehash(hash: string): boolean
     recognises(hash: string): boolean
+    useLogger?(logger: Logger): void
     verify(hash: string, password: string): Promise<boolean>
+VerifyAdmission [interface]
+    cancel(): void
+    verify(password: string): Promise<boolean>

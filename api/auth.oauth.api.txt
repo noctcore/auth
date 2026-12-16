@@ -387,8 +387,10 @@ OneTimeTokens [class]
     revokeAll(userId: string, purposes: readonly string[]): Promise<void>
     voidLinkByHash(purpose: string, hash: string): Promise<void>
 PasswordHasher [interface]
+    admit?(hash: string, options?: { readonly trusted?: boolean; }): VerifyAdmission | null | undefined
     hash(password: string): Promise<string>
     needsRehash(hash: string): boolean
+    useLogger?(logger: Logger): void
     verify(hash: string, password: string): Promise<boolean>
 PasswordPolicy [interface]
     readonly maxLength: number
@@ -622,6 +624,9 @@ UserStore [interface]<U extends AuthUser = AuthUser>
     markEmailVerified(id: string, email: NormalizedEmail): Promise<boolean>
     setPasswordHash(id: string, passwordHash: string, options?: { readonly expected?: string | null; readonly email?: NormalizedEmail; }): Promise<boolean>
 ValidateResult [type]<A> = { readonly ok: true; readonly session: StoredSession<A>; } | { readonly ok: false; readonly reason: SessionRefusal; }
+VerifyAdmission [interface]
+    cancel(): void
+    verify(password: string): Promise<boolean>
 VerifyEmailMail [type] = { readonly type: 'verify-email'; readonly to: string; readonly userId: string; readonly expiresAt: Date; readonly dedupeKey: string; } & ({ /** `code`: the digits to type. */ readonly code: string; readonly url?: never; } | { /** `link`: the link to open. */ readonly url: string; readonly code?: never; } | { /** `both`: the digits to type, the same verification as `url`. */ readonly code: string; /** `both`: the link to open, the same verification as `code`. */ readonly url: string; })
 WindowHit [interface]
     readonly allowed: boolean

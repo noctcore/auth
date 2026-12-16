@@ -2,9 +2,12 @@
  * scrypt (RFC 7914): the runtime's native `crypto.scrypt` where it has one,
  * and otherwise this module's plain JavaScript (Salsa20/8, BlockMix and ROMix
  * over PBKDF2-HMAC-SHA-256 with one iteration), which runs on every runtime
- * the core runs on with no native module.
+ * the core runs on with no native module. The JavaScript runs in slices with
+ * a macrotask between them, as bcrypt does, so a verify never holds the event
+ * loop for more than a few milliseconds at a time.
  */
 import { pbkdf2Sync } from './pbkdf2-core';
+import { yieldToEventLoop } from './yield';
 
 export interface ScryptParameters {
   /** CPU and memory cost, a power of two above 1. */
@@ -16,6 +19,13 @@ export interface ScryptParameters {
 /** The bytes ROMix holds for these parameters: 128 * r * N. */
 export const scryptMemory = ({ cost, blockSize }: ScryptParameters): number =>
   128 * blockSize * cost;
+
+/**
+ * Salsa20/8 calls per slice of ROMix. One BlockMix makes 2r of them, so a
+ * slice is 1,024 BlockMix at r = 16 and 2,048 at r = 8: about 3 ms of the
+ * event loop on Bun (measured).
+ */
+export const SALSA_PER_SLICE = 32_768;
 
 const rotl = (x: number, n: number): number => (x << n) | (x >>> (32 - n));
 
@@ -106,18 +116,24 @@ function blockMix(b: Uint32Array, y: Uint32Array, r: number, x: Uint32Array): vo
   b.set(y);
 }
 
-function romix(block: Uint32Array, n: number, r: number): void {
+async function romix(block: Uint32Array, n: number, r: number): Promise<void> {
   const words = 32 * r;
   const v = new Uint32Array(words * n);
   const y = new Uint32Array(words);
   const x = new Uint32Array(16);
+  // At least one BlockMix per slice, however large r is.
+  const perSlice = Math.max(1, Math.floor(SALSA_PER_SLICE / (2 * r)));
 
   for (let i = 0; i < n; i++) {
+    if (i > 0 && i % perSlice === 0) await yieldToEventLoop();
+
     v.set(block, i * words);
     blockMix(block, y, r, x);
   }
 
   for (let i = 0; i < n; i++) {
+    if (i % perSlice === 0) await yieldToEventLoop();
+
     // Integerify: the first word of the last 64-byte block, modulo N (a power of two).
     const j = (block[(2 * r - 1) * 16] as number) & (n - 1);
 
@@ -127,13 +143,17 @@ function romix(block: Uint32Array, n: number, r: number): void {
   }
 }
 
-/** scrypt(password, salt, N, r, p, length). Parameters are checked by the caller. */
-export function scrypt(
+/**
+ * scrypt(password, salt, N, r, p, length) in JavaScript, in slices of
+ * `SALSA_PER_SLICE` Salsa20/8 calls with a macrotask between them. Parameters
+ * are checked by the caller.
+ */
+export async function scrypt(
   password: Uint8Array,
   salt: Uint8Array,
   { cost, blockSize, parallelism }: ScryptParameters,
   length: number,
-): Uint8Array {
+): Promise<Uint8Array> {
   const chunk = 128 * blockSize;
   const b = pbkdf2Sync('SHA-256', password, salt, 1, chunk * parallelism);
   const words = new Uint32Array(chunk / 4);
@@ -142,7 +162,7 @@ export function scrypt(
   for (let i = 0; i < parallelism; i++) {
     for (let k = 0; k < words.length; k++) words[k] = view.getUint32(i * chunk + k * 4, true);
 
-    romix(words, cost, blockSize);
+    await romix(words, cost, blockSize);
 
     for (let k = 0; k < words.length; k++)
       view.setUint32(i * chunk + k * 4, words[k] as number, true);
@@ -187,6 +207,8 @@ export function findNativeScrypt(host: unknown = globalThis): NativeScrypt | und
 /**
  * scrypt through `native` when given, and in JavaScript when there is none or
  * it fails (a runtime that caps its memory lower than the verifier's bound).
+ * The JavaScript runs through `bound` when one is given, so a fallback that
+ * only happens at run time still takes a place under the caller's bound.
  */
 export async function scryptWith(
   native: NativeScrypt | undefined,
@@ -194,6 +216,7 @@ export async function scryptWith(
   salt: Uint8Array,
   parameters: ScryptParameters,
   length: number,
+  bound: <T>(work: () => Promise<T>) => Promise<T> = (work) => work(),
 ): Promise<Uint8Array> {
   if (native) {
     try {
@@ -217,5 +240,5 @@ export async function scryptWith(
     }
   }
 
-  return scrypt(password, salt, parameters, length);
+  return bound(() => scrypt(password, salt, parameters, length));
 }

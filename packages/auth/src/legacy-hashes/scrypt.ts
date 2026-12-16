@@ -11,7 +11,7 @@ import {
   utf8,
 } from './encoding';
 import { findNativeScrypt, scryptMemory, scryptWith, type ScryptParameters } from './scrypt-core';
-import type { LegacyHashVerifier } from './verifier';
+import type { BoundWork, LegacyHashVerifier } from './verifier';
 import { bytesEqual } from '../crypto/hash';
 import { assertBoolean, assertCount } from '../shared/config-checks';
 import { AuthConfigError } from '../shared/errors';
@@ -211,7 +211,10 @@ function assertColonHex(format: ScryptColonHexFormat, limits: Limits): void {
  *
  * It uses the runtime's native `crypto.scrypt` where there is one (Node,
  * Bun, Deno, workerd with `nodejs_compat`), and plain JavaScript elsewhere,
- * so it runs on every runtime the core runs on.
+ * so it runs on every runtime the core runs on. The JavaScript runs in
+ * slices that hand the event loop back between them, as bcrypt does: the
+ * CPU is the same (N = 2^16, r = 8: about 0.2 s on Bun), but other requests
+ * go on while it runs.
  *
  * Guide: Build, "Migrating an existing app".
  */
@@ -254,13 +257,17 @@ export function scryptVerifier(options?: ScryptVerifierOptions | null): LegacyHa
   return {
     name: 'scrypt',
     recognises: (stored) => parse(stored) !== undefined,
-    async verify(stored, password) {
+    // The native scrypt computes off the JavaScript thread. Where there is none, the
+    // JavaScript runs and takes a place; where it fails at run time, `verify` asks
+    // for a place for the JavaScript it falls back to.
+    runsOnJavaScript: () => native === undefined,
+    async verify(stored, password, bound?: BoundWork) {
       const parsed = parse(stored);
 
       if (!parsed || typeof password !== 'string') return false;
 
       const input = utf8(parsed.nfkc ? password.normalize('NFKC') : password);
-      const key = await scryptWith(native, input, parsed.salt, parsed, parsed.key.length);
+      const key = await scryptWith(native, input, parsed.salt, parsed, parsed.key.length, bound);
 
       return bytesEqual(key, parsed.key);
     },

@@ -13,6 +13,7 @@ BCRYPT_MAX_PASSWORD_BYTES [const]: 71
 bcryptVerifier [function]: (options?: BcryptVerifierOptions | null) => LegacyHashVerifier
 BcryptVerifierOptions [interface]
     readonly maxCost?: number
+BoundWork [type] = <T>(work: () => Promise<T>) => Promise<T>
 hmacPepperVerifier [function]: (options: HmacPepperVerifierOptions) => LegacyHashVerifier
 HmacPepperVerifierOptions [interface]
     readonly encoding: 'hex' | 'base64'
@@ -24,18 +25,25 @@ LegacyHashVerifier [interface]
     readonly maxPasswordBytes?: number
     readonly name: string
     recognises(hash: string): boolean
-    verify(hash: string, password: string): Promise<boolean>
+    runsOnJavaScript?(hash: string): boolean
+    useLogger?(logger: HasherLogger): void
+    verify(hash: string, password: string, bound?: BoundWork): Promise<boolean>
 migratingHasher [function]: (options: MigratingHasherOptions) => RecognisingHasher
 MigratingHasherOptions [interface]
     readonly current: RecognisingHasher
     readonly legacy: readonly LegacyHashVerifier[]
+    readonly maxConcurrentVerifies?: number
+    readonly maxQueuedVerifies?: number
+    readonly maxVerifiesPerAccount?: number
 pbkdf2Verifier [function]: (options?: Pbkdf2VerifierOptions | null) => LegacyHashVerifier
 Pbkdf2VerifierOptions [interface]
     readonly maxIterations?: number
 RecognisingHasher [interface]
+    admit?(hash: string, options?: { readonly trusted?: boolean; }): VerifyAdmission | null | undefined
     hash(password: string): Promise<string>
     needsRehash(hash: string): boolean
     recognises(hash: string): boolean
+    useLogger?(logger: Logger): void
     verify(hash: string, password: string): Promise<boolean>
 ScryptColonHexFormat [interface]
     readonly blockSize: number
@@ -51,7 +59,16 @@ ScryptVerifierOptions [interface]
     readonly maxParallelism?: number
 
 ## types reached through the exports (not exported by name)
+HasherLogger [type] = Parameters<NonNullable<PasswordHasher['useLogger']>>[0]
+Logger [interface]
+    error(message: string, context?: Record<string, unknown>): void
+    warn(message: string, context?: Record<string, unknown>): void
 PasswordHasher [interface]
+    admit?(hash: string, options?: { readonly trusted?: boolean; }): VerifyAdmission | null | undefined
     hash(password: string): Promise<string>
     needsRehash(hash: string): boolean
+    useLogger?(logger: Logger): void
     verify(hash: string, password: string): Promise<boolean>
+VerifyAdmission [interface]
+    cancel(): void
+    verify(password: string): Promise<boolean>

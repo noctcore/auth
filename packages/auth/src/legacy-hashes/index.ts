@@ -14,5 +14,10 @@ export { bcryptVerifier, BCRYPT_MAX_PASSWORD_BYTES, type BcryptVerifierOptions }
 export { hmacPepperVerifier, type HmacPepperVerifierOptions } from './hmac-pepper';
 export { pbkdf2Verifier, type Pbkdf2VerifierOptions } from './pbkdf2';
 export { scryptVerifier, type ScryptColonHexFormat, type ScryptVerifierOptions } from './scrypt';
-export { migratingHasher, type LegacyHashVerifier, type MigratingHasherOptions } from './verifier';
+export {
+  migratingHasher,
+  type BoundWork,
+  type LegacyHashVerifier,
+  type MigratingHasherOptions,
+} from './verifier';
 export type { RecognisingHasher } from '../password/hasher';

@@ -73,7 +73,12 @@ export {
   type PasswordPolicy,
   type PasswordPolicyVerdict,
 } from './password/policy';
-export { dummyHashFor, type PasswordHasher, type RecognisingHasher } from './password/hasher';
+export {
+  dummyHashFor,
+  type PasswordHasher,
+  type RecognisingHasher,
+  type VerifyAdmission,
+} from './password/hasher';
 export {
   pwnedPasswords,
   type BreachChecker,

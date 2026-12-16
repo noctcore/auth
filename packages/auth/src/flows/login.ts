@@ -28,7 +28,13 @@
  *    epoch; only `accounts.revealDisabled` answers `account_disabled`, and
  *    only from the issue, after the password and any second factor proved
  *    correct (an account with a factor is challenged like an enabled one);
- * 7. the opt-in breach check at login (`password.breachCheckAtLogin`) starts
+ * 7. a hasher whose bound on verifies at once is full for the stored hash
+ *    (`migratingHasher`, for an imported hash) answers `rate_limited` before
+ *    the IP's daily budget or the lockout gate is touched, so nothing is
+ *    counted; a sign-in with a valid trusted-device cookie for the account
+ *    takes a place from the hasher's small reserve instead, so a flood does
+ *    not refuse the owner's trusted device while that reserve lasts;
+ * 8. the opt-in breach check at login (`password.breachCheckAtLogin`) starts
  *    last, only for a login that answers with a challenge or a session, and
  *    runs off the response path: it never refuses or slows a sign-in.
  *
@@ -43,6 +49,7 @@ import { publicUser } from './settings';
 import type { AuthCore } from '../core/auth-core';
 import { DISABLED_REASON } from '../core/hooks';
 import type { IssuedSession } from '../core/plugin-context';
+import type { VerifyAdmission } from '../password/hasher';
 import { NO_SUCH_USER_ID, type AuthUser } from '../ports/stores';
 import { fail, ok, type AuthFailure, type AuthResult } from '../shared/errors';
 import type { RequestMeta } from '../shared/meta';
@@ -64,6 +71,9 @@ export type LoginOutcome<A> =
   | { readonly kind: 'challenge'; readonly challenge: string; readonly methods: readonly string[] };
 
 type Credential = { readonly id: string; readonly email: string } | null;
+
+/** The audit reason of a sign-in refused because the hasher's verify queue was full. */
+const VERIFY_QUEUE_FULL = 'verify_queue_full';
 
 export async function login<U extends AuthUser, A>(
   core: AuthCore<U, A>,
@@ -103,17 +113,34 @@ export async function login<U extends AuthUser, A>(
   // After the epoch: a disable that lands after this read is ended at mint.
   const disabled = await core.isAccountDisabled(credential?.id ?? NO_SUCH_USER_ID);
   const deviceId = core.verifyDevice(credential?.id ?? NO_SUCH_USER_ID, epoch, input.deviceToken);
-  // The client IP's failure budget across every account (`login-daily`): a
-  // slot is reserved here and handed back only by a correct password. Spent,
-  // it refuses before the account's own budgets, so a caller past it cannot
-  // lock anyone out, and answers like a wrong password after the same verify.
-  const daily = await core.reserveRateLimit('login-daily', ipKey, meta);
 
-  const gate = daily.refusal
-    ? null
-    : await core.throttle.gateLogin(account, meta.ip, deviceId, credential?.id);
+  // A place under the hasher's bound on verifies at once (`migratingHasher`,
+  // for an imported hash), taken before any budget is reserved: with none,
+  // the answer is the login rate limit's, and as no budget was touched the
+  // refused attempt is not counted, so a correct password refused here costs
+  // its owner nothing. Unbounded hashes (the current format, an unknown
+  // address) take no place and are never refused here. The cookie was
+  // checked above against this account and its epoch, so only the owner's
+  // device (or a copy of its cookie) gets the hasher's reserve of places: a
+  // flood that fills the bound does not refuse the owner's trusted device
+  // while the reserve lasts (it is shared by every account).
+  const admission = core.admitPasswordVerify(
+    credential?.passwordHash,
+    input.password,
+    deviceId !== null,
+  );
 
-  const verified = await core.verifyPassword(credential?.passwordHash, input.password);
+  if (admission === null) {
+    await emitFailure(core, credential, VERIFY_QUEUE_FULL, meta);
+
+    return fail('rate_limited', VERIFY_QUEUE_FULL, { retryAfterSeconds: 1 });
+  }
+
+  const { daily, gate, verified } = await gateAndVerify(
+    core,
+    { account, ipKey, deviceId, credential, password: input.password, admission },
+    meta,
+  ).finally(() => admission?.cancel());
 
   if (!gate) {
     await emitFailure(core, credential, 'ip_daily_budget', meta);
@@ -250,6 +277,43 @@ export async function login<U extends AuthUser, A>(
   checkBreach();
 
   return ok({ kind: 'session', session: issued.value });
+}
+
+/**
+ * The IP's daily budget, the lockout gate and the password verify, in that
+ * order, the verify in the place `admission` holds. Every path pays for the
+ * verify, a refused gate included.
+ */
+async function gateAndVerify<U extends AuthUser, A>(
+  core: AuthCore<U, A>,
+  attempt: {
+    readonly account: string;
+    readonly ipKey: string;
+    readonly deviceId: string | null;
+    readonly credential: { readonly id: string; readonly passwordHash: string | null } | null;
+    readonly password: string;
+    readonly admission: VerifyAdmission | undefined;
+  },
+  meta: RequestMeta,
+) {
+  const { account, credential } = attempt;
+  // The client IP's failure budget across every account (`login-daily`): a
+  // slot is reserved here and handed back only by a correct password. Spent,
+  // it refuses before the account's own budgets, so a caller past it cannot
+  // lock anyone out, and answers like a wrong password after the same verify.
+  const daily = await core.reserveRateLimit('login-daily', attempt.ipKey, meta);
+
+  const gate = daily.refusal
+    ? null
+    : await core.throttle.gateLogin(account, meta.ip, attempt.deviceId, credential?.id);
+
+  const verified = await core.verifyPassword(
+    credential?.passwordHash,
+    attempt.password,
+    attempt.admission,
+  );
+
+  return { daily, gate, verified };
 }
 
 /**

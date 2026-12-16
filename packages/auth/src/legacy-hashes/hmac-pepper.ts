@@ -6,7 +6,7 @@
 import { hmac } from '@oslojs/crypto/hmac';
 import { SHA256, SHA512 } from '@oslojs/crypto/sha2';
 import { BASE64, encodeLowerHex, encodeRadix64, utf8 } from './encoding';
-import type { LegacyHashVerifier } from './verifier';
+import type { BoundWork, LegacyHashVerifier } from './verifier';
 import { isBytes } from '../shared/bytes';
 import { assertOneOf, assertString } from '../shared/config-checks';
 import { AuthConfigError } from '../shared/errors';
@@ -112,13 +112,23 @@ export function hmacPepperVerifier(options: HmacPepperVerifierOptions): LegacyHa
         return false;
       }
     },
-    async verify(stored, password) {
+    useLogger(logger) {
+      // The inner verifier's refusals (a PBKDF2 count) reach the same log.
+      inner.useLogger?.(logger);
+    },
+    runsOnJavaScript(stored) {
+      const rest = strip(stored);
+
+      // The HMAC is a few microseconds; the inner format's cost decides.
+      return rest === undefined || inner.runsOnJavaScript?.(rest) !== false;
+    },
+    async verify(stored, password, bound?: BoundWork) {
       const rest = strip(stored);
 
       if (rest === undefined || typeof password !== 'string') return false;
 
       try {
-        return (await inner.verify(rest, peppered(password))) === true;
+        return (await inner.verify(rest, peppered(password), bound)) === true;
       } catch {
         return false;
       }
