@@ -28,6 +28,7 @@ import type { CookieSpec } from '../../http/cookie';
 import { NO_SUCH_USER_ID, type StoredSession } from '../../ports/stores';
 import { describeError } from '../../shared/describe-error';
 import { ok, type AuthResult } from '../../shared/errors';
+import { sessionUserId } from '../../shared/session-shape';
 import type { RequestMeta } from '../../shared/meta';
 
 export interface AuthorizeInput {
@@ -65,15 +66,6 @@ interface FlowRecord {
   readonly rememberMe?: boolean;
   readonly userId?: string;
   readonly sessionId?: string;
-}
-
-/** The user a caller-supplied session names, for an audit row written before the session is read; nothing for a non-object. */
-function sessionUserId(session: unknown): string | undefined {
-  if (typeof session !== 'object' || session === null) return undefined;
-
-  const { userId } = session as { userId?: unknown };
-
-  return typeof userId === 'string' ? userId : undefined;
 }
 
 function findProvider(r: Runtime, id: unknown): OAuthProvider | null {

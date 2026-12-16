@@ -23,6 +23,7 @@ import { mailMeta } from '../../ports/mail';
 import type { StoredSession } from '../../ports/stores';
 import { fail, ok, type AuthResult } from '../../shared/errors';
 import type { RequestMeta } from '../../shared/meta';
+import { unnamedSession } from '../../shared/session-shape';
 
 /** The revocation reason of a reset of a confirmed factor with `enforcement`. */
 export const TWO_FACTOR_RESET_REVOCATION = 'two-factor-reset';
@@ -85,6 +86,10 @@ export async function disable<A>(
 ): Promise<AuthResult<{ disabled: boolean }>> {
   const { core, store } = runtime;
   const { session, meta } = input;
+  const unnamed = unnamedSession(session);
+
+  if (unnamed) return unnamed;
+
   const user = await core.users.findById(session.userId);
 
   if (!user) return fail('session_expired', 'user_missing');
@@ -182,6 +187,10 @@ export async function regenerateRecoveryCodes<A>(
   input: { session: StoredSession<A>; meta: RequestMeta },
 ): Promise<AuthResult<{ recoveryCodes: string[] }>> {
   const { session, meta } = input;
+  const unnamed = unnamedSession(session);
+
+  if (unnamed) return unnamed;
+
   const factor = await runtime.store.findFactor(session.userId);
 
   if (factor?.confirmed !== true)

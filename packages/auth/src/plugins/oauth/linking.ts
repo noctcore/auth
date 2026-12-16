@@ -49,6 +49,7 @@ import type { SecretCipher } from '../../ports/two-factor';
 import { describeError } from '../../shared/describe-error';
 import { fail, ok, type AuthFailure, type AuthResult } from '../../shared/errors';
 import type { RequestMeta } from '../../shared/meta';
+import { unnamedSession } from '../../shared/session-shape';
 import { isStorableText } from '../../shared/text';
 
 /** What a finished callback did. Redirect to `returnTo` in every case. */
@@ -818,6 +819,10 @@ export async function unlink<A>(r: Runtime, input: UnlinkInput<A>): Promise<Auth
  * the links only: it acts for a disabled account too.
  */
 async function liveUser<A>(r: Runtime, session: StoredSession<A>): Promise<AuthResult<string>> {
+  const unnamed = unnamedSession(session);
+
+  if (unnamed) return unnamed;
+
   const live = await r.core.confirmLiveSession(session);
 
   return live
@@ -830,6 +835,10 @@ async function liveUser<A>(r: Runtime, session: StoredSession<A>): Promise<AuthR
  * `requireActingSession`; the reason for a session that is not live is kept.
  */
 async function liveOwner<A>(r: Runtime, session: StoredSession<A>): Promise<AuthResult<string>> {
+  const unnamed = unnamedSession(session);
+
+  if (unnamed) return unnamed;
+
   const live = await actingSession(r, session, undefined, { fresh: false });
 
   if (live.ok) return ok(live.value.userId);

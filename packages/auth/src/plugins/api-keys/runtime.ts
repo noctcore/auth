@@ -12,6 +12,7 @@ import type { AuthUser, StoredSession } from '../../ports/stores';
 import { describeError } from '../../shared/describe-error';
 import { fail, type AuthErrorCode, type AuthFailure } from '../../shared/errors';
 import type { RequestMeta } from '../../shared/meta';
+import { unnamedSession } from '../../shared/session-shape';
 
 // The plugin is written against any app's user and attribute types.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -140,6 +141,8 @@ export async function liveSession<A>(
   r: Runtime,
   session: StoredSession<A>,
 ): Promise<StoredSession<A> | null> {
+  if (unnamedSession(session)) return null;
+
   const live = await r.core.sessions.findActive(session.id);
 
   return live && live.userId === session.userId ? (live as StoredSession<A>) : null;
