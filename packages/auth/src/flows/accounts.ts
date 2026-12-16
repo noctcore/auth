@@ -24,8 +24,10 @@
  *
  * A step that fails does not stop the ones after it; the call then throws
  * `AccountStepError` naming the steps that failed, and is safe to repeat: a
- * repeat finds the state written (`already`, the first reason kept) and runs
- * every step again. Nothing ever re-enables the account but `enable`.
+ * repeat finds the state written (`already`, the first reason kept), writes
+ * an `account.disabled` row marked `repeat` (a first call whose write
+ * committed but threw wrote none) and runs every step again. Nothing ever
+ * re-enables the account but `enable`.
  *
  * `enable` voids the links and codes again (one minted by a request racing
  * the disable), then clears the state. It restores nothing: sessions,
@@ -171,10 +173,47 @@ async function runDisableHooks<U extends AuthUser, A>(
   if (failure) throw failure.error;
 }
 
+/** The `account.disabled` row of a call that closed the account, or of a repeat. */
+async function emitDisabled<U extends AuthUser, A>(
+  core: AuthCore<U, A>,
+  store: DisablingUserStore<U>,
+  input: DisableAccountInput,
+  result: Exclude<DisableAccountResult, 'missing'>,
+  actor: string | null,
+): Promise<void> {
+  let reason = input.reason;
+  let by = actor;
+
+  if (result === 'already') {
+    // The kept state, so the row says why the account is closed. A read
+    // that fails or finds it opened again leaves this call's own values.
+    const kept = await store.findDisabled(input.userId).catch(() => null);
+
+    if (kept) {
+      reason = kept.reason;
+      by = kept.actor;
+    }
+  }
+
+  await core.emit(
+    {
+      type: 'account.disabled',
+      userId: input.userId,
+      data: {
+        reason,
+        ...(by === null ? {} : { actor: by }),
+        ...(result === 'already' ? { repeat: true } : {}),
+      },
+    },
+    input.meta,
+  );
+}
+
 /**
  * Closes the account and ends every credential it holds. Answers
  * `{ result: 'disabled' }` when this call closed it, `'already'` when it was
- * closed before (every step runs again, the first reason is kept) and
+ * closed before (every step runs again, the first reason is kept, and the
+ * audit row is marked `repeat`) and
  * `'missing'` when there is no such live user (nothing runs). Throws
  * `AccountStepError` when a step failed: call it again.
  */
@@ -205,16 +244,12 @@ export async function disableAccount<U extends AuthUser, A>(
 
   if (result === 'missing') return { result };
 
-  // The record of the closure, written before anything else can fail.
-  if (result === 'disabled')
-    await core.emit(
-      {
-        type: 'account.disabled',
-        userId,
-        data: { reason: input.reason, ...(actor === null ? {} : { actor }) },
-      },
-      input.meta,
-    );
+  // The record of the closure, written before anything else can fail. A
+  // repeat writes one too, marked `repeat` and holding the state that is
+  // kept: a first call whose write committed but threw wrote none, and
+  // nothing tells that call from one that did, so a closed account may get
+  // a second row but never ends up with none.
+  await emitDisabled(core, store, input, result, actor);
 
   await runSteps(core, userId, [
     ['sessions', () => core.revokeAllSessions(userId, ACCOUNT_DISABLED_REVOCATION)],

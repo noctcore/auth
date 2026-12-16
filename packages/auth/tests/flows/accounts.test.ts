@@ -58,7 +58,7 @@ describe('accounts.disable', () => {
     });
   });
 
-  it('is idempotent: a repeat keeps the first reason, writes no second row and ends what came since', async () => {
+  it('is idempotent: a repeat keeps the first reason, writes a row marked repeat and ends what came since', async () => {
     const t = await signedIn();
 
     await t.auth.accounts.disable({ userId: t.userId, reason: 'banned' });
@@ -71,9 +71,50 @@ describe('accounts.disable', () => {
     const again = await t.auth.accounts.disable({ userId: t.userId, reason: 'dormant' });
 
     expect(again).toEqual({ result: 'already' });
-    expect(t.audit.types().filter((type) => type === 'account.disabled')).toHaveLength(1);
+
+    // The repeat's row records the state that holds, not the repeat's reason.
+    expect(t.audit.events.filter((e) => e.type === 'account.disabled')).toEqual([
+      expect.objectContaining({ data: { reason: 'banned' } }),
+      expect.objectContaining({ data: { reason: 'banned', repeat: true } }),
+    ]);
+
     expect(await t.auth.accounts.status(t.userId)).toMatchObject({ reason: 'banned' });
     expect(t.audit.types().filter((type) => type === 'sessions.revoked')).toHaveLength(2);
+  });
+
+  it('a state write that committed but threw still leaves an account.disabled row after the repeat', async () => {
+    const t = await signedIn();
+    const disable = t.stores.users.disableAccount.bind(t.stores.users);
+    let lost = true;
+
+    // The write lands, then the answer is lost (a dropped connection).
+    t.stores.users.disableAccount = async (...args) => {
+      const result = await disable(...args);
+
+      if (lost) {
+        lost = false;
+        throw new Error('connection reset');
+      }
+
+      return result;
+    };
+
+    await expect(
+      t.auth.accounts.disable({ userId: t.userId, reason: 'banned', actor: 'admin_7' }),
+    ).rejects.toMatchObject({ failedSteps: ['state'] });
+
+    expect(t.audit.types()).not.toContain('account.disabled');
+
+    expect(await t.auth.accounts.disable({ userId: t.userId, reason: 'dormant' })).toEqual({
+      result: 'already',
+    });
+
+    expect(t.audit.events.filter((e) => e.type === 'account.disabled')).toEqual([
+      expect.objectContaining({
+        userId: t.userId,
+        data: { reason: 'banned', actor: 'admin_7', repeat: true },
+      }),
+    ]);
   });
 
   it('answers missing for no such user and runs nothing', async () => {
