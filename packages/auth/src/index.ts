@@ -99,6 +99,7 @@ export {
   type CsrfSettingsInput,
   type SetCookieTarget,
 } from './http/csrf-adapter';
+export { returnToCheck, safeReturnTo, type ReturnToOptions } from './http/return-to';
 export {
   enforceNoStore,
   isCacheHeader,
