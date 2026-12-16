@@ -387,6 +387,7 @@ describe('status and trusted devices read the session live', () => {
     expect(
       await t.auth.twoFactor.revokeTrustedDevices({ session: handBuilt, meta: meta() }),
     ).toEqual(NOT_LIVE);
+
     expect(
       await t.auth.twoFactor.revokeTrustedDevices({ session: null as never, meta: meta() }),
     ).toEqual(NOT_LIVE);
@@ -415,6 +416,7 @@ describe('status and trusted devices read the session live', () => {
     expect(
       await t.auth.twoFactor.revokeTrustedDevices({ session: victim.session, meta: meta() }),
     ).toEqual(OK);
+
     expect(forget).toHaveBeenCalledWith(victim.userId);
   });
 });

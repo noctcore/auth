@@ -16,6 +16,7 @@ async function methods(session: never) {
   const keys = apiKeyApp();
   const links = await oauthApp();
   const factors = twoFactorApp();
+
   const key = {
     session,
     name: 'ci',
