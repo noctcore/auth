@@ -1,5 +1,5 @@
 // The pieces the pages rely on that need no server: the CSP, the GitHub
-// stand-in rewrite, the GitHub redirect check and the fixed notices.
+// redirect check and the fixed notices.
 import { describe, expect, it } from 'vitest';
 import { messageFor, noticeFor } from '../src/lib/messages';
 import { githubAuthorizeUrl } from '../src/lib/redirect';
@@ -48,6 +48,11 @@ describe('githubAuthorizeUrl', () => {
 
   it('refuses any other page or host', () => {
     expect(() => githubAuthorizeUrl('https://evil.example/login/oauth/authorize?x=1')).toThrow();
+
+    expect(() =>
+      githubAuthorizeUrl('https://github.com.evil.example/login/oauth/authorize?x=1'),
+    ).toThrow();
+
     expect(() => githubAuthorizeUrl('https://github.com/settings?x=1')).toThrow();
     expect(() => githubAuthorizeUrl('https://github.com/login/oauth/authorize/extra')).toThrow();
     expect(() => githubAuthorizeUrl('http://github.com/login/oauth/authorize')).toThrow();
