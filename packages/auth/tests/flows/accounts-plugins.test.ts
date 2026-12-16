@@ -4,7 +4,13 @@
 import { describe, expect, it } from 'vitest';
 
 import { AccountStepError } from '../../src';
-import type { MemoryUserStore } from '../../src/testing';
+import { apiKeys } from '../../src/plugins/api-keys';
+import { oauth, oidc } from '../../src/plugins/oauth';
+import {
+  MemoryApiKeyStore,
+  MemoryProviderAccountStore,
+  type MemoryUserStore,
+} from '../../src/testing';
 import { apiKeyApp } from '../api-keys/setup';
 import { deviceApp } from '../device-code/setup';
 import { oauthApp } from '../oauth/setup';
@@ -141,9 +147,50 @@ describe('accounts.disable and the OAuth plugin', () => {
       accessTokenExpiresAt: t.clock.now() + 60_000,
     });
 
+    await t.store.link({
+      provider: 'beta',
+      subject: 'sub-2',
+      userId: user.userId,
+      issuer: null,
+      createdAt: t.clock.now(),
+      accessToken: null,
+      refreshToken: null,
+      accessTokenExpiresAt: null,
+    });
+
+    await t.store.link({
+      provider: 'gamma',
+      subject: 'sub-3',
+      userId: user.userId,
+      issuer: null,
+      createdAt: t.clock.now(),
+      accessToken: null,
+      refreshToken: 'sealed-refresh-only',
+      accessTokenExpiresAt: null,
+    });
+
+    const setTokens = t.store.setTokens.bind(t.store);
+    const written: string[] = [];
+
+    t.store.setTokens = async (provider, subject, tokens) => {
+      written.push(subject);
+
+      return setTokens(provider, subject, tokens);
+    };
+
     await t.auth.accounts.disable({ userId: user.userId, reason: 'banned' });
 
-    expect(await t.store.listByUser(user.userId)).toEqual([
+    // A link with no tokens is not written to.
+    expect(written.sort()).toEqual(['sub-1', 'sub-3']);
+
+    const accounts = await t.store.listByUser(user.userId);
+
+    expect(accounts.filter((a) => a.subject !== 'sub-2').map((a) => a.refreshToken)).toEqual([
+      null,
+      null,
+    ]);
+
+    expect(accounts.filter((a) => a.subject === 'sub-1')).toEqual([
       expect.objectContaining({
         subject: 'sub-1',
         accessToken: null,
@@ -179,5 +226,49 @@ describe('accounts.disable and the device-code plugin', () => {
     await stateOnly(t, owner.userId);
 
     expect((await t.poll(started.deviceCode)).ok).toBe(false);
+  });
+});
+
+describe('the onAccountDisabled hooks of a plugin no createAuth set up', () => {
+  it('do nothing', async () => {
+    const keys = apiKeys({
+      store: new MemoryApiKeyStore(),
+      prefix: 'acme',
+      scopes: ['repo:read'],
+      permits: () => true,
+      isActive: 'no-disabled-accounts',
+    });
+
+    const store = new MemoryProviderAccountStore();
+
+    const provider = oidc({
+      id: 'acme',
+      issuer: 'https://idp.example',
+      clientId: 'client',
+      redirectUri: 'https://app.example/callback',
+    });
+
+    const links = oauth({ store, providers: [provider] });
+
+    await store.link({
+      provider: 'acme',
+      subject: 's',
+      userId: 'u1',
+      issuer: null,
+      createdAt: 0,
+      accessToken: 'sealed',
+      refreshToken: null,
+      accessTokenExpiresAt: null,
+    });
+
+    for (const plugin of [keys, links]) {
+      const hook = plugin.hooks?.onAccountDisabled as (context: {
+        userId: string;
+      }) => Promise<void>;
+
+      await expect(hook({ userId: 'u1' })).resolves.toBeUndefined();
+    }
+
+    expect((await store.listByUser('u1'))[0]?.accessToken).toBe('sealed');
   });
 });
