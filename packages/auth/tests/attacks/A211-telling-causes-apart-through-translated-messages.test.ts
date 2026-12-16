@@ -315,6 +315,11 @@ describe('A211: telling the causes of a refusal apart through its translated mes
           'forbidden fixture_spread_code',
         ],
         'recode-spread-refusal.ts': ['self_target fixture_spread_refusal'],
+        'recode-spread-held.ts': [
+          'invalid_email fixture_spread_held',
+          'forbidden fixture_spread_held',
+        ],
+        'recode-refusal-held.ts': ['self_target fixture_refusal_held'],
         'recode-hook-conditional.ts': [
           'fresh_auth_required a hook refusal',
           'fresh_auth_required fixture_hook_conditional',
