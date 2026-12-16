@@ -94,7 +94,9 @@ type UserRow = Record<string, unknown>;
 
 /** The `UserStore` on a Prisma model. */
 export class PrismaUserStore<U extends AuthUser = AuthUser> implements UserStore<U> {
-  private readonly f: Required<Pick<UserFields, 'id' | 'email' | 'emailVerified' | 'passwordHash'>> & {
+  private readonly f: Required<
+    Pick<UserFields, 'id' | 'email' | 'emailVerified' | 'passwordHash'>
+  > & {
     deletedAt: string | null;
   };
   private readonly selectWithHash: Record<string, true>;
