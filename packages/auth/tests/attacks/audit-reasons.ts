@@ -55,9 +55,11 @@
 //
 // It also pairs each reason with the result codes it is answered under (the
 // troubleshooting rows are checked against the pairs). Every failure the
-// source writes (a `fail` call, or an object literal with a `reason`, a
-// `code` or a spread, written where a failure is expected) is worked out as
-// code and reason together: a parameter is read from each call of its
+// source writes (a `fail` call, an object literal with a `reason`, a `code`
+// or a spread written where a failure is expected, and any object literal
+// outside the bodies of `fail` and `refuse` whose own type has a `code` and
+// a `reason`, such as one held in an untyped `const` and then returned) is
+// worked out as code and reason together: a parameter is read from each call of its
 // function, the same call for every parameter; a failure read from a call
 // (`parsed.reason`, `refusal.code`) is followed into the returns of the
 // function called, or of the class method behind an interface member, with
@@ -93,10 +95,8 @@
 // are listed (`recodedCalls`), and each caller must hold the result in a
 // `const` and read its reason only after fixed text in a template, or it is
 // unpaired. Not checked: that a failure written with a code ever reaches the
-// client with that code, a failure handed on through a type with no
-// `code` and `reason` (a cast from `object`, as above), and a failure object
-// literal built where no failure is expected (held in an untyped `const`,
-// then returned): its code is not paired. The fixtures in
+// client with that code, and a failure handed on through a type with no
+// `code` and `reason` (a cast from `object`, as above). The fixtures in
 // reason-walk/pairs/ are the shapes it follows or must report.
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -809,6 +809,20 @@ export function auditReasons(extra: readonly string[] = []): AuditReasons {
   // names the type, so what is cast is followed the same way.
   for (const cast of casts)
     if (carries(checker.getTypeFromTypeNode(cast.type))) follow(cast.expression, new Set());
+
+  // A failure literal built where no failure is expected (held in an untyped
+  // `const`, then returned): its reason was walked where it was written, so
+  // the walk above stops at it, but its code is paired. Any object literal
+  // whose own type has a `code` and a `reason` (written or spread) is.
+  for (const object of objects)
+    if (
+      !insideDoor(object) &&
+      !walkedObjects.has(object) &&
+      membersOf(checker.getTypeAtLocation(object)).some(
+        (t) => t.getProperty('code') !== undefined && t.getProperty('reason') !== undefined,
+      )
+    )
+      written.push(object);
 
   const patterns: ReasonPattern[] = [];
 
