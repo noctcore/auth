@@ -7,17 +7,23 @@
 // would be live once the call returned and support would believe the account
 // was signed out. The same for one session ended by handle
 // (`admin.sessions.revoke`) while a request touches it: the touch must not
-// write the ended row back.
+// write the ended row back, and a re-issue of that session already under way
+// (reauthenticate, revoke-others, a device-code poll) must not leave its
+// replacement live.
 //
 // Stopped by: flows/admin-sessions.ts (`revokeAll` goes through
 //   `SessionManager.revokeAll`: the epoch moves first, so a session minted on
 //   the epoch the sign-in read never validates; `revoke` deletes the row
-//   through `SessionManager.revoke`), session/session-manager.ts (the mint
-//   re-reads the epoch; the touch writes only to a row that still exists).
+//   through `SessionManager.revoke`, after marking the session ended),
+//   core/auth-core.ts (`issueSession` deletes a session minted with `inherit`
+//   whose source is marked ended), throttle/throttle.ts (the ended mark),
+//   session/session-manager.ts (the mint re-reads the epoch; the touch writes
+//   only to a row that still exists).
 // Learn: Revocation races and the epoch fence (/auth/learn/revocation-races/)
 import { describe, expect, it } from 'vitest';
 
 import { countingHasher, EMAIL, meta, PASSWORD, registered } from './support';
+import { deviceApp } from '../device-code/setup';
 
 const ACTOR = 'support-7';
 
@@ -120,5 +126,118 @@ describe('A215: a sign-in racing a support sign-out', () => {
 
     expect(await t.stores.sessions.listByUser(userId)).toEqual([]);
     expect(await t.sessionOf(token)).toBeNull();
+  });
+
+  it('a step-up of the session already under way when support ends it mints no replacement that survives', async () => {
+    const { t, userId, reached, proceed, arm } = await pausedAtVerify();
+    const login = await t.auth.login({ email: EMAIL, password: PASSWORD, meta: meta() });
+
+    if (!login.ok || login.value.kind !== 'session') throw new Error('login failed');
+
+    const { session } = login.value.session;
+    const handle = t.auth.sessions.handle(session.id);
+
+    arm();
+
+    // The step-up has read the session live and is checking the password.
+    const stepUp = t.auth.reauthenticate({ session, password: PASSWORD, meta: meta() });
+
+    await reached.opened;
+
+    expect(await t.auth.admin.sessions.revoke({ userId, handle, actor: ACTOR })).toEqual({
+      revoked: true,
+    });
+
+    proceed.open();
+
+    const answer = await stepUp;
+    const token = answer.ok ? answer.value.token : '';
+
+    expect(answer).toMatchObject({ ok: false, code: 'session_expired' });
+    expect(await t.sessionOf(token)).toBeNull();
+    expect(await t.stores.sessions.listByUser(userId)).toEqual([]);
+  });
+
+  it('signing out the other devices, under way when support ends the session, mints no replacement that survives', async () => {
+    const { t, userId } = await pausedAtVerify();
+    const login = await t.auth.login({ email: EMAIL, password: PASSWORD, meta: meta() });
+
+    if (!login.ok || login.value.kind !== 'session') throw new Error('login failed');
+
+    const { session } = login.value.session;
+    const handle = t.auth.sessions.handle(session.id);
+    const findById = t.stores.users.findById.bind(t.stores.users);
+    const atRead = gate();
+    const revoked = gate();
+
+    // `revokeOthers` reads the session live, then the user, then revokes and re-issues.
+    t.stores.users.findById = async (id) => {
+      atRead.open();
+      await revoked.opened;
+
+      return findById(id);
+    };
+
+    const signingOut = t.auth.sessions.revokeOthers({ session, meta: meta() });
+
+    await atRead.opened;
+
+    expect(await t.auth.admin.sessions.revoke({ userId, handle, actor: ACTOR })).toEqual({
+      revoked: true,
+    });
+
+    t.stores.users.findById = findById;
+    revoked.open();
+
+    const answer = await signingOut;
+    const token = answer.ok ? answer.value.token : '';
+
+    expect(answer).toMatchObject({ ok: false, code: 'session_expired' });
+    expect(await t.sessionOf(token)).toBeNull();
+    expect(await t.stores.sessions.listByUser(userId)).toEqual([]);
+  });
+
+  it('a device-code login the ended session approved, minting when support ends it, gets no session that survives', async () => {
+    const atAdmit = gate();
+    const revoked = gate();
+
+    const t = deviceApp({
+      credential: 'session',
+      overrides: {
+        hooks: {
+          // Runs after the core read the approving session live, before the mint.
+          beforeSessionCreate: async ({ via }) => {
+            if (via !== 'device-code') return undefined;
+
+            atAdmit.open();
+            await revoked.opened;
+
+            return undefined;
+          },
+        },
+      },
+    });
+
+    const owner = await t.user();
+    const started = await t.start();
+
+    await t.approve(owner, started.userCode);
+
+    const polling = t.poll(started.deviceCode);
+
+    await atAdmit.opened;
+
+    expect(
+      await t.auth.admin.sessions.revoke({
+        userId: owner.userId,
+        handle: t.auth.sessions.handle(owner.session.id),
+        actor: ACTOR,
+      }),
+    ).toEqual({ revoked: true });
+
+    revoked.open();
+    await polling;
+
+    expect(await t.stores.sessions.listByUser(owner.userId)).toEqual([]);
   });
 });
