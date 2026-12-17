@@ -121,19 +121,34 @@ async function noteNativeFailure(
 
   if (nativeFailed) return;
 
-  if (await nativeWorks(native)) {
+  const works = await nativeWorks(native);
+
+  // Another failure may have found native broken while this canary ran.
+  if (nativeFailed) return;
+
+  if (works) {
     const key = rowKey(parsed, parsed.key.length);
 
-    if (refusedRows.has(key) || refusedRows.size >= MAX_REFUSED_ROWS) return;
+    if (refusedRows.has(key)) return;
 
-    refusedRows.add(key);
+    if (refusedRows.size >= MAX_REFUSED_ROWS) {
+      // Too many rows refused to keep track of: every row takes a place from now on.
+      nativeFailed = true;
 
-    pendingWarnings.push({
-      message:
-        'scrypt hash: native scrypt refused these parameters, so hashes with them now compute in JavaScript and take a place under the bound on legacy verifies, and may be refused with rate_limited under load.',
-      fields: { ...fields, keyLength: parsed.key.length },
-    });
-  } else if (!nativeFailed) {
+      pendingWarnings.push({
+        message: `scrypt hash: native scrypt refused more than ${MAX_REFUSED_ROWS} different parameter sets, so all scrypt sign-ins now compute in JavaScript in this process until it restarts, and may be refused with rate_limited under load.`,
+        fields: { ...fields, keyLength: parsed.key.length },
+      });
+    } else {
+      refusedRows.add(key);
+
+      pendingWarnings.push({
+        message:
+          'scrypt hash: native scrypt refused these parameters, so hashes with them now compute in JavaScript and take a place under the bound on legacy verifies, and may be refused with rate_limited under load.',
+        fields: { ...fields, keyLength: parsed.key.length },
+      });
+    }
+  } else {
     nativeFailed = true;
 
     pendingWarnings.push({

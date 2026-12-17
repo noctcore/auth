@@ -7,6 +7,7 @@ import { encodeLowerHex, utf8 } from '../../src/legacy-hashes/encoding';
 import {
   findNativeScrypt,
   nativeAcceptsScrypt,
+  nativeWorks,
   type NativeScrypt,
   scrypt,
   scryptWith,
@@ -558,16 +559,68 @@ describe('scrypt: a native scrypt that fails at run time', () => {
     expect(warn).toHaveBeenCalledTimes(1);
   });
 
-  it('remembers at most 64 refused rows', async () => {
+  it('remembers 64 refused rows and, refusing a 65th, moves every row to JavaScript with one warning', async () => {
     const { native } = refusing();
     const fresh = await freshWith(native);
     const verifier = fresh.scryptVerifier();
+    const warn = vi.fn();
     const row = (r: number) => `$scrypt$ln=4,r=${r},p=1$${b64(16, 1)}$${b64(32, 2)}`;
+    const normal = `$scrypt$ln=14,r=8,p=1$${b64(16, 3)}$${b64(32, 4)}`;
 
-    for (let r = 1; r <= 65; r++) await verifier.verify(row(r), 'x');
+    verifier.useLogger?.({ warn, error: () => undefined });
+
+    for (let r = 1; r <= 64; r++) await verifier.verify(row(r), 'x');
 
     expect(verifier.runsOnJavaScript?.(row(64))).toBe(true);
     expect(verifier.runsOnJavaScript?.(row(65))).toBe(false);
+    expect(verifier.runsOnJavaScript?.(normal)).toBe(false);
+    expect(warn).toHaveBeenCalledTimes(64);
+
+    await verifier.verify(row(65), 'x');
+    expect(verifier.runsOnJavaScript?.(normal)).toBe(true);
+    expect(warn).toHaveBeenCalledTimes(65);
+    expect(warn.mock.calls[64]?.[0]).toContain('more than 64 different parameter sets');
+  });
+
+  it('keeps rows that differ only in key length or only in p apart', async () => {
+    const { native } = refusing();
+    const fresh = await freshWith(native);
+    const verifier = fresh.scryptVerifier();
+    const base = (p: number, key: number) => `$scrypt$ln=4,r=1,p=${p}$${b64(16, 1)}$${b64(key, 2)}`;
+
+    await verifier.verify(base(1, 32), 'x');
+
+    expect(verifier.runsOnJavaScript?.(base(1, 32))).toBe(true);
+    expect(verifier.runsOnJavaScript?.(base(1, 48))).toBe(false);
+    expect(verifier.runsOnJavaScript?.(base(2, 32))).toBe(false);
+  });
+
+  it('does not start the JavaScript before the canary has settled', async () => {
+    const { native, calls } = deferred();
+    const fresh = await freshWith(native);
+    const verifier = fresh.scryptVerifier();
+    const started = vi.fn();
+
+    const bound = <T>(work: () => Promise<T>): Promise<T> => {
+      started();
+
+      return work();
+    };
+
+    const done = verifier.verify(phc.hash, phc.password, bound);
+
+    await answer([calls[0] as Call], 'fail');
+    expect(calls).toHaveLength(2);
+    expect(started).not.toHaveBeenCalled();
+    await answer([calls[1] as Call], 'ok');
+    expect(await done).toBe(true);
+    expect(started).toHaveBeenCalledTimes(1);
+  });
+
+  it('passes the canary on the real native scrypt', async () => {
+    const real = findNativeScrypt();
+
+    expect(real === undefined || (await nativeWorks(real))).toBe(true);
   });
 
   it('never asks the native scrypt about a row with a key above 64 bytes', async () => {
