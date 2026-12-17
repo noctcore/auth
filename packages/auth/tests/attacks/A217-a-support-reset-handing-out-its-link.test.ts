@@ -2,7 +2,8 @@
 //
 // A support agent (or whoever took over a support account) sends a reset for
 // a user (`auth.admin.sendPasswordReset`) and reads the link, code or token
-// from the call's answer, from an error it throws, or from the audit rows, or
+// from the call's answer, from an error it throws, from the logs (a mailer
+// error that quotes the mail), or from the audit rows, or
 // names an address of their own for the mail to go to. Any of these hands
 // the agent the account: the link sets a password without the old one.
 //
@@ -12,13 +13,15 @@
 //   field of the call or hook can point it elsewhere; an error thrown by
 //   `urls.resetPassword` is replaced by one that cannot quote the token, and
 //   logged by class only; the audit rows carry ids, the kind and the actor),
-//   core/auth-core.ts (the mail is handed over off the call's path: a failing
-//   mailer is logged, never thrown into the call).
+//   core/auth-core.ts (a mailer error is logged by its class name only, for
+//   every mail kind; the support call awaits the hand-over and answers
+//   `mail_failed` when it threw).
 // Learn: Password reset (/auth/learn/password-reset/)
 import { describe, expect, it } from 'vitest';
 
-import { EMAIL, meta, settled, setup, tokenOf } from './support';
-import { refuse } from '../../src';
+import { EMAIL, meta, PASSWORD, settled, setup, tokenOf } from './support';
+import { refuse, type AuthMailEvent } from '../../src';
+import { invitationApp } from '../invitations/setup';
 import type { Logger } from '../../src/ports/logger';
 
 const ACTOR = 'support-7';
@@ -122,7 +125,7 @@ describe('A217: a support reset handing out its link', () => {
     expect(t.mailer.sent.filter((m) => m.type === 'password-reset')).toEqual([]);
   });
 
-  it('answers sent, without the url, when the mailer throws the url back', async () => {
+  it('answers mail_failed, and logs no token, when the mailer throws the link back', async () => {
     const { logger, lines } = recordingLogger();
     const { t, userId } = await signedUp({ logger });
     const urls: string[] = [];
@@ -132,17 +135,91 @@ describe('A217: a support reset handing out its link', () => {
 
       urls.push(event.url);
 
-      throw new Error(`mail to ${event.to} with ${event.url} bounced`);
+      throw new Error(`mail to ${event.to} with ${event.url} bounced`, {
+        cause: new Error(event.url),
+      });
     };
 
     const answer = await t.auth.admin.sendPasswordReset({ userId, actor: ACTOR });
 
     await settled();
 
-    expect(urls).toHaveLength(1);
-    expect(answer).toEqual({ sent: true });
-    expect(JSON.stringify(answer)).not.toContain(tokenOf(urls[0]));
+    const token = tokenOf(urls[0]);
+
+    expect(token).toMatch(/^[0-9a-f]{64}$/u);
+    expect(answer).toEqual({ sent: false, reason: 'mail_failed' });
     expect(lines.some((line) => line.startsWith('Mailer failed'))).toBe(true);
+    expect(lines.join('\n')).not.toContain(token);
+  });
+
+  it('logs no code when the mailer throws the code back in code mode', async () => {
+    const { logger, lines } = recordingLogger();
+    const { t, userId } = await signedUp({ logger, passwordReset: { kind: 'code' } });
+    const codes: string[] = [];
+
+    t.mailer.send = async (event) => {
+      if (event.type !== 'password-reset-code') return;
+
+      codes.push(event.code);
+
+      throw new Error(`code ${event.code} bounced`);
+    };
+
+    const answer = await t.auth.admin.sendPasswordReset({ userId, actor: ACTOR });
+
+    await settled();
+
+    expect(codes).toHaveLength(1);
+    expect(answer).toEqual({ sent: false, reason: 'mail_failed' });
+    expect(lines.some((line) => line.startsWith('Mailer failed'))).toBe(true);
+    expect(lines.join('\n')).not.toContain(codes[0]);
+  });
+
+  it('logs no link or code of any mail a throwing mailer quotes, in the user flows and plugins too', async () => {
+    const { logger, lines } = recordingLogger();
+    const sent: AuthMailEvent[] = [];
+
+    const t = invitationApp({}, { logger, passwordReset: { kind: 'code' } });
+
+    // Every mail fails with the whole event in its message.
+    t.mailer.send = async (event) => {
+      sent.push(event);
+
+      throw new Error(`bounced ${JSON.stringify(event)}`);
+    };
+
+    const inviter = await t.user({ canInvite: true });
+
+    await t.invite(inviter, 'bob@example.com').catch(() => undefined);
+    await t.auth.register({ email: 'carol@example.com', password: PASSWORD, meta: meta() });
+    await t.auth.requestPasswordReset({ email: inviter.email, meta: meta() });
+    await t.auth.requestEmailChange({
+      session: inviter.session,
+      newEmail: 'ada@new.example',
+      meta: meta(),
+    });
+    await settled();
+
+    const secrets = sent.flatMap((event) =>
+      Object.entries(event)
+        .filter(([key, value]) => /url|code/iu.test(key) && typeof value === 'string')
+        .map(([, value]) => value as string),
+    );
+
+    const kinds = new Set(sent.map((event) => event.type));
+
+    for (const kind of [
+      'invitation',
+      'verify-email',
+      'password-reset-code',
+      'email-change-confirm',
+    ])
+      expect(kinds).toContain(kind);
+
+    expect(secrets.length).toBeGreaterThanOrEqual(4);
+    expect(lines.filter((line) => line.startsWith('Mailer failed')).length).toBe(sent.length);
+
+    for (const secret of secrets) expect(lines.join('\n')).not.toContain(secret);
   });
 
   it("mails only the account's own address: an address in the call or a hook goes nowhere", async () => {

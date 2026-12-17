@@ -17,7 +17,7 @@ import type { AuthCore } from '../core/auth-core';
 import { DISABLED_REASON } from '../core/hooks';
 import type { PasswordResetJob } from '../core/config';
 import { sha256Hex } from '../crypto/hash';
-import { mailMeta } from '../ports/mail';
+import { mailMeta, type AuthMailEvent } from '../ports/mail';
 import type { AuthUser } from '../ports/stores';
 import { assertAdminText } from '../shared/admin-input';
 import { errorClassName } from '../shared/describe-error';
@@ -94,7 +94,7 @@ export async function processPasswordReset<U extends AuthUser, A>(
 
   const email = core.normalizeEmail(job.email);
   const credential = email ? await core.findCredentialByEmail(email) : null;
-  const send: ResetSend = { meta, mailMeta: meta, data: {} };
+  const send: ResetSend = { meta, mailMeta: meta, data: {}, awaitMail: false };
 
   if (!credential) {
     await ignored(core, undefined, 'unknown_user', send);
@@ -116,9 +116,12 @@ export interface AdminPasswordResetInput {
 
 /**
  * What `admin.sendPasswordReset` answers: never the link, the code or the
- * token. `reason` says why nothing was sent: `unknown_user`, the account is
+ * token. `sent: true` once your `mailer.send` resolved for the mail.
+ * `reason` says why nothing was sent: `unknown_user`, the account is
  * disabled (`disabled_account`), a `beforePasswordResetRequest` hook's
- * reason, or `mail_limit` (the account's `password-reset-mail` door).
+ * reason, `mail_limit` (the account's `password-reset-mail` door), or
+ * `mail_failed` (the link or code was issued, and `mailer.send` threw or
+ * rejected).
  */
 export type AdminPasswordResetOutcome =
   { readonly sent: true } | { readonly sent: false; readonly reason: string };
@@ -131,7 +134,9 @@ export type AdminPasswordResetOutcome =
  * second factor like any reset. It never sets or returns a password, and
  * never answers or throws the link, code or token. Every audit row it writes
  * carries `data.actor`; the mail carries no request meta (the support
- * request's IP is not the user's).
+ * request's IP is not the user's). The call waits for `mailer.send` itself,
+ * not a background task, so `background.maxPending` never drops this mail
+ * and a send that hangs holds the call.
  */
 export async function adminSendPasswordReset<U extends AuthUser, A>(
   core: AuthCore<U, A>,
@@ -142,7 +147,7 @@ export async function adminSendPasswordReset<U extends AuthUser, A>(
   assertAdminText('admin.sendPasswordReset', 'actor', input.actor, true);
 
   const { userId, actor, meta } = input;
-  const send: ResetSend = { meta, mailMeta: undefined, data: { actor } };
+  const send: ResetSend = { meta, mailMeta: undefined, data: { actor }, awaitMail: true };
 
   await core.emit({ type: 'password.reset_requested', userId, data: { actor } }, meta);
 
@@ -159,6 +164,14 @@ export async function adminSendPasswordReset<U extends AuthUser, A>(
   return reason === null ? { sent: true } : { sent: false, reason };
 }
 
+/** The reason a support reset answers when the mailer refused its mail. */
+const MAIL_FAILED = 'mail_failed';
+
+/** A reset mail, before its dedupe key. */
+type ResetMail =
+  | Omit<Extract<AuthMailEvent, { type: 'password-reset' }>, 'dedupeKey'>
+  | Omit<Extract<AuthMailEvent, { type: 'password-reset-code' }>, 'dedupeKey'>;
+
 /** Where a reset's rows and mail come from, and what each row adds (the actor of a support reset). */
 interface ResetSend {
   /** The meta of the audit rows. */
@@ -167,6 +180,11 @@ interface ResetSend {
   readonly mailMeta: RequestMeta | undefined;
   /** Added to the `data` of every row. */
   readonly data: Readonly<Record<string, string>>;
+  /**
+   * Wait for `mailer.send` and report a failure as `mail_failed` (the support
+   * call), instead of handing the mail to a background task.
+   */
+  readonly awaitMail: boolean;
 }
 
 /**
@@ -218,10 +236,12 @@ async function sendReset<U extends AuthUser, A>(
     return 'mail_limit';
   }
 
-  if (settings.reset.kind === 'code') await mailResetCode(core, settings, user, send);
-  else await mailResetLink(core, settings, user, send);
+  const handed =
+    settings.reset.kind === 'code'
+      ? await mailResetCode(core, settings, user, send)
+      : await mailResetLink(core, settings, user, send);
 
-  return null;
+  return handed ? null : MAIL_FAILED;
 }
 
 /** The audit row for a reset request that sends nothing; the client was answered already. */
@@ -247,7 +267,7 @@ async function mailResetCode<U extends AuthUser, A>(
   settings: FlowSettings,
   user: U,
   send: ResetSend,
-): Promise<void> {
+): Promise<boolean> {
   const { code, expiresAt } = await core.tokens.issueCode(
     PURPOSE.passwordReset,
     user.id,
@@ -258,7 +278,7 @@ async function mailResetCode<U extends AuthUser, A>(
 
   await issued(core, user.id, 'code', send);
 
-  core.mail({
+  return handOver(core, send, {
     type: 'password-reset-code',
     to: user.email,
     userId: user.id,
@@ -273,7 +293,7 @@ async function mailResetLink<U extends AuthUser, A>(
   settings: FlowSettings,
   user: U,
   send: ResetSend,
-): Promise<void> {
+): Promise<boolean> {
   const url = settings.urls.resetPassword;
 
   if (!url) throw new Error('urls.resetPassword is required for link resets');
@@ -289,7 +309,7 @@ async function mailResetLink<U extends AuthUser, A>(
 
   await issued(core, user.id, 'link', send);
 
-  core.mail({
+  return handOver(core, send, {
     type: 'password-reset',
     to: user.email,
     userId: user.id,
@@ -297,6 +317,23 @@ async function mailResetLink<U extends AuthUser, A>(
     expiresAt: new Date(expiresAt),
     ...mailMeta(send.mailMeta),
   });
+}
+
+/**
+ * Hands the reset mail over: awaited for the support call, which answers
+ * whether `mailer.send` took it; otherwise a background task, as every
+ * user-facing mail is (true: nothing waits for it).
+ */
+async function handOver<U extends AuthUser, A>(
+  core: AuthCore<U, A>,
+  send: ResetSend,
+  mail: ResetMail,
+): Promise<boolean> {
+  if (send.awaitMail) return core.handOver(mail);
+
+  core.mail(mail);
+
+  return true;
 }
 
 /**
