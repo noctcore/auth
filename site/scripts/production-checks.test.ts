@@ -1,7 +1,8 @@
 // Ties the "Going to production" page to the production check catalogue
 // (`PRODUCTION_CHECKS` in packages/auth/src/core/production-checks.ts): every
 // check but `auth-source` is linked from a checklist line, every check link
-// on the page names a check, the table renders on the page, and a finding's
+// on the page names a check, the page holds the table built from the
+// catalogue, and a finding's
 // docs link points at the row the table gives that check.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -12,6 +13,7 @@ import {
   type ProductionCheckId,
 } from '../../packages/auth/src/core/production-checks';
 import { productionCheckLines } from '../src/components/reference/production-check-lines';
+import { productionCheckTable } from '../src/components/reference/production-check-table';
 import { SITE } from './learn-checks';
 
 const PAGE = readFileSync(join(SITE, 'src/content/docs/start/going-to-production.mdx'), 'utf8');
@@ -41,15 +43,10 @@ describe('the production checks on the "Going to production" page', () => {
     for (const id of linked(PAGE)) expect(ids).toContain(id as ProductionCheckId);
   });
 
-  it('renders the table, whose rows carry the anchors the links use', () => {
-    expect(PAGE).toContain('<ProductionCheckTable />');
+  it('holds the table built from the catalogue, whose rows carry the anchors the links use', () => {
+    expect(PAGE).toContain(productionCheckTable());
 
-    const table = readFileSync(
-      join(SITE, 'src/components/reference/ProductionCheckTable.astro'),
-      'utf8',
-    );
-
-    expect(table).toContain('<tr id={`check-${id}`}>');
+    for (const id of ids) expect(PAGE).toContain(`<a id="check-${id}"></a>`);
   });
 
   it('gives each finding a docs link to its row on this page', () => {
