@@ -25,6 +25,10 @@ const BETTER_AUTH = {
 } as const;
 
 const verifier = scryptVerifier();
+
+const b64 = (n: number, fill: number) =>
+  Buffer.alloc(n, fill).toString('base64').replace(/=+$/u, '');
+
 const withColonHex = scryptVerifier({ colonHex: BETTER_AUTH });
 const [phc, , django] = SCRYPT as [(typeof SCRYPT)[number], unknown, (typeof SCRYPT)[number]];
 
@@ -333,6 +337,40 @@ describe('scrypt: a native scrypt that fails at run time', () => {
     return import('../../src/legacy-hashes');
   }
 
+  // A native scrypt that refuses every row (key of 32 bytes here) but still runs the canary (16 bytes).
+  const refusing = () => {
+    const calls: number[] = [];
+
+    const native: NativeScrypt = (_p, _s, length, _o, done) => (
+      calls.push(length),
+      length === 16
+        ? done(null, new Uint8Array(length))
+        : done(new Error('cost exceeds maximum'), new Uint8Array())
+    );
+
+    return { native, calls };
+  };
+
+  // A native scrypt whose every call waits to be answered, in order of calls.
+  type Call = { done: (fail: boolean) => void };
+
+  const deferred = () => {
+    const calls: Call[] = [];
+
+    const native: NativeScrypt = (_p, _s, length, _o, done) =>
+      calls.push({
+        done: (fail) =>
+          fail ? done(new Error('refused'), new Uint8Array()) : done(null, new Uint8Array(length)),
+      });
+
+    return { native, calls };
+  };
+
+  const answer = async (items: Call[], outcome: 'ok' | 'fail') => {
+    items.forEach((item) => item.done(outcome === 'fail'));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  };
+
   const failing = () => {
     const calls: number[] = [];
 
@@ -355,14 +393,15 @@ describe('scrypt: a native scrypt that fails at run time', () => {
 
     // The verify that meets the failure still finishes, in JavaScript.
     expect(await first.verify(phc.hash, phc.password)).toBe(true);
-    expect(calls).toHaveLength(1);
+    // The failed call, then the canary that also fails.
+    expect(calls).toHaveLength(2);
 
     expect(first.runsOnJavaScript?.(phc.hash)).toBe(true);
     expect(second.runsOnJavaScript?.(phc.hash)).toBe(true);
 
     expect(await second.verify(phc.hash, phc.password)).toBe(true);
     expect(await second.verify(phc.hash, 'wrong')).toBe(false);
-    expect(calls).toHaveLength(1);
+    expect(calls).toHaveLength(2);
   });
 
   it('logs a failure that a verifier without a logger met first, once a logger arrives', async () => {
@@ -394,29 +433,9 @@ describe('scrypt: a native scrypt that fails at run time', () => {
     expect(warn).toHaveBeenCalledTimes(1);
   });
 
-  it('logs the parameters of the first failure when two rows with different parameters fail before a logger arrives', async () => {
-    const { native } = failing();
-    const fresh = await freshWith(native);
-    const [, second] = SCRYPT as unknown as [unknown, (typeof SCRYPT)[number]];
-    const verifier = fresh.scryptVerifier();
-    const warn = vi.fn();
-
-    expect(await verifier.verify(phc.hash, phc.password)).toBe(true);
-    expect(await verifier.verify(second.hash, second.password)).toBe(true);
-    verifier.useLogger?.({ warn, error: () => undefined });
-
-    expect(warn).toHaveBeenCalledTimes(1);
-
-    expect(warn.mock.calls[0]?.[1]).toMatchObject({ cost: 2 ** 10, blockSize: 8, parallelism: 1 });
-  });
-
   it('logs one warning when two verifies are in flight before the first native callback', async () => {
-    const callbacks: Array<() => void> = [];
-
-    const slow: NativeScrypt = (_p, _s, _l, _o, done) =>
-      callbacks.push(() => done(new Error('memory limit exceeded'), new Uint8Array()));
-
-    const fresh = await freshWith(slow);
+    const { native, calls } = deferred();
+    const fresh = await freshWith(native);
     const warn = vi.fn();
     const verifier = fresh.scryptVerifier();
 
@@ -427,10 +446,146 @@ describe('scrypt: a native scrypt that fails at run time', () => {
       verifier.verify(phc.hash, phc.password),
     ]);
 
-    expect(callbacks).toHaveLength(2);
-    callbacks.forEach((call) => call());
+    expect(calls).toHaveLength(2);
+    // Both calls fail, then both canaries fail.
+    await answer(calls.slice(0, 2), 'fail');
+    await answer(calls.slice(2, 4), 'fail');
     expect(await both).toStrictEqual([true, true]);
     expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  it('runs no canary for a failure that arrives after the native scrypt was found broken', async () => {
+    const { native, calls } = deferred();
+    const fresh = await freshWith(native);
+    const verifier = fresh.scryptVerifier();
+
+    const both = Promise.all([
+      verifier.verify(phc.hash, phc.password),
+      verifier.verify(phc.hash, phc.password),
+    ]);
+
+    await answer([calls[0] as Call], 'fail');
+    await answer([calls[2] as Call], 'fail');
+    expect(verifier.runsOnJavaScript?.(phc.hash)).toBe(true);
+    await answer([calls[1] as Call], 'fail');
+    expect(calls).toHaveLength(3);
+    expect(await both).toStrictEqual([true, true]);
+  });
+
+  it('logs the parameters of the first canary to fail when two rows with different parameters fail before a logger arrives', async () => {
+    const { native, calls } = deferred();
+    const fresh = await freshWith(native);
+    const [, second] = SCRYPT as unknown as [unknown, (typeof SCRYPT)[number]];
+    const verifier = fresh.scryptVerifier();
+    const warn = vi.fn();
+
+    const both = Promise.all([
+      verifier.verify(phc.hash, phc.password),
+      verifier.verify(second.hash, second.password),
+    ]);
+
+    // The second row's call fails first, then the first row's; the second row's canary fails first.
+    await answer([calls[1] as Call], 'fail');
+    await answer([calls[0] as Call], 'fail');
+    await answer([calls[2] as Call], 'fail');
+    await answer([calls[3] as Call], 'fail');
+    expect(await both).toStrictEqual([true, true]);
+    verifier.useLogger?.({ warn, error: () => undefined });
+
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0]?.[1]).toMatchObject({ cost: 16, blockSize: 1, parallelism: 1 });
+  });
+
+  it("logs through a verifier's own logger, not the latest one", async () => {
+    const { native } = failing();
+    const fresh = await freshWith(native);
+    const first = fresh.scryptVerifier();
+    const second = fresh.scryptVerifier();
+    const own = vi.fn();
+    const latest = vi.fn();
+
+    first.useLogger?.({ warn: own, error: () => undefined });
+    second.useLogger?.({ warn: latest, error: () => undefined });
+    expect(await first.verify(phc.hash, phc.password)).toBe(true);
+    expect(own).toHaveBeenCalledTimes(1);
+    expect(latest).not.toHaveBeenCalled();
+  });
+
+  it('keeps only the row native refused in JavaScript when the canary still passes', async () => {
+    const { native, calls } = refusing();
+    const fresh = await freshWith(native);
+    const warn = vi.fn();
+    const verifier = fresh.scryptVerifier();
+    const [, other] = SCRYPT as unknown as [unknown, (typeof SCRYPT)[number]];
+
+    verifier.useLogger?.({ warn, error: () => undefined });
+    expect(verifier.runsOnJavaScript?.(phc.hash)).toBe(false);
+    expect(await verifier.verify(phc.hash, phc.password)).toBe(true);
+
+    // The failed call, then the canary that passes: this row is remembered, nothing else moves.
+    expect(calls).toStrictEqual([32, 16]);
+    expect(verifier.runsOnJavaScript?.(phc.hash)).toBe(true);
+    expect(verifier.runsOnJavaScript?.(other.hash)).toBe(false);
+
+    expect(await verifier.verify(phc.hash, phc.password)).toBe(true);
+    expect(calls).toStrictEqual([32, 16]);
+
+    expect(warn).toHaveBeenCalledTimes(1);
+
+    const [message, fields] = warn.mock.calls[0] as [string, Record<string, unknown>];
+
+    expect(message).toContain('native scrypt refused these parameters');
+    expect(fields).toMatchObject({ cost: 1024, blockSize: 8, parallelism: 1, keyLength: 32 });
+    expect(JSON.stringify([message, fields])).not.toContain(phc.hash);
+  });
+
+  it('remembers a refused row once when two verifies of it are in flight', async () => {
+    const { native, calls } = deferred();
+    const fresh = await freshWith(native);
+    const warn = vi.fn();
+    const verifier = fresh.scryptVerifier();
+
+    verifier.useLogger?.({ warn, error: () => undefined });
+
+    const both = Promise.all([
+      verifier.verify(phc.hash, phc.password),
+      verifier.verify(phc.hash, phc.password),
+    ]);
+
+    await answer(calls.slice(0, 2), 'fail');
+    await answer(calls.slice(2, 4), 'ok');
+    expect(await both).toStrictEqual([true, true]);
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  it('remembers at most 64 refused rows', async () => {
+    const { native } = refusing();
+    const fresh = await freshWith(native);
+    const verifier = fresh.scryptVerifier();
+    const row = (r: number) => `$scrypt$ln=4,r=${r},p=1$${b64(16, 1)}$${b64(32, 2)}`;
+
+    for (let r = 1; r <= 65; r++) await verifier.verify(row(r), 'x');
+
+    expect(verifier.runsOnJavaScript?.(row(64))).toBe(true);
+    expect(verifier.runsOnJavaScript?.(row(65))).toBe(false);
+  });
+
+  it('never asks the native scrypt about a row with a key above 64 bytes', async () => {
+    const calls: number[] = [];
+
+    const recording: NativeScrypt = (_p, _s, length, _o, done) => (
+      calls.push(length),
+      done(null, new Uint8Array(length))
+    );
+
+    const fresh = await freshWith(recording);
+    const verifier = fresh.scryptVerifier();
+    const long = `$scrypt$ln=4,r=1,p=1$${b64(16, 1)}$${b64(65, 2)}`;
+    const normal = `$scrypt$ln=14,r=8,p=1$${b64(16, 3)}$${b64(32, 4)}`;
+
+    expect(await verifier.verify(long, 'x')).toBe(false);
+    expect(calls).toHaveLength(0);
+    expect(verifier.runsOnJavaScript?.(normal)).toBe(false);
   });
 
   it('logs once, naming N, r and p and never the hash or password', async () => {
@@ -503,9 +658,6 @@ describe('scrypt: a native scrypt that fails at run time', () => {
 });
 
 describe('scrypt: rows the native scrypt refuses for their parameters', () => {
-  const b64 = (n: number, fill: number) =>
-    Buffer.alloc(n, fill).toString('base64').replace(/=+$/u, '');
-
   // OpenSSL needs N below 2^(16r): ln=16 with r=1 is refused whatever maxmem is.
   const odd = `$scrypt$ln=16,r=1,p=1$${b64(16, 1)}$${b64(32, 2)}`;
   const normal = `$scrypt$ln=14,r=8,p=1$${b64(16, 3)}$${b64(32, 4)}`;
@@ -551,7 +703,7 @@ describe('scrypt: rows the native scrypt refuses for their parameters', () => {
     expect(verifier.runsOnJavaScript?.(short)).toBe(findNativeScrypt() === undefined);
   });
 
-  it('mirrors the native rules: N below 2^(16r) and 2^32, block length, memory within maxmem', () => {
+  it('mirrors the native rules: N below 2^(16r), memory within maxmem', () => {
     expect(nativeAcceptsScrypt({ cost: 2 ** 14, blockSize: 8, parallelism: 1 }, 32)).toBe(true);
     expect(nativeAcceptsScrypt({ cost: 2 ** 16, blockSize: 1, parallelism: 1 }, 32)).toBe(false);
     expect(nativeAcceptsScrypt({ cost: 2 ** 15, blockSize: 1, parallelism: 1 }, 32)).toBe(true);
@@ -562,25 +714,22 @@ describe('scrypt: rows the native scrypt refuses for their parameters', () => {
   });
 
   // Pure cases only: the native scrypt is never called with parameters this large.
-  it('refuses a block length (128 * r * p) past 2^31 - 1 though everything else fits', () => {
+  it('refuses N * r * p past 2^20 (the workerd cost cap) though everything else fits', () => {
+    expect(nativeAcceptsScrypt({ cost: 2 ** 14, blockSize: 8, parallelism: 8 }, 32)).toBe(true);
+    expect(nativeAcceptsScrypt({ cost: 2 ** 14, blockSize: 8, parallelism: 9 }, 32)).toBe(false);
+
+    // OpenSSL's own block length and N limits lie beyond the cap.
     expect(nativeAcceptsScrypt({ cost: 2 ** 12, blockSize: 4099, parallelism: 4094 }, 32)).toBe(
       false,
     );
 
-    expect(nativeAcceptsScrypt({ cost: 2 ** 12, blockSize: 4099, parallelism: 4093 }, 32)).toBe(
-      true,
-    );
+    expect(nativeAcceptsScrypt({ cost: 2 ** 32, blockSize: 3, parallelism: 1 }, 32)).toBe(false);
   });
 
   it('refuses a key above 64 bytes (Deno before 2.8) though everything else fits', () => {
     expect(nativeAcceptsScrypt({ cost: 16, blockSize: 1, parallelism: 1 }, 64)).toBe(true);
     expect(nativeAcceptsScrypt({ cost: 16, blockSize: 1, parallelism: 1 }, 65)).toBe(false);
     expect(nativeAcceptsScrypt({ cost: 16, blockSize: 1, parallelism: 1 }, 128)).toBe(false);
-  });
-
-  it('refuses an N of 2^32 or more though everything else fits', () => {
-    expect(nativeAcceptsScrypt({ cost: 2 ** 32, blockSize: 3, parallelism: 1 }, 32)).toBe(false);
-    expect(nativeAcceptsScrypt({ cost: 2 ** 31, blockSize: 2, parallelism: 1 }, 32)).toBe(true);
   });
 
   it('agrees with the real native scrypt on the cases it names', async () => {
@@ -595,6 +744,8 @@ describe('scrypt: rows the native scrypt refuses for their parameters', () => {
       { cost: 2, blockSize: 1024, parallelism: 8 },
       { cost: 2, blockSize: 1024, parallelism: 9 },
       { cost: 2, blockSize: 9999, parallelism: 16 },
+      { cost: 2 ** 14, blockSize: 8, parallelism: 8 },
+      { cost: 2 ** 14, blockSize: 8, parallelism: 9 },
       { cost: 2 ** 4, blockSize: 1, parallelism: 1, length: 64 },
       { cost: 2 ** 4, blockSize: 1, parallelism: 1, length: 65 },
       { cost: 2 ** 4, blockSize: 1, parallelism: 1, length: 128 },
@@ -623,12 +774,13 @@ describe('scrypt: rows the native scrypt refuses for their parameters', () => {
       const accepts = nativeAcceptsScrypt(parameters, parameters.length);
 
       // What the pre-check accepts native computes. On Node, OpenSSL refuses exactly the
-      // rest (keys above 64 bytes aside, which only Deno before 2.8 refuses); Bun, Deno and workerd have their own rules and may compute rows the pre-check refuses.
+      // rest (keys above 64 bytes and N * r * p above 2^20 aside, which only some runtimes refuse); Bun, Deno and workerd have their own rules and may compute rows the pre-check refuses.
       expect(!accepts || !refused).toBe(true);
 
       expect(
         (process.env['AUTH_EXPECT_RUNTIME'] ?? 'node') !== 'node' ||
           parameters.length > 64 ||
+          parameters.cost * parameters.blockSize * parameters.parallelism > 2 ** 20 ||
           refused === !accepts,
       ).toBe(true);
     }

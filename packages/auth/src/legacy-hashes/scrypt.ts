@@ -12,7 +12,9 @@ import {
 } from './encoding';
 import {
   findNativeScrypt,
+  type NativeScrypt,
   nativeAcceptsScrypt,
+  nativeWorks,
   scryptMemory,
   scryptWith,
   type ScryptParameters,
@@ -60,39 +62,96 @@ export interface ScryptVerifierOptions {
 const native = findNativeScrypt();
 
 /**
- * Set by the first native scrypt failure on parameters the native scrypt
- * should accept (`nativeAcceptsScrypt`), in this module instance (a bundle
- * that holds two copies of the package has two), for every verifier made from
- * it. From then on the JavaScript is what runs, so `runsOnJavaScript` says so
- * and a sign-in takes a refusable place before its attempt is counted. A row
- * the native scrypt refuses for its own parameters never sets it.
+ * Set when the native scrypt fails and then fails the canary too
+ * (`nativeWorks`): it is broken, not just refusing one row's parameters. It
+ * holds in this module instance (a bundle that holds two copies of the package
+ * has two), for every verifier made from it. From then on the JavaScript is
+ * what runs, so `runsOnJavaScript` says so and a sign-in takes a refusable
+ * place before its attempt is counted.
  */
 let nativeFailed = false;
 
-/** What the first failure in this module instance named, kept until a verifier with a logger logs it. */
-let firstFailure: Record<string, unknown> | undefined;
+/**
+ * Rows (N, r, p, key length) the native scrypt refused while the canary still
+ * ran: they go to JavaScript with a place, every other row stays native. Bounded:
+ * once it holds this many, further rows are not remembered.
+ */
+const refusedRows = new Set<string>();
+const MAX_REFUSED_ROWS = 64;
+
+const rowKey = (p: ScryptParameters, keyLength: number) =>
+  `${p.cost}:${p.blockSize}:${p.parallelism}:${keyLength}`;
+
+/** Warnings not yet logged: at most one for a broken native scrypt and one per remembered row. */
+const pendingWarnings: Array<{ message: string; fields: Record<string, unknown> }> = [];
 
 /** The logger most recently given to any verifier of this module instance, for a failure a verifier without one meets. */
 let latestLogger: HasherLogger | undefined;
 
-/** Set once the first failure is logged. */
-let failureLogged = false;
+/** Logs what is pending, once a logger exists (it may come after the failure). */
+function flushWarnings(logger: HasherLogger | undefined): void {
+  if (!logger) return;
 
-/** Logs the first failure once, whichever verifier has a logger first (it may come after the failure). */
-function logFailure(logger: HasherLogger | undefined): void {
-  if (failureLogged || !logger || !firstFailure) return;
-
-  failureLogged = true;
-
-  try {
-    logger.warn(
-      "scrypt hash: this runtime's native scrypt failed on parameters it should accept, so scrypt sign-ins now compute in JavaScript in this process until it restarts, and may be refused with rate_limited under load.",
-      firstFailure,
-    );
-  } catch {
-    // A logger that throws never turns a verify into a thrown one.
+  for (const { message, fields } of pendingWarnings.splice(0)) {
+    try {
+      logger.warn(message, fields);
+    } catch {
+      // A logger that throws never turns a verify into a thrown one.
+    }
   }
 }
+
+/**
+ * What a native failure means: a canary that still passes means the row's
+ * parameters are what native refused (remembered, that row alone moves to
+ * JavaScript); a canary that fails means native is broken (everything moves).
+ */
+async function noteNativeFailure(
+  native: NativeScrypt,
+  parsed: Parsed,
+  error: unknown,
+  logger: HasherLogger | undefined,
+): Promise<void> {
+  const fields = {
+    cost: parsed.cost,
+    blockSize: parsed.blockSize,
+    parallelism: parsed.parallelism,
+    error: errorClassName(error),
+  };
+
+  if (nativeFailed) return;
+
+  if (await nativeWorks(native)) {
+    const key = rowKey(parsed, parsed.key.length);
+
+    if (refusedRows.has(key) || refusedRows.size >= MAX_REFUSED_ROWS) return;
+
+    refusedRows.add(key);
+
+    pendingWarnings.push({
+      message:
+        'scrypt hash: native scrypt refused these parameters, so hashes with them now compute in JavaScript and take a place under the bound on legacy verifies, and may be refused with rate_limited under load.',
+      fields: { ...fields, keyLength: parsed.key.length },
+    });
+  } else if (!nativeFailed) {
+    nativeFailed = true;
+
+    pendingWarnings.push({
+      message:
+        "scrypt hash: this runtime's native scrypt failed, so scrypt sign-ins now compute in JavaScript in this process until it restarts, and may be refused with rate_limited under load.",
+      fields,
+    });
+  }
+
+  flushWarnings(logger ?? latestLogger);
+}
+
+/** Whether the native scrypt is what computes `parsed`: it exists, is not broken, and is not known to refuse these parameters. */
+const computesNatively = (parsed: Parsed): boolean =>
+  native !== undefined &&
+  !nativeFailed &&
+  nativeAcceptsScrypt(parsed, parsed.key.length) &&
+  !refusedRows.has(rowKey(parsed, parsed.key.length));
 
 const DEFAULT_MAX_MEMORY = 64 * 1024 * 1024;
 const DEFAULT_MAX_PARALLELISM = 16;
@@ -253,15 +312,16 @@ function assertColonHex(format: ScryptColonHexFormat, limits: Limits): void {
  *
  * It uses the runtime's native `crypto.scrypt` where there is one (Node,
  * Bun, Deno, workerd with `nodejs_compat`), and plain JavaScript elsewhere,
- * so it runs on every runtime the core runs on. If the native scrypt fails
- * at run time (a runtime that caps its memory below the verifier's bound, say),
- * the verify that meets the failure finishes in JavaScript, one warning is
- * logged (the cost, block size, parallelism and error class only), and from
- * then on every verifier of this module instance computes in JavaScript. A
- * row the native scrypt refuses for its own parameters (OpenSSL needs N below
- * 2^(16r)) is computed in JavaScript without that. The JavaScript runs in
- * slices that hand the event loop back between them, as bcrypt does: the
- * CPU is the same (N = 2^16, r = 8: about 0.2 s on Bun), but other requests
+ * so it runs on every runtime the core runs on. A row the native scrypt is
+ * known to refuse (OpenSSL needs N below 2^(16r), Deno before 2.8 refuses keys
+ * above 64 bytes, workerd refuses N * r * p above 2^20) is computed in
+ * JavaScript from the start. If the native scrypt fails on another row, one
+ * tiny canonical native call tells why: if it passes, that row alone goes to
+ * JavaScript from then on; if it fails too, the native scrypt is broken and
+ * every verifier of this module instance computes in JavaScript. One warning
+ * is logged either way (the parameters and error class only). The JavaScript
+ * runs in slices that hand the event loop back between them, as bcrypt does:
+ * the CPU is the same (N = 2^16, r = 8: about 0.2 s on Bun), but other requests
  * go on while it runs.
  *
  * Guide: Build, "Migrating an existing app".
@@ -317,12 +377,12 @@ export function scryptVerifier(options?: ScryptVerifierOptions | null): LegacyHa
 
       const parsed = parse(stored);
 
-      return parsed !== undefined && !nativeAcceptsScrypt(parsed, parsed.key.length);
+      return parsed !== undefined && !computesNatively(parsed);
     },
     useLogger(next) {
       logger = next;
       latestLogger = next;
-      logFailure(next);
+      flushWarnings(next);
     },
     async verify(stored, password, bound?: BoundWork) {
       const parsed = parse(stored);
@@ -332,24 +392,13 @@ export function scryptVerifier(options?: ScryptVerifierOptions | null): LegacyHa
       const input = utf8(parsed.nfkc ? password.normalize('NFKC') : password);
 
       const key = await scryptWith(
-        nativeFailed || !nativeAcceptsScrypt(parsed, parsed.key.length) ? undefined : native,
+        computesNatively(parsed) ? native : undefined,
         input,
         parsed.salt,
         parsed,
         parsed.key.length,
         bound,
-        (error) => {
-          nativeFailed = true;
-
-          firstFailure ??= {
-            cost: parsed.cost,
-            blockSize: parsed.blockSize,
-            parallelism: parsed.parallelism,
-            error: errorClassName(error),
-          };
-
-          logFailure(logger ?? latestLogger);
-        },
+        (error, failed) => noteNativeFailure(failed, parsed, error, logger),
       );
 
       return bytesEqual(key, parsed.key);

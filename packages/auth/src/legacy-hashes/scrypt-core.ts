@@ -209,13 +209,22 @@ const nativeMaxmem = (parameters: ScryptParameters): number =>
   2 * scryptMemory(parameters) + 1024 * 1024;
 
 /**
- * Whether OpenSSL's scrypt runs `parameters` under the `maxmem` `scryptWith`
- * gives it: N below 2^(16r) and at most 2^32 - 1, 128 * r * p at most 2^31 - 1
- * (OpenSSL's block length, which also keeps r * p below 2^30), a key of at most
- * 64 bytes (Deno before 2.8 refuses longer ones), and 128 * r * (N + 2 + p)
- * bytes within maxmem. A row outside these makes the native call throw
- * whatever the runtime's memory (Bun's BoringSSL is looser on a few rows with a tiny N and a large r), so it says nothing about the native scrypt
- * and is computed in JavaScript from the start.
+ * Whether `parameters` and a key of `keyLength` bytes are ones every native
+ * scrypt we know computes under the `maxmem` `scryptWith` gives it, so a row
+ * outside them is computed in JavaScript from the start. The rules, each a
+ * runtime's own:
+ *
+ * - OpenSSL: N below 2^(16r), and 128 * r * (N + 2 + p) bytes within maxmem
+ *   (its other limits, N above 2^32 - 1 and 128 * r * p above 2^31 - 1, lie
+ *   beyond the cost cap below);
+ * - Deno before 2.8 (a Rust scrypt crate) refuses keys above 64 bytes;
+ * - workerd refuses N * r * p above 2^20 (its default scrypt cost cap), which
+ *   every runtime is held to here.
+ *
+ * A row outside these is one OpenSSL, Deno or workerd refuses. Other runtimes
+ * may compute some of them (Bun and Deno 2.8 on a tiny N with a large r), which
+ * is safe: such a row only takes a place. A rule not listed here is met at run
+ * time, see `nativeWorks`.
  */
 export function nativeAcceptsScrypt(parameters: ScryptParameters, keyLength: number): boolean {
   const { cost, blockSize, parallelism } = parameters;
@@ -224,10 +233,54 @@ export function nativeAcceptsScrypt(parameters: ScryptParameters, keyLength: num
     16 * blockSize > Math.log2(cost) &&
     // Deno before 2.8 (a Rust scrypt crate) refuses keys above 64 bytes.
     keyLength <= 64 &&
-    cost <= 2 ** 32 - 1 &&
-    128 * blockSize * parallelism <= 2 ** 31 - 1 &&
+    // workerd's cost cap.
+    cost * blockSize * parallelism <= 2 ** 20 &&
     128 * blockSize * (cost + 2 + parallelism) <= nativeMaxmem(parameters)
   );
+}
+
+/** The native scrypt on `parameters`, as a promise. */
+function callNative(
+  native: NativeScrypt,
+  password: Uint8Array,
+  salt: Uint8Array,
+  parameters: ScryptParameters,
+  length: number,
+): Promise<Uint8Array> {
+  return new Promise<Uint8Array>((resolve, reject) => {
+    native(
+      password,
+      salt,
+      length,
+      {
+        N: parameters.cost,
+        r: parameters.blockSize,
+        p: parameters.parallelism,
+        // Room for ROMix's array and the block the native code keeps beside it.
+        maxmem: nativeMaxmem(parameters),
+      },
+      (error, key) => (error ? reject(error) : resolve(new Uint8Array(key))),
+    );
+  });
+}
+
+/** The canary's parameters: N 16, r 1, p 1 and a 16-byte key, about 2 KiB of memory. */
+const CANARY: ScryptParameters = { cost: 16, blockSize: 1, parallelism: 1 };
+
+/**
+ * Whether `native` still computes the smallest canonical scrypt (N 16, r 1,
+ * p 1, a 16-byte key, about 2 KiB). After a native failure, a yes means the
+ * failure belongs to that row's parameters, a no means the native scrypt is
+ * broken.
+ */
+export async function nativeWorks(native: NativeScrypt): Promise<boolean> {
+  try {
+    await callNative(native, new Uint8Array(8), new Uint8Array(8), CANARY, 16);
+
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -235,7 +288,8 @@ export function nativeAcceptsScrypt(parameters: ScryptParameters, keyLength: num
  * it fails (a runtime that caps its memory lower than the verifier's bound).
  * The JavaScript runs through `bound` when one is given, so a fallback that
  * only happens at run time still takes a place under the caller's bound.
- * `onNativeFailure` is called with the error when `native` fails, before the JavaScript runs.
+ * `onNativeFailure` is called with the error and `native`, and awaited, when `native`
+ * fails, before the JavaScript runs.
  */
 export async function scryptWith(
   native: NativeScrypt | undefined,
@@ -244,28 +298,14 @@ export async function scryptWith(
   parameters: ScryptParameters,
   length: number,
   bound: <T>(work: () => Promise<T>) => Promise<T> = (work) => work(),
-  onNativeFailure?: (error: unknown) => void,
+  onNativeFailure?: (error: unknown, native: NativeScrypt) => void | Promise<void>,
 ): Promise<Uint8Array> {
   if (native) {
     try {
-      return await new Promise<Uint8Array>((resolve, reject) => {
-        native(
-          password,
-          salt,
-          length,
-          {
-            N: parameters.cost,
-            r: parameters.blockSize,
-            p: parameters.parallelism,
-            // Room for ROMix's array and the block the native code keeps beside it.
-            maxmem: nativeMaxmem(parameters),
-          },
-          (error, key) => (error ? reject(error) : resolve(new Uint8Array(key))),
-        );
-      });
+      return await callNative(native, password, salt, parameters, length);
     } catch (error) {
       // Computed below instead, to the same bytes.
-      onNativeFailure?.(error);
+      await onNativeFailure?.(error, native);
     }
   }
 
