@@ -15,14 +15,29 @@ const withDeps =
   process.platform === 'linux' &&
   process.env['NOCTCORE_PLAYWRIGHT_DEPS_INSTALLED'] !== '1';
 
-const command = `playwright install ${withDeps ? '--with-deps ' : ''}chromium`;
+const args = ['install', ...(withDeps ? ['--with-deps'] : []), 'chromium'];
 const attempts = withDeps ? 5 : 1;
 const pauseMs = 15_000;
+
+/**
+ * Runs the installer with its arguments apart from the program, so no shell
+ * reads them. On Windows `playwright` is a .cmd shim that only a shell can
+ * start; there `withDeps` is always false (it needs Linux), so the arguments
+ * are the fixed two.
+ */
+function install(): number {
+  const result =
+    process.platform === 'win32'
+      ? spawnSync('playwright', ['install', 'chromium'], { stdio: 'inherit', shell: true })
+      : spawnSync('playwright', args, { stdio: 'inherit' });
+
+  return result.status ?? 1;
+}
 
 let status = 1;
 
 for (let attempt = 1; attempt <= attempts; attempt += 1) {
-  status = spawnSync(command, { stdio: 'inherit', shell: true }).status ?? 1;
+  status = install();
 
   if (status === 0 || attempt === attempts) break;
 
