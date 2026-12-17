@@ -528,7 +528,9 @@ export function createAuth<
         /**
          * Ends the user's session with this `handle`. Answers `{ revoked }`;
          * a handle that names none of the user's live sessions answers
-         * `false`. Audits `session.revoked` (reason `admin`).
+         * `false`. Marks the session ended first, so a re-issue of it under
+         * way deletes its replacement. Audits `session.revoked` (reason
+         * `admin`).
          */
         revoke: (input: AdminSessionRevokeInput) => adminRevokeSession(core, input),
         /**
@@ -542,8 +544,10 @@ export function createAuth<
       /**
        * Mails the account's own address a normal password reset. Never sets
        * or answers a password, a link or a code; applying it asks for the
-       * second factor like any reset. Answers `{ sent }`, with the `reason`
-       * when nothing was sent. Audits `password.reset_requested`.
+       * second factor like any reset. Waits for `mailer.send` itself, so
+       * `{ sent: true }` means it resolved and `mail_failed` that it threw.
+       * Answers `{ sent }`, with the `reason` when nothing was sent. Audits
+       * `password.reset_requested`.
        */
       sendPasswordReset: (input: AdminPasswordResetInput) =>
         adminSendPasswordReset(core, settings, input),

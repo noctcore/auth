@@ -37,7 +37,7 @@ import type { AuthMailEvent } from '../ports/mail';
 import type { AuthUser, StoredSession, UserStore, WithPasswordHash } from '../ports/stores';
 import type { SessionManager } from '../session/session-manager';
 import type { MintInput, MintResult } from '../session/session-types';
-import { describeError } from '../shared/describe-error';
+import { describeError, errorClassName } from '../shared/describe-error';
 import type { NormalizedEmail } from '../shared/email';
 import { fail, ok, type AuthFailure, type AuthResult } from '../shared/errors';
 import { frozenCopy, frozenUser, tryFrozenView } from '../shared/frozen';
@@ -310,14 +310,28 @@ export class AuthCore<U extends AuthUser, A> implements PluginContext<U, A> {
    * of starting a task of its own. Logs a failure, never throws.
    */
   async deliver(event: DistributiveOmit<AuthMailEvent, 'dedupeKey'>): Promise<void> {
+    await this.handOver(event);
+  }
+
+  /**
+   * `deliver`, answering whether `mailer.send` resolved: true once the mailer
+   * took the mail, false when it threw or rejected. A failure is logged with
+   * the mail's type, its user and the error's class only: a mailer's error
+   * can quote the mail, and the mail can carry a link or a code.
+   */
+  async handOver(event: DistributiveOmit<AuthMailEvent, 'dedupeKey'>): Promise<boolean> {
     try {
       await this.#deps.mailer.send({ ...event, dedupeKey: generateToken(this.random) });
+
+      return true;
     } catch (error) {
       this.logger.error('Mailer failed', {
         type: event.type,
         ...('userId' in event ? { userId: event.userId } : {}),
-        error: describeError(error),
+        error: errorClassName(error),
       });
+
+      return false;
     }
   }
 

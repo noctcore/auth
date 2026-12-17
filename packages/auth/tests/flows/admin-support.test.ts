@@ -281,6 +281,34 @@ describe('admin.sendPasswordReset', () => {
     ]);
   });
 
+  it('hands the mail over itself, so a full background queue does not drop it', async () => {
+    const t = app({ background: { maxPending: 1 } });
+    const { session } = await t.signedInUser();
+    const handed: string[] = [];
+
+    // The first mail hangs and holds the only background slot.
+    t.mailer.send = (event) => {
+      handed.push(event.type);
+
+      return handed.length === 1 ? new Promise<void>(() => undefined) : Promise.resolve();
+    };
+
+    await t.signedInUser(OTHER);
+    expect(handed).toEqual(['verify-email']);
+
+    // A user's own reset now has its mail dropped by the cap...
+    await t.auth.requestPasswordReset({ email: OTHER, meta: meta() });
+    await settled();
+    expect(handed).toEqual(['verify-email']);
+
+    // ...while the support call waits for the send and reports it.
+    expect(await t.auth.admin.sendPasswordReset({ userId: session.userId, actor: ACTOR })).toEqual({
+      sent: true,
+    });
+
+    expect(handed).toEqual(['verify-email', 'password-reset']);
+  });
+
   it('mails a code in code mode', async () => {
     const t = app({ passwordReset: { kind: 'code' } });
     const { session } = await t.signedInUser();
