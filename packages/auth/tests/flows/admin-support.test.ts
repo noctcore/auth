@@ -4,12 +4,14 @@
  * what it ends, the audit rows it writes with the actor, and the input it
  * refuses. The attacks on them are A215 to A218.
  */
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { requestCode } from './email-change-support';
 import { meta, NEW_PASSWORD, PASSWORD, settled, setup } from './setup';
 import { AuthConfigError, definePlugin, refuse, type PasswordResetJob } from '../../src';
 import { sha256Hex } from '../../src/crypto/hash';
+import { SUPPORT_MAIL_TIMEOUT_MS } from '../../src/flows/password-reset-request';
+import { recordingLogger } from '../api-keys/setup';
 import { invitationApp, SCOPE } from '../invitations/setup';
 import { twoFactorApp } from '../two-factor/setup';
 
@@ -470,5 +472,168 @@ describe('admin: input and wiring', () => {
     expect(() => setup({ plugins: [definePlugin({ id: 'admin', flows: () => ({}) })] })).toThrow(
       'Plugin id admin collides with a core flow',
     );
+  });
+});
+
+describe('the ended mark while the counter store is down', () => {
+  /** A signed-in user whose counter store throws on reading an ended mark. */
+  async function markUnreadable() {
+    const { logger, lines } = recordingLogger();
+    const t = app({ logger });
+    const { session } = await t.signedInUser();
+    const get = t.stores.counters.get.bind(t.stores.counters);
+
+    t.stores.counters.get = async (key) => {
+      if (key.startsWith('ends:')) throw new Error('counters down');
+
+      return get(key);
+    };
+
+    const warned = () =>
+      lines.filter(
+        (line) => line.message === 'Ended-session mark unreadable; the re-issue went ahead',
+      );
+
+    return { t, session, lines, warned };
+  }
+
+  it('lets signing out the other devices go ahead: the user keeps one working session', async () => {
+    const { t, session, warned } = await markUnreadable();
+    const handle = t.auth.sessions.handle(session.id);
+    const answer = await t.auth.sessions.revokeOthers({ session, meta: meta() });
+
+    if (!answer.ok) throw new Error(`revokeOthers failed: ${answer.reason}`);
+
+    const live = await t.stores.sessions.listByUser(session.userId);
+
+    expect(await t.sessionOf(answer.value.token)).not.toBeNull();
+    expect(live.map((row) => row.id)).toEqual([answer.value.session.id]);
+    expect(warned()).toEqual([
+      expect.objectContaining({ level: 'warn', details: { sessionHandle: handle } }),
+    ]);
+  });
+
+  it('lets a step-up go ahead: the user keeps one working session', async () => {
+    const { t, session, warned } = await markUnreadable();
+    const handle = t.auth.sessions.handle(session.id);
+    const answer = await t.auth.reauthenticate({ session, password: PASSWORD, meta: meta() });
+
+    if (!answer.ok) throw new Error(`reauthenticate failed: ${answer.reason}`);
+
+    const live = await t.stores.sessions.listByUser(session.userId);
+
+    expect(await t.sessionOf(answer.value.token)).not.toBeNull();
+    expect(live.map((row) => row.id)).toEqual([answer.value.session.id]);
+    expect(warned()).toEqual([
+      expect.objectContaining({ level: 'warn', details: { sessionHandle: handle } }),
+    ]);
+  });
+});
+
+describe('the ended mark write while the counter store is down', () => {
+  it('makes the admin revoke throw before it deletes: the session stays live', async () => {
+    const t = app();
+    const { token, session } = await t.signedInUser();
+    const increment = t.stores.counters.increment.bind(t.stores.counters);
+
+    t.stores.counters.increment = async (key, windowMs) => {
+      if (key.startsWith('ends:')) throw new Error('counters down');
+
+      return increment(key, windowMs);
+    };
+
+    const handle = t.auth.sessions.handle(session.id);
+
+    await expect(
+      t.auth.admin.sessions.revoke({ userId: session.userId, handle, actor: ACTOR }),
+    ).rejects.toThrow('counters down');
+    expect(await t.sessionOf(token)).not.toBeNull();
+    expect(t.revoked).toEqual([]);
+  });
+});
+
+describe('the support reset mail', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('writes reset_issued only once the mailer took the mail', async () => {
+    const t = app();
+    const { session } = await t.signedInUser();
+    const rows = t.audit.events.length;
+    const send = t.mailer.send.bind(t.mailer);
+    const typesAtSend: string[][] = [];
+
+    t.mailer.send = async (event) => {
+      typesAtSend.push(t.audit.events.slice(rows).map((row) => row.type));
+      await send(event);
+    };
+
+    expect(await t.auth.admin.sendPasswordReset({ userId: session.userId, actor: ACTOR })).toEqual({
+      sent: true,
+    });
+
+    expect(typesAtSend).toEqual([['password.reset_requested']]);
+    expect(t.audit.events.slice(rows).map((row) => row.type)).toEqual([
+      'password.reset_requested',
+      'password.reset_issued',
+    ]);
+  });
+
+  it('writes reset_request_ignored with mail_failed and the actor, and no reset_issued, when the mailer throws', async () => {
+    const t = app();
+    const { session } = await t.signedInUser();
+    const userId = session.userId;
+    const rows = t.audit.events.length;
+
+    t.mailer.send = () => Promise.reject(new Error('smtp down'));
+
+    expect(await t.auth.admin.sendPasswordReset({ userId, actor: ACTOR })).toEqual({
+      sent: false,
+      reason: 'mail_failed',
+    });
+
+    expect(t.audit.events.slice(rows)).toEqual([
+      { type: 'password.reset_requested', userId, data: { actor: ACTOR } },
+      {
+        type: 'password.reset_request_ignored',
+        userId,
+        reason: 'mail_failed',
+        data: { actor: ACTOR },
+      },
+    ]);
+  });
+
+  it('stops waiting for a hung mailer after the timeout and answers mail_timeout', async () => {
+    const t = app({ passwordReset: { kind: 'code' } });
+    const { session } = await t.signedInUser();
+    const userId = session.userId;
+    const rows = t.audit.events.length;
+
+    t.mailer.send = () => new Promise<void>(() => undefined);
+    vi.useFakeTimers();
+
+    let answer: unknown = null;
+    const call = t.auth.admin.sendPasswordReset({ userId, actor: ACTOR }).then((value) => {
+      answer = value;
+    });
+
+    await vi.advanceTimersByTimeAsync(SUPPORT_MAIL_TIMEOUT_MS - 1);
+    expect(answer).toBeNull();
+
+    await vi.advanceTimersByTimeAsync(1);
+    await call;
+
+    expect(SUPPORT_MAIL_TIMEOUT_MS).toBe(30_000);
+    expect(answer).toEqual({ sent: false, reason: 'mail_timeout' });
+    expect(t.audit.events.slice(rows)).toEqual([
+      { type: 'password.reset_requested', userId, data: { actor: ACTOR } },
+      {
+        type: 'password.reset_request_ignored',
+        userId,
+        reason: 'mail_timeout',
+        data: { actor: ACTOR },
+      },
+    ]);
   });
 });
