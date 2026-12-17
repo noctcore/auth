@@ -16,6 +16,14 @@ import {
 } from './core/config';
 import { mergeHooks } from './core/hooks';
 import {
+  adminListSessions,
+  adminRevokeAllSessions,
+  adminRevokeSession,
+  type AdminSessionRevokeInput,
+  type AdminSessionsListInput,
+  type AdminSessionsRevokeAllInput,
+} from './flows/admin-sessions';
+import {
   accountStatus,
   disableAccount,
   enableAccount,
@@ -42,7 +50,12 @@ import {
   revokePasswordResets,
   verifyPasswordResetCode,
 } from './flows/password-reset';
-import { processPasswordReset, requestPasswordReset } from './flows/password-reset-request';
+import {
+  adminSendPasswordReset,
+  processPasswordReset,
+  requestPasswordReset,
+  type AdminPasswordResetInput,
+} from './flows/password-reset-request';
 import { register, type RegisterInput } from './flows/register';
 import { resolveSettings } from './flows/resolve-settings';
 import {
@@ -497,6 +510,43 @@ export function createAuth<
       enable: (input: EnableAccountInput) => enableAccount(core, input),
       /** For a support page: enabled, or disabled since when, why and by whom. */
       status: (userId: string) => accountStatus(core, userId),
+    },
+    /**
+     * Support tools: another user's sessions, and a reset sent on their
+     * behalf. Admin-only: they trust the caller, so run your own role check
+     * first and never put them on a user-facing route. Each takes an `actor`
+     * (your support user's id, or a named system actor) for its audit rows.
+     */
+    admin: {
+      sessions: {
+        /**
+         * The user's live sessions, newest activity first, by public handle
+         * (never a store key), in the shape `sessions.list` answers, with
+         * `current` false. Audits `admin.sessions_listed`.
+         */
+        list: (input: AdminSessionsListInput) => adminListSessions(core, input),
+        /**
+         * Ends the user's session with this `handle`. Answers `{ revoked }`;
+         * a handle that names none of the user's live sessions answers
+         * `false`. Audits `session.revoked` (reason `admin`).
+         */
+        revoke: (input: AdminSessionRevokeInput) => adminRevokeSession(core, input),
+        /**
+         * Ends every session of the user through the epoch fence, so a
+         * sign-in racing it is fenced, and voids a pending email change.
+         * Answers `{ revoked }`, the count the walk removed. Audits
+         * `sessions.revoked` (reason `admin`).
+         */
+        revokeAll: (input: AdminSessionsRevokeAllInput) => adminRevokeAllSessions(core, input),
+      },
+      /**
+       * Mails the account's own address a normal password reset. Never sets
+       * or answers a password, a link or a code; applying it asks for the
+       * second factor like any reset. Answers `{ sent }`, with the `reason`
+       * when nothing was sent. Audits `password.reset_requested`.
+       */
+      sendPasswordReset: (input: AdminPasswordResetInput) =>
+        adminSendPasswordReset(core, settings, input),
     },
     sessions: {
       /** The caller's live sessions, newest activity first, each named by its public `handle`. */

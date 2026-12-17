@@ -264,3 +264,12 @@ export type {
   RequestEmailChangeInput,
 } from './flows/email-change';
 export type { RevokeSessionOutcome, SessionSummary } from './flows/session-management';
+export type {
+  AdminSessionRevokeInput,
+  AdminSessionsListInput,
+  AdminSessionsRevokeAllInput,
+} from './flows/admin-sessions';
+export type {
+  AdminPasswordResetInput,
+  AdminPasswordResetOutcome,
+} from './flows/password-reset-request';

@@ -148,6 +148,7 @@ export const KNOWN_REASONS: ReadonlySet<string> = new Set([
   'membership-changed',
   'oauth-link-raced',
   'account-disabled',
+  'admin',
 ]);
 
 /**
