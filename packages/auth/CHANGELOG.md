@@ -1,5 +1,21 @@
 # @noctcore/auth
 
+## 0.19.0
+
+Release notes for every `@noctcore/auth*` package in 0.19.0, with the full text of each entry: [v0.19.0](https://github.com/noctcore/auth/releases/tag/v0.19.0).
+
+### Minor Changes
+
+- New support calls: `auth.admin.sessions.list`, `revoke` and `revokeAll` for another user's sessions, and `auth.admin.sendPasswordReset` to mail a user a normal reset. ([#562](https://github.com/noctcore/auth/pull/562), [docs](https://noctcore.github.io/auth/build/support-tools/))
+
+  **Behaviour change:** `createAuth` refuses a plugin whose id is `admin`, since the core flows now hold that name. An error thrown by your `urls.resetPassword` is replaced by `Error('urls.resetPassword threw; no reset mail was sent')` and logged by class only, on a user's reset as well, so it cannot carry the token. The `Mailer failed` log line now carries the mailer error's class name only, for every mail, so a mailer error that quotes the mail cannot write a link or code into your logs.
+
+  **Action needed:** an `onSessionsRevoked` hook of your own that ends state for every reason it does not list will now also run for the new reason `admin`; add it to that list if support ending sessions should leave the state alone.
+
+- `checkProduction` reports the "Going to production" items the code can see, `assertProductionReady` refuses an unsafe production start, and the kits run it on boot. ([#563](https://github.com/noctcore/auth/pull/563), [docs](https://noctcore.github.io/auth/start/going-to-production/#check-it-at-startup))
+
+  **Behaviour change:** when `NODE_ENV` is `production`, the NestJS module, the Next.js adapter and the tRPC adapter now run the check at boot and log each finding through the auth's `logger` (`Production check <id>: ...`); the default logger drops them, so pass a `logger` to see them. Nothing is refused unless you set `productionCheck: true` or `{ accept: [...] }`; `productionCheck: false` turns it off.
+
 ## 0.18.0
 
 Release notes for every `@noctcore/auth*` package in 0.18.0, with the full text of each entry: [v0.18.0](https://github.com/noctcore/auth/releases/tag/v0.18.0).

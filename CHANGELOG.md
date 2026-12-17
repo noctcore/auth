@@ -7,6 +7,36 @@ Every `@noctcore/auth*` package shares one version, so one section covers all of
 > [!WARNING]
 > Early 0.x releases are not meant for production apps yet. The API may have breaking changes before 1.0.
 
+## 0.19.0 (2026-12-17)
+
+### Behaviour changes and actions needed
+
+- `@noctcore/auth`: New support calls: `auth.admin.sessions.list`, `revoke` and `revokeAll` for another user's sessions, and `auth.admin.sendPasswordReset` to mail a user a normal reset. ([#562](https://github.com/noctcore/auth/pull/562), [docs](https://noctcore.github.io/auth/build/support-tools/))
+
+  **Behaviour change:** `createAuth` refuses a plugin whose id is `admin`, since the core flows now hold that name. An error thrown by your `urls.resetPassword` is replaced by `Error('urls.resetPassword threw; no reset mail was sent')` and logged by class only, on a user's reset as well, so it cannot carry the token. The `Mailer failed` log line now carries the mailer error's class name only, for every mail, so a mailer error that quotes the mail cannot write a link or code into your logs.
+
+  **Action needed:** an `onSessionsRevoked` hook of your own that ends state for every reason it does not list will now also run for the new reason `admin`; add it to that list if support ending sessions should leave the state alone.
+
+  <details><summary>Details</summary>
+
+  The calls are admin calls: they trust their caller, so run your own role check first and never put them on a user-facing route. Each takes an `actor` (your support user's id, or a named system actor) and writes it into its audit rows as `data.actor`. `list` answers the user's live sessions by public handle, never a store key, and writes `admin.sessions_listed`. `revoke` ends the one session a handle names, marking it ended first so a re-issue of it already under way (a step-up, a password change, a device-code poll) deletes its replacement and answers `session_expired` (the mark lives in the counter store, so it needs a store every process shares; a re-issue that cannot read it on two tries keeps its session and logs `Ended-session mark unreadable; the re-issue went ahead`); `revokeAll` ends every session through the epoch fence, so a sign-in racing it mints a session that never validates, and voids a pending email change. Both report to `onSessionsRevoked` with reason `admin`, so the two-factor plugin deletes the user's trusted devices and the invitations plugin deletes the invitations the user sent; neither runs `secureAccount`. `sendPasswordReset` runs the per-account work of a user's own reset request for one user id: the same link or code and rules, the `beforePasswordResetRequest` hooks and the per-account mail limit, mailed to the address the account holds, with no request meta in the mail. It waits for `mailer.send` itself, so `background.maxPending` cannot drop the mail: it answers `{ sent: true }` once `mailer.send` resolved and `{ sent: false, reason: 'mail_failed' }` when it threw (`mail_timeout` when it did not settle within 30 seconds), writing `password.reset_issued` only once the mailer took the mail and `password.reset_request_ignored` with that reason otherwise, other reasons when nothing was sent, never the link, code or token, and applying the reset asks for the second factor like any reset. Attack tests A215 to A218.
+
+  </details>
+
+- `@noctcore/auth`, `@noctcore/auth-nestjs`, `@noctcore/auth-nextjs`, `@noctcore/auth-trpc`: `checkProduction` reports the "Going to production" items the code can see, `assertProductionReady` refuses an unsafe production start, and the kits run it on boot. ([#563](https://github.com/noctcore/auth/pull/563), [docs](https://noctcore.github.io/auth/start/going-to-production/#check-it-at-startup))
+
+  **Behaviour change:** when `NODE_ENV` is `production`, the NestJS module, the Next.js adapter and the tRPC adapter now run the check at boot and log each finding through the auth's `logger` (`Production check <id>: ...`); the default logger drops them, so pass a `logger` to see them. Nothing is refused unless you set `productionCheck: true` or `{ accept: [...] }`; `productionCheck: false` turns it off.
+
+  <details><summary>Details</summary>
+
+  Each finding has an `id`, a `severity` (`error` or `warning`), a `message` that never contains a secret value and a `docs` link to its row on the page. The checks: secure cookies, `trustedHops` set and well formed, CSRF origins present and not local, the secret and previous secrets valid and apart from the CSRF secrets, user, session, token and counter stores and every store a plugin declares not marked not for production, a hasher and a mailer not so marked, the breach check on and an audit sink not so marked. `assertProductionReady` throws in production on every error-level finding not accepted by id, and returns the findings elsewhere. The in-memory stores, the recording mailer and audit sink and the plain hasher of `@noctcore/auth/testing` now carry the `NOT_FOR_PRODUCTION` marker the store, mailer, hasher and audit checks read, and every plugin of the package declares its store (`AuthPlugin.stores`) for the check; mark your own stand-ins with `markNotForProduction(value, reason)`.
+
+  </details>
+
+### Fixes
+
+- `@noctcore/auth-nextjs`: The presence proxy builds its sign-in redirect through a check that the target stays on the request's own origin. ([#561](https://github.com/noctcore/auth/pull/561))
+
 ## 0.18.0 (2026-12-17)
 
 ### Behaviour changes and actions needed
