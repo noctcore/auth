@@ -15,11 +15,23 @@ const BROWSER = /^\/api\/oauth\/([a-z0-9-]{1,32})\/(authorize|callback)$/u;
 /** /api/oauth/:provider/(link|unlink) */
 const ACCOUNT = /^\/api\/oauth\/([a-z0-9-]{1,32})\/(link|unlink)$/u;
 
-export function oauthRoutes({ oauthFlows, csrf }: App): Route[] {
+/** Where each provider's authorize page is: the only origins the browser may be sent to. */
+const PROVIDER_ORIGINS = [
+  'https://accounts.google.com',
+  'https://github.com',
+  'https://discord.com',
+];
+
+export function oauthRoutes({ oauthFlows, csrf, options }: App): Route[] {
   // No provider configured: no routes, so every path answers 404.
   if (!oauthFlows) return [];
 
   const flows = oauthFlows;
+
+  const authorizeOrigins = [
+    ...PROVIDER_ORIGINS,
+    ...(options.oidc ? [new URL(options.oidc.issuer).origin] : []),
+  ];
 
   return [
     {
@@ -52,7 +64,7 @@ export function oauthRoutes({ oauthFlows, csrf }: App): Route[] {
 
           if (!result.ok) return found(res, `/sign-in?error=${result.code}`);
 
-          return found(res, result.value.url, [result.value.cookie]);
+          return found(res, result.value.url, [result.value.cookie], authorizeOrigins);
         }
 
         const result = await flows.callback({

@@ -8,14 +8,27 @@ describe('checkedLocation', () => {
     expect(checkedLocation('/two-factor#abc')).toBe('/two-factor#abc');
   });
 
-  it('lets an absolute http(s) URL without credentials through', () => {
+  it('lets an absolute URL through only on an allowed origin, without credentials', () => {
     const url = 'https://github.com/login/oauth/authorize?client_id=x&state=y';
+    const origins = ['https://github.com', 'http://localhost:3302'];
 
-    expect(checkedLocation(url)).toBe(url);
+    expect(checkedLocation(url, origins)).toBe(url);
 
-    expect(checkedLocation('HTTP://localhost:3302/login/oauth/authorize')).toBe(
+    expect(checkedLocation('HTTP://localhost:3302/login/oauth/authorize', origins)).toBe(
       'HTTP://localhost:3302/login/oauth/authorize',
     );
+  });
+
+  it.each([
+    ['https://evil.com/', ['https://github.com']],
+    ['https://evil.com/', []],
+    ['https://github.com.evil.com/login', ['https://github.com']],
+    ['http://github.com/login', ['https://github.com']],
+    ['https://github.com@evil.com/', ['https://github.com']],
+    ['https://user:pass@github.com/', ['https://github.com']],
+    ['https://github.com:8443/', ['https://github.com']],
+  ])('refuses %s outside the allowed origins %j', (url, origins) => {
+    expect(() => checkedLocation(url, origins)).toThrow(/Refusing a redirect/u);
   });
 
   it.each([
@@ -27,8 +40,6 @@ describe('checkedLocation', () => {
     'evil.com',
     '',
     'javascript:alert(1)',
-    'https://user:pass@evil.com/',
-    'https://user@evil.com/',
   ])('refuses %j', (location) => {
     expect(() => checkedLocation(location)).toThrow(/Refusing a redirect/u);
   });

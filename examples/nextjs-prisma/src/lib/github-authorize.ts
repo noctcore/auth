@@ -1,6 +1,11 @@
 /** GitHub's page where the user approves the app. */
 export const GITHUB_AUTHORIZE = 'https://github.com/login/oauth/authorize';
 
+/** The origins an authorization URL may send the browser to: GitHub's, and the stand-in's when it is on. */
+export function githubOrigins(standIn: string | null = null): readonly string[] {
+  return [new URL(GITHUB_AUTHORIZE).origin, ...(standIn === null ? [] : [new URL(standIn).origin])];
+}
+
 /**
  * Where to send the browser for the authorization URL the oauth plugin built:
  * GitHub's authorize page, or the end-to-end stand-in's when `E2E_GITHUB_ORIGIN`
