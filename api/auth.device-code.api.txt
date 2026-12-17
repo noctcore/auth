@@ -125,6 +125,7 @@ AuthPlugin [interface]<Id extends string = string, F extends object = object>
     readonly hooks?: HookInput<any, any>
     readonly id: Id
     readonly requires?: ReadonlyArray<'captcha'>
+    readonly stores?: Readonly<Record<string, unknown>>
 AuthResult [type]<T> = AuthSuccess<T> | AuthFailure
 AuthSuccess [interface]<T>
     readonly ok: true

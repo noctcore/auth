@@ -77,6 +77,7 @@ export function deviceCode<A = Record<string, never>>(options: DeviceCodeOptions
 
   return definePlugin({
     id: 'deviceCode',
+    stores: { store: options.store },
     flows: (context) => {
       if (started) throw new AuthConfigError('deviceCode: one plugin instance per createAuth');
 

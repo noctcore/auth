@@ -73,6 +73,7 @@ export function apiKeys<A = Record<string, never>>(options: ApiKeysOptions) {
 
   const plugin = definePlugin({
     id: 'apiKeys',
+    stores: { store: options.store },
     hooks: {
       // An allowlist of reasons: a reason the core or an app adds later
       // revokes nothing until the app lists it. A listed reason through

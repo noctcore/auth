@@ -163,6 +163,7 @@ export function twoFactor<A = Record<string, never>>(options: TwoFactorOptions) 
 
   return definePlugin({
     id: 'twoFactor',
+    stores: { store: options.store },
     hooks: twoFactorHooks(runtime, {
       enforced: settings.enforcement !== null,
       standing: settings.standing,

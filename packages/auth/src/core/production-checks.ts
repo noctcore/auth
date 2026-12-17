@@ -17,6 +17,7 @@ export type ProductionCheckId =
   | 'session-store'
   | 'token-store'
   | 'throttle-store'
+  | 'plugin-store'
   | 'password-hasher'
   | 'mailer'
   | 'breach-check'
@@ -93,6 +94,11 @@ export const PRODUCTION_CHECKS: Readonly<Record<ProductionCheckId, ProductionChe
   'throttle-store': {
     severity: 'error',
     expects: '`stores.counters` is set and not marked not for production (an in-memory store).',
+  },
+  'plugin-store': {
+    severity: 'error',
+    expects:
+      'Each store a plugin declares (`twoFactor`, `apiKeys`, `deviceCode`, `invitations`, `membership`, `oauth`) is set and not marked not for production.',
   },
   'password-hasher': {
     severity: 'error',

@@ -91,6 +91,7 @@ export function invitations<A = Record<string, never>>(options: InvitationsOptio
 
   return definePlugin({
     id: 'invitations',
+    stores: { store: options.store },
     hooks: {
       onSessionsRevoked: async ({
         userId,
