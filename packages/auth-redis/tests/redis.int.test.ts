@@ -155,6 +155,44 @@ describe.skipIf(!url)('redis stores', () => {
     }
   });
 
+  it("finds and deletes an account's rows under a prefix with glob characters, and none of a look-alike prefix", async () => {
+    const globbed = `${prefix}g[ab]*:`;
+    const lookalike = `${prefix}ga-x:`;
+    const userId = uniqueId('user');
+    const email = `${uniqueId('glob')}@example.com`;
+    const now = Date.now();
+
+    const invitation = (scope: string) => ({
+      id: uniqueId('inv'),
+      hash: uniqueId('hash'),
+      scope,
+      email,
+      inviterId: uniqueId('inviter'),
+      payload: {},
+      createdAt: now,
+      expiresAt: now + 60_000,
+    });
+
+    const members = new RedisMembershipStore(redis, { prefix: globbed });
+    const other = new RedisMembershipStore(redis, { prefix: lookalike });
+
+    await members.addMember({ scope: 'mine', userId, role: 'admin' });
+    await other.addMember({ scope: 'theirs', userId, role: 'member' });
+
+    expect(await members.listByUser(userId)).toEqual([{ scope: 'mine', userId, role: 'admin' }]);
+
+    const invitations = new RedisInvitationStore(redis, { prefix: globbed });
+    const otherInvitations = new RedisInvitationStore(redis, { prefix: lookalike });
+
+    await invitations.create(invitation('mine'), now);
+    await otherInvitations.create(invitation('theirs'), now);
+
+    await invitations.deleteByEmail(email);
+
+    expect(await invitations.listByScope('mine', now)).toEqual([]);
+    expect(await otherInvitations.listByScope('theirs', now)).toHaveLength(1);
+  });
+
   runConformance(
     'redis invitation store',
     invitationStoreConformance(new RedisInvitationStore(redis, { prefix })),

@@ -7,6 +7,9 @@
  * - `inv:s:<scope>` and `inv:u:<inviterId>`  sets of hashes, to list a scope
  *   and to delete an inviter's invitations; they expire with their newest entry.
  *
+ * `deleteByEmail` (account deletion) walks every `inv:h:*` key with SCAN: there
+ * is no per-address index, so it is linear in the live invitations.
+ *
  * Every TTL is the invitation's remaining lifetime, so Redis drops expired
  * invitations itself. `create` and `consume` are each one Lua script: of many
  * concurrent consumers exactly one gets the row, and of many concurrent creates
@@ -16,6 +19,7 @@ import { createHash } from 'node:crypto';
 import type { InvitationStore, StoredInvitation } from '@noctcore/auth';
 import type { Redis } from 'ioredis';
 import type { RedisStoreOptions } from './options';
+import { scanPrefix } from './scan';
 import {
   CONSUME_INVITATION,
   CREATE_INVITATION,
@@ -120,6 +124,17 @@ export class RedisInvitationStore implements InvitationStore {
       `${this.prefix}h:`,
       ...(scope === undefined ? [] : [scope]),
     );
+  }
+
+  async deleteByEmail(email: string): Promise<void> {
+    const matching: StoredInvitation[] = [];
+
+    await scanPrefix(this.redis, `${this.prefix}h:`, async (keys) => {
+      for (const row of (await this.redis.mget(...keys)).map(parse))
+        if (row !== null && row.email === email) matching.push(row);
+    });
+
+    for (const row of matching) await this.revoke(row.scope, row.id);
   }
 }
 

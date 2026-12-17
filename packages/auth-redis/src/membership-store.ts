@@ -3,6 +3,9 @@
  *
  * - `ms:<scope>`  the scope's members, a hash of user id to role.
  *
+ * `listByUser` (account deletion) walks every `ms:*` key with SCAN: there is
+ * no per-user index, so it is linear in the number of scopes.
+ *
  * A role change or a removal is one Lua script that checks the member's role
  * and the other admins of the scope and writes, so it is atomic: two admins
  * demoting each other at the same moment cannot both succeed. Members have no
@@ -12,6 +15,7 @@
 import type { MembershipStore, MemberWrite, StoredMember } from '@noctcore/auth';
 import type { Redis } from 'ioredis';
 import type { RedisStoreOptions } from './options';
+import { scanPrefix } from './scan';
 import { GUARDED_MEMBER_WRITE } from './scripts';
 
 const WRITES: ReadonlySet<string> = new Set(['done', 'missing', 'stale', 'last_admin']);
@@ -41,6 +45,23 @@ export class RedisMembershipStore implements MembershipStore {
     const members = await this.redis.hgetall(this.key(scope));
 
     return Object.entries(members).map(([userId, role]) => ({ scope, userId, role }));
+  }
+
+  async listByUser(userId: string): Promise<StoredMember[]> {
+    const found: StoredMember[] = [];
+
+    await scanPrefix(this.redis, this.prefix, async (keys) => {
+      const roles = await Promise.all(keys.map((key) => this.redis.hget(key, userId)));
+
+      keys.forEach((key, i) => {
+        const role = roles[i];
+
+        if (typeof role === 'string')
+          found.push({ scope: key.slice(this.prefix.length), userId, role });
+      });
+    });
+
+    return found;
   }
 
   async addMember(member: StoredMember): Promise<boolean> {
