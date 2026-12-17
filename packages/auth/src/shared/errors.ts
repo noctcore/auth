@@ -81,15 +81,19 @@ export class AuthConfigError extends Error {
   override readonly name = 'AuthConfigError';
 }
 
-/** A step of `auth.accounts.disable` or `enable`, in the order they run. */
-export type AccountStep = 'state' | 'sessions' | 'tokens' | 'hooks';
+/**
+ * A step of `auth.accounts.disable`, `enable` or `delete`, in the order they
+ * run; `user` is the last step of a deletion, the user row itself.
+ */
+export type AccountStep = 'state' | 'sessions' | 'tokens' | 'hooks' | 'user';
 
 /**
- * Thrown by `auth.accounts.disable` and `enable` when a step failed. Every
- * step still ran (`disable` ends what it can); `step` is the first that
- * failed and `failedSteps` all of them, and `cause` that step's error. Both
- * calls are safe to repeat: call again until it returns. Never sent to a
- * client.
+ * Thrown by `auth.accounts.disable`, `enable` and `delete` (and the
+ * deletion flows) when a step failed. Every step still ran (`disable` ends
+ * what it can), except that a deletion never runs its `user` step after an
+ * earlier one failed; `step` is the first that failed and `failedSteps` all
+ * of them, and `cause` that step's error. Every call is safe to repeat:
+ * call again until it returns. Never sent to a client.
  */
 export class AccountStepError extends Error {
   override readonly name = 'AccountStepError';

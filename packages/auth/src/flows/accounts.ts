@@ -56,13 +56,21 @@ import { AccountStepError, AuthConfigError, type AccountStep } from '../shared/e
 import type { RequestMeta } from '../shared/meta';
 
 /** The token purposes a disabled account loses: every link and code that leads to a session or a password. */
-const VOIDED_ON_DISABLE: readonly string[] = [
+export const VOIDED_ON_DISABLE: readonly string[] = [
   PURPOSE.passwordReset,
   PURPOSE.passwordResetTicket,
   PURPOSE.emailVerification,
   PURPOSE.emailChange,
   PURPOSE.twoFactorChallenge,
 ];
+
+/**
+ * What support's `disable` and `enable` void: the same, and the link that
+ * cancels a pending deletion. After support disables an account whose
+ * owner asked to delete it, the owner can no longer reopen it with that
+ * link; after `enable`, the deletion job finds no pending deletion.
+ */
+const VOIDED_BY_SUPPORT: readonly string[] = [...VOIDED_ON_DISABLE, PURPOSE.accountDeletionCancel];
 
 /** The longest reason code `disable` takes. */
 const MAX_REASON_LENGTH = 100;
@@ -119,7 +127,7 @@ function assertText(name: string, value: unknown, required: boolean, max?: numbe
 }
 
 /** Runs each step in order, every one even after one fails; throws once all ran. */
-async function runSteps<U extends AuthUser, A>(
+export async function runSteps<U extends AuthUser, A>(
   core: AuthCore<U, A>,
   userId: string,
   steps: ReadonlyArray<readonly [AccountStep, () => Promise<void>]>,
@@ -144,7 +152,7 @@ async function runSteps<U extends AuthUser, A>(
 }
 
 /** Every `onAccountDisabled` hook, each even after one throws; the first error is rethrown. */
-async function runDisableHooks<U extends AuthUser, A>(
+export async function runDisableHooks<U extends AuthUser, A>(
   core: AuthCore<U, A>,
   userId: string,
 ): Promise<void> {
@@ -245,7 +253,7 @@ export async function disableAccount<U extends AuthUser, A>(
 
   await runSteps(core, userId, [
     ['sessions', () => core.revokeAllSessions(userId, ACCOUNT_DISABLED_REVOCATION)],
-    ['tokens', () => core.tokens.revokeAll(userId, VOIDED_ON_DISABLE)],
+    ['tokens', () => core.tokens.revokeAll(userId, VOIDED_BY_SUPPORT)],
     ['hooks', () => runDisableHooks(core, userId)],
   ]);
 
@@ -271,7 +279,7 @@ export async function enableAccount<U extends AuthUser, A>(
   // Before the state clears: a link minted by a request that raced the
   // disable dies here, while the account still refuses it.
   await runSteps(core, userId, [
-    ['tokens', () => core.tokens.revokeAll(userId, VOIDED_ON_DISABLE)],
+    ['tokens', () => core.tokens.revokeAll(userId, VOIDED_BY_SUPPORT)],
   ]);
 
   let result: EnableAccountResult;

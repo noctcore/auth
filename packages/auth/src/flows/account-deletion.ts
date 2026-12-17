@@ -1,0 +1,743 @@
+/**
+ * Deleting an account across every store the library owns:
+ * `auth.accounts.delete` (support and the app's erasure jobs),
+ * `requestDeletion` (the user, from a fresh session with a second-factor
+ * proof), `cancelDeletion` and `inspectDeletionCancel` (the cancel link of a
+ * grace period) and `auth.jobs.processAccountDeletion` (the job that finishes
+ * a deletion after its grace period).
+ *
+ * An erasure runs these steps, each after the one before:
+ *
+ * 0. the plan: the `beforeAccountDeletion` hooks name the scopes the
+ *    erasure would leave without an admin, given the app's `scopes`
+ *    decisions; any scope refuses the deletion (`last_admin`) before
+ *    anything is written;
+ * 1. `state`: the disabled state (reason `deletion`, or the reason the
+ *    account already had), so from here every flow refuses the account and a
+ *    sign-in that read it before is ended at mint by the epoch fence;
+ * 2. `sessions`: every session, through the epoch (reason
+ *    `account-deleted`), and with it the device cookies of the lockout
+ *    bypass and the trusted devices;
+ * 3. `tokens`: every link, code and marker filed under the account, of
+ *    every purpose (reset, verification, email change and revert, the hold
+ *    on an old address, API key grants, a cancel link);
+ * 4. `hooks`: the `onAccountDeleted` hooks, where each plugin deletes what
+ *    it keeps (provider accounts, API keys, the second factor and its
+ *    recovery codes and trusted devices, memberships, invitations sent and
+ *    received);
+ * 5. `user`: the user row, deleted (or kept as a tombstone with
+ *    `accounts.deletion.tombstone`).
+ *
+ * Steps 2 to 4 each run even after one fails; when any failed, the call
+ * throws `AccountStepError` and step 5 does not run, so the user row is
+ * always the last thing to go and a crash never leaves a deleted user with
+ * a live session. A repeat runs every step again and finishes. Once the row
+ * is gone, a repeat answers `missing`.
+ *
+ * The revocation epoch is moved, never deleted: a deleted epoch reads as 0,
+ * and a sign-in that read 0 before the erasure would then pass the fence.
+ * The rows a deletion keeps are listed in the Build guide, "Account
+ * deletion".
+ *
+ * Guide: Build, "Account deletion"; Learn, "Erasure and audit trails".
+ */
+import { runDisableHooks, runSteps, VOIDED_ON_DISABLE } from './accounts';
+import { PURPOSE, type FlowSettings } from './settings';
+import type { AuthCore } from '../core/auth-core';
+import type { AccountDeletionJob } from '../core/config';
+import {
+  ACCOUNT_DELETED_REVOCATION,
+  ACCOUNT_DISABLED_REVOCATION,
+  DISABLED_REASON,
+  firstRefusal,
+  type ScopeDecision,
+  type ScopeDecisions,
+} from '../core/hooks';
+import { KEYED_HASH_PURPOSE } from '../crypto/purposes';
+import { mailMeta } from '../ports/mail';
+import type {
+  AuthUser,
+  DisableAccountResult,
+  DisabledAccount,
+  StoredSession,
+  UserStore,
+} from '../ports/stores';
+import { assertAdminText } from '../shared/admin-input';
+import { errorClassName } from '../shared/describe-error';
+import {
+  AccountStepError,
+  AuthConfigError,
+  fail,
+  ok,
+  type AuthFailure,
+  type AuthResult,
+} from '../shared/errors';
+import type { RequestMeta } from '../shared/meta';
+
+/** The disabled reason of an account whose owner asked to delete it and whose grace period runs. */
+export const DELETION_REQUESTED_REASON = 'deletion_requested';
+
+/** The disabled reason an erasure writes on an account that was open. */
+export const DELETION_REASON = 'deletion';
+
+/** The actor of a deletion the user asked for, in the state and the audit rows. */
+export const SELF_ACTOR = 'self';
+
+/** The action name the `beforeSensitiveAction` hooks see for a deletion the user asks for. */
+export const DELETE_ACTION = 'account_delete';
+
+/** The audit reason of a deletion refused because a scope would be left without an admin. */
+const SOLE_ADMIN_REASON = 'sole_admin_of_scope';
+
+/** The most scope decisions one deletion takes. */
+const MAX_SCOPE_DECISIONS = 1000;
+
+/** A user store that can disable and delete. */
+type DeletingUserStore<U extends AuthUser> = UserStore<U> &
+  Required<Pick<UserStore<U>, 'findDisabled' | 'disableAccount' | 'enableAccount' | 'deleteUser'>>;
+
+/** The user store, when it can delete; an `AuthConfigError` naming the call otherwise. */
+function deletingStore<U extends AuthUser, A>(
+  core: AuthCore<U, A>,
+  call: string,
+): DeletingUserStore<U> {
+  const users = core.users;
+
+  if (
+    typeof users.findDisabled !== 'function' ||
+    typeof users.disableAccount !== 'function' ||
+    typeof users.enableAccount !== 'function' ||
+    typeof users.deleteUser !== 'function'
+  )
+    throw new AuthConfigError(
+      `accounts.${call} needs a user store with the disabled state (findDisabled, disableAccount, enableAccount) and deleteUser`,
+    );
+
+  return users as DeletingUserStore<U>;
+}
+
+/** The app's scope decisions, checked and copied into a map; `AuthConfigError` for a malformed one. */
+export function scopeDecisions(call: string, input: unknown): ScopeDecisions {
+  const decisions = new Map<string, ScopeDecision>();
+
+  if (input === undefined) return decisions;
+
+  if (typeof input !== 'object' || input === null || Array.isArray(input))
+    throw new AuthConfigError(`${call}: scopes must be an object of scope ids to decisions`);
+
+  const entries = Object.entries(input as Record<string, unknown>);
+
+  if (entries.length > MAX_SCOPE_DECISIONS)
+    throw new AuthConfigError(`${call}: scopes takes at most ${MAX_SCOPE_DECISIONS} decisions`);
+
+  for (const [scope, value] of entries) {
+    assertAdminText(call, 'a scope id', scope, true);
+    decisions.set(scope, scopeDecision(call, value));
+  }
+
+  return decisions;
+}
+
+function scopeDecision(call: string, value: unknown): ScopeDecision {
+  const decision = (typeof value === 'object' && value !== null ? value : {}) as {
+    readonly action?: unknown;
+    readonly to?: unknown;
+  };
+
+  if (decision.action === 'delete-scope') return { action: 'delete-scope' };
+
+  if (decision.action === 'transfer') {
+    assertAdminText(call, 'scopes[].to', decision.to, true);
+
+    return { action: 'transfer', to: decision.to as string };
+  }
+
+  throw new AuthConfigError(
+    `${call}: each scope decision must be { action: 'transfer', to } or { action: 'delete-scope' }`,
+  );
+}
+
+/** The decisions as plain data, for a queued job. */
+function plainDecisions(decisions: ScopeDecisions): Record<string, ScopeDecision> {
+  const plain: Record<string, ScopeDecision> = Object.create(null) as Record<string, ScopeDecision>;
+
+  for (const [scope, decision] of decisions) plain[scope] = { ...decision };
+
+  return plain;
+}
+
+/** The scopes the erasure would leave without an admin, from every `beforeAccountDeletion` hook. */
+async function blockedScopes<U extends AuthUser, A>(
+  core: AuthCore<U, A>,
+  userId: string,
+  scopes: ScopeDecisions,
+): Promise<string[]> {
+  const blocked = new Set<string>();
+
+  for (const hook of core.hooks.beforeAccountDeletion) {
+    const answer = await hook({ userId, scopes });
+
+    for (const scope of answer?.lastAdminOf ?? []) blocked.add(scope);
+  }
+
+  return [...blocked].sort();
+}
+
+/** Every `onAccountDeleted` hook, each even after one throws; the first error is rethrown. */
+async function runDeleteHooks<U extends AuthUser, A>(
+  core: AuthCore<U, A>,
+  user: AuthUser,
+  scopes: ScopeDecisions,
+): Promise<void> {
+  let failure: { readonly error: unknown } | null = null;
+
+  for (const hook of core.hooks.onAccountDeleted) {
+    try {
+      await hook({ userId: user.id, email: user.email, scopes });
+    } catch (error) {
+      failure ??= { error };
+    }
+  }
+
+  if (failure) throw failure.error;
+}
+
+/** What an erasure did. */
+export type EraseResult =
+  | { readonly result: 'deleted' | 'missing' }
+  | { readonly result: 'last_admin'; readonly scopes: readonly string[] };
+
+interface EraseInput {
+  readonly userId: string;
+  readonly actor: string;
+  readonly scopes: ScopeDecisions;
+  readonly meta: RequestMeta | undefined;
+}
+
+/** The erasure itself: plan, state, sessions, tokens, hooks, then the user row. */
+async function erase<U extends AuthUser, A>(
+  core: AuthCore<U, A>,
+  settings: FlowSettings,
+  store: DeletingUserStore<U>,
+  input: EraseInput,
+): Promise<EraseResult> {
+  const { userId, actor, scopes, meta } = input;
+  const user = await store.findById(userId);
+
+  if (!user) return { result: 'missing' };
+
+  const lastAdminOf = await blockedScopes(core, userId, scopes);
+
+  if (lastAdminOf.length > 0) {
+    await core.emit(
+      {
+        type: 'account.deletion_refused',
+        userId,
+        reason: SOLE_ADMIN_REASON,
+        data: { actor, scopes: lastAdminOf.join(' ') },
+      },
+      meta,
+    );
+
+    return { result: 'last_admin', scopes: lastAdminOf };
+  }
+
+  let state: DisableAccountResult;
+
+  try {
+    state = await store.disableAccount(userId, {
+      disabledAt: core.clock.now(),
+      reason: DELETION_REASON,
+      actor,
+    });
+  } catch (error) {
+    throw new AccountStepError(userId, [{ step: 'state', error }], { cause: error });
+  }
+
+  if (state === 'missing') return { result: 'missing' };
+
+  // The record that an erasure began, written before anything else can
+  // fail, so an erasure that never finishes still left a row.
+  await core.emit({ type: 'account.deletion_started', userId, data: { actor } }, meta);
+
+  // Each runs even after one fails; when any failed this throws, and the
+  // user row below stays for the repeat.
+  await runSteps(core, userId, [
+    ['sessions', () => core.revokeAllSessions(userId, ACCOUNT_DELETED_REVOCATION)],
+    ['tokens', () => core.tokens.revokeEvery(userId)],
+    ['hooks', () => runDeleteHooks(core, user, scopes)],
+  ]);
+
+  let removed: 'deleted' | 'missing';
+
+  try {
+    removed = await store.deleteUser(
+      userId,
+      settings.deletion.tombstone
+        ? {
+            tombstone: { email: core.keyedHash(KEYED_HASH_PURPOSE.accountTombstone, user.email) },
+          }
+        : undefined,
+    );
+  } catch (error) {
+    throw new AccountStepError(userId, [{ step: 'user', error }], { cause: error });
+  }
+
+  // Another erasure of the same account deleted the row first and wrote the row below.
+  if (removed === 'missing') return { result: 'missing' };
+
+  await core.emit(
+    {
+      type: 'account.deleted',
+      userId,
+      data: { actor, pseudonym: core.keyedHash(KEYED_HASH_PURPOSE.auditPseudonym, userId) },
+    },
+    meta,
+  );
+
+  return { result: 'deleted' };
+}
+
+export interface DeleteAccountInput {
+  readonly userId: string;
+  /** Who is deleting it (your support user's id, or a named system actor such as `erasure-job`), for the state and the audit rows. */
+  readonly actor: string;
+  /**
+   * What to do with each scope where the user is the last admin: `transfer`
+   * the user's role to another member, or `delete-scope` (every member of
+   * the scope is removed; your app deletes the scope). Without a decision
+   * such a scope refuses the deletion.
+   */
+  readonly scopes?: Readonly<Record<string, ScopeDecision>>;
+  readonly meta?: RequestMeta;
+}
+
+/**
+ * Erases the account now. Answers `{ result: 'deleted' }`, `'missing'` when
+ * there is no such live user (never created, or deleted before), or
+ * `'last_admin'` with the scopes it would leave without an admin (nothing
+ * written). Throws `AccountStepError` when a step failed: call it again.
+ */
+export async function deleteAccount<U extends AuthUser, A>(
+  core: AuthCore<U, A>,
+  settings: FlowSettings,
+  input: DeleteAccountInput,
+): Promise<EraseResult> {
+  const store = deletingStore(core, 'delete');
+
+  assertAdminText('accounts.delete', 'userId', input.userId, true);
+  assertAdminText('accounts.delete', 'actor', input.actor, true);
+
+  const scopes = scopeDecisions('accounts.delete', input.scopes);
+
+  return erase(core, settings, store, {
+    userId: input.userId,
+    actor: input.actor,
+    scopes,
+    meta: input.meta,
+  });
+}
+
+export interface RequestDeletionInput<A> {
+  /** The user's session, as `validateRequest` returned it: read again from the store. */
+  readonly session: StoredSession<A>;
+  /** A second-factor code, for a user with a factor whose session holds no step-up. */
+  readonly secondFactor?: string;
+  /** The user's decisions for the scopes they are the last admin of (see `accounts.delete`). */
+  readonly scopes?: Readonly<Record<string, ScopeDecision>>;
+  readonly meta: RequestMeta;
+}
+
+export interface DeletionRequested {
+  /**
+   * When the account will be deleted (ms since the epoch), with a grace
+   * period; null when it is deleted already.
+   */
+  readonly deleteAt: number | null;
+}
+
+/** A refusal of `requestDeletion`, with its audit row. */
+async function requestRefused<U extends AuthUser, A>(
+  core: AuthCore<U, A>,
+  userId: string | undefined,
+  failure: AuthFailure,
+  meta: RequestMeta,
+): Promise<AuthFailure> {
+  await core.emit(
+    {
+      type: 'account.deletion_refused',
+      ...(userId === undefined ? {} : { userId }),
+      reason: failure.reason,
+      data: { actor: SELF_ACTOR },
+    },
+    meta,
+  );
+
+  return failure;
+}
+
+/**
+ * The user deletes their own account. Needs a live session of an open
+ * account whose last credential proof is within `session.freshAuthAge`, and
+ * passes the `beforeSensitiveAction` hooks (action `account_delete`: the
+ * two-factor plugin demands its step-up or a code there for a user with a
+ * factor). Without a grace period the account is erased now (`deleteAt`
+ * null); with one it is closed now and erased by the job after the period
+ * unless the mailed link cancels it. Throws `AccountStepError` when a step
+ * failed (see the Build guide).
+ */
+export async function requestDeletion<U extends AuthUser, A>(
+  core: AuthCore<U, A>,
+  settings: FlowSettings,
+  input: RequestDeletionInput<A>,
+): Promise<AuthResult<DeletionRequested>> {
+  const store = deletingStore(core, 'requestDeletion');
+  const scopes = scopeDecisions('accounts.requestDeletion', input.scopes);
+  const { meta } = input;
+
+  const acting = await core.requireActingSession(input.session, { fresh: true });
+
+  if (!acting.ok) return requestRefused(core, undefined, acting, meta);
+
+  const live = acting.value;
+  const found = await store.findById(live.userId);
+
+  // A session outliving its user (a store written outside the flows): the
+  // answer of a deletion, with nothing left to delete.
+  if (!found) return ok({ deleteAt: null });
+
+  // Frozen views, id and email pinned: no hook can point the proof or the
+  // erasure after it at another account or session.
+  const user = core.readOnlyUser(found, 'account-deletion');
+
+  if (!user.ok) return requestRefused(core, live.userId, user, meta);
+
+  const session = core.readOnlySession(live, 'account-deletion');
+
+  if (!session.ok) return requestRefused(core, live.userId, session, meta);
+
+  const refusal = await firstRefusal(core.hooks.beforeSensitiveAction, {
+    user: user.value,
+    session: session.value,
+    action: DELETE_ACTION,
+    secondFactor: input.secondFactor,
+    meta,
+  });
+
+  if (refusal) return requestRefused(core, live.userId, fail(refusal.code, refusal.reason), meta);
+
+  if (settings.deletion.graceMs === null) {
+    const erased = await erase(core, settings, store, {
+      userId: user.value.id,
+      actor: SELF_ACTOR,
+      scopes,
+      meta,
+    });
+
+    return erased.result === 'last_admin'
+      ? fail('last_admin', SOLE_ADMIN_REASON)
+      : ok({ deleteAt: null });
+  }
+
+  return startGracePeriod(core, settings, store, {
+    user: user.value,
+    graceMs: settings.deletion.graceMs,
+    scopes,
+    meta,
+  });
+}
+
+/**
+ * Closes the account and mails the cancel link: the request of a deletion
+ * with a grace period. The job is scheduled first and the link issued
+ * before the state is written: a job whose state never landed finds nothing
+ * pending, and an account closed for deletion always has its link.
+ */
+async function startGracePeriod<U extends AuthUser, A>(
+  core: AuthCore<U, A>,
+  settings: FlowSettings,
+  store: DeletingUserStore<U>,
+  input: {
+    readonly user: AuthUser;
+    readonly graceMs: number;
+    readonly scopes: ScopeDecisions;
+    readonly meta: RequestMeta;
+  },
+): Promise<AuthResult<DeletionRequested>> {
+  const { user, scopes, meta } = input;
+  const userId = user.id;
+  const lastAdminOf = await blockedScopes(core, userId, scopes);
+
+  if (lastAdminOf.length > 0)
+    return requestRefused(core, userId, fail('last_admin', SOLE_ADMIN_REASON), meta);
+
+  const disabledAt = core.clock.now();
+  const deleteAt = disabledAt + input.graceMs;
+
+  await (settings.deletion.schedule as (job: AccountDeletionJob) => Promise<void>)({
+    userId,
+    deleteAt,
+    ...(scopes.size === 0 ? {} : { scopes: plainDecisions(scopes) }),
+  });
+
+  // Expires no later than `deleteAt`, the first moment the job may erase.
+  const { token } = await core.tokens.issueLink(
+    PURPOSE.accountDeletionCancel,
+    userId,
+    Math.max(1, deleteAt - core.clock.now()),
+  );
+
+  const cancelUrl = cancelLink(
+    core,
+    settings.urls.cancelAccountDeletion as (token: string) => string,
+    token,
+    userId,
+  );
+
+  let state: DisableAccountResult;
+
+  try {
+    state = await store.disableAccount(userId, {
+      disabledAt,
+      reason: DELETION_REQUESTED_REASON,
+      actor: SELF_ACTOR,
+    });
+  } catch (error) {
+    throw new AccountStepError(userId, [{ step: 'state', error }], { cause: error });
+  }
+
+  if (state !== 'disabled') {
+    const kept = state === 'already' ? await store.findDisabled(userId) : null;
+
+    // A request of the same user in another tab closed it first: this link
+    // replaced the one it issued, so this mail goes out.
+    if (kept?.reason !== DELETION_REQUESTED_REASON) {
+      await core.tokens.revokeAll(userId, [PURPOSE.accountDeletionCancel]);
+
+      return state === 'missing'
+        ? ok({ deleteAt: null })
+        : requestRefused(core, userId, fail('session_expired', DISABLED_REASON), meta);
+    }
+  }
+
+  core.mail({
+    type: 'account-deletion-requested',
+    to: user.email,
+    userId,
+    cancelUrl,
+    deleteAt: new Date(deleteAt),
+    ...mailMeta(meta),
+  });
+
+  await core.emit(
+    { type: 'account.deletion_requested', userId, data: { deleteAt: String(deleteAt) } },
+    meta,
+  );
+
+  await runSteps(core, userId, [
+    ['sessions', () => core.revokeAllSessions(userId, ACCOUNT_DISABLED_REVOCATION)],
+    ['tokens', () => core.tokens.revokeAll(userId, VOIDED_ON_DISABLE)],
+    ['hooks', () => runDisableHooks(core, userId)],
+  ]);
+
+  return ok({ deleteAt });
+}
+
+/**
+ * The link the mail carries, from your `urls.cancelAccountDeletion`. When
+ * that throws, the error is replaced by one that cannot carry the token.
+ */
+function cancelLink<U extends AuthUser, A>(
+  core: AuthCore<U, A>,
+  url: (token: string) => string,
+  token: string,
+  userId: string,
+): string {
+  let built: { readonly link: string } | null = null;
+
+  try {
+    built = { link: url(token) };
+  } catch (error) {
+    core.logger.error('urls.cancelAccountDeletion threw; the deletion was not requested', {
+      userId,
+      error: errorClassName(error),
+    });
+  }
+
+  // Thrown outside the catch and with no cause on purpose: the cause is the
+  // error that could quote the token.
+  if (built === null)
+    throw new Error('urls.cancelAccountDeletion threw; the deletion was not requested');
+
+  return built.link;
+}
+
+/** A pending deletion's state, or null when the account has none. */
+async function pendingDeletion<U extends AuthUser>(
+  store: DeletingUserStore<U>,
+  userId: string,
+): Promise<DisabledAccount | null> {
+  const state = await store.findDisabled(userId);
+
+  return state?.reason === DELETION_REQUESTED_REASON ? state : null;
+}
+
+/** When the job may erase an account whose pending deletion began at `disabledAt`. */
+function dueAt(settings: FlowSettings, disabledAt: number): number {
+  return disabledAt + (settings.deletion.graceMs ?? 0);
+}
+
+/** A refused cancel, with its audit row. */
+async function cancelRefused<U extends AuthUser, A>(
+  core: AuthCore<U, A>,
+  userId: string | undefined,
+  reason: string,
+  meta: RequestMeta,
+): Promise<AuthFailure> {
+  await core.emit(
+    {
+      type: 'account.deletion_cancel_failed',
+      ...(userId === undefined ? {} : { userId }),
+      reason,
+    },
+    meta,
+  );
+
+  return fail('invalid_token', reason);
+}
+
+/**
+ * For the page the cancel link opens: whether the link would cancel a
+ * pending deletion, and when that deletion is due. Spends nothing, so a
+ * mail scanner that follows the link cancels nothing; the page posts to
+ * `cancelDeletion`.
+ */
+export async function inspectDeletionCancel<U extends AuthUser, A>(
+  core: AuthCore<U, A>,
+  settings: FlowSettings,
+  input: { readonly token: string; readonly meta: RequestMeta },
+): Promise<AuthResult<{ readonly deleteAt: number }>> {
+  const store = deletingStore(core, 'inspectDeletionCancel');
+  const { meta } = input;
+
+  const limited = await core.rateLimit(
+    'account-deletion-cancel',
+    core.throttle.ipKey(meta.ip),
+    meta,
+  );
+
+  if (limited) return limited;
+
+  const link = await core.tokens.peekLink(PURPOSE.accountDeletionCancel, input.token);
+
+  if (link.status !== 'valid') return fail('invalid_token', `cancel_link_${link.status}`);
+
+  const pending = await pendingDeletion(store, link.userId);
+
+  if (!pending) return fail('invalid_token', 'deletion_not_pending');
+
+  return ok({ deleteAt: dueAt(settings, pending.disabledAt) });
+}
+
+/**
+ * Cancels a pending deletion with the mailed link, once: the account opens
+ * again and the job finds nothing to do. Restores nothing else: the user
+ * signs in again. Answers `invalid_token` for a link that is unknown,
+ * expired or spent, or whose account has no pending deletion. Call it from
+ * a POST, never from the GET that opens the link.
+ */
+export async function cancelDeletion<U extends AuthUser, A>(
+  core: AuthCore<U, A>,
+  input: { readonly token: string; readonly meta: RequestMeta },
+): Promise<AuthResult<void>> {
+  const store = deletingStore(core, 'cancelDeletion');
+  const { meta } = input;
+
+  const limited = await core.rateLimit(
+    'account-deletion-cancel',
+    core.throttle.ipKey(meta.ip),
+    meta,
+  );
+
+  if (limited) return limited;
+
+  const link = await core.tokens.redeemLink(PURPOSE.accountDeletionCancel, input.token);
+
+  if (link.status !== 'valid')
+    return cancelRefused(
+      core,
+      link.status === 'unknown' ? undefined : link.namedUserId,
+      `cancel_link_${link.status}`,
+      meta,
+    );
+
+  const { userId } = link;
+
+  if (!(await pendingDeletion(store, userId)))
+    return cancelRefused(core, userId, 'deletion_not_pending', meta);
+
+  // As `enable` does: a link minted by a request that raced the close dies
+  // while the account still refuses it.
+  await core.tokens.revokeAll(userId, VOIDED_ON_DISABLE);
+
+  // An erasure that began meanwhile (the job, at the very end of the
+  // period) leaves nothing to open.
+  if ((await store.enableAccount(userId)) !== 'enabled')
+    return cancelRefused(core, userId, 'deletion_not_pending', meta);
+
+  await core.emit({ type: 'account.deletion_cancelled', userId }, meta);
+
+  return ok();
+}
+
+/** What `auth.jobs.processAccountDeletion` did. */
+export type ProcessDeletionResult =
+  | EraseResult
+  /** No deletion is pending: it was cancelled, support opened or deleted the account, or there is no such user. */
+  | { readonly result: 'not_pending' }
+  /** The grace period has not ended: run the job again at `deleteAt`. */
+  | { readonly result: 'not_due'; readonly deleteAt: number };
+
+/**
+ * Finishes a deletion the user asked for once its grace period ended. A job
+ * that runs early answers `not_due`; one whose deletion was cancelled
+ * answers `not_pending`. Throws `AccountStepError` when a step failed: run
+ * it again.
+ */
+export async function processAccountDeletion<U extends AuthUser, A>(
+  core: AuthCore<U, A>,
+  settings: FlowSettings,
+  job: AccountDeletionJob,
+): Promise<ProcessDeletionResult> {
+  const store = deletingStore(core, 'processAccountDeletion');
+
+  assertAdminText('jobs.processAccountDeletion', 'userId', job.userId, true);
+
+  const scopes = scopeDecisions('jobs.processAccountDeletion', job.scopes);
+  const pending = await pendingDeletion(store, job.userId);
+
+  if (!pending) return { result: 'not_pending' };
+
+  const deleteAt = dueAt(settings, pending.disabledAt);
+
+  if (core.clock.now() < deleteAt) return { result: 'not_due', deleteAt };
+
+  return erase(core, settings, store, {
+    userId: job.userId,
+    actor: SELF_ACTOR,
+    scopes,
+    meta: undefined,
+  });
+}
+
+/**
+ * The pseudonym of a user id: the keyed hash `account.deleted` carries as
+ * `data.pseudonym`, for an app that rewrites the deleted user's audit rows.
+ * Under the current secret: a rotated secret gives another pseudonym.
+ */
+export function auditPseudonym<U extends AuthUser, A>(
+  core: AuthCore<U, A>,
+  userId: string,
+): string {
+  return core.keyedHash(KEYED_HASH_PURPOSE.auditPseudonym, userId);
+}

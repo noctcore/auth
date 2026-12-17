@@ -68,6 +68,8 @@ export type RevocationReason =
   | 'account-disabled'
   /** Your support staff ended the sessions: `auth.admin.sessions.revoke` or `revokeAll`. */
   | 'admin'
+  /** `auth.accounts.delete` (or a deletion the user asked for) is erasing the account. */
+  | 'account-deleted'
   | (string & {});
 
 /**
@@ -82,6 +84,21 @@ export const ACCOUNT_DISABLED_REVOCATION = 'account-disabled';
 
 /** The revocation reason `auth.admin.sessions.revoke` and `revokeAll` report to `onSessionsRevoked`. */
 export const ADMIN_REVOCATION = 'admin';
+
+/** The revocation reason the erasure of an account reports to `onSessionsRevoked`. */
+export const ACCOUNT_DELETED_REVOCATION = 'account-deleted';
+
+/**
+ * What the app decided for a scope where the account being deleted is the
+ * last member with an admin role: `transfer` gives the deleted member's role
+ * to `to` (a member of the scope) first; `delete-scope` removes every member
+ * of the scope, for an app that deletes the scope itself.
+ */
+export type ScopeDecision =
+  { readonly action: 'transfer'; readonly to: string } | { readonly action: 'delete-scope' };
+
+/** The scope decisions of one deletion, by scope id. */
+export type ScopeDecisions = ReadonlyMap<string, ScopeDecision>;
 
 /**
  * The revocations through which the owner takes an account back or locks it
@@ -367,6 +384,35 @@ export interface AuthHooks<U extends AuthUser, A> {
    */
   onAccountDisabled: (context: { userId: string }) => MaybePromise<void>;
   /**
+   * Before an account is erased (`auth.accounts.delete`,
+   * `requestDeletion` and the deletion job), before anything is written:
+   * answer the scopes the erasure would leave without an admin, given the
+   * app's `scopes` decisions (the membership plugin does). Any scope
+   * listed refuses the deletion with `last_admin`. Read only. Throw
+   * `AuthConfigError` when your store cannot erase what it holds, so the
+   * deletion stops before it starts.
+   */
+  beforeAccountDeletion: (context: {
+    readonly userId: string;
+    readonly scopes: ScopeDecisions;
+  }) => MaybePromise<{ readonly lastAdminOf: readonly string[] } | undefined | void>;
+  /**
+   * An account is being erased: delete here everything your plugin or app
+   * keeps about it (provider accounts, API keys, second factors,
+   * memberships, invitations sent to and by it). Runs after its sessions
+   * are ended and every link and code is deleted, and before the user row
+   * goes, so the row is deleted only once every hook resolved. Must be
+   * idempotent: an erasure that failed runs every hook again. `email` is the
+   * address the account held. Awaited; every hook runs even after one
+   * throws, and then the erasure throws `AccountStepError` with step
+   * `hooks`, keeping the user row for a repeat.
+   */
+  onAccountDeleted: (context: {
+    readonly userId: string;
+    readonly email: string;
+    readonly scopes: ScopeDecisions;
+  }) => MaybePromise<void>;
+  /**
    * Sessions ended: close their sockets, drop caches. Errors are logged, never
    * thrown into the flow. Reason `evicted`: a new session pushed these past
    * `session.maxPerUser`; it fires once per issued session that evicted any,
@@ -423,6 +469,8 @@ const HOOK_NAMES: readonly HookName[] = [
   'onBreachedPassword',
   'secureAccount',
   'onAccountDisabled',
+  'beforeAccountDeletion',
+  'onAccountDeleted',
   'onSessionsRevoked',
 ];
 

@@ -87,6 +87,12 @@ export function resolveSettings<U extends AuthUser, A, P extends readonly AuthPl
       resetPassword: config.urls?.resetPassword,
       confirmEmailChange: config.urls?.confirmEmailChange,
       revertEmailChange: config.urls?.revertEmailChange,
+      cancelAccountDeletion: config.urls?.cancelAccountDeletion,
+    },
+    deletion: {
+      graceMs: graceMilliseconds(config.accounts?.deletion?.gracePeriod),
+      schedule: config.accounts?.deletion?.schedule,
+      tombstone: config.accounts?.deletion?.tombstone ?? false,
     },
     freshAuthAgeMs: configMilliseconds('session.freshAuthAge', config.session?.freshAuthAge, '10m'),
     requireFreshAuth: {
@@ -120,6 +126,8 @@ function assertOptionTypes<U extends AuthUser, A, P extends readonly AuthPlugin[
   assertOneOf('passwordReset.kind', config.passwordReset?.kind, ['link', 'code']);
   assertOneOf('emailChange.kind', config.emailChange?.kind, ['code', 'link']);
   assertFunction('passwordReset.enqueue', config.passwordReset?.enqueue);
+  assertFunction('accounts.deletion.schedule', config.accounts?.deletion?.schedule);
+  assertBoolean('accounts.deletion.tombstone', config.accounts?.deletion?.tombstone);
   assertFreshAuthDoors(config.session?.requireFreshAuth);
 
   for (const key of [
@@ -127,6 +135,7 @@ function assertOptionTypes<U extends AuthUser, A, P extends readonly AuthPlugin[
     'resetPassword',
     'confirmEmailChange',
     'revertEmailChange',
+    'cancelAccountDeletion',
   ] as const)
     assertFunction(`urls.${key}`, config.urls?.[key]);
 }
@@ -149,6 +158,30 @@ function assertFreshAuthDoors(value: unknown): void {
   assertBoolean('session.requireFreshAuth.revokeOtherSessions', doors['revokeOtherSessions']);
 }
 
+/** The grace period of a deletion in ms, or null when none is set. */
+function graceMilliseconds(value: unknown): number | null {
+  return value === undefined
+    ? null
+    : configMilliseconds('accounts.deletion.gracePeriod', value, '1h');
+}
+
+/** The shortest grace period of a deletion: time for the owner to see the mail. */
+export const MIN_DELETION_GRACE_MS = 60 * 60 * 1000;
+
+/** A grace period needs its job and its cancel link, and must give the owner time to read the mail. */
+function assertDeletionSettings(settings: FlowSettings): void {
+  const { graceMs, schedule } = settings.deletion;
+
+  if (graceMs === null) return;
+
+  if (graceMs < MIN_DELETION_GRACE_MS)
+    throw new AuthConfigError('accounts.deletion.gracePeriod must be at least 1 hour');
+  if (!schedule)
+    throw new AuthConfigError('accounts.deletion.schedule is required with a gracePeriod');
+  if (!settings.urls.cancelAccountDeletion)
+    throw new AuthConfigError('urls.cancelAccountDeletion is required with a gracePeriod');
+}
+
 function assertSafeSettings(settings: FlowSettings): void {
   if (settings.autoLogin && !settings.revealExisting) {
     throw new AuthConfigError(
@@ -167,6 +200,8 @@ function assertSafeSettings(settings: FlowSettings): void {
     throw new AuthConfigError('urls.confirmEmailChange is required for link email changes');
   if (settings.emailChange.revertTtlMs < MIN_REVERT_TTL_MS)
     throw new AuthConfigError('emailChange.revertTtl must be at least 7 days');
+
+  assertDeletionSettings(settings);
 
   const codeLengths = [
     ['emailVerification.digits', settings.verification.digits],

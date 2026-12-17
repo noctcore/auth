@@ -10,11 +10,22 @@ import type { Duration } from './shared/duration';
 import {
   DEFAULT_DOOR_LIMITS,
   PER_ADDRESS_DOORS,
+  type AccountDeletionJob,
   type AuthConfig,
   type AuthPlugin,
   type PasswordResetJob,
 } from './core/config';
 import { mergeHooks } from './core/hooks';
+import {
+  auditPseudonym,
+  cancelDeletion,
+  deleteAccount,
+  inspectDeletionCancel,
+  processAccountDeletion,
+  requestDeletion,
+  type DeleteAccountInput,
+  type RequestDeletionInput,
+} from './flows/account-deletion';
 import {
   adminListSessions,
   adminRevokeAllSessions,
@@ -522,6 +533,38 @@ export function createAuth<
       enable: (input: EnableAccountInput) => enableAccount(core, input),
       /** For a support page: enabled, or disabled since when, why and by whom. */
       status: (userId: string) => accountStatus(core, userId),
+      /**
+       * Erases the account now: its sessions, every link and code, what
+       * plugins hold (`onAccountDeleted`), then the user row. Answers
+       * `{ result }`: `deleted`, `missing`, or `last_admin` with the scopes
+       * it would leave without an admin (nothing written). Needs the
+       * disabled state and `deleteUser`. Throws `AccountStepError` naming a
+       * failed step, for the caller to call again. Audits
+       * `account.deletion_started` and `account.deleted`.
+       */
+      delete: (input: DeleteAccountInput) => deleteAccount(core, settings, input),
+      /**
+       * The user deletes their own account, from a fresh session with a
+       * second-factor proof (`beforeSensitiveAction`, action
+       * `account_delete`). Erased now, or with
+       * `accounts.deletion.gracePeriod` closed now, the cancel link mailed
+       * and the job scheduled. Answers `{ deleteAt }` (null when erased).
+       */
+      requestDeletion: (input: RequestDeletionInput<A>) => requestDeletion(core, settings, input),
+      /**
+       * For the page the cancel link opens: whether the link would cancel a
+       * pending deletion, and when it is due. Spends nothing.
+       */
+      inspectDeletionCancel: (input: { token: string; meta: RequestMeta }) =>
+        inspectDeletionCancel(core, settings, input),
+      /** Cancels a pending deletion with the mailed link, once (POST only). The user signs in again. */
+      cancelDeletion: (input: { token: string; meta: RequestMeta }) => cancelDeletion(core, input),
+      /**
+       * The keyed hash of a user id that `account.deleted` carries as
+       * `data.pseudonym`: write it in place of the user id when you
+       * pseudonymise a deleted user's audit rows.
+       */
+      auditPseudonym: (userId: string) => auditPseudonym(core, userId),
     },
     /**
      * Support tools: another user's sessions, and a reset sent on their
@@ -598,6 +641,13 @@ export function createAuth<
     /** Entry points for your queue workers. */
     jobs: {
       processPasswordReset: (job: PasswordResetJob) => processPasswordReset(core, settings, job),
+      /**
+       * Finishes a deletion the user asked for, after its grace period:
+       * `deleted`, `not_due` (run it again at `deleteAt`), `not_pending`
+       * (cancelled), `missing` or `last_admin`.
+       */
+      processAccountDeletion: (job: AccountDeletionJob) =>
+        processAccountDeletion(core, settings, job),
     },
     /** For plugins and advanced integrations: the same steps the core flows use. */
     context: core as PluginContext<U, A>,

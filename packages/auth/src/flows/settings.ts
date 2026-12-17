@@ -1,5 +1,5 @@
 /** The resolved, validated settings the flows read. Built once by `createAuth`. */
-import type { PasswordResetJob } from '../core/config';
+import type { AccountDeletionJob, PasswordResetJob } from '../core/config';
 import { TOKEN_PURPOSE } from '../crypto/purposes';
 import type { AuthUser, WithPasswordHash } from '../ports/stores';
 
@@ -75,6 +75,13 @@ export interface FlowSettings {
     readonly resetPassword: ((token: string) => string) | undefined;
     readonly confirmEmailChange: ((token: string) => string) | undefined;
     readonly revertEmailChange: ((token: string) => string) | undefined;
+    readonly cancelAccountDeletion: ((token: string) => string) | undefined;
+  };
+  readonly deletion: {
+    /** The grace period of a deletion the user asks for; null to erase at once. */
+    readonly graceMs: number | null;
+    readonly schedule: ((job: AccountDeletionJob) => Promise<void>) | undefined;
+    readonly tombstone: boolean;
   };
   readonly freshAuthAgeMs: number;
   /** Which session management doors check `freshAuthAgeMs`. */

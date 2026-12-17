@@ -434,4 +434,9 @@ export class OneTimeTokens {
   revokeAll(userId: string, purposes: readonly string[]): Promise<void> {
     return this.store.deleteByUser(userId, purposes);
   }
+
+  /** Deletes every token filed under the user, of every purpose: what an erased account leaves behind. */
+  revokeEvery(userId: string): Promise<void> {
+    return this.store.deleteByUser(userId);
+  }
 }

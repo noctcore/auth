@@ -62,6 +62,7 @@ const ROWS: Record<PurposeKey, Row> = {
   twoFactorChallenge: { doors: ['challenge', 'enrollByChallenge'] },
   oauthState: { doors: ['oauthState'] },
   apiKeyGrant: { doors: ['apiKeyGrant'] },
+  accountDeletionCancel: { doors: ['inspectDeletionCancel', 'cancelDeletion'] },
   emailReserved: { never: 'a marker found by the address it holds, never by a secret' },
   emailRevertLockout: { never: 'a marker read by user, never redeemed' },
   emailRevertRetry: { never: 'a marker found by its revert link, only inside the revert door' },

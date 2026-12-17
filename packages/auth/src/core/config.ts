@@ -3,7 +3,7 @@
  * Where published guidance disagrees on a default, the stricter value wins.
  */
 import type { BackgroundOptions } from './background';
-import type { HookInput } from './hooks';
+import type { HookInput, ScopeDecision } from './hooks';
 import type { PluginContext } from './plugin-context';
 import type { RandomSource } from '../crypto/random';
 import type { SessionCookieConfig } from '../http/cookie';
@@ -65,6 +65,8 @@ export type Door =
   | 'email-change'
   /** Using a revert link. */
   | 'email-change-revert'
+  /** Checking or using the link that cancels a pending account deletion. */
+  | 'account-deletion-cancel'
   /**
    * Failed sign-ins from one client IP across every account, over a long
    * window (24 h by default). Only failures spend it: a correct password
@@ -94,6 +96,7 @@ export const DEFAULT_DOOR_LIMITS: Readonly<Record<Door, DoorRule>> = {
   'email-change-address': { limit: 3, window: '1h' },
   'email-change': { limit: 10, window: '1m' },
   'email-change-revert': { limit: 10, window: '1m' },
+  'account-deletion-cancel': { limit: 10, window: '1m' },
   'login-daily': { limit: 100, window: '24h' },
   'register-daily': { limit: 50, window: '24h' },
 };
@@ -109,6 +112,20 @@ export interface PasswordResetJob {
   readonly ip: string;
   /** The user agent of the request that asked, when the framework passed one. Older jobs lack it. */
   readonly userAgent?: string;
+}
+
+/**
+ * The job `accounts.deletion.schedule` is handed when a user asks to delete
+ * their account and a grace period applies: run
+ * `auth.jobs.processAccountDeletion(job)` at or after `deleteAt`. Plain data,
+ * safe to put on a queue.
+ */
+export interface AccountDeletionJob {
+  readonly userId: string;
+  /** When the deletion may run, in ms since the epoch: delay the job until then. */
+  readonly deleteAt: number;
+  /** The scope decisions the request passed (`requestDeletion`'s `scopes`), by scope id. */
+  readonly scopes?: Readonly<Record<string, ScopeDecision>>;
 }
 
 /** A plugin: adds hooks and flows, never endpoints. `Id` becomes the namespace on the auth object. */
@@ -297,6 +314,8 @@ export interface AuthConfig<U extends AuthUser, A, P extends readonly AuthPlugin
     readonly confirmEmailChange?: (token: string) => string;
     /** Required to use the email change flows: the revert link mailed to the old address. */
     readonly revertEmailChange?: (token: string) => string;
+    /** Required with `accounts.deletion.gracePeriod`: the link that cancels a deletion the user asked for. */
+    readonly cancelAccountDeletion?: (token: string) => string;
   };
   /** Closing accounts (`auth.accounts.disable`). Needs a user store with the disabled state. */
   readonly accounts?: {
@@ -309,6 +328,35 @@ export interface AuthConfig<U extends AuthUser, A, P extends readonly AuthPlugin
      * lockout counting.
      */
     readonly revealDisabled?: boolean;
+    /**
+     * Deleting accounts (`auth.accounts.delete`, `requestDeletion`). Needs a
+     * user store with the disabled state and `deleteUser`.
+     */
+    readonly deletion?: {
+      /**
+       * Off by default: `requestDeletion` erases the account at once. With a
+       * period (at least 1 hour) it closes the account at once, mails the
+       * account's address a link that cancels the deletion until the period
+       * ends, and hands `schedule` a job that finishes the deletion after it.
+       * Needs `schedule` and `urls.cancelAccountDeletion`.
+       */
+      readonly gracePeriod?: Duration;
+      /**
+       * Puts the deletion job on your queue, delayed until `job.deleteAt`;
+       * the worker calls `auth.jobs.processAccountDeletion(job)`. Required
+       * with `gracePeriod`. A throw fails the request before anything is
+       * written.
+       */
+      readonly schedule?: (job: AccountDeletionJob) => Promise<void>;
+      /**
+       * Keep the user row as a tombstone instead of deleting it: the store
+       * soft-deletes it with the address replaced by a keyed hash and the
+       * password cleared (`UserStore.deleteUser` with `tombstone`). For an
+       * app whose own tables point at the user row. Default false: the row
+       * is deleted.
+       */
+      readonly tombstone?: boolean;
+    };
   };
   readonly throttle?: {
     readonly lockout?: LockoutOptions;

@@ -64,6 +64,8 @@ describe('what the server secret derives', () => {
     ['two-factor-standing', 'aa79450d76669d0fe6078cc7ccca5e452f1926b3632caddc289f6f664b09e363'],
     ['invitation', '95693c8be0a9c24942b814d932ccf2745199d6bcdeaeabc86703b5db3341a5c8'],
     ['invitation-address', '4c057a7fb27b69b74127e7cdf8ebe2d118861c6a7d488fbded097c9fdfb1ca15'],
+    ['account-tombstone', 'e1e43668480b56e32bd5f0613c7d3499041f838bca3229215e2d1cfba56ce22d'],
+    ['audit-pseudonym', '9705a4e0e726f6bd39155af3e8b6abcf418222b6a2cb072b0b5ae58197dcd6b6'],
   ])('keeps the %s keyed hash unchanged', (purpose, hash) => {
     const { context } = app();
 
@@ -122,6 +124,7 @@ describe('the purpose registry', () => {
       deviceCode: 'device-code',
       deviceUserCode: 'device-user-code',
       deviceDecision: 'device-decision',
+      accountDeletionCancel: 'account-deletion-cancel',
     });
 
     expect(apiKeyGrantPurpose('0123456789abcdef01234567')).toBe(
@@ -134,6 +137,8 @@ describe('the purpose registry', () => {
       twoFactorRecoveryCode: 'two-factor-recovery-code',
       twoFactorStanding: 'two-factor-standing',
       invitationAddress: 'invitation-address',
+      accountTombstone: 'account-tombstone',
+      auditPseudonym: 'audit-pseudonym',
     });
 
     expect(ROOT_KEY_PURPOSE).toEqual({
