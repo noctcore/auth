@@ -6,7 +6,12 @@
  * class name, so a store or mailer is reported only when it says so itself.
  *
  * The key is `Symbol.for(...)`, the same symbol in every copy of the package
- * (an ESM and a CommonJS build loaded side by side included).
+ * (an ESM and a CommonJS build loaded side by side included). The marker is
+ * an enumerable own property wherever it is set (the class field of the
+ * in-memory stores, `markNotForProduction`), so an object spread keeps it.
+ * A wrapper that builds a new object without it (a proxy class, a decorator
+ * that copies methods) hides it, and the check then reads the wrapper as
+ * durable: mark the wrapper too.
  */
 
 /** The property a not-for-production implementation carries; its value says why. */
@@ -24,7 +29,7 @@ export interface NotForProduction {
  * `'writes mail to stdout'`.
  */
 export function markNotForProduction<T extends object>(value: T, reason: string): T {
-  Object.defineProperty(value, NOT_FOR_PRODUCTION, { value: reason, enumerable: false });
+  Object.defineProperty(value, NOT_FOR_PRODUCTION, { value: reason, enumerable: true });
 
   return value;
 }
