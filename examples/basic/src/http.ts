@@ -70,6 +70,27 @@ export function send(
   res.end(JSON.stringify(body));
 }
 
+/** A stand-in origin for resolving a path; it is never sent anywhere. */
+const SITE = 'http://site.invalid';
+
+/**
+ * Lets a redirect through only if it is a path on this site or an absolute
+ * http(s) URL with no credentials in it. A path is judged the way a browser
+ * reads it, so `//evil.com` and `/\evil.com` (and the same with a tab or
+ * newline inside) are refused, not taken for paths. Throws otherwise.
+ */
+export function checkedLocation(location: string): string {
+  if (/^https?:\/\//iu.test(location)) {
+    const { username, password } = new URL(location);
+
+    if (username === '' && password === '') return location;
+  } else if (location.startsWith('/') && new URL(location, SITE).origin === SITE) {
+    return location;
+  }
+
+  throw new Error('Refusing a redirect that is neither a path on this site nor an http(s) URL');
+}
+
 /**
  * A 302. Every location handed in is fixed, the provider's authorization URL
  * the plugin built and checked, or a return path the plugin checked against
@@ -79,7 +100,7 @@ export function found(res: ServerResponse, location: string, cookies: CookieSpec
   enforceNoStore(res);
 
   res.writeHead(302, {
-    location,
+    location: checkedLocation(location),
     'referrer-policy': 'no-referrer',
     ...(cookies.length ? { 'set-cookie': cookies.map(serializeCookie) } : {}),
   });

@@ -1,5 +1,26 @@
 import { serializeCookie, type CookieSpec } from '@noctcore/auth';
 
+/** A stand-in origin for resolving a path; it is never sent anywhere. */
+const SITE = 'http://site.invalid';
+
+/**
+ * Lets a redirect through only if it is a path on this site or an absolute
+ * http(s) URL with no credentials in it. A path is judged the way a browser
+ * reads it, so `//evil.com` and `/\evil.com` (and the same with a tab or
+ * newline inside) are refused, not taken for paths. Throws otherwise.
+ */
+export function checkedLocation(location: string): string {
+  if (/^https?:\/\//iu.test(location)) {
+    const { username, password } = new URL(location);
+
+    if (username === '' && password === '') return location;
+  } else if (location.startsWith('/') && new URL(location, SITE).origin === SITE) {
+    return location;
+  }
+
+  throw new Error('Refusing a redirect that is neither a path on this site nor an http(s) URL');
+}
+
 /**
  * A 302 for the OAuth Route Handlers, with the cookies it sets. Every
  * location handed in is fixed: the provider's authorization URL the plugin
@@ -8,7 +29,7 @@ import { serializeCookie, type CookieSpec } from '@noctcore/auth';
  * The wrapping `nextAuth.route` marks it `Cache-Control: private, no-store`.
  */
 export function redirectWith(location: string, cookies: readonly CookieSpec[] = []): Response {
-  const headers = new Headers({ location });
+  const headers = new Headers({ location: checkedLocation(location) });
 
   for (const cookie of cookies) headers.append('set-cookie', serializeCookie(cookie));
 

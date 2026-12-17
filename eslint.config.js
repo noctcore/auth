@@ -356,6 +356,26 @@ export default tseslint.config(
     },
   },
   {
+    // The examples answer an OAuth flow with a 302 through one helper that takes
+    // the location as a parameter: a path (a checked return path or a literal)
+    // or the provider's authorization URL the plugin built. Each helper runs
+    // the location through checkedLocation, which throws for anything that is
+    // not a path on the site or an http(s) URL without credentials. The rule
+    // stays on; that call is its one sanitizer.
+    files: [
+      'examples/basic/src/http.ts',
+      'examples/nestjs-drizzle/src/oauth.controller.ts',
+      'examples/nextjs-drizzle/src/lib/redirect.ts',
+      'examples/nextjs-prisma/src/app/auth/redirect.ts',
+    ],
+    rules: {
+      'noctcore-security/no-user-controlled-redirect': [
+        'error',
+        { sanitizers: ['checkedLocation'] },
+      ],
+    },
+  },
+  {
     // The Next.js kit's e2e helpers compute the authenticator code for the
     // current time, which is what Date.now() is for there.
     files: ['examples/nextjs-prisma/e2e/support.ts'],
