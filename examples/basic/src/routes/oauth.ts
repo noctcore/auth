@@ -28,6 +28,10 @@ export function oauthRoutes({ oauthFlows, csrf, options }: App): Route[] {
 
   const flows = oauthFlows;
 
+  // For the OpenID Connect provider the list holds only the issuer's origin.
+  // A provider that serves its authorize page on another origin (a hosted
+  // Cognito domain, say) needs that origin added here by name; never add the
+  // endpoint discovery returned, which is the value being checked.
   const authorizeOrigins = [
     ...PROVIDER_ORIGINS,
     ...(options.oidc ? [new URL(options.oidc.issuer).origin] : []),
