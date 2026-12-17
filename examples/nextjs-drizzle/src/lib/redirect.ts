@@ -4,21 +4,23 @@ import { serializeCookie, type CookieSpec } from '@noctcore/auth';
 const SITE = 'http://site.invalid';
 
 /**
- * Lets a redirect through only if it is a path on this site or an absolute
- * http(s) URL with no credentials in it. A path is judged the way a browser
- * reads it, so `//evil.com` and `/\evil.com` (and the same with a tab or
- * newline inside) are refused, not taken for paths. Throws otherwise.
+ * Lets a redirect through only if it is a path on this site, or an absolute
+ * http(s) URL whose origin is one of `allowedOrigins` (the provider's
+ * authorize origins the caller names) and that has no credentials in it. A
+ * path is judged the way a browser reads it, so `//evil.com` and `/\evil.com`
+ * (and the same with a tab or newline inside) are refused, not taken for
+ * paths. Throws otherwise.
  */
-export function checkedLocation(location: string): string {
+export function checkedLocation(location: string, allowedOrigins: readonly string[] = []): string {
   if (/^https?:\/\//iu.test(location)) {
-    const { username, password } = new URL(location);
+    const { origin, username, password } = new URL(location);
 
-    if (username === '' && password === '') return location;
+    if (allowedOrigins.includes(origin) && username === '' && password === '') return location;
   } else if (location.startsWith('/') && new URL(location, SITE).origin === SITE) {
     return location;
   }
 
-  throw new Error('Refusing a redirect that is neither a path on this site nor an http(s) URL');
+  throw new Error('Refusing a redirect that is neither a path on this site nor an allowed URL');
 }
 
 /**
@@ -28,8 +30,12 @@ export function checkedLocation(location: string): string {
  * flow started (never a value read from the callback), or a literal path.
  * The wrapping `nextAuth.route` marks it `Cache-Control: private, no-store`.
  */
-export function redirectWith(location: string, cookies: readonly CookieSpec[] = []): Response {
-  const headers = new Headers({ location: checkedLocation(location) });
+export function redirectWith(
+  location: string,
+  cookies: readonly CookieSpec[] = [],
+  allowedOrigins: readonly string[] = [],
+): Response {
+  const headers = new Headers({ location: checkedLocation(location, allowedOrigins) });
 
   for (const cookie of cookies) headers.append('set-cookie', serializeCookie(cookie));
 
@@ -38,6 +44,11 @@ export function redirectWith(location: string, cookies: readonly CookieSpec[] = 
 
 /** Where GitHub asks the user to approve the app. */
 const GITHUB_AUTHORIZE = 'https://github.com/login/oauth/authorize';
+
+/** The origins an authorization URL may send the browser to: GitHub's, and the stand-in's when it is on. */
+export function githubOrigins(standIn: string | null = null): readonly string[] {
+  return [new URL(GITHUB_AUTHORIZE).origin, ...(standIn === null ? [] : [new URL(standIn).origin])];
+}
 
 /**
  * Where to send the browser for the authorization URL the plugin built:

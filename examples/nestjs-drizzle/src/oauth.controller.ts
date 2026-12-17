@@ -32,6 +32,9 @@ import type { AppAuth } from './auth';
 import { checkedLocation } from './checked-location';
 import { refusal } from './errors';
 
+/** The one origin an authorization URL may send the browser to. */
+const GITHUB_ORIGIN = 'https://github.com';
+
 type Session = StoredSession<Record<string, never>>;
 
 /** The part of the Express response used here. */
@@ -47,10 +50,19 @@ interface Reply extends SetCookieTarget {
  * a literal path. `appendSetCookie` adds each cookie as the module does, and
  * marks the response `Cache-Control: private, no-store`.
  */
-function found(res: Reply, location: string, cookies: readonly CookieSpec[]) {
+function found(
+  res: Reply,
+  location: string,
+  cookies: readonly CookieSpec[],
+  allowedOrigins: readonly string[] = [],
+) {
   for (const cookie of cookies) appendSetCookie(res, cookie);
 
-  res.writeHead(302, { location: checkedLocation(location), 'referrer-policy': 'no-referrer' });
+  res.writeHead(302, {
+    location: checkedLocation(location, allowedOrigins),
+    'referrer-policy': 'no-referrer',
+  });
+
   res.end();
 }
 
@@ -86,7 +98,7 @@ export class OAuthController {
 
     if (!result.ok) return found(res, `/sign-in?error=${result.code}`, []);
 
-    return found(res, result.value.url, [result.value.cookie]);
+    return found(res, result.value.url, [result.value.cookie], [GITHUB_ORIGIN]);
   }
 
   // GitHub sends the browser back with a GET from another site: no CSRF check
