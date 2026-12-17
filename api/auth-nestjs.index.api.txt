@@ -49,6 +49,7 @@ AuthModuleOptions [interface]<U extends AuthUser = AuthUser>
     readonly auth: NestAuth<U>
     readonly clientIpHeader?: string
     readonly csrf: CsrfOptions
+    readonly productionCheck?: ProductionCheckSetting
     readonly roles?: (user: U) => readonly string[] | Promise<readonly string[]>
     readonly shutdownTimeout?: Duration
     readonly touch?: boolean | ((request: TouchRequest) => boolean)
