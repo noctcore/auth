@@ -1,0 +1,53 @@
+---
+/**
+ * The production readiness checks (`PRODUCTION_CHECKS` in
+ * packages/auth/src/core/production-checks.ts): the id, the severity and
+ * what a passing configuration has. Each row carries the id `check-<id>`,
+ * the anchor a finding's `docs` link points at, and links to the checklist
+ * line it stands for (`line` below, one per check).
+ *
+ *   <ProductionCheckTable />
+ */
+import {
+  PRODUCTION_CHECKS,
+  type ProductionCheckId,
+} from '../../../../packages/auth/src/core/production-checks';
+import { inline } from './inline-markdown';
+import { productionCheckLines } from './production-check-lines';
+
+const ids = Object.keys(PRODUCTION_CHECKS) as ProductionCheckId[];
+---
+
+<div class="nc-ref">
+  <table>
+    <thead>
+      <tr>
+        <th scope="col">Check</th>
+        <th scope="col">Severity</th>
+        <th scope="col">Passes when</th>
+      </tr>
+    </thead>
+    <tbody>
+      {
+        ids.map((id) => (
+          <tr id={`check-${id}`}>
+            <th scope="row" class="nc-ref__key">
+              <a href={`#check-${id}`} class="nc-ref__anchor">
+                <code>
+                  <span class="nc-ref__leaf">{id}</span>
+                </code>
+              </a>
+            </th>
+            <td class="nc-ref__default" data-label="Severity">
+              {PRODUCTION_CHECKS[id].severity}
+            </td>
+            <td
+              class="nc-ref__does"
+              set:html={inline(`${PRODUCTION_CHECKS[id].expects} ${productionCheckLines[id]}`)}
+            />
+          </tr>
+        ))
+      }
+    </tbody>
+  </table>
+</div>

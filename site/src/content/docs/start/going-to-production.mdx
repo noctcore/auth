@@ -3,6 +3,8 @@ title: Going to production
 description: A checklist to read before going live, one line per item, each with the attack it prevents and the section that explains it.
 ---
 
+import ProductionCheckTable from '../../../components/reference/ProductionCheckTable.astro';
+
 :::caution[Pre-1.0]
 The packages are on npm, but they are not ready for production yet, and the API may change until 1.0.
 :::
@@ -11,28 +13,31 @@ The settings that matter in production are spread across the configuration refer
 
 When a startup check refuses a setting, the fix is the one the check names, never a looser value: see [A startup check refuses a setting](/auth/start/troubleshooting/#startup-refused). Nothing on this page asks you to relax a default.
 
+A line the code can see at run time ends with the id of its production check, which links to the check's row in [Check it at startup](#check-it-at-startup). The other lines are about your hosting, your traffic or your process, which no check can read.
+
 ## Secrets
 
-- **A secret of 32 random bytes or more, kept in your secret store.** `secret` keys the code hashes, the trusted-device cookies and the plugins' keyed hashes; startup refuses a shorter one. Prevents: whoever holds it forging device cookies and code HMACs. [Configuration: required](/auth/reference/configuration/#required).
-- **A CSRF secret that differs from `secret`.** Prevents: one leaked value signing both CSRF tokens and device cookies. [Configuration: required](/auth/reference/configuration/#required).
-- **Rotate with `previousSecret`, then remove it.** Deploy the new value in `secret` and the old one in `previousSecret`; after a suspected leak, rotate without `previousSecret`. Prevents: a leaked old secret staying valid for good. [What rotating the secret does](/auth/reference/configuration/#what-rotating-the-secret-does).
+- **A secret of 32 random bytes or more, kept in your secret store.** `secret` keys the code hashes, the trusted-device cookies and the plugins' keyed hashes; startup refuses a shorter one. Prevents: whoever holds it forging device cookies and code HMACs. [Configuration: required](/auth/reference/configuration/#required). Check: [`secret`](#check-secret).
+- **A CSRF secret that differs from `secret`.** Prevents: one leaked value signing both CSRF tokens and device cookies. [Configuration: required](/auth/reference/configuration/#required). Check: [`secret-distinct`](#check-secret-distinct).
+- **Rotate with `previousSecret`, then remove it.** Deploy the new value in `secret` and the old one in `previousSecret`; after a suspected leak, rotate without `previousSecret`. Prevents: a leaked old secret staying valid for good. [What rotating the secret does](/auth/reference/configuration/#what-rotating-the-secret-does). Check: [`previous-secret`](#check-previous-secret).
 
 ## Network and cookies
 
-- **Serve over HTTPS and leave `session.cookie.secure` on.** Nothing in production sets `SECURE_COOKIES=false` (the samples keep `secure` on unless it is exactly `false`); check that a sign-in response carries `Set-Cookie: __Host-session=...; Secure`. Anything else means `secure` is off. Prevents: the cookie crossing the network in clear, and a sibling subdomain setting or overwriting it. [Cookies and desktop shells](/auth/learn/cookies-and-desktop-shells/#__host--whenever-the-cookie-is-secure).
-- **`trustedHops` equal to the proxies you run, and a way to check it.** From outside, send a made-up `X-Forwarded-For: 192.0.2.1` and confirm the IP the app sees is your own. Prevents: a client choosing its IP and getting a fresh rate limit on every request, or one proxy address shared by all users. [Trust proxy and client IPs](/auth/learn/trust-proxy-and-client-ips/#finding-your-own-hop-count).
-- **`csrf.allowedOrigins` holding only your own origins.** Keep the origin and fetch-metadata checks and the token on. Prevents: another site making a signed-in browser send a request with the cookie attached. [CSRF](/auth/learn/csrf/#cross-site-origins-you-name).
+- **Serve over HTTPS and leave `session.cookie.secure` on.** Nothing in production sets `SECURE_COOKIES=false` (the samples keep `secure` on unless it is exactly `false`); check that a sign-in response carries `Set-Cookie: __Host-session=...; Secure`. Anything else means `secure` is off. Prevents: the cookie crossing the network in clear, and a sibling subdomain setting or overwriting it. [Cookies and desktop shells](/auth/learn/cookies-and-desktop-shells/#__host--whenever-the-cookie-is-secure). Check: [`cookie-secure`](#check-cookie-secure).
+- **`trustedHops` equal to the proxies you run, and a way to check it.** From outside, send a made-up `X-Forwarded-For: 192.0.2.1` and confirm the IP the app sees is your own. Prevents: a client choosing its IP and getting a fresh rate limit on every request, or one proxy address shared by all users. [Trust proxy and client IPs](/auth/learn/trust-proxy-and-client-ips/#finding-your-own-hop-count). Check: [`trusted-hops`](#check-trusted-hops).
+- **`csrf.allowedOrigins` holding only your own origins.** Keep the origin and fetch-metadata checks and the token on. Prevents: another site making a signed-in browser send a request with the cookie attached. [CSRF](/auth/learn/csrf/#cross-site-origins-you-name). Check: [`csrf-origins`](#check-csrf-origins).
 - **Every response about a session is `private, no-store`, and your CDN does not cache them.** The adapters set the header; set up the cache in front of the app as the page says. Prevents: a cache handing one visitor's session response to another. [Caches in front of the app](/auth/learn/trust-proxy-and-client-ips/#caches-in-front-of-the-app).
 - **Next.js 16.4.5 or newer within 16.** Prevents: the framework advisories fixed up to that release (a skipped proxy, cross-user cache disclosure). [Next.js versions and advisories](/auth/build/nextjs/#nextjs-versions-and-advisories).
 
 ## Mail and background work
 
-- **A mailer that enqueues a job and returns, with its own timeout, on a queue that retries.** The library hands each mail over once and never retries. Prevents: the response time telling an attacker which addresses have accounts, and a mail lost when delivery fails. [Why `send` must enqueue](/auth/build/mail/#why-send-must-enqueue).
+- **A mailer that enqueues a job and returns, with its own timeout, on a queue that retries.** The library hands each mail over once and never retries. Prevents: the response time telling an attacker which addresses have accounts, and a mail lost when delivery fails. [Why `send` must enqueue](/auth/build/mail/#why-send-must-enqueue). Check: [`mailer`](#check-mailer).
 - **`background.waitUntil` on a runtime that freezes after the response, or `await auth.flush()` on shutdown.** Pass `background.timeout` and `background.maxPending` as well. Prevents: a reset mail or a lock notice (the owner's warning that someone is guessing) lost when the process exits before it is handed over. [Keeping sends alive, and bounding them](/auth/build/mail/#keeping-sends-alive-and-bounding-them).
 - **A `logger`, and a look at `Mailer failed` and `Background task dropped`.** The default logger is silent. Prevents: a failing mailer that locks users out of reset, verification and email change for the rest of the hour without anyone seeing it. [A dropped or failed mail still spends the budget](/auth/build/mail/#a-dropped-or-failed-mail-still-spends-the-budget).
 
 ## Stores
 
+- **Durable stores, never the in-memory ones.** The in-memory stores of `@noctcore/auth/testing` keep nothing across a restart and share nothing between processes. Prevents: a deploy or a second instance handing an attacker a fresh guessing budget, and every restart signing users out and losing their accounts and reset links. [Pick your stack](/auth/start/choose-a-stack/). Checks: [`user-store`](#check-user-store), [`session-store`](#check-session-store), [`token-store`](#check-token-store), [`throttle-store`](#check-throttle-store).
 - **A bounded Redis client (short timeouts and a per-command limit, as in the Getting started sample; the [node server guide](/auth/build/node-server/) client also turns the offline queue off and waits for Redis at startup), with `maxmemory-policy noeviction`.** Prevents: an outage hanging requests for over a minute, and an evicting Redis dropping a lockout counter (a free budget for the attacker) or a revocation epoch (a signed-out session valid again). [The Redis package](https://github.com/noctcore/auth/tree/main/packages/auth-redis#run-redis-with-noeviction).
 - **Persistence for account data kept in Redis.** The two-factor factor and recovery codes and the membership rows have no TTL: keep them only on a Redis with persistence (AOF), or put them in PostgreSQL. Prevents: a restart silently removing a user's second factor or an owner's seat. [Pick your stack: which store each plugin needs](/auth/start/choose-a-stack/#3-which-store-each-plugin-needs).
 - **You know what each store does when it is down.** A store that cannot answer never reads as signed in, and your app decides what its users see. Prevents: a catch-all that carries on as signed in, or an outage nobody planned for. [When a store is down](/auth/learn/when-a-store-is-down/).
@@ -41,12 +46,32 @@ When a startup check refuses a setting, the fix is the one the check names, neve
 
 ## Passwords and abuse limits
 
-- **The breach check on, and a decision for when the service is down.** `pwnedPasswords()` fails open: an outage accepts the password and is logged, counted and audited. Prevents: sign-ups with passwords from known breaches, which credential stuffing tries first. [Passwords: ask whether it has leaked](/auth/learn/passwords/#ask-whether-it-has-leaked), [say why it was unavailable](/auth/learn/passwords/#say-why-it-was-unavailable).
+- **`argon2id()` as the password hasher.** The plain hasher of `@noctcore/auth/testing` is one SHA-256, made for fast tests. Prevents: a leaked user table cracked offline at GPU speed. [Passwords: Argon2id, salted, at a measured cost](/auth/learn/passwords/#argon2id-salted-at-a-measured-cost). Check: [`password-hasher`](#check-password-hasher).
+- **The breach check on, and a decision for when the service is down.** `pwnedPasswords()` fails open: an outage accepts the password and is logged, counted and audited. Prevents: sign-ups with passwords from known breaches, which credential stuffing tries first. [Passwords: ask whether it has leaked](/auth/learn/passwords/#ask-whether-it-has-leaked), [say why it was unavailable](/auth/learn/passwords/#say-why-it-was-unavailable). Check: [`breach-check`](#check-breach-check).
 - **Lockout and door limits read against your traffic.** The defaults hold per account and IP, per account and per door; check that a busy office behind one IP or a test suite does not trip them, and raise a limit only for a reason you can state. Prevents: password guessing and mail flooding at a rate you did not choose. [Every door has its own limit](/auth/learn/brute-force-and-lockout/#every-door-has-its-own-limit).
 
 ## Records
 
-- **An `audit` sink, with a retention you chose.** The library stores no audit rows itself; the sink is yours, and so are who can read it and how long it keeps the IPs and user agents in each event. Prevents: an intruder's sign-in, a lock or an email revert leaving no record. [Configuration: collaborators](/auth/reference/configuration/#collaborators).
+- **An `audit` sink, with a retention you chose.** The library stores no audit rows itself; the sink is yours, and so are who can read it and how long it keeps the IPs and user agents in each event. Prevents: an intruder's sign-in, a lock or an email revert leaving no record. [Configuration: collaborators](/auth/reference/configuration/#collaborators). Check: [`audit-sink`](#check-audit-sink).
+
+## Check it at startup
+
+`checkProduction(auth, options)` from `@noctcore/auth` reports every line above that ends with a check id, as findings with an `id`, a `severity` (`error` or `warning`), a `message` and a `docs` link to the row below. Pass the `createAuth(...)` result (or the config you gave it), plus what your request handling holds: `trustedHops` (`0` when no proxy sits in front of the app) and the CSRF `allowedOrigins`, `crossSiteOrigins` and `secrets`. A setting it cannot read becomes a finding rather than an exception, and no message contains a secret value.
+
+`assertProductionReady(auth, { ...options, accept })` is the boot assertion, and it is opt-in: when `NODE_ENV` is `production` it throws on every error-level finding whose id you have not listed in `accept`, naming each one with its link; elsewhere it only returns the findings. Warnings never stop a start. Accept a finding by id only for a reason you can state, never to get past it.
+
+```ts
+const findings = assertProductionReady(auth, {
+  trustedHops: 1,
+  csrf: { allowedOrigins: ['https://app.example'], secrets: [csrfSecret] },
+});
+```
+
+The NestJS module, the Next.js adapter and the tRPC adapter run it on boot with their own `trustedHops` and `csrf` settings, through their `productionCheck` option. Left out, in production they log each finding through your `logger` and start. `productionCheck: true` (or `{ accept: [...] }`) turns on the assertion, and `false` skips the check. On Next.js, `next build` runs with `NODE_ENV` set to `production` and can import the module that creates the adapter, so once the assertion is on the build needs the production settings too.
+
+The stores, mailer, hasher and audit checks read a marker the implementation carries, never a class name: the in-memory stores, the recording mailer and audit sink and the plain hasher of `@noctcore/auth/testing` carry it. Mark your own stand-in (a mailer that writes to stdout, say) with `markNotForProduction(value, reason)` so the check reports it too.
+
+<ProductionCheckTable />
 
 ## Keeping up
 
