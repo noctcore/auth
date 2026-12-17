@@ -57,6 +57,9 @@ type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K>
  */
 const SIGN_IN_VIAS: ReadonlySet<IssueVia> = new Set(['password', 'second-factor']);
 
+/** The audit reason of a re-issue refused because support ended its source session meanwhile. */
+const REISSUE_SOURCE_ENDED = 'reissue_source_ended';
+
 /** Vias that re-issue a session the user already holds: they must pass it as `inherit`. */
 const REISSUE_VIAS: ReadonlySet<IssueVia> = new Set([
   'password-change',
@@ -971,6 +974,21 @@ export class AuthCore<U extends AuthUser, A> implements PluginContext<U, A> {
       await this.#loginFailure(user, minted.reason, options);
 
       return fail('session_expired', minted.reason);
+    }
+
+    // A re-issue whose source session support ended by handle while this
+    // issue was under way (`auth.admin.sessions.revoke` marks it before the
+    // delete): the new session would outlive that revocation, so it is
+    // deleted again and refused. Read after the mint, so a mark written
+    // before the mint finished is seen.
+    if (options.inherit && (await this.throttle.isSessionEnded(options.inherit.id))) {
+      await this.#manager.revoke(user.id, [minted.session.id]);
+
+      if (minted.evicted.length > 0) await this.notifyRevoked(user.id, minted.evicted, 'evicted');
+
+      await this.#loginFailure(user, REISSUE_SOURCE_ENDED, options);
+
+      return fail('session_expired', REISSUE_SOURCE_ENDED);
     }
 
     // A grant: its audit row is written before the session is handed out.

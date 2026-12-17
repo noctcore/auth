@@ -8,9 +8,11 @@
  * - `list` answers the user's live sessions by public handle, never a store
  *   key, in the shape `sessions.list` answers (`current` is always false: no
  *   session of the user is the caller's).
- * - `revoke` deletes the one session the handle names, as the user's own
- *   `sessions.revoke` does: a touch writes only to a row that still exists,
- *   so the ended session is never written back.
+ * - `revoke` marks the one session the handle names as ended (in the
+ *   counter store, until the session's own expiry), then deletes it. A touch
+ *   writes only to a row that still exists, so the session is never written
+ *   back, and a re-issue of it already under way that mints after the mark
+ *   is rolled back by `issueSession`, so no replacement outlives the call.
  * - `revokeAll` ends every session through the epoch fence: the epoch moves
  *   first, so a sign-in that read the account before the call mints a session
  *   that never validates, and the device cookies of the lockout bypass are
@@ -118,7 +120,15 @@ export async function adminRevokeSession<U extends AuthUser, A>(
     core.matchesSessionHandle(s.id, input.handle),
   );
 
-  const ids = target ? await core.sessions.revoke(userId, [target.id]) : [];
+  if (!target) return { revoked: false };
+
+  // Marked before the delete: a re-issue of this session already under way
+  // (a step-up, signing out other devices, a device-code approval) that mints
+  // after the mark is rolled back by `issueSession`, so its replacement does
+  // not outlive this revocation.
+  await core.throttle.markSessionEnded(target.id, target.expiresAt);
+
+  const ids = await core.sessions.revoke(userId, [target.id]);
 
   if (ids.length === 0) return { revoked: false };
 

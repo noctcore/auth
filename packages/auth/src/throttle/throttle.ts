@@ -406,6 +406,23 @@ export class Throttle {
     return { lock: { until: running?.resetAt ?? this.clock.now() + this.lockDuration(1) } };
   }
 
+  /**
+   * Marks a session as ended until `until` (ms since the epoch, its own
+   * expiry), so a re-issue of it already under way is rolled back once it
+   * mints (`AuthCore.issueSession`). Written before the session is deleted.
+   */
+  async markSessionEnded(sessionId: string, until: number): Promise<void> {
+    await this.counters.increment(
+      keys.endedSession(sessionId),
+      Math.max(1_000, until - this.clock.now()),
+    );
+  }
+
+  /** Whether `markSessionEnded` marked this session and the mark has not lapsed. */
+  async isSessionEnded(sessionId: string): Promise<boolean> {
+    return (await this.counters.get(keys.endedSession(sessionId))) !== null;
+  }
+
   /** Where the permanent marker lives: under the account when there is one, else the address. */
   private permanentKey(account: string, owner?: string | null): string {
     return owner ? keys.permanentUser(owner) : keys.permanent(account);

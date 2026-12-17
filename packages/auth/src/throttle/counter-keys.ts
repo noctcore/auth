@@ -57,6 +57,13 @@ export const counterKeys = {
    */
   breachNotice: (userId: string, passwordHash: string | null) =>
     `bpn:${sha256Hex(`breach-notice:${userId}:${passwordHash}`)}`,
+  /**
+   * Present while a session support ended by handle (`auth.admin.sessions.revoke`)
+   * could still be re-issued by a request that read it before: a re-issue
+   * of it that mints is rolled back. Hashed, so the counter store never holds
+   * a session's store key.
+   */
+  endedSession: (sessionId: string) => `ends:${sha256Hex(`ended-session:${sessionId}`)}`,
   /** The scope of a second factor's lock, tier and attempts: never an account's own keys. */
   factor: (account: string) => `2fa:${account}`,
 } as const;
