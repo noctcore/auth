@@ -29,6 +29,7 @@ import {
   SessionCookies,
 } from '@noctcore/auth-nestjs';
 import type { AppAuth } from './auth';
+import { checkedLocation } from './checked-location';
 import { refusal } from './errors';
 
 type Session = StoredSession<Record<string, never>>;
@@ -49,7 +50,7 @@ interface Reply extends SetCookieTarget {
 function found(res: Reply, location: string, cookies: readonly CookieSpec[]) {
   for (const cookie of cookies) appendSetCookie(res, cookie);
 
-  res.writeHead(302, { location, 'referrer-policy': 'no-referrer' });
+  res.writeHead(302, { location: checkedLocation(location), 'referrer-policy': 'no-referrer' });
   res.end();
 }
 
