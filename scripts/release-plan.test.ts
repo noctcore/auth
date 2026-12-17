@@ -1,6 +1,13 @@
 import { describe, expect, test } from 'bun:test';
 
-import { isPublished, parseTags, releaseTag, type Manifest, type Runner } from './release-plan.js';
+import {
+  isPublished,
+  parseTags,
+  releaseTag,
+  runCommand,
+  type Manifest,
+  type Runner,
+} from './release-plan.js';
 
 const manifest: Manifest = { name: '@noctcore/auth-nestjs', version: '0.14.0' };
 const notFound = { status: 1, stdout: '', stderr: 'npm error code E404' };
@@ -90,4 +97,19 @@ describe('release plan', () => {
   test('the release tag is the per-package shape the workflow pushes', () => {
     expect(releaseTag(manifest)).toBe('@noctcore/auth-nestjs@0.14.0');
   });
+});
+
+describe('runCommand', () => {
+  const refused: readonly (readonly [string, string[]])[] = [
+    ['a spec with a shell word in it', ['view', '@noctcore/auth@1.0.0 & calc', 'version']],
+    ['a spec that is not a package version', ['view', 'left-pad', 'version']],
+    ['another npm command', ['publish', '@noctcore/auth@1.0.0', 'version']],
+    ['an extra argument', ['view', '@noctcore/auth@1.0.0', 'version', '--json']],
+    ['another field', ['view', '@noctcore/auth@1.0.0', 'scripts']],
+  ];
+
+  for (const [what, args] of refused)
+    test(`refuses npm with ${what}`, () => {
+      expect(() => runCommand('npm', args)).toThrow(/refusing to run npm/u);
+    });
 });
