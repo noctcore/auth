@@ -44,6 +44,21 @@ const SESSION_FLOWS = 'every flow that takes a session';
 const DOOR_FLOWS = 'every flow behind a rate limit (a door or a plugin limit)';
 const HOOK_FLOWS = 'every flow whose hooks or plugin checks refuse';
 
+/**
+ * Flow names that many codes list, named once: the strings are the same, and
+ * the browser bundle of `@noctcore/auth/messages` carries each one once.
+ */
+const REGISTER = 'register';
+const OAUTH_CALLBACK = 'oauth.callback';
+const CHANGE_PASSWORD = 'changePassword';
+const RESET_PASSWORD = 'resetPassword';
+const INVITATIONS_REGISTER = 'invitations.register';
+const REQUEST_EMAIL_CHANGE = 'requestEmailChange';
+const DEVICE_APPROVE = 'deviceCode.approve';
+const REQUEST_PASSWORD_RESET = 'requestPasswordReset';
+const OAUTH_AUTHORIZE_LINK = 'oauth.authorizeLink';
+const API_KEYS_AUTHORIZE_CREATION = 'apiKeys.authorizeCreation';
+
 export const RESULT_CODES = Object.freeze({
   invalid_credentials: {
     meaning:
@@ -51,7 +66,7 @@ export const RESULT_CODES = Object.freeze({
     flows: [
       'login',
       'reauthenticate',
-      'changePassword',
+      CHANGE_PASSWORD,
       'twoFactor.challenge',
       'twoFactor.verifyChallenge',
     ],
@@ -65,18 +80,18 @@ export const RESULT_CODES = Object.freeze({
       'verifyEmailLink',
       'verifyPasswordResetCode',
       'inspectPasswordReset',
-      'resetPassword',
+      RESET_PASSWORD,
       'confirmEmailChangeCode',
       'confirmEmailChangeLink',
       'revertEmailChange',
       'twoFactor.enroll',
       'invitations.accept',
-      'invitations.register',
+      INVITATIONS_REGISTER,
       'apiKeys.verify',
       'apiKeys.requireScope',
       'apiKeys.createFromGrant',
       'deviceCode.lookup',
-      'deviceCode.approve',
+      DEVICE_APPROVE,
       'deviceCode.deny',
     ],
     message: 'This code or link is invalid or has expired. Ask for a new one.',
@@ -84,13 +99,13 @@ export const RESULT_CODES = Object.freeze({
   },
   invalid_email: {
     meaning: 'The address is not a valid email address.',
-    flows: ['register', 'requestPasswordReset', 'requestEmailChange', 'invitations.create'],
+    flows: [REGISTER, REQUEST_PASSWORD_RESET, REQUEST_EMAIL_CHANGE, 'invitations.create'],
     message: 'Enter a valid email address.',
     enumerationSafe: false,
   },
   email_not_ascii: {
     meaning: 'The `ascii` email policy: the address has a non-ASCII character.',
-    flows: ['register', 'requestPasswordReset', 'requestEmailChange', 'invitations.create'],
+    flows: [REGISTER, REQUEST_PASSWORD_RESET, REQUEST_EMAIL_CHANGE, 'invitations.create'],
     message: 'Use an email address made of plain letters, digits and symbols.',
     enumerationSafe: false,
   },
@@ -98,39 +113,39 @@ export const RESULT_CODES = Object.freeze({
     meaning:
       "`email.domainPolicy` does not let the address's domain in. Decided from the domain alone, before any account, invitation or hold is read.",
     flows: [
-      'register',
-      'requestEmailChange',
+      REGISTER,
+      REQUEST_EMAIL_CHANGE,
       'confirmEmailChangeCode',
       'confirmEmailChangeLink',
       'invitations.create',
       'invitations.accept',
-      'invitations.register',
-      'oauth.callback',
+      INVITATIONS_REGISTER,
+      OAUTH_CALLBACK,
     ],
     message: 'Addresses at this email domain cannot be used here.',
     enumerationSafe: false,
   },
   weak_password: {
     meaning: 'The new password is shorter than the policy minimum.',
-    flows: ['register', 'resetPassword', 'changePassword', 'invitations.register'],
+    flows: [REGISTER, RESET_PASSWORD, CHANGE_PASSWORD, INVITATIONS_REGISTER],
     message: 'This password is too short.',
     enumerationSafe: false,
   },
   password_too_long: {
     meaning: 'The new password is longer than the policy maximum.',
-    flows: ['register', 'resetPassword', 'changePassword', 'invitations.register'],
+    flows: [REGISTER, RESET_PASSWORD, CHANGE_PASSWORD, INVITATIONS_REGISTER],
     message: 'This password is too long.',
     enumerationSafe: false,
   },
   breached_password: {
     meaning: 'The new password is on the breached-password list (`password.breachCheck`).',
-    flows: ['register', 'resetPassword', 'changePassword', 'invitations.register'],
+    flows: [REGISTER, RESET_PASSWORD, CHANGE_PASSWORD, INVITATIONS_REGISTER],
     message: 'This password has appeared in a data breach. Choose a different one.',
     enumerationSafe: false,
   },
   password_not_set: {
     meaning: 'The signed-in account has no password to check (for example a social-only account).',
-    flows: ['reauthenticate', 'changePassword'],
+    flows: ['reauthenticate', CHANGE_PASSWORD],
     message: 'This account has no password yet. Set one with a password reset.',
     enumerationSafe: false,
   },
@@ -138,12 +153,12 @@ export const RESULT_CODES = Object.freeze({
     meaning:
       'The address already has an account. At sign-up only when the app opted into `registration.revealExisting`; at an email change only after the new mailbox was proved.',
     flows: [
-      'register',
+      REGISTER,
       'confirmEmailChangeCode',
       'confirmEmailChangeLink',
       'revertEmailChange',
-      'invitations.register',
-      'oauth.callback',
+      INVITATIONS_REGISTER,
+      OAUTH_CALLBACK,
     ],
     message: 'This email address is already in use.',
     enumerationSafe: false,
@@ -151,14 +166,14 @@ export const RESULT_CODES = Object.freeze({
   email_unverified: {
     meaning:
       "The signed-in account's address is not verified yet (for example before linking an OAuth provider or accepting an invitation).",
-    flows: ['invitations.accept', 'oauth.authorizeLink', 'oauth.callback'],
+    flows: ['invitations.accept', OAUTH_AUTHORIZE_LINK, OAUTH_CALLBACK],
     message: 'Verify your email address first.',
     enumerationSafe: false,
   },
   account_locked: {
     meaning:
       'With `throttle.lockout.revealLocked`, a locked address at login (known or not, `retryAfterSeconds` set when the lock is temporary); and a permanently locked account at a provider sign-in.',
-    flows: ['login', 'oauth.callback'],
+    flows: ['login', OAUTH_CALLBACK],
     message: 'Too many failed attempts. Sign-in is paused for now; try again later.',
     enumerationSafe: true,
   },
@@ -171,13 +186,13 @@ export const RESULT_CODES = Object.freeze({
   },
   captcha_failed: {
     meaning: 'The captcha answer was refused.',
-    flows: ['login', 'register', 'requestPasswordReset'],
+    flows: ['login', REGISTER, REQUEST_PASSWORD_RESET],
     message: 'The security check failed. Try again.',
     enumerationSafe: false,
   },
   captcha_unavailable: {
     meaning: "The captcha provider could not answer: an outage, not the user's mistake.",
-    flows: ['login', 'register', 'requestPasswordReset'],
+    flows: ['login', REGISTER, REQUEST_PASSWORD_RESET],
     message: 'The security check is unavailable right now. Try again in a moment.',
     enumerationSafe: false,
   },
@@ -198,7 +213,7 @@ export const RESULT_CODES = Object.freeze({
       'The action needs a recent sign-in (`session.freshAuthAge`): ask for the password again (`reauthenticate`).',
     flows: [
       'requireFreshAuth',
-      'requestEmailChange',
+      REQUEST_EMAIL_CHANGE,
       'sessions.revoke',
       'sessions.revokeOthers',
       'twoFactor.enroll',
@@ -207,10 +222,10 @@ export const RESULT_CODES = Object.freeze({
       'twoFactor.disable',
       'twoFactor.regenerateRecoveryCodes',
       'apiKeys.create',
-      'apiKeys.authorizeCreation',
-      'deviceCode.approve',
-      'oauth.authorizeLink',
-      'oauth.callback',
+      API_KEYS_AUTHORIZE_CREATION,
+      DEVICE_APPROVE,
+      OAUTH_AUTHORIZE_LINK,
+      OAUTH_CALLBACK,
       'oauth.unlink',
     ],
     message: 'For your security, confirm your password to continue.',
@@ -219,16 +234,16 @@ export const RESULT_CODES = Object.freeze({
   second_factor_required: {
     meaning: 'The action needs a second-factor proof (the two-factor plugin) that was not sent.',
     flows: [
-      'resetPassword',
-      'changePassword',
-      'requestEmailChange',
+      RESET_PASSWORD,
+      CHANGE_PASSWORD,
+      REQUEST_EMAIL_CHANGE,
       'twoFactor.verifyProof',
       'twoFactor.requireStepUp',
       'twoFactor.disable',
       'twoFactor.regenerateRecoveryCodes',
       'apiKeys.create',
-      'apiKeys.authorizeCreation',
-      'deviceCode.approve',
+      API_KEYS_AUTHORIZE_CREATION,
+      DEVICE_APPROVE,
     ],
     message: 'Enter the code from your authenticator app to continue.',
     enumerationSafe: false,
@@ -240,12 +255,12 @@ export const RESULT_CODES = Object.freeze({
       'twoFactor.confirmEnrollment',
       'twoFactor.stepUp',
       'twoFactor.verifyProof',
-      'resetPassword',
-      'changePassword',
-      'requestEmailChange',
+      RESET_PASSWORD,
+      CHANGE_PASSWORD,
+      REQUEST_EMAIL_CHANGE,
       'apiKeys.create',
-      'apiKeys.authorizeCreation',
-      'deviceCode.approve',
+      API_KEYS_AUTHORIZE_CREATION,
+      DEVICE_APPROVE,
     ],
     message: 'The code is incorrect or has expired.',
     enumerationSafe: true,
@@ -253,7 +268,7 @@ export const RESULT_CODES = Object.freeze({
   two_factor_enrollment_required: {
     meaning:
       'The two-factor plugin enforcement: the user must set up a second factor and the grace window is over, so this session reaches only enrollment.',
-    flows: ['apiKeys.create', 'apiKeys.authorizeCreation', 'deviceCode.approve'],
+    flows: ['apiKeys.create', API_KEYS_AUTHORIZE_CREATION, DEVICE_APPROVE],
     message: 'Set up two-step verification to continue.',
     enumerationSafe: false,
   },
@@ -279,14 +294,14 @@ export const RESULT_CODES = Object.freeze({
   oauth_failed: {
     meaning:
       "The OAuth plugin: the sign-in through the provider failed (state missing, wrong, spent or expired, a provider error, a token that did not check out). One code for every cause; the provider's own error text never reaches it.",
-    flows: ['oauth.authorize', 'oauth.authorizeLink', 'oauth.callback', 'oauth.providerTokens'],
+    flows: ['oauth.authorize', OAUTH_AUTHORIZE_LINK, OAUTH_CALLBACK, 'oauth.providerTokens'],
     message: 'Signing in with this provider did not work. Try again.',
     enumerationSafe: true,
   },
   oauth_link_required: {
     meaning:
       "The OAuth plugin: an account with the provider's address exists, and the linking rules do not let this sign-in attach to it. Ask the user to sign in with their own method and link the provider from inside the session.",
-    flows: ['oauth.callback'],
+    flows: [OAUTH_CALLBACK],
     message:
       'Sign in with your usual method first, then connect this provider from your account settings.',
     enumerationSafe: false,
@@ -294,7 +309,7 @@ export const RESULT_CODES = Object.freeze({
   oauth_account_in_use: {
     meaning:
       'The OAuth plugin: this provider account is linked to another user, or the user already holds an account of this provider.',
-    flows: ['oauth.authorizeLink', 'oauth.callback'],
+    flows: [OAUTH_AUTHORIZE_LINK, OAUTH_CALLBACK],
     message: 'This provider account is already connected to an account.',
     enumerationSafe: false,
   },
