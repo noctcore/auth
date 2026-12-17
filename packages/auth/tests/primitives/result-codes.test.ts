@@ -202,7 +202,7 @@ describe('the mail event catalogue', () => {
   it('has an entry for every mail event type, with every field the event carries', () => {
     expectTypeOf<MissingFields>().toEqualTypeOf<never>();
     expectTypeOf(MAIL_EVENTS).toMatchTypeOf<MailTemplates>();
-    expect(Object.keys(MAIL_EVENTS)).toHaveLength(16);
+    expect(Object.keys(MAIL_EVENTS)).toHaveLength(17);
   });
 
   it('uses only listed fields as placeholders, and lists to and dedupeKey on every event', () => {

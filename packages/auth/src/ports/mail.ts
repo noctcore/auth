@@ -19,8 +19,8 @@
  * to the address an account already holds: `password-reset`,
  * `password-reset-code`, `password-changed`, `password-breached`, `lockout`,
  * `email-changed` (to the old address), `email-change-reverted`,
- * `two-factor-enabled`, `two-factor-disabled`, `recovery-code-used` and
- * `account-exists`. On
+ * `two-factor-enabled`, `two-factor-disabled`, `recovery-code-used`,
+ * `account-deletion-requested` and `account-exists`. On
  * `account-exists` it is the IP and user agent of whoever tried to sign up
  * with the holder's address, not the holder's own. A reset mail takes it from
  * the job, so it is there when the job ran on your queue too. It is never set
@@ -251,6 +251,21 @@ export type AuthMailEvent =
       readonly inviterId: string;
       readonly url: string;
       readonly expiresAt: Date;
+      readonly dedupeKey: string;
+    }
+  /**
+   * The user asked to delete their account (`auth.accounts.requestDeletion`)
+   * and a grace period applies: the account is closed now and is deleted at
+   * `deleteAt` unless `cancelUrl` is used first. `meta` is the request that
+   * asked.
+   */
+  | {
+      readonly type: 'account-deletion-requested';
+      readonly to: string;
+      readonly userId: string;
+      readonly cancelUrl: string;
+      readonly deleteAt: Date;
+      readonly meta?: MailRequestMeta;
       readonly dedupeKey: string;
     };
 

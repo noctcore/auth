@@ -84,6 +84,30 @@ export type AuthEventType =
   | 'account.disabled'
   /** `auth.accounts.enable` opened the account again (`data.actor`: the admin, when named). */
   | 'account.enabled'
+  /**
+   * The user asked to delete their account and a grace period applies: the
+   * account is disabled and the cancel link mailed. `data.deleteAt` is when
+   * the deletion job may finish it (ms since the epoch, as text).
+   */
+  | 'account.deletion_requested'
+  /** A deletion was refused before anything was written (`reason`: why, such as the last admin of a scope). */
+  | 'account.deletion_refused'
+  /** The cancel link was used during the grace period: the account is open again. */
+  | 'account.deletion_cancelled'
+  /** A cancel link that is unknown, expired or spent, or for an account with no pending deletion. */
+  | 'account.deletion_cancel_failed'
+  /**
+   * An erasure began: the account is disabled and its credentials are
+   * being deleted. `data.actor` names who asked (`self` for the user's own
+   * request, otherwise the support actor given).
+   */
+  | 'account.deletion_started'
+  /**
+   * The account is erased: the user row is gone (or a tombstone). Carries
+   * `data.actor` and `data.pseudonym`, the keyed hash of the user id an app
+   * that pseudonymises its audit rows writes in place of it.
+   */
+  | 'account.deleted'
   | 'rate_limit.exceeded'
   /**
    * A door in log mode (`throttle.doors`, `mode: 'log'`) would have refused:

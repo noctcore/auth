@@ -149,6 +149,7 @@ export const KNOWN_REASONS: ReadonlySet<string> = new Set([
   'oauth-link-raced',
   'account-disabled',
   'admin',
+  'account-deleted',
 ]);
 
 /**

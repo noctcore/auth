@@ -60,6 +60,7 @@ const TOKEN_CARRIERS: Record<keyof typeof TOKEN_PURPOSE, Carrier | readonly Cred
   deviceCode: 'device code',
   deviceUserCode: 'device user code',
   deviceDecision: { none: 'found by the device code, which carries it' },
+  accountDeletionCancel: 'deletion cancel link',
 };
 
 const KEYED_CARRIERS: Record<keyof typeof KEYED_HASH_PURPOSE, Carrier> = {
@@ -68,6 +69,8 @@ const KEYED_CARRIERS: Record<keyof typeof KEYED_HASH_PURPOSE, Carrier> = {
   twoFactorRecoveryCode: 'recovery code',
   twoFactorStanding: { none: 'a stamp the server writes and reads' },
   invitationAddress: { none: 'a throttle key' },
+  accountTombstone: { none: 'a value written in place of a deleted address' },
+  auditPseudonym: { none: 'a pseudonym written in audit rows' },
 };
 
 const ROOT_CARRIERS: Record<keyof typeof ROOT_KEY_PURPOSE, Carrier> = {

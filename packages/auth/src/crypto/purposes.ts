@@ -64,6 +64,8 @@ export const TOKEN_PURPOSE = {
   deviceUserCode: 'device-user-code',
   /** A device login's decision, found by the device code's hash. */
   deviceDecision: 'device-decision',
+  /** The link that cancels a deletion the user asked for, during its grace period. One per user. */
+  accountDeletionCancel: 'account-deletion-cancel',
 } as const;
 
 /** The token purpose of the creation grant that pins API key `keyId`. */
@@ -83,6 +85,10 @@ export const KEYED_HASH_PURPOSE = {
   twoFactorStanding: 'two-factor-standing',
   /** The per-address throttle key of the invitations plugin, so no raw address is a counter key. */
   invitationAddress: 'invitation-address',
+  /** What a deleted account's tombstone row holds in place of its address. */
+  accountTombstone: 'account-tombstone',
+  /** The pseudonym of a deleted account's user id, for the app's audit rows. */
+  auditPseudonym: 'audit-pseudonym',
 } as const;
 
 /**

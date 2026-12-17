@@ -165,6 +165,8 @@ export type {
   AuthUser,
   CounterStore,
   CounterWindow,
+  DeleteUserOptions,
+  DeleteUserResult,
   DisableAccountResult,
   DisabledAccount,
   EmailChangeResult,
@@ -232,7 +234,13 @@ export type {
   RateLimitRule,
   WindowHit,
 } from './throttle/rules';
-export type { AuthConfig, AuthPlugin, Door, PasswordResetJob } from './core/config';
+export type {
+  AccountDeletionJob,
+  AuthConfig,
+  AuthPlugin,
+  Door,
+  PasswordResetJob,
+} from './core/config';
 export { DEFAULT_DOOR_LIMITS } from './core/config';
 export { BACKGROUND_METRIC, type BackgroundOptions } from './core/background';
 export { createAuth, type Auth } from './create-auth';
@@ -271,6 +279,8 @@ export {
   type PasswordResetRequirements,
   type Refusal,
   type RevocationReason,
+  type ScopeDecision,
+  type ScopeDecisions,
   type SecuringReason,
   type SessionStanding,
   type TwoFactorStanding,
@@ -285,6 +295,13 @@ export type {
 export type { LoginInput, LoginOutcome } from './flows/login';
 export type { LockTarget } from './flows/lockout-admin';
 export type { AccountStatus, DisableAccountInput, EnableAccountInput } from './flows/accounts';
+export type {
+  DeleteAccountInput,
+  DeletionRequested,
+  EraseResult,
+  ProcessDeletionResult,
+  RequestDeletionInput,
+} from './flows/account-deletion';
 export type { RegisterInput, RegisterOutcome } from './flows/register';
 export type { PasswordResetInspection } from './flows/password-reset';
 export type { VerifiedEmail } from './flows/email-verification';

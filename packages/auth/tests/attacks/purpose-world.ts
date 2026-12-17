@@ -58,6 +58,7 @@ const urls = {
   verifyEmail: (token: string) => `https://app.example/verify#${token}`,
   confirmEmailChange: (token: string) => `https://app.example/email/confirm#${token}`,
   revertEmailChange: (token: string) => `https://app.example/email/revert#${token}`,
+  cancelAccountDeletion: (token: string) => `https://app.example/account/keep#${token}`,
 };
 
 /** The one app with every plugin, its code-mode twin and three signed-in users. */
@@ -132,6 +133,7 @@ export async function purposeWorld() {
     emailVerification: { kind: 'link' },
     passwordReset: { kind: 'link' },
     emailChange: { kind: 'link' },
+    accounts: { deletion: { gracePeriod: '7d', schedule: async () => undefined } },
     plugins: [keys, device, invites, tf, signIn],
   });
 
@@ -321,6 +323,14 @@ export const DOORS = {
     name: 'the email revert link (revertEmailChange)',
     knock: (w, value) => w.app.revertEmailChange({ token: value, meta: freshMeta() }),
   },
+  inspectDeletionCancel: {
+    name: 'the deletion cancel page (accounts.inspectDeletionCancel)',
+    knock: (w, value) => w.app.accounts.inspectDeletionCancel({ token: value, meta: freshMeta() }),
+  },
+  cancelDeletion: {
+    name: 'the deletion cancel link (accounts.cancelDeletion)',
+    knock: (w, value) => w.app.accounts.cancelDeletion({ token: value, meta: freshMeta() }),
+  },
   challenge: {
     name: 'the login challenge (twoFactor.verifyChallenge)',
     knock: (w, value) =>
@@ -505,6 +515,22 @@ export async function mintCredentials(w: PurposeWorld) {
     (mailer.last('email-changed') as { revertUrl?: string } | undefined)?.revertUrl,
   );
 
+  // A deletion with a grace period: the link that cancels it.
+  const deletionOwner = await w.user('del@example.com');
+
+  const requested = await app.accounts.requestDeletion({
+    session: deletionOwner.session,
+    meta: meta(),
+  });
+
+  if (!requested.ok) throw new Error(`deletion request failed: ${requested.reason}`);
+
+  await app.flush();
+
+  const cancelDeletion = tokenIn(
+    (mailer.last('account-deletion-requested') as { cancelUrl?: string } | undefined)?.cancelUrl,
+  );
+
   // The second factor: a login challenge and a recovery code.
   const factorOwner = await w.user('carol@example.com');
   const { secret, recoveryCodes } = await enroll(w, factorOwner);
@@ -596,6 +622,11 @@ export async function mintCredentials(w: PurposeWorld) {
       doors: ['confirmEmailChange'],
     },
     'email revert link': { value: revert, owner: revertOwner, doors: ['revertEmailChange'] },
+    'deletion cancel link': {
+      value: cancelDeletion,
+      owner: deletionOwner,
+      doors: ['inspectDeletionCancel', 'cancelDeletion'],
+    },
     'login challenge': {
       value: login.value.challenge,
       owner: factorOwner,

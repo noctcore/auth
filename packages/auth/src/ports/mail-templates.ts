@@ -157,4 +157,11 @@ export const MAIL_EVENTS = Object.freeze({
     subject: 'You are invited',
     body: 'You are invited to join {scope}. Open this link to accept: {url}\n\nThe invitation expires at {expiresAt}. If you did not expect it, ignore this mail.',
   },
+  'account-deletion-requested': {
+    sentWhen:
+      'The user asked to delete their account and a grace period applies: it is closed until it is deleted at `deleteAt`.',
+    fields: ['to', 'userId', 'cancelUrl', 'deleteAt', 'meta?', 'dedupeKey'],
+    subject: 'Your account will be deleted',
+    body: 'Your account is closed and will be deleted at {deleteAt}. To keep it, open this link before then: {cancelUrl}\n\nIf you did not ask for this, open the link, then reset your password.',
+  },
 } as const satisfies { readonly [T in MailEventType]: MailEventEntry<T> });
