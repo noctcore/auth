@@ -1,7 +1,7 @@
 /**
  * Where each production check stands on the "Going to production" checklist
  * (start/going-to-production.mdx): the section of its line, as inline
- * Markdown for the last cell of ProductionCheckTable. The `satisfies` fails
+ * Markdown for the last cell of the checks table (production-check-table.ts). The `satisfies` fails
  * the site typecheck when a check has no entry, and
  * site/scripts/production-checks.test.ts fails when a checklist line does
  * not link its check, or a check other than `auth-source` has no line.

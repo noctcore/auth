@@ -3,8 +3,6 @@ title: Going to production
 description: A checklist to read before going live, one line per item, each with the attack it prevents and the section that explains it.
 ---
 
-import ProductionCheckTable from '../../../components/reference/ProductionCheckTable.astro';
-
 :::caution[Pre-1.0]
 The packages are on npm, but they are not ready for production yet, and the API may change until 1.0.
 :::
@@ -71,7 +69,25 @@ The NestJS module, the Next.js adapter and the tRPC adapter run it on boot with 
 
 The stores, mailer, hasher and audit checks read a marker the implementation carries, never a class name: the in-memory stores, the recording mailer and audit sink and the plain hasher of `@noctcore/auth/testing` carry it. Mark your own stand-in (a mailer that writes to stdout, say) with `markNotForProduction(value, reason)` so the check reports it too.
 
-<ProductionCheckTable />
+{/* Rows from site/src/components/reference/production-check-table.ts, checked by site/scripts/production-checks.test.ts. */}
+
+| Check | Severity | Passes when |
+| --- | --- | --- |
+| <a id="check-auth-source"></a>`auth-source` | error | The value checked is a `createAuth(...)` result or its config, so the checks below can read it. Not a checklist line: it says the checks that read the config could not run. |
+| <a id="check-cookie-secure"></a>`cookie-secure` | error | `session.cookie.secure` is on (the default), so the cookie is `__Host-` and Secure. Checklist: [Network and cookies](#network-and-cookies). |
+| <a id="check-trusted-hops"></a>`trusted-hops` | error | `trustedHops` is set: the number of proxies, a list of their addresses, or `0` when none. Checklist: [Network and cookies](#network-and-cookies). |
+| <a id="check-csrf-origins"></a>`csrf-origins` | error | `csrf.allowedOrigins` (with `crossSiteOrigins`) is not empty and names no localhost or loopback origin. Checklist: [Network and cookies](#network-and-cookies). |
+| <a id="check-secret"></a>`secret` | error | `secret` is set, as a string or bytes, at least 32 bytes long. Checklist: [Secrets](#secrets). |
+| <a id="check-previous-secret"></a>`previous-secret` | error | Each `previousSecret` is a string or bytes of at least 32 bytes, different from `secret` and from each other. Checklist: [Secrets](#secrets). |
+| <a id="check-secret-distinct"></a>`secret-distinct` | error | No CSRF secret equals `secret` or a `previousSecret`. Checklist: [Secrets](#secrets). |
+| <a id="check-user-store"></a>`user-store` | error | `stores.users` is set and not marked not for production (an in-memory store). Checklist: [Stores](#stores). |
+| <a id="check-session-store"></a>`session-store` | error | `stores.sessions` is set and not marked not for production (an in-memory store). Checklist: [Stores](#stores). |
+| <a id="check-token-store"></a>`token-store` | error | `stores.tokens` is set and not marked not for production (an in-memory store). Checklist: [Stores](#stores). |
+| <a id="check-throttle-store"></a>`throttle-store` | error | `stores.counters` is set and not marked not for production (an in-memory store). Checklist: [Stores](#stores). |
+| <a id="check-password-hasher"></a>`password-hasher` | error | `password.hasher` is set and not marked not for production (the plain test hasher). Checklist: [Passwords and abuse limits](#passwords-and-abuse-limits). |
+| <a id="check-mailer"></a>`mailer` | error | `mailer` is set and not marked not for production (a console or recording mailer). Checklist: [Mail and background work](#mail-and-background-work). |
+| <a id="check-breach-check"></a>`breach-check` | warning | `password.breachCheck` is a checker, such as `pwnedPasswords()`. Checklist: [Passwords and abuse limits](#passwords-and-abuse-limits). |
+| <a id="check-audit-sink"></a>`audit-sink` | warning | `audit` is set and not marked not for production (the recording sink). Checklist: [Records](#records). |
 
 ## Keeping up
 
