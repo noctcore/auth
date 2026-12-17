@@ -8,7 +8,7 @@
  * Guide: Build, "Writing a store adapter".
  */
 import assert from 'node:assert/strict';
-import type { MembershipStore, MemberWrite } from '../../ports/membership';
+import type { MembershipStore, MemberWrite, StoredMember } from '../../ports/membership';
 import { times, uniqueId, type ConformanceCase } from '../harness';
 
 const ADMINS = ['owner', 'admin'] as const;
@@ -42,7 +42,7 @@ async function adminCount(store: MembershipStore, scope: string): Promise<number
 }
 
 export function membershipStoreConformance(store: MembershipStore): ConformanceCase[] {
-  return [
+  const cases: ConformanceCase[] = [
     {
       name: 'adds a member once, and finds and lists it',
       async run() {
@@ -217,4 +217,45 @@ export function membershipStoreConformance(store: MembershipStore): ConformanceC
       },
     },
   ];
+
+  const listByUser = store.listByUser?.bind(store);
+
+  if (listByUser)
+    cases.push({
+      name: 'lists every membership of a user, in every scope, and follows removals',
+      async run() {
+        const userId = uniqueId('user');
+        const first = uniqueId('scope');
+        const second = uniqueId('scope');
+
+        const sort = (members: StoredMember[]) =>
+          [...members].sort((a, b) => a.scope.localeCompare(b.scope));
+
+        assert.deepEqual(await listByUser(userId), []);
+        assert.equal(await store.addMember({ scope: first, userId, role: 'admin' }), true);
+        assert.equal(await store.addMember({ scope: second, userId, role: 'member' }), true);
+
+        assert.equal(
+          await store.addMember({ scope: first, userId: uniqueId('other'), role: 'admin' }),
+          true,
+        );
+
+        assert.deepEqual(
+          sort(await listByUser(userId)),
+          sort([
+            { scope: first, userId, role: 'admin' },
+            { scope: second, userId, role: 'member' },
+          ]),
+        );
+
+        assert.equal(
+          await store.removeMember({ scope: first, userId, from: 'admin', adminRoles: ADMINS }),
+          'done',
+        );
+
+        assert.deepEqual(await listByUser(userId), [{ scope: second, userId, role: 'member' }]);
+      },
+    });
+
+  return cases;
 }

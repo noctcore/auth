@@ -39,7 +39,7 @@ export function invitationStoreConformance(
 ): ConformanceCase[] {
   const wait = advance(context);
 
-  return [
+  const cases: ConformanceCase[] = [
     {
       name: 'creates an invitation, finds it by hash and lists it in its scope only',
       async run() {
@@ -184,4 +184,36 @@ export function invitationStoreConformance(
       },
     },
   ];
+
+  const deleteByEmail = store.deleteByEmail?.bind(store);
+
+  if (deleteByEmail)
+    cases.push({
+      name: 'deletes every invitation to an address, in every scope, and none to another',
+      async run() {
+        const email = `${uniqueId('user')}@example.com`;
+        const here = invitation({ email });
+        const elsewhere = invitation({ email });
+        const theirs = invitation({ scope: here.scope });
+
+        for (const stored of [here, elsewhere, theirs])
+          assert.equal(await store.create(stored, stored.createdAt), true);
+
+        await deleteByEmail(email);
+
+        assert.equal(await store.findByHash(here.hash), null);
+        assert.equal(await store.findByHash(elsewhere.hash), null);
+        assert.deepEqual(await store.findByHash(theirs.hash), theirs);
+        assert.deepEqual(await store.listByScope(here.scope, here.createdAt), [theirs]);
+
+        // A repeat finds nothing and throws nothing; the address can be invited again.
+        await deleteByEmail(email);
+
+        const again = invitation({ email, scope: here.scope });
+
+        assert.equal(await store.create(again, again.createdAt), true);
+      },
+    });
+
+  return cases;
 }
