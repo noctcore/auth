@@ -20,6 +20,11 @@ export type AuthEventType =
   | 'session.created'
   | 'session.revoked'
   | 'sessions.revoked'
+  /**
+   * Your support staff listed a user's sessions (`auth.admin.sessions.list`):
+   * `userId` is the user, `data.actor` who listed them, `data.count` how many.
+   */
+  | 'admin.sessions_listed'
   | 'email.verification_sent'
   | 'email.verified'
   | 'email.verification_failed'

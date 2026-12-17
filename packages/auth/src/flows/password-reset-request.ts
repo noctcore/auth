@@ -7,6 +7,10 @@
  * detached in-process. The job carries the request's IP and user agent, so
  * the audit rows and the mail it writes name the request that asked, wherever
  * the job runs.
+ *
+ * `adminSendPasswordReset` is the support side: it runs the same per-account
+ * work inline for one user id, so the mail, the link or code and its rules
+ * are the ones a user's own request gets.
  */
 import { publicUser, PURPOSE, resetAddress, type FlowSettings } from './settings';
 import type { AuthCore } from '../core/auth-core';
@@ -15,6 +19,8 @@ import type { PasswordResetJob } from '../core/config';
 import { sha256Hex } from '../crypto/hash';
 import { mailMeta } from '../ports/mail';
 import type { AuthUser } from '../ports/stores';
+import { assertAdminText } from '../shared/admin-input';
+import { errorClassName } from '../shared/describe-error';
 import { ok, type AuthResult } from '../shared/errors';
 import type { RequestMeta } from '../shared/meta';
 import { storableText } from '../shared/text';
@@ -88,21 +94,100 @@ export async function processPasswordReset<U extends AuthUser, A>(
 
   const email = core.normalizeEmail(job.email);
   const credential = email ? await core.findCredentialByEmail(email) : null;
+  const send: ResetSend = { meta, mailMeta: meta, data: {} };
 
   if (!credential) {
-    await ignored(core, undefined, 'unknown_user', meta);
+    await ignored(core, undefined, 'unknown_user', send);
 
     return;
   }
 
+  await sendReset(core, settings, publicUser(credential), send);
+}
+
+export interface AdminPasswordResetInput {
+  /** The account to send the reset to. The mail goes to the address it holds. */
+  readonly userId: string;
+  /** Who is sending it (your support user's id, or a named system actor), for the audit rows. */
+  readonly actor: string;
+  /** The support request's own meta: written to the audit rows, never into the mail. */
+  readonly meta?: RequestMeta;
+}
+
+/**
+ * What `admin.sendPasswordReset` answers: never the link, the code or the
+ * token. `reason` says why nothing was sent: `unknown_user`, the account is
+ * disabled (`disabled_account`), a `beforePasswordResetRequest` hook's
+ * reason, or `mail_limit` (the account's `password-reset-mail` door).
+ */
+export type AdminPasswordResetOutcome =
+  { readonly sent: true } | { readonly sent: false; readonly reason: string };
+
+/**
+ * Support sends the account a normal password reset, to the address the
+ * account holds: the same link or code, rules and checks as a reset the user
+ * asked for, the `password-reset-mail` limit and the
+ * `beforePasswordResetRequest` hooks included, and applying it asks for the
+ * second factor like any reset. It never sets or returns a password, and
+ * never answers or throws the link, code or token. Every audit row it writes
+ * carries `data.actor`; the mail carries no request meta (the support
+ * request's IP is not the user's).
+ */
+export async function adminSendPasswordReset<U extends AuthUser, A>(
+  core: AuthCore<U, A>,
+  settings: FlowSettings,
+  input: AdminPasswordResetInput,
+): Promise<AdminPasswordResetOutcome> {
+  assertAdminText('admin.sendPasswordReset', 'userId', input.userId, true);
+  assertAdminText('admin.sendPasswordReset', 'actor', input.actor, true);
+
+  const { userId, actor, meta } = input;
+  const send: ResetSend = { meta, mailMeta: undefined, data: { actor } };
+
+  await core.emit({ type: 'password.reset_requested', userId, data: { actor } }, meta);
+
+  const user = await core.users.findById(userId);
+
+  if (!user) {
+    await ignored(core, userId, 'unknown_user', send);
+
+    return { sent: false, reason: 'unknown_user' };
+  }
+
+  const reason = await sendReset(core, settings, user, send);
+
+  return reason === null ? { sent: true } : { sent: false, reason };
+}
+
+/** Where a reset's rows and mail come from, and what each row adds (the actor of a support reset). */
+interface ResetSend {
+  /** The meta of the audit rows. */
+  readonly meta: RequestMeta | undefined;
+  /** The meta the mail shows, if any. */
+  readonly mailMeta: RequestMeta | undefined;
+  /** Added to the `data` of every row. */
+  readonly data: Readonly<Record<string, string>>;
+}
+
+/**
+ * The checks and the mail of a reset for an account found: answers null when
+ * the link or code was issued and its mail handed over, or the reason it
+ * sent nothing (written as `password.reset_request_ignored`).
+ */
+async function sendReset<U extends AuthUser, A>(
+  core: AuthCore<U, A>,
+  settings: FlowSettings,
+  found: U,
+  send: ResetSend,
+): Promise<string | null> {
   // A frozen view, id and email pinned: no hook can point the reset mail at
   // another address or account.
-  const view = core.readOnlyUser(publicUser(credential), 'password-reset-request');
+  const view = core.readOnlyUser(found, 'password-reset-request');
 
   if (!view.ok) {
-    await ignored(core, undefined, view.reason, meta);
+    await ignored(core, undefined, view.reason, send);
 
-    return;
+    return view.reason;
   }
 
   const user = view.value;
@@ -110,31 +195,33 @@ export async function processPasswordReset<U extends AuthUser, A>(
   // A disabled account is sent nothing; the request was answered already,
   // the same as for any address.
   if (await core.isAccountDisabled(user.id)) {
-    await ignored(core, user.id, DISABLED_REASON, meta);
+    await ignored(core, user.id, DISABLED_REASON, send);
 
-    return;
+    return DISABLED_REASON;
   }
 
   for (const hook of core.hooks.beforePasswordResetRequest) {
     const refusal = await hook({ user });
 
     if (refusal) {
-      await ignored(core, user.id, refusal.reason, meta);
+      await ignored(core, user.id, refusal.reason, send);
 
-      return;
+      return refusal.reason;
     }
   }
 
-  const mailLimited = await core.rateLimit('password-reset-mail', user.id, meta);
+  const mailLimited = await core.rateLimit('password-reset-mail', user.id, send.meta);
 
   if (mailLimited) {
-    await ignored(core, user.id, 'mail_limit', meta);
+    await ignored(core, user.id, 'mail_limit', send);
 
-    return;
+    return 'mail_limit';
   }
 
-  if (settings.reset.kind === 'code') await mailResetCode(core, settings, user, meta);
-  else await mailResetLink(core, settings, user, meta);
+  if (settings.reset.kind === 'code') await mailResetCode(core, settings, user, send);
+  else await mailResetLink(core, settings, user, send);
+
+  return null;
 }
 
 /** The audit row for a reset request that sends nothing; the client was answered already. */
@@ -142,11 +229,16 @@ async function ignored<U extends AuthUser, A>(
   core: AuthCore<U, A>,
   userId: string | undefined,
   reason: string,
-  meta: RequestMeta,
+  send: ResetSend,
 ): Promise<void> {
   await core.emit(
-    { type: 'password.reset_request_ignored', ...(userId ? { userId } : {}), reason },
-    meta,
+    {
+      type: 'password.reset_request_ignored',
+      ...(userId ? { userId } : {}),
+      reason,
+      ...(Object.keys(send.data).length > 0 ? { data: send.data } : {}),
+    },
+    send.meta,
   );
 }
 
@@ -154,7 +246,7 @@ async function mailResetCode<U extends AuthUser, A>(
   core: AuthCore<U, A>,
   settings: FlowSettings,
   user: U,
-  meta: RequestMeta,
+  send: ResetSend,
 ): Promise<void> {
   const { code, expiresAt } = await core.tokens.issueCode(
     PURPOSE.passwordReset,
@@ -164,7 +256,7 @@ async function mailResetCode<U extends AuthUser, A>(
     resetAddress(user),
   );
 
-  await issued(core, user.id, 'code', meta);
+  await issued(core, user.id, 'code', send);
 
   core.mail({
     type: 'password-reset-code',
@@ -172,7 +264,7 @@ async function mailResetCode<U extends AuthUser, A>(
     userId: user.id,
     code,
     expiresAt: new Date(expiresAt),
-    ...mailMeta(meta),
+    ...mailMeta(send.mailMeta),
   });
 }
 
@@ -180,7 +272,7 @@ async function mailResetLink<U extends AuthUser, A>(
   core: AuthCore<U, A>,
   settings: FlowSettings,
   user: U,
-  meta: RequestMeta,
+  send: ResetSend,
 ): Promise<void> {
   const url = settings.urls.resetPassword;
 
@@ -193,16 +285,48 @@ async function mailResetLink<U extends AuthUser, A>(
     resetAddress(user),
   );
 
-  await issued(core, user.id, 'link', meta);
+  const link = resetLink(core, url, token, user.id);
+
+  await issued(core, user.id, 'link', send);
 
   core.mail({
     type: 'password-reset',
     to: user.email,
     userId: user.id,
-    url: url(token),
+    url: link,
     expiresAt: new Date(expiresAt),
-    ...mailMeta(meta),
+    ...mailMeta(send.mailMeta),
   });
+}
+
+/**
+ * The link the mail carries, from your `urls.resetPassword`. When that
+ * throws, the error is replaced by one that cannot carry the token (yours
+ * could quote it, and it would reach the caller of the reset, a support
+ * page included); the log names its class only.
+ */
+function resetLink<U extends AuthUser, A>(
+  core: AuthCore<U, A>,
+  url: (token: string) => string,
+  token: string,
+  userId: string,
+): string {
+  let built: { readonly link: string } | null = null;
+
+  try {
+    built = { link: url(token) };
+  } catch (error) {
+    core.logger.error('urls.resetPassword threw; no reset mail was sent', {
+      userId,
+      error: errorClassName(error),
+    });
+  }
+
+  // Thrown outside the catch and with no cause on purpose: the cause is the
+  // error that could quote the token.
+  if (built === null) throw new Error('urls.resetPassword threw; no reset mail was sent');
+
+  return built.link;
 }
 
 /**
@@ -214,7 +338,10 @@ async function issued<U extends AuthUser, A>(
   core: AuthCore<U, A>,
   userId: string,
   kind: 'link' | 'code',
-  meta: RequestMeta,
+  send: ResetSend,
 ): Promise<void> {
-  await core.emit({ type: 'password.reset_issued', userId, data: { kind } }, meta);
+  await core.emit(
+    { type: 'password.reset_issued', userId, data: { kind, ...send.data } },
+    send.meta,
+  );
 }

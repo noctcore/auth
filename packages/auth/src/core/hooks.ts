@@ -66,6 +66,8 @@ export type RevocationReason =
   | 'two-factor-required'
   /** `auth.accounts.disable` closed the account. */
   | 'account-disabled'
+  /** Your support staff ended the sessions: `auth.admin.sessions.revoke` or `revokeAll`. */
+  | 'admin'
   | (string & {});
 
 /**
@@ -77,6 +79,9 @@ export const DISABLED_REASON = 'disabled_account';
 
 /** The revocation reason `auth.accounts.disable` reports to `onSessionsRevoked`. */
 export const ACCOUNT_DISABLED_REVOCATION = 'account-disabled';
+
+/** The revocation reason `auth.admin.sessions.revoke` and `revokeAll` report to `onSessionsRevoked`. */
+export const ADMIN_REVOCATION = 'admin';
 
 /**
  * The revocations through which the owner takes an account back or locks it
