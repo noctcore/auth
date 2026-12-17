@@ -93,10 +93,12 @@ export const BREACH_NOTICE_WINDOW_MS = 365 * 24 * 60 * 60 * 1000;
 const NOTICE_MARGIN_MS = 1_000;
 
 /**
- * The shortest life of a session's ended mark (`markSessionEnded`): longer
- * than a re-issue of the session can take between reading it and minting, a
- * slow password hash and slow hooks included, so a session close to its
- * expiry still has its mark when the re-issue checks.
+ * The shortest life of a session's ended mark (`markSessionEnded`), so a
+ * session revoked close to its expiry keeps its mark for a while. It covers
+ * a re-issue that reaches its mint within 10 minutes of the revoke: a slow
+ * password hash, slow stores and ordinary hooks. Hooks have no timeout, so a
+ * re-issue held longer than that (a hook that waits on something for more
+ * than 10 minutes) can mint after the mark lapsed and is not rolled back.
  */
 export const ENDED_MARK_MIN_MS = 10 * 60 * 1000;
 
@@ -415,8 +417,8 @@ export class Throttle {
   }
 
   /**
-   * Marks a session as ended until `until` (ms since the epoch, its own
-   * expiry), so a re-issue of it already under way is rolled back once it
+   * Marks a session as ended until the later of `until` (ms since the
+   * epoch, its own expiry) and `ENDED_MARK_MIN_MS` from now, so a re-issue of it already under way is rolled back once it
    * mints (`AuthCore.issueSession`). Written before the session is deleted.
    */
   async markSessionEnded(sessionId: string, until: number): Promise<void> {

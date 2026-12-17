@@ -9,7 +9,8 @@
  *   key, in the shape `sessions.list` answers (`current` is always false: no
  *   session of the user is the caller's).
  * - `revoke` marks the one session the handle names as ended (in the
- *   counter store, until the session's own expiry), then deletes it. A touch
+ *   counter store, until the later of the session's expiry and
+ *   `ENDED_MARK_MIN_MS` from now), then deletes it. A touch
  *   writes only to a row that still exists, so the session is never written
  *   back, and a re-issue of it already under way that mints after the mark
  *   is rolled back by `issueSession`, so no replacement outlives the call.
