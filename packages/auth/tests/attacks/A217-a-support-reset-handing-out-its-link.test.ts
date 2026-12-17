@@ -193,11 +193,13 @@ describe('A217: a support reset handing out its link', () => {
     await t.invite(inviter, 'bob@example.com').catch(() => undefined);
     await t.auth.register({ email: 'carol@example.com', password: PASSWORD, meta: meta() });
     await t.auth.requestPasswordReset({ email: inviter.email, meta: meta() });
+
     await t.auth.requestEmailChange({
       session: inviter.session,
       newEmail: 'ada@new.example',
       meta: meta(),
     });
+
     await settled();
 
     const secrets = sent.flatMap((event) =>
