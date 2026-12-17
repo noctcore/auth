@@ -62,6 +62,11 @@ export class MemoryInvitationStore implements InvitationStore {
         this.invitations.delete(hash);
     }
   }
+
+  async deleteByEmail(email: string): Promise<void> {
+    for (const [hash, invitation] of this.invitations)
+      if (invitation.email === email) this.invitations.delete(hash);
+  }
 }
 
 function copy(invitation: StoredInvitation): StoredInvitation {

@@ -24,6 +24,18 @@ export class MemoryMembershipStore implements MembershipStore {
     return [...(this.scopes.get(scope) ?? [])].map(([userId, role]) => ({ scope, userId, role }));
   }
 
+  async listByUser(userId: string): Promise<StoredMember[]> {
+    const memberships: StoredMember[] = [];
+
+    for (const [scope, members] of this.scopes) {
+      const role = members.get(userId);
+
+      if (role !== undefined) memberships.push({ scope, userId, role });
+    }
+
+    return memberships;
+  }
+
   async addMember(member: StoredMember): Promise<boolean> {
     const members = this.scopes.get(member.scope) ?? new Map<string, string>();
 
