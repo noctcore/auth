@@ -8,7 +8,7 @@ import {
   type DynamicModule,
   type OnApplicationShutdown,
 } from '@nestjs/common';
-import type { Mailer } from '@noctcore/auth';
+import { markNotForProduction, type Mailer } from '@noctcore/auth';
 import { CONFIG, type AppConfig } from './config';
 import { createDatabase, type Database } from './db';
 
@@ -16,14 +16,20 @@ export const DATABASE = Symbol('database');
 export const MAILER = Symbol('mailer');
 export const OAUTH_FETCH = Symbol('oauth-fetch');
 
-/** Mail goes to stdout: this is a demo, not a mail setup. */
-const stdoutMailer: Mailer = {
-  send(event) {
-    process.stdout.write(`[mail] ${event.type} to ${event.to}\n`);
+/**
+ * Mail goes to stdout: this is a demo, not a mail setup. Marked, so the
+ * production check at boot reports it until a real mailer replaces it.
+ */
+const stdoutMailer: Mailer = markNotForProduction<Mailer>(
+  {
+    send(event) {
+      process.stdout.write(`[mail] ${event.type} to ${event.to}\n`);
 
-    return Promise.resolve();
+      return Promise.resolve();
+    },
   },
-};
+  'writes mail to stdout',
+);
 
 @Global()
 @Module({})

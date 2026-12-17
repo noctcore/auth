@@ -1,4 +1,4 @@
-import type { Duration, Mailer } from '@noctcore/auth';
+import type { Duration, Mailer, ProductionCheckSetting } from '@noctcore/auth';
 import type { Redis } from 'ioredis';
 import type { PrismaClient } from './generated/prisma/client';
 
@@ -31,6 +31,13 @@ export interface AppOptions {
    * Behind one proxy it is 1, and so on; see the trust proxy page of the docs.
    */
   readonly trustedHops?: number;
+  /**
+   * The production check at boot, when NODE_ENV is production: left out, its
+   * findings are logged and the app starts; `true` or `{ accept: [...] }`
+   * refuses to start on an error-level finding not accepted by id; `false`
+   * skips it. See "Going to production" in the docs.
+   */
+  readonly productionCheck?: ProductionCheckSetting;
   /** Time source, for tests that move time instead of waiting for the next TOTP step. */
   readonly clock?: { now(): number };
   /** An OpenID Connect provider to sign in with, as `idp`. Leave out to run without one. */

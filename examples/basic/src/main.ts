@@ -1,6 +1,7 @@
 // Runs the example against docker-compose.yml's Redis and PostgreSQL (or the
 // DATABASE_URL and REDIS_URL in the environment or .env).
 // Mail goes to stdout: this is a demo, not a mail setup.
+import { markNotForProduction, type Mailer } from '@noctcore/auth';
 import { Redis } from 'ioredis';
 import { createApp } from './app';
 import { createPrisma } from './db';
@@ -70,11 +71,15 @@ const { server } = createApp({
   origin,
   secureCookies: process.env['NODE_ENV'] === 'production',
   providers: { ...credentials('google'), ...credentials('github'), ...credentials('discord') },
-  mailer: {
-    async send(event) {
-      process.stdout.write(`[mail] ${event.type} to ${event.to}\n`);
+  // Marked, so the production check at boot reports it until a real mailer replaces it.
+  mailer: markNotForProduction<Mailer>(
+    {
+      async send(event) {
+        process.stdout.write(`[mail] ${event.type} to ${event.to}\n`);
+      },
     },
-  },
+    'writes mail to stdout',
+  ),
 });
 
 server.listen(port, () => process.stdout.write(`listening on http://localhost:${port}\n`));
