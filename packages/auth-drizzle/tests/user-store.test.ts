@@ -202,4 +202,16 @@ describe('the user store column map', () => {
       ).toThrow(/writeWhere must be a Drizzle condition/u);
     }
   });
+
+  it('refuses a tombstone without the deletedAt column, before any statement', async () => {
+    const store = new DrizzleUserStore({
+      db,
+      table: accounts,
+      columns: { ...accountColumns, deletedAt: null },
+    });
+
+    await expect(store.deleteUser('u1', { tombstone: { email: 'x' } })).rejects.toThrow(
+      /a tombstone needs the deletedAt column/u,
+    );
+  });
 });
