@@ -47,6 +47,12 @@ export class PrismaMembershipStore implements MembershipStore {
     return rows.map(toMember);
   }
 
+  async listByUser(userId: string): Promise<StoredMember[]> {
+    const rows = (await this.delegates.member.findMany({ where: { userId } })) as MemberRow[];
+
+    return rows.map(toMember);
+  }
+
   async addMember(member: StoredMember): Promise<boolean> {
     // Adding never takes an admin away, so it needs no version check.
     try {

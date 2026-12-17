@@ -128,4 +128,8 @@ export class PrismaInvitationStore implements InvitationStore {
       where: scope === undefined ? { inviterId } : { inviterId, scope },
     });
   }
+
+  async deleteByEmail(email: string): Promise<void> {
+    await this.delegates.invitation.deleteMany({ where: { email } });
+  }
 }

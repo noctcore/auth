@@ -57,6 +57,7 @@ describe.skipIf(!url)('prisma stores on postgres', () => {
       softDelete: async (id) => {
         await prisma.user.update({ where: { id }, data: { deletedAt: new Date() } });
       },
+      tombstone: true,
     }),
     api,
   );
@@ -69,6 +70,7 @@ describe.skipIf(!url)('prisma stores on postgres', () => {
         softDelete: async (id) => {
           await prisma.user.update({ where: { id }, data: { deletedAt: new Date() } });
         },
+        tombstone: true,
       },
     ),
     api,
