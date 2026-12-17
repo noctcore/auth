@@ -390,8 +390,10 @@ Throttle [class]
     hit(scope: string, rule: RateLimitRule): Promise<Hit>
     ipKey(ip: string): string
     isPermanentlyLocked(userId: string): Promise<boolean>
+    isSessionEnded(sessionId: string): Promise<boolean>
     lockState(account: string, owner?: string | null): Promise<LockState>
     loginSucceeded(account: string, ip: string, deviceId?: string | null): Promise<void>
+    markSessionEnded(sessionId: string, until: number): Promise<void>
     noticeOnce(scope: string, resetAt: number): Promise<boolean>
     peek(scope: string, rule: RateLimitRule): Promise<{ readonly allowed: boolean; readonly retryAfterSeconds: number; }>
     permanentTier: boolean
