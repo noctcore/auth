@@ -304,6 +304,27 @@ export class AuthCore<U extends AuthUser, A> implements PluginContext<U, A> {
   }
 
   /**
+   * Whether support ended this re-issue's source session (the ended mark).
+   * A counter store that cannot be read answers false, logged with the
+   * session's handle: the admin revoke writes the mark before its delete, so
+   * while the store is down no admin revoke completes, and failing closed
+   * would end the user's sessions with no new one (a re-issue that ends its
+   * source first). Only a mark written just before the outage, read by a
+   * re-issue during it, is missed.
+   */
+  async #sourceEnded(sessionId: string): Promise<boolean> {
+    try {
+      return await this.throttle.isSessionEnded(sessionId);
+    } catch {
+      this.logger.warn('Ended-session mark unreadable; the re-issue went ahead', {
+        sessionHandle: this.sessionHandle(sessionId),
+      });
+
+      return false;
+    }
+  }
+
+  /**
    * Sends a mail and waits for the send, for work that already runs off the
    * response path (a background task, a queue job): the send then belongs to
    * that task, its slot under `maxPending`, its timeout and `flush`, instead
@@ -995,7 +1016,7 @@ export class AuthCore<U extends AuthUser, A> implements PluginContext<U, A> {
     // delete): the new session would outlive that revocation, so it is
     // deleted again and refused. Read after the mint, so a mark written
     // before the mint finished is seen.
-    if (options.inherit && (await this.throttle.isSessionEnded(options.inherit.id))) {
+    if (options.inherit && (await this.#sourceEnded(options.inherit.id))) {
       await this.#manager.revoke(user.id, [minted.session.id]);
 
       if (minted.evicted.length > 0) await this.notifyRevoked(user.id, minted.evicted, 'evicted');

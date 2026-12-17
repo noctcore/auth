@@ -4,7 +4,7 @@ import { LOCKOUT_EXPIRES_AT } from '../../src/shared/duration';
 import { manualClock, MemoryCounterStore, type ManualClock } from '../../src/testing';
 import { createDeviceToken, verifyDeviceToken } from '../../src/throttle/device-token';
 import { accountKey, counterKeys } from '../../src/throttle/counter-keys';
-import { Throttle } from '../../src/throttle/throttle';
+import { ENDED_MARK_MIN_MS, Throttle } from '../../src/throttle/throttle';
 
 const MIN = 60_000;
 let clock: ManualClock;
@@ -1113,5 +1113,26 @@ describe('durations', () => {
       expect(() => new Throttle(counters, clock, { durations: ['5m'], ...extra })).toThrow(
         'throttle.lockout.durations replaces throttle.lockout.baseLock and maxLock',
       );
+  });
+});
+
+describe('ended session mark', () => {
+  it('lasts until the session expiry, and at least ten minutes for one about to expire', async () => {
+    expect(ENDED_MARK_MIN_MS).toBe(10 * MIN);
+
+    // A session one second from its expiry: the mark still outlives a slow re-issue.
+    await throttle.markSessionEnded('s-1', clock.now() + 1_000);
+    clock.advance(9 * MIN);
+    expect(await throttle.isSessionEnded('s-1')).toBe(true);
+    clock.advance(MIN);
+    expect(await throttle.isSessionEnded('s-1')).toBe(false);
+
+    // A session an hour from its expiry keeps the mark for that hour.
+    await throttle.markSessionEnded('s-2', clock.now() + 60 * MIN);
+    clock.advance(59 * MIN);
+    expect(await throttle.isSessionEnded('s-2')).toBe(true);
+    clock.advance(MIN);
+    expect(await throttle.isSessionEnded('s-2')).toBe(false);
+    expect(await throttle.isSessionEnded('s-3')).toBe(false);
   });
 });
