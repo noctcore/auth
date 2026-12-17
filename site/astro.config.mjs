@@ -189,6 +189,7 @@ export default defineConfig({
             { label: 'CSRF', link: '/learn/csrf/' },
             { label: 'Second factors', link: '/learn/second-factors/' },
             { label: 'Invitations', link: '/learn/invitations/' },
+            { label: 'Erasure and audit trails', link: '/learn/erasure-and-audit-trails/' },
             { label: 'Account linking', link: '/learn/account-linking/' },
             { label: 'Open redirects', link: '/learn/open-redirects/' },
             { label: 'API keys', link: '/learn/api-keys/' },
@@ -222,6 +223,7 @@ export default defineConfig({
             { label: 'Email domains', link: '/build/email-domains/' },
             { label: 'Membership guards', link: '/build/membership/' },
             { label: 'Closing accounts', link: '/build/closing-accounts/' },
+            { label: 'Account deletion', link: '/build/account-deletion/' },
             { label: 'Support tools', link: '/build/support-tools/' },
             { label: 'Invitations', link: '/build/invitations/' },
             { label: 'Generic OIDC', link: '/build/oidc/' },
@@ -239,8 +241,14 @@ export default defineConfig({
           items: [
             { label: 'Overview', link: '/migrate/' },
             { label: 'From your own users table', link: '/migrate/own-users-table/' },
-            { label: 'From a hosted identity provider', link: '/migrate/hosted-identity-providers/' },
-            { label: 'From another TypeScript auth library', link: '/migrate/other-typescript-libraries/' },
+            {
+              label: 'From a hosted identity provider',
+              link: '/migrate/hosted-identity-providers/',
+            },
+            {
+              label: 'From another TypeScript auth library',
+              link: '/migrate/other-typescript-libraries/',
+            },
           ],
         },
         {
@@ -266,7 +274,10 @@ export default defineConfig({
           items: [
             { label: 'Security defaults', link: '/security/' },
             { label: 'Threat model', link: '/security/threat-model/' },
-            { label: 'Attack classes that cannot occur here', link: '/security/absent-attack-classes/' },
+            {
+              label: 'Attack classes that cannot occur here',
+              link: '/security/absent-attack-classes/',
+            },
             { label: 'How this library is tested', link: '/security/testing/' },
           ],
         },

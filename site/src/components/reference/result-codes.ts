@@ -45,9 +45,9 @@ export const troubleshooting = {
   },
   invalid_token: {
     reasons:
-      '`unknown_token`, `expired_token`, `already_spent`, `malformed_token`, `user_missing`, `disabled_account`, `verification_expired`, `verification_unknown`, `verification_consumed`, `verification_exhausted`, `verification_mismatch`, `verification_address_changed`, `verification_disabled_account`, `verification_user_<cause>`, `verification_write_refused`, `email_change_expired`, `email_change_unknown`, `email_change_consumed`, `email_change_exhausted`, `email_change_mismatch`, `email_change_stale`, `email_change_address_changed`, `email_revert_expired`, `email_revert_unknown`, `email_revert_consumed`, `email_revert_stale`, `email_revert_address_moved`, `reset_expired`, `reset_unknown`, `reset_user_<cause>`, `reset_disabled_account`, `reset_address_missing`, `reset_address_changed`, `reset_email_revert_lockout`, `reset_lost_race_unknown`, `reset_lost_race_consumed`, `reset_lost_race_expired`, `reset_write_failed`, `reset_write_refused`, `reset_code_<cause>`, `grant_unknown`, `grant_consumed`, `grant_expired`, `grant_session_ended`, `enroll_challenge`, `invalid_api_key`, `api_key_expired`, `api_key_missing`, `key_in_<where>`, `key_id_taken`, `owner_missing`, `owner_inactive`, `user_code_invalid`, `invitation_email_invalid`, `inviter_disabled`, `inviter_not_allowed`',
+      '`unknown_token`, `expired_token`, `already_spent`, `malformed_token`, `user_missing`, `disabled_account`, `verification_expired`, `verification_unknown`, `verification_consumed`, `verification_exhausted`, `verification_mismatch`, `verification_address_changed`, `verification_disabled_account`, `verification_user_<cause>`, `verification_write_refused`, `email_change_expired`, `email_change_unknown`, `email_change_consumed`, `email_change_exhausted`, `email_change_mismatch`, `email_change_stale`, `email_change_address_changed`, `email_revert_expired`, `email_revert_unknown`, `email_revert_consumed`, `email_revert_stale`, `email_revert_address_moved`, `reset_expired`, `reset_unknown`, `reset_user_<cause>`, `reset_disabled_account`, `reset_address_missing`, `reset_address_changed`, `reset_email_revert_lockout`, `reset_lost_race_unknown`, `reset_lost_race_consumed`, `reset_lost_race_expired`, `reset_write_failed`, `reset_write_refused`, `reset_code_<cause>`, `grant_unknown`, `grant_consumed`, `grant_expired`, `grant_session_ended`, `enroll_challenge`, `invalid_api_key`, `api_key_expired`, `api_key_missing`, `key_in_<where>`, `key_id_taken`, `owner_missing`, `owner_inactive`, `user_code_invalid`, `invitation_email_invalid`, `inviter_disabled`, `inviter_not_allowed`, `inviter_deleted`, `cancel_link_unknown`, `cancel_link_expired`, `cancel_link_consumed`, `cancel_link_exhausted`, `cancel_link_mismatch`, `deletion_not_pending`',
     cause:
-      'A code, link or grant that is unknown, expired, used, replaced by a newer one or out of guesses, or whose account changed since it was made (another address, disabled, gone); or an API key that does not check out. A reason that starts with a flow (`verification_`, `reset_`, `email_change_`) names the cause after it.',
+      'A code, link or grant that is unknown, expired, used, replaced by a newer one or out of guesses, or whose account changed since it was made (another address, disabled, gone); or an API key that does not check out; or a deletion cancel link for an account whose deletion is no longer pending. A reason that starts with a flow (`verification_`, `reset_`, `email_change_`, `cancel_link_`) names the cause after it.',
     fix: 'Ask for a new code or link; see [A code or link is refused](#invalid-token).',
   },
   invalid_email: {
@@ -174,9 +174,10 @@ export const troubleshooting = {
     fix: 'Let another admin make the change.',
   },
   last_admin: {
-    reasons: '`would_remove_last_admin`',
-    cause: 'The change would leave the scope with no admin.',
-    fix: 'Make another member an admin first; see [Membership guards](/auth/build/membership/).',
+    reasons: '`would_remove_last_admin`, `sole_admin_of_scope`',
+    cause:
+      'The change would leave the scope with no admin, or the account being deleted is the last admin of a scope.',
+    fix: 'Make another member an admin first, or pass a decision for the scope to the deletion; see [Membership guards](/auth/build/membership/) and [Account deletion](/auth/build/account-deletion/#the-last-admin-of-a-scope).',
   },
   oauth_failed: {
     reasons:
