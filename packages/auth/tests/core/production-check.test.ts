@@ -38,6 +38,10 @@ import {
 } from '../../src/testing';
 import { apiKeys, NO_DISABLED_ACCOUNTS } from '../../src/plugins/api-keys';
 import { aesGcmCipher } from '../../src/cipher/aes-gcm';
+import { secretFingerprint } from '../../src/core/production-check';
+import { hmacSha256Hex } from '../../src/crypto/hash';
+import { sha256 } from '@oslojs/crypto/sha2';
+import { decodeHex, encodeHexLowerCase } from '@oslojs/encoding';
 import { deviceCode } from '../../src/plugins/device-code';
 import { invitations } from '../../src/plugins/invitations';
 import { membership } from '../../src/plugins/membership';
@@ -809,6 +813,64 @@ describe('the plugin stores', () => {
 
     expect(findings.map((f) => f.message)).toEqual(['`custom.store` is not set']);
     expect(ids(checkProduction({ ...readyConfig(), plugins: 'x' } as never, ready))).toEqual([]);
+  });
+
+  it('reports a plugin whose stores cannot be read, and createAuth still builds', () => {
+    const hostile = {
+      ...membership({ store: durable(new MemoryMembershipStore()), adminRoles: ['admin'] }),
+      get stores(): never {
+        throw new Error('no stores here');
+      },
+    };
+
+    const proxied = {
+      id: 'proxied',
+      stores: new Proxy(
+        {},
+        {
+          ownKeys: () => {
+            throw new Error('no keys here');
+          },
+        },
+      ),
+    };
+
+    const expected = [
+      '`membership.stores` could not be read: declare them as a plain object',
+      '`proxied.stores` could not be read: declare them as a plain object',
+    ];
+
+    const plugins = [hostile, proxied] as never;
+
+    expect(
+      checkProduction({ ...readyConfig(), plugins }, ready).map((f) => [f.id, f.message]),
+    ).toEqual(expected.map((message) => ['plugin-store', message]));
+
+    const auth = createAuth({ ...readyConfig(), plugins: [hostile] as never });
+
+    expect(checkProduction(auth, ready).map((f) => f.message)).toEqual([expected[0]]);
+  });
+});
+
+describe('the secret fingerprint', () => {
+  // HMAC hashes a key longer than its 64-byte block, so for such a secret
+  // sha256(secret) is the HMAC key itself. The fingerprint must not be it.
+  const long = new TextEncoder().encode('s'.repeat(96));
+
+  it('is not sha256 of the secret, and does not work as its HMAC key', () => {
+    const stored = secretFingerprint(long);
+
+    expect(stored).not.toBe(encodeHexLowerCase(sha256(long)));
+    expect(hmacSha256Hex(decodeHex(stored), 'message')).not.toBe(hmacSha256Hex(long, 'message'));
+  });
+
+  it('still finds a long CSRF secret equal to the server secret', () => {
+    const secret = 's'.repeat(96);
+    const auth = createAuth({ ...readyConfig(), secret });
+
+    expect(
+      ids(checkProduction(auth, { ...ready, csrf: { ...ready.csrf, secrets: [secret] } })),
+    ).toEqual(['secret-distinct']);
   });
 });
 
