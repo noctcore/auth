@@ -18,8 +18,8 @@
  *    bypass; the `onSessionsRevoked` hooks hear it (the two-factor plugin
  *    deletes the trusted devices);
  * 3. `tokens`: the account's reset links, codes and tickets, its email
- *    verification link or code, its email change link or code and any open
- *    second-factor challenge;
+ *    verification link or code, its email change link or code, any open
+ *    second-factor challenge, and the link that cancels a pending deletion;
  * 4. `hooks`: the `onAccountDisabled` hooks, where plugins end what they hold
  *    (API keys, stored provider tokens, trusted devices and a pending
  *    second-factor enrolment, the invitations the account sent).
