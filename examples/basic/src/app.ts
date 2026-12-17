@@ -28,7 +28,12 @@
  * The plugins and their rules are wired in `auth.ts`.
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { clientIp, parseCookieHeader, type RequestMeta } from '@noctcore/auth';
+import {
+  clientIp,
+  parseCookieHeader,
+  productionCheckOnBoot,
+  type RequestMeta,
+} from '@noctcore/auth';
 import { buildAuth } from './auth';
 import { createCsrf, csrfRoutes } from './csrf';
 import { notFound, readJson, send } from './http';
@@ -53,6 +58,15 @@ export function createApp(options: AppOptions) {
     throw new Error('Use separate secrets for auth and CSRF');
 
   const { auth, users, members, oauthFlows } = buildAuth(options);
+
+  // The "Going to production" items the code can see: this app's proxy
+  // count and its CSRF origin and secret beside the auth's own settings.
+  productionCheckOnBoot(auth, options.productionCheck, {
+    trustedHops: options.trustedHops ?? 0,
+    csrf: { allowedOrigins: [options.origin], secrets: [options.csrfSecret] },
+    logger: auth.context.logger,
+  });
+
   const csrf = createCsrf(options);
   const app: App = { options, auth, users, members, oauthFlows, csrf };
 
