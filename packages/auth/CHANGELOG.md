@@ -1,5 +1,61 @@
 # @noctcore/auth
 
+## 0.18.0
+
+Release notes for every `@noctcore/auth*` package in 0.18.0, with the full text of each entry: [v0.18.0](https://github.com/noctcore/auth/releases/tag/v0.18.0).
+
+### Minor Changes
+
+- Add `RESULT_CODES`, `messageFor` and `MAIL_EVENTS`: every client-visible result code and mail event with default English messages, also on `@noctcore/auth/messages`. ([#534](https://github.com/noctcore/auth/pull/534), [docs](https://noctcore.github.io/auth/build/translating/))
+
+  **Behaviour change:** audit reasons that were spelled like a result code are renamed, so a reason passed to `messageFor` by mistake answers `internal`: `password_not_set` is `no_password`, `invalid_email` is `email_malformed`, `email_not_ascii` is `email_non_ascii`, `email_in_use` is `email_taken`, `email_unverified` is `email_not_verified`, `captcha_unavailable` is `captcha_unreachable`, `password_too_long` is `password_over_max_length`, `self_target` is `target_is_actor`, `last_admin` is `would_remove_last_admin`, `last_sign_in_method` is `only_sign_in_method`, and a session past its lifetime is `session_past_expiry` (was `session_expired`). A custom OAuth provider's `OAuthError` reason spelled like a code is recorded as `exchange_failed`. `apiKeys.revokeAllForUser` copies only `userId` and `meta` from its input, so a `reason` a JavaScript caller adds (the type never allowed one) no longer reaches the `api_key.revoked` audit row. Result codes do not change.
+
+  **Action needed:** update dashboards, alerts and queries that match the old reasons in audit rows or metrics.
+
+- New `safeReturnTo` and `returnToCheck` check a `returnTo` or `next` parameter against open redirects, with `@ReturnTo` for NestJS and `returnToInput` for tRPC. ([#540](https://github.com/noctcore/auth/pull/540), [docs](https://noctcore.github.io/auth/learn/open-redirects/))
+
+  **Behaviour change:** the OAuth plugin's `returnTo` now goes through the same check, so a return path with an encoded slash, backslash, percent sign or control character in its path (`/app/%2Fx`), a path that does not decode cleanly (a `%` without two hex digits after it, an overlong sequence such as `%c0%af`), a C1 control character or a trailing space becomes the fallback, and a `returnTo.allowed` entry or `fallback` of that shape is refused at startup.
+
+- New `@noctcore/auth/legacy-hashes`: `migratingHasher` and verify-only bcrypt, scrypt, PBKDF2 and HMAC-pepper verifiers, so imported password hashes sign in and upgrade to Argon2id. ([#541](https://github.com/noctcore/auth/pull/541), [docs](https://noctcore.github.io/auth/build/migrating-an-app/#existing-password-hashes))
+
+- `auth.accounts.disable`, `enable` and `status` close an account for now and open it again, ending every session, link, code, key and trusted device it holds. ([#544](https://github.com/noctcore/auth/pull/544), [docs](https://noctcore.github.io/auth/build/closing-accounts/))
+
+  **Behaviour change:** `MemoryUserStore` from `@noctcore/auth/testing` now has the disabled state, so with it every sign-in and every validated request makes one more user store read, and a test that counts store calls sees `findDisabled`. `createAuth` refuses a user store that has some but not all of `findDisabled`, `disableAccount` and `enableAccount`, and an `accounts.revealDisabled` that is not `true` or `false`, or is `true` without the disabled state. The invitations plugin's `create`, `list` and `revoke` and `twoFactor.stepUp` now read the session live: a revoked, expired or idle session gets `session_expired` (reason `session_not_live` for invitations, `session_not_active` for `stepUp`) where it used to act.
+
+  **Action needed:** `AuthErrorCode` has a new code, `account_disabled`. A map with an entry for every code (a `Record<AuthErrorCode, string>` of messages or statuses) needs one for it to typecheck.
+
+- Cookie lifetimes from config are capped at 400 days: three options are refused above it at startup, and a persistent session cookie's `Max-Age` stops there. ([#548](https://github.com/noctcore/auth/pull/548), [docs](https://noctcore.github.io/auth/reference/configuration/#session))
+
+  **Behaviour change:** an app that sets one of the three refused options above 400 days now fails to start with an `AuthConfigError` that names the option. Before, a value large enough made the cookie builders write `Max-Age` in exponent notation (`Max-Age=1e+21`), which browsers drop, so the cookie silently became a session cookie. `session.absoluteTtl` is not refused, because it reaches a cookie only when the session cookie is persistent without "remember me"; there the cookie is capped instead.
+
+  **Action needed:** lower any of the three refused options that is above 400 days.
+
+- The plugin context has `requireActingSession(session, { fresh? })`, the one check every shipped plugin method runs before it writes anything for the user of a session. ([#549](https://github.com/noctcore/auth/pull/549), [docs](https://noctcore.github.io/auth/build/closing-accounts/#plugins-of-your-own))
+
+  **Behaviour change:** `invitations.accept` with a session now reads it live: a revoked, expired, idle or hand-built session answers `session_expired` (reason `session_not_live`) once the token is found, where it used to accept. With the disabled account state, a session of a disabled account the revocation missed gets `session_expired` (reason `disabled_account`) from `apiKeys.create`, `apiKeys.authorizeCreation` and `invitations.accept` (an API key grant and an accept without a session still answer `forbidden`), and from `oauth.providerTokens`, which hands it no provider token. Such a session is refused before freshness is checked and, on a device-code approval, before the approval budgets are counted. `twoFactor.status` and `twoFactor.revokeTrustedDevices` now read the session live too: a revoked, expired, idle or hand-built session, or one naming another user, answers `session_expired` (reason `session_not_active`) and reads or deletes nothing, where they used to act for `session.userId`; `status` also answers `session_expired` (reason `disabled_account`) for a session of a disabled account, while `revokeTrustedDevices` still forgets that account's devices. A value that is not a session object (null, a string) passed as the session to `apiKeys.create`, `apiKeys.authorizeCreation`, `oauth.authorizeLink`, `oauth.unlink`, `twoFactor.enroll`, `confirmEnrollment`, `stepUp`, `requireStepUp`, `status` or `revokeTrustedDevices` now answers `session_expired` (reason `session_not_active`), and `oauth.authorizeLink` for a provider the app does not configure answers `oauth_failed` (reason `unknown_provider`) as it does for any session; given null, 0.17 threw a TypeError there.
+
+- `migratingHasher` now bounds the legacy verifies that compute in JavaScript, the scrypt fallback yields to the event loop, and a PBKDF2 count Web Crypto refuses is logged. ([#550](https://github.com/noctcore/auth/pull/550), [docs](https://noctcore.github.io/auth/build/migrating-an-app/#existing-password-hashes))
+
+  **Behaviour change:** at peak load, sign-ins against imported accounts are answered `rate_limited` with `retryAfterSeconds: 1` instead of being verified, when 32 legacy verifies already wait or 2 hold places for the same stored hash (it is not counted against the account's lockout or the IP's daily budget). A sign-in that presents a valid trusted-device cookie for the account takes a place from a small reserve beyond those bounds instead: each stored hash may hold one reserve place and four are held in all, so valid cookies for four other still-imported accounts can use up the shared reserve and refuse the owner's trusted device during a flood too, and one cookie is enough for an account whose stored value is identical to the owner's (one fixed salt, one password), or for a stolen copy of the owner's own cookie. `changePassword`, `reauthenticate` and a plugin's `ctx.verifyPassword` on an imported hash now wait behind the same queue instead of running at once, and can wait behind a flood. Raise `maxConcurrentVerifies`, `maxQueuedVerifies` or `maxVerifiesPerAccount` on `migratingHasher` to change the bound. Whoever can send three concurrent sign-ins to one address can tell an imported bcrypt account from an unknown address by the `rate_limited` answer to the third.
+
+- The scrypt verifier now reports that it computes in JavaScript once the native `node:crypto` scrypt has failed at run time. ([#559](https://github.com/noctcore/auth/pull/559))
+
+  **Behaviour change:** an imported scrypt account whose parameters the native scrypt refuses (from the first sign-in, with no failure at all), an imported scrypt account whose row the native scrypt refused at run time, and every imported scrypt account once the native scrypt is broken in this copy of the package, take a place under the bound on legacy verifies: a sign-in that finds none is answered `rate_limited` (with `retryAfterSeconds`) before its attempt is counted, where it used to wait. Rows with N * r * p above 2^20 (for example p of 3 or more at r=8 with N of 2^15 to 2^16, within the default limits) or a key above 64 bytes now compute in JavaScript on every runtime, Node and Bun included, where they were native, taking a place and the event-loop CPU of a JavaScript scrypt.
+
+### Patch Changes
+
+- `verifyPasswordResetCode` and `confirmEmailChangeCode` now refuse in `link` mode like an unknown code, and no longer spend attempts on the mailed link. ([#539](https://github.com/noctcore/auth/pull/539))
+
+  **Behaviour change:** with `passwordReset.kind: 'link'` (the default) or `emailChange.kind: 'link'`, a wrong code no longer counts against the link's attempt budget, so anyone who knows an address (password reset needs no session) or holds the account's session (email change) can no longer remove the mailed link by guessing codes. A code was never accepted in these modes. The audit event for a wrong code also changes in `link` mode: `password.reset_code_failed` now carries reason `unknown` with no `userId` (it was `mismatch` or `exhausted` with the user's id), and `email.change_failed` carries reason `email_change_unknown` with no `userId` (it was `email_change_mismatch` or `email_change_exhausted` with the user's id). The public result stays `invalid_token`; its reason string follows (`reset_code_unknown`, `email_change_unknown`).
+
+- `verifyEmailCode` now refuses in `emailVerification.kind: 'link'` mode like an unknown code, and no longer spends attempts on the mailed link. ([#530](https://github.com/noctcore/auth/pull/530))
+
+  **Behaviour change:** in `link` mode a wrong code no longer counts against the link's attempt budget, so a client with a session can no longer remove the user's verification link by guessing codes. A code was never accepted in this mode. In `link` mode the `email.verification_failed` audit event for a wrong code also changes: its reason is now `unknown` with no `userId` (it was `mismatch` or `exhausted` with the user's id); the public result stays `invalid_token`.
+
+- A value that is not a session now gets `session_expired` from fourteen more plugin methods, with a refusal row that names no user. ([#557](https://github.com/noctcore/auth/pull/557))
+
+  **Behaviour change:** these methods used to throw a TypeError, answer `forbidden`, or answer `session_expired` with reason `session_not_live` or `user_missing` and an audit row naming the value's `userId`. An app that passes the session it read from the store, or `null` for no session, is not affected.
+
 ## 0.17.0
 
 Release notes for every `@noctcore/auth*` package in 0.17.0, with the full text of each entry: [v0.17.0](https://github.com/noctcore/auth/releases/tag/v0.17.0).
