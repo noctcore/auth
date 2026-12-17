@@ -508,6 +508,7 @@ describe('the ended mark while the counter store is down', () => {
 
     // The mark support wrote, then one read of it that fails.
     await t.stores.counters.increment(key, 60_000);
+
     t.stores.counters.get = async (read) => {
       if (read === key && failures === 0) {
         failures += 1;
