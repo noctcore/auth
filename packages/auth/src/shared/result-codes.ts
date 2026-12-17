@@ -58,6 +58,7 @@ const DEVICE_APPROVE = 'deviceCode.approve';
 const REQUEST_PASSWORD_RESET = 'requestPasswordReset';
 const OAUTH_AUTHORIZE_LINK = 'oauth.authorizeLink';
 const API_KEYS_AUTHORIZE_CREATION = 'apiKeys.authorizeCreation';
+const REQUEST_DELETION = 'accounts.requestDeletion';
 
 export const RESULT_CODES = Object.freeze({
   invalid_credentials: {
@@ -93,6 +94,8 @@ export const RESULT_CODES = Object.freeze({
       'deviceCode.lookup',
       DEVICE_APPROVE,
       'deviceCode.deny',
+      'accounts.inspectDeletionCancel',
+      'accounts.cancelDeletion',
     ],
     message: 'This code or link is invalid or has expired. Ask for a new one.',
     enumerationSafe: true,
@@ -227,6 +230,7 @@ export const RESULT_CODES = Object.freeze({
       OAUTH_AUTHORIZE_LINK,
       OAUTH_CALLBACK,
       'oauth.unlink',
+      REQUEST_DELETION,
     ],
     message: 'For your security, confirm your password to continue.',
     enumerationSafe: false,
@@ -244,6 +248,7 @@ export const RESULT_CODES = Object.freeze({
       'apiKeys.create',
       API_KEYS_AUTHORIZE_CREATION,
       DEVICE_APPROVE,
+      REQUEST_DELETION,
     ],
     message: 'Enter the code from your authenticator app to continue.',
     enumerationSafe: false,
@@ -261,6 +266,7 @@ export const RESULT_CODES = Object.freeze({
       'apiKeys.create',
       API_KEYS_AUTHORIZE_CREATION,
       DEVICE_APPROVE,
+      REQUEST_DELETION,
     ],
     message: 'The code is incorrect or has expired.',
     enumerationSafe: true,
@@ -286,8 +292,9 @@ export const RESULT_CODES = Object.freeze({
     enumerationSafe: false,
   },
   last_admin: {
-    meaning: 'The membership plugin: the change would leave the scope without an admin.',
-    flows: ['membership.changeRole', 'membership.remove'],
+    meaning:
+      'The membership plugin: the change, or deleting the account, would leave the scope without an admin.',
+    flows: ['membership.changeRole', 'membership.remove', REQUEST_DELETION],
     message: 'Every organisation needs at least one admin. Add another admin first.',
     enumerationSafe: false,
   },
