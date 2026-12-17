@@ -23,7 +23,7 @@
  * values are always printed too, so `bun scripts/release-plan.ts` shows the plan
  * locally.
  */
-import { spawnSync } from 'node:child_process';
+import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
 import { appendFileSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -54,6 +54,8 @@ function publicPackages(): Manifest[] {
 
 const PACKAGE_NAME = /^@[a-z0-9-]+\/[a-z0-9-]+$/u;
 const SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u;
+/** A package name, `@`, a version: the one argument `npm view` gets. */
+const NPM_SPEC = /^@[a-z0-9-]+\/[a-z0-9-]+@\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u;
 
 export interface Run {
   status: number | null;
@@ -63,19 +65,47 @@ export interface Run {
 
 export type Runner = (command: string, args: string[]) => Run;
 
-const runCommand: Runner = (command, args) => {
-  const result = spawnSync(command, args, {
-    encoding: 'utf8',
-    shell: process.platform === 'win32',
-    timeout: 60_000,
-  });
+const TIMEOUT_MS = 60_000;
 
+function toRun(result: SpawnSyncReturns<string>): Run {
   return {
     status: result.status,
     stdout: result.stdout ?? '',
     stderr: result.stderr || String(result.error ?? ''),
   };
-};
+}
+
+/**
+ * `npm view <name>@<version> version`, the one npm call the plan makes. `npm`
+ * is a .cmd shim on Windows, which only a shell can start, so the spec is
+ * checked against the exact shape of a published version first: nothing in it
+ * can be read by that shell.
+ */
+function runNpmView(args: string[]): Run {
+  const [verb, spec, field, ...rest] = args;
+
+  if (
+    verb !== 'view' ||
+    spec === undefined ||
+    !NPM_SPEC.test(spec) ||
+    field !== 'version' ||
+    rest.length > 0
+  )
+    throw new Error(`refusing to run npm ${args.join(' ')}`);
+
+  return toRun(
+    spawnSync('npm', ['view', spec, 'version'], {
+      encoding: 'utf8',
+      shell: process.platform === 'win32',
+      timeout: TIMEOUT_MS,
+    }),
+  );
+}
+
+export const runCommand: Runner = (command, args) =>
+  command === 'npm'
+    ? runNpmView(args)
+    : toRun(spawnSync(command, args, { encoding: 'utf8', timeout: TIMEOUT_MS }));
 
 /**
  * The tag the release workflow pushes for a version of one package. The combined

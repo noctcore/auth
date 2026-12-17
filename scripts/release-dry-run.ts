@@ -11,26 +11,42 @@
  */
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const PACKAGES = join(ROOT, 'packages');
 
-function run(command: string, args: readonly string[], cwd: string): void {
-  const result = spawnSync(command, args, {
-    cwd,
-    stdio: 'inherit',
-    shell: process.platform === 'win32',
-  });
-
+/** Stops the dry run, naming what failed, unless the command exited 0. */
+function expectSuccess(result: SpawnSyncReturns<Buffer>, what: string, cwd: string): void {
   if (result.status === 0) return;
 
-  console.error(`${command} ${args.join(' ')} failed in ${cwd}`);
+  console.error(`${what} failed in ${cwd}`);
   process.exit(result.status ?? 1);
 }
 
-run(process.execPath, ['run', 'build'], ROOT);
+const PUBLISH_ARGS = ['publish', '--dry-run', '--provenance=false', '--access', 'public'];
+
+/**
+ * `npm publish --dry-run` with its arguments apart from the program. On
+ * Windows `npm` is a .cmd shim that only a shell can start, so that branch
+ * names the same fixed arguments again, with the shell on.
+ */
+function publishDryRun(cwd: string): SpawnSyncReturns<Buffer> {
+  return process.platform === 'win32'
+    ? spawnSync('npm', ['publish', '--dry-run', '--provenance=false', '--access', 'public'], {
+        cwd,
+        stdio: 'inherit',
+        shell: true,
+      })
+    : spawnSync('npm', PUBLISH_ARGS, { cwd, stdio: 'inherit' });
+}
+
+expectSuccess(
+  spawnSync(process.execPath, ['run', 'build'], { cwd: ROOT, stdio: 'inherit' }),
+  `${process.execPath} run build`,
+  ROOT,
+);
 
 for (const dir of readdirSync(PACKAGES).sort()) {
   const cwd = join(PACKAGES, dir);
@@ -44,5 +60,5 @@ for (const dir of readdirSync(PACKAGES).sort()) {
   if (manifest.private === true) continue;
 
   console.log(`\n=== ${manifest.name}@${manifest.version} (dry run)`);
-  run('npm', ['publish', '--dry-run', '--provenance=false', '--access', 'public'], cwd);
+  expectSuccess(publishDryRun(cwd), 'npm publish --dry-run', cwd);
 }
