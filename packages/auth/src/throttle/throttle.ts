@@ -92,6 +92,14 @@ export const BREACH_NOTICE_WINDOW_MS = 365 * 24 * 60 * 60 * 1000;
  */
 const NOTICE_MARGIN_MS = 1_000;
 
+/**
+ * The shortest life of a session's ended mark (`markSessionEnded`): longer
+ * than a re-issue of the session can take between reading it and minting, a
+ * slow password hash and slow hooks included, so a session close to its
+ * expiry still has its mark when the re-issue checks.
+ */
+export const ENDED_MARK_MIN_MS = 10 * 60 * 1000;
+
 export class Throttle {
   private readonly perAccountIp: WindowRule;
   private readonly perAccount: WindowRule;
@@ -414,7 +422,7 @@ export class Throttle {
   async markSessionEnded(sessionId: string, until: number): Promise<void> {
     await this.counters.increment(
       keys.endedSession(sessionId),
-      Math.max(1_000, until - this.clock.now()),
+      Math.max(ENDED_MARK_MIN_MS, until - this.clock.now()),
     );
   }
 
