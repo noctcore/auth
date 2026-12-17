@@ -25,21 +25,17 @@ function expectSuccess(result: SpawnSyncReturns<Buffer>, what: string, cwd: stri
   process.exit(result.status ?? 1);
 }
 
-const PUBLISH_ARGS = ['publish', '--dry-run', '--provenance=false', '--access', 'public'];
-
 /**
- * `npm publish --dry-run` with its arguments apart from the program. On
- * Windows `npm` is a .cmd shim that only a shell can start, so that branch
- * names the same fixed arguments again, with the shell on.
+ * `npm publish --dry-run`, its arguments written once and apart from the
+ * program. On Windows `npm` is a .cmd shim that only a shell can start; the
+ * arguments are fixed, so the shell reads nothing a person or a package chose.
  */
 function publishDryRun(cwd: string): SpawnSyncReturns<Buffer> {
-  return process.platform === 'win32'
-    ? spawnSync('npm', ['publish', '--dry-run', '--provenance=false', '--access', 'public'], {
-        cwd,
-        stdio: 'inherit',
-        shell: true,
-      })
-    : spawnSync('npm', PUBLISH_ARGS, { cwd, stdio: 'inherit' });
+  return spawnSync('npm', ['publish', '--dry-run', '--provenance=false', '--access', 'public'], {
+    cwd,
+    stdio: 'inherit',
+    shell: process.platform === 'win32',
+  });
 }
 
 expectSuccess(
