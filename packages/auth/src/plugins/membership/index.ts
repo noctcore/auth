@@ -29,7 +29,9 @@ import {
   type ChangeRoleInput,
   type Context,
   type RemoveMemberInput,
+  type Runtime,
 } from './guards';
+import { lastAdminScopes, removeMemberships } from './deletion';
 import { resolveSettings, type MembershipOptions } from './options';
 import { definePlugin } from '../../core/plugins';
 import { AuthConfigError } from '../../shared/errors';
@@ -50,17 +52,31 @@ export type { MembershipStore, MemberWrite, StoredMember } from '../../ports/mem
  */
 export function membership<A = Record<string, never>>(options: MembershipOptions) {
   const settings = resolveSettings(options);
-  let bound = false;
+  let runtime: Runtime | null = null;
+
+  const bound = (): Runtime => {
+    if (!runtime) throw new AuthConfigError('membership: the plugin is not bound to createAuth');
+
+    return runtime;
+  };
 
   return definePlugin({
     id: 'membership',
     stores: { store: options.store },
+    hooks: {
+      // A deletion that would leave a scope without an admin is refused
+      // before anything is written; the memberships go after the sessions.
+      beforeAccountDeletion: async ({ userId, scopes }) => ({
+        lastAdminOf: await lastAdminScopes(bound(), userId, scopes),
+      }),
+      onAccountDeleted: ({ userId, scopes }) => removeMemberships(bound(), userId, scopes),
+    },
     flows: (context) => {
-      if (bound) throw new AuthConfigError('membership: one plugin instance per createAuth');
+      if (runtime) throw new AuthConfigError('membership: one plugin instance per createAuth');
 
-      bound = true;
+      const r: Runtime = { core: context as Context, store: options.store, settings };
 
-      const r = { core: context as Context, store: options.store, settings };
+      runtime = r;
 
       return {
         /** Adds a user to a scope with a role. */

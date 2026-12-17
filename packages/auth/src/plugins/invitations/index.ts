@@ -38,6 +38,7 @@ import {
 import { resolveSettings, type InvitationsOptions } from './options';
 import type { Context, Runtime } from './runtime';
 import { definePlugin } from '../../core/plugins';
+import type { InvitationStore } from '../../ports/invitations';
 import { AuthConfigError } from '../../shared/errors';
 
 export type {
@@ -81,6 +82,16 @@ const KEEPS_INVITATIONS: ReadonlySet<string> = new Set([
   'two-factor-enabled',
 ]);
 
+/** The store's `deleteByEmail`; `AuthConfigError` for a store without it. */
+function receivedDeleter(store: InvitationStore): (email: string) => Promise<void> {
+  if (typeof store.deleteByEmail !== 'function')
+    throw new AuthConfigError(
+      'invitations: deleting an account needs an invitation store with deleteByEmail',
+    );
+
+  return (email) => (store.deleteByEmail as (email: string) => Promise<void>).call(store, email);
+}
+
 /**
  * The invitations plugin. `A` is the app's session attribute type, so the
  * sessions the flows take and issue are typed like the core's.
@@ -108,6 +119,16 @@ export function invitations<A = Record<string, never>>(options: InvitationsOptio
       // failure fails `disable` (the revocation above only logs one).
       onAccountDisabled: async ({ userId }: { userId: string }) => {
         await options.store.deleteByInviter(userId);
+      },
+      // Checked before anything is written: an erasure must reach the
+      // invitations the account received too.
+      beforeAccountDeletion: () => {
+        receivedDeleter(options.store);
+      },
+      // An erased account's invitations go: those it sent, and those to its address.
+      onAccountDeleted: async ({ userId, email }: { userId: string; email: string }) => {
+        await options.store.deleteByInviter(userId);
+        await receivedDeleter(options.store)(email);
       },
     },
     flows: (context) => {

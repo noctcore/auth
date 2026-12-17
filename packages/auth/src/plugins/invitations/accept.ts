@@ -25,8 +25,9 @@
  * a denied domain answers `email_domain_not_allowed` and spends nothing.
  *
  * Both spend the invitation with the store's atomic `consume`, so two clicks
- * or two browsers cannot both accept, and both check the inviter again first
- * (unless `recheckInviter` is off).
+ * or two browsers cannot both accept, and both check the inviter again first:
+ * an inviter disabled or deleted always refuses, and `recheckInviter` (on
+ * by default) also asks `authorize` again.
  */
 import { DISABLED_REASON } from '../../core/hooks';
 import type { IssuedSession } from '../../core/plugin-context';
@@ -304,6 +305,14 @@ async function spend(
     await r.store.revoke(invitation.scope, invitation.id);
 
     return refused(r, 'invalid_token', 'inviter_disabled', userId, meta);
+  }
+
+  // A deleted inviter neither, whatever `recheckInviter` says: the erasure
+  // deletes its invitations, and this covers one sent while it ran.
+  if (!(await r.core.users.findById(invitation.inviterId))) {
+    await r.store.revoke(invitation.scope, invitation.id);
+
+    return refused(r, 'invalid_token', 'inviter_deleted', userId, meta);
   }
 
   if (r.settings.recheckInviter && !(await inviterStillAllowed(r, invitation))) {

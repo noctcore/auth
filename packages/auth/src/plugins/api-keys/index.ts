@@ -101,6 +101,10 @@ export function apiKeys<A = Record<string, never>>(options: ApiKeysOptions) {
       onAccountDisabled: async ({ userId }: { userId: string }) => {
         if (runtime) await revokeForDisabled(runtime, userId);
       },
+      // An erased account keeps no key; a store failure fails the erasure.
+      onAccountDeleted: async ({ userId }: { userId: string }) => {
+        await options.store.revokeAll(userId);
+      },
     },
     flows: (context) => {
       if (runtime) throw new AuthConfigError('apiKeys: one plugin instance per createAuth');

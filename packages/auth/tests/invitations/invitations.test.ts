@@ -746,7 +746,7 @@ describe('invitations accept', () => {
 
     expect(
       await t.auth.invitations.accept({ session: bob.session, token: second.token, meta: meta() }),
-    ).toMatchObject({ reason: 'inviter_not_allowed' });
+    ).toMatchObject({ reason: 'inviter_deleted' });
   });
 
   it('withdraws the invitation of a deleted inviter even when the app allows everyone', async () => {
@@ -762,7 +762,25 @@ describe('invitations accept', () => {
 
     expect(
       await t.auth.invitations.accept({ session: bob.session, token, meta: meta() }),
-    ).toMatchObject({ code: 'invalid_token', reason: 'inviter_not_allowed' });
+    ).toMatchObject({ code: 'invalid_token', reason: 'inviter_deleted' });
+  });
+
+  it('withdraws the invitation of a deleted inviter with the inviter check off', async () => {
+    const t = invitationApp({ recheckInviter: false });
+    const inviter = await t.user({ canInvite: true });
+    const bob = await t.user({ email: 'bob@example.com' });
+    const { token } = await t.invite(inviter, bob.email);
+    const findById = t.stores.users.findById.bind(t.stores.users);
+
+    vi.spyOn(t.stores.users, 'findById').mockImplementation(async (id) =>
+      id === inviter.userId ? null : findById(id),
+    );
+
+    expect(
+      await t.auth.invitations.accept({ session: bob.session, token, meta: meta() }),
+    ).toMatchObject({ code: 'invalid_token', reason: 'inviter_deleted' });
+
+    expect(await t.store.listByScope(SCOPE, t.clock.now())).toEqual([]);
   });
 
   it('skips the inviter check when the app turns it off', async () => {

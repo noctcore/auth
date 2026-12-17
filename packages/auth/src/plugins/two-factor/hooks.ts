@@ -43,6 +43,8 @@
  *   also delete the trusted devices (they are already void by the epoch).
  * - `onAccountDisabled`: a closed account loses its trusted devices and a
  *   pending enrolment (a confirmed factor stays).
+ * - `onAccountDeleted`: an erased account loses its factor, its recovery
+ *   codes and its trusted devices.
  *
  * Guide: Learn, "Second factors".
  */
@@ -118,7 +120,19 @@ export function twoFactorHooks(
       if (!KEEPS_TRUSTED_DEVICES.has(reason)) await runtime().store.deleteTrustedDevices(userId);
     },
     onAccountDisabled: ({ userId }) => endForDisabled(runtime(), userId),
+    onAccountDeleted: ({ userId }) => endForDeleted(runtime(), userId),
   };
+}
+
+/**
+ * What an erased account loses here: the factor (pending or confirmed), its
+ * recovery codes and its trusted devices. A step-up is keyed by a session
+ * the erasure already ended, and expires on its own.
+ */
+async function endForDeleted(runtime: Runtime, userId: string): Promise<void> {
+  await runtime.store.deleteTrustedDevices(userId);
+  await runtime.store.replaceRecoveryCodes(userId, []);
+  await runtime.store.deleteFactor(userId);
 }
 
 /**
