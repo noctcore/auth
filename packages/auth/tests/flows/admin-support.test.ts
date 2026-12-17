@@ -508,6 +508,7 @@ describe('the ended mark while the counter store is down', () => {
 
     expect(await t.sessionOf(answer.value.token)).not.toBeNull();
     expect(live.map((row) => row.id)).toEqual([answer.value.session.id]);
+
     expect(warned()).toEqual([
       expect.objectContaining({ level: 'warn', details: { sessionHandle: handle } }),
     ]);
@@ -524,6 +525,7 @@ describe('the ended mark while the counter store is down', () => {
 
     expect(await t.sessionOf(answer.value.token)).not.toBeNull();
     expect(live.map((row) => row.id)).toEqual([answer.value.session.id]);
+
     expect(warned()).toEqual([
       expect.objectContaining({ level: 'warn', details: { sessionHandle: handle } }),
     ]);
@@ -547,6 +549,7 @@ describe('the ended mark write while the counter store is down', () => {
     await expect(
       t.auth.admin.sessions.revoke({ userId: session.userId, handle, actor: ACTOR }),
     ).rejects.toThrow('counters down');
+
     expect(await t.sessionOf(token)).not.toBeNull();
     expect(t.revoked).toEqual([]);
   });
@@ -574,6 +577,7 @@ describe('the support reset mail', () => {
     });
 
     expect(typesAtSend).toEqual([['password.reset_requested']]);
+
     expect(t.audit.events.slice(rows).map((row) => row.type)).toEqual([
       'password.reset_requested',
       'password.reset_issued',
@@ -614,6 +618,7 @@ describe('the support reset mail', () => {
     vi.useFakeTimers();
 
     let answer: unknown = null;
+
     const call = t.auth.admin.sendPasswordReset({ userId, actor: ACTOR }).then((value) => {
       answer = value;
     });
@@ -626,6 +631,7 @@ describe('the support reset mail', () => {
 
     expect(SUPPORT_MAIL_TIMEOUT_MS).toBe(30_000);
     expect(answer).toEqual({ sent: false, reason: 'mail_timeout' });
+
     expect(t.audit.events.slice(rows)).toEqual([
       { type: 'password.reset_requested', userId, data: { actor: ACTOR } },
       {
