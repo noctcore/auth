@@ -4,8 +4,12 @@
  * middle, so it is atomic on the event loop. For unit tests and prototypes only.
  */
 import type { ApiKeyStore, StoredApiKey } from '../../ports/api-keys';
+import { NOT_FOR_PRODUCTION } from '../../ports/production';
+import { IN_MEMORY } from './in-memory';
 
 export class MemoryApiKeyStore implements ApiKeyStore {
+  readonly [NOT_FOR_PRODUCTION] = IN_MEMORY;
+
   /** id -> key */
   private readonly keys = new Map<string, StoredApiKey>();
 

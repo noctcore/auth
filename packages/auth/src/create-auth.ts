@@ -66,6 +66,7 @@ import {
   revokeSession,
 } from './flows/session-management';
 import { guardedMetrics } from './core/guarded-metrics';
+import { recordProductionFacts } from './core/production-check';
 import { requireFreshAuth, validateRequest } from './flows/session-validation';
 import {
   deviceCookieName,
@@ -592,6 +593,9 @@ export function createAuth<
   };
 
   const namespaced = namespacePluginFlows(plugins, flows, core);
+
+  // For `checkProduction(auth)`: what the config says, kept off the enumerable keys.
+  recordProductionFacts(flows, config);
 
   return Object.assign(flows, namespaced) as typeof flows & PluginFlows<P>;
 }

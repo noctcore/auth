@@ -10,10 +10,14 @@ import type {
   StoredProviderTokens,
   UnlinkResult,
 } from '../../ports/provider-accounts';
+import { NOT_FOR_PRODUCTION } from '../../ports/production';
+import { IN_MEMORY } from './in-memory';
 
 const key = (provider: string, subject: string) => JSON.stringify([provider, subject]);
 
 export class MemoryProviderAccountStore implements ProviderAccountStore {
+  readonly [NOT_FOR_PRODUCTION] = IN_MEMORY;
+
   /** [provider, subject] -> account */
   private readonly accounts = new Map<string, StoredProviderAccount>();
 

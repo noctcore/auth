@@ -10,8 +10,12 @@ import type {
   StoredTrustedDevice,
   TwoFactorStore,
 } from '../../ports/two-factor';
+import { NOT_FOR_PRODUCTION } from '../../ports/production';
+import { IN_MEMORY } from './in-memory';
 
 export class MemoryTwoFactorStore implements TwoFactorStore {
+  readonly [NOT_FOR_PRODUCTION] = IN_MEMORY;
+
   private readonly factors = new Map<string, StoredTotpFactor>();
   private readonly recoveryCodes = new Map<string, Set<string>>();
   private readonly devices = new Map<string, StoredTrustedDevice>();

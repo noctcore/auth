@@ -236,6 +236,31 @@ export type { AuthConfig, AuthPlugin, Door, PasswordResetJob } from './core/conf
 export { DEFAULT_DOOR_LIMITS } from './core/config';
 export { BACKGROUND_METRIC, type BackgroundOptions } from './core/background';
 export { createAuth, type Auth } from './create-auth';
+export {
+  assertProductionReady,
+  checkProduction,
+  productionCheckOnBoot,
+  type ProductionAssertOptions,
+  type ProductionCheckLogger,
+  type ProductionCheckOptions,
+  type ProductionCheckSetting,
+  type ProductionCsrfInput,
+  type ProductionSource,
+} from './core/production-check';
+export {
+  PRODUCTION_CHECKS,
+  productionCheckDocs,
+  type ProductionCheckEntry,
+  type ProductionCheckId,
+  type ProductionFinding,
+  type ProductionSeverity,
+} from './core/production-checks';
+export {
+  markNotForProduction,
+  NOT_FOR_PRODUCTION,
+  notForProductionReason,
+  type NotForProduction,
+} from './ports/production';
 export { definePlugin, type PluginFlows } from './core/plugins';
 export {
   refuse,

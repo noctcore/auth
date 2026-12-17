@@ -13,6 +13,8 @@ import type {
   WithPasswordHash,
 } from '../../ports/stores';
 import type { NormalizedEmail } from '../../shared/email';
+import { NOT_FOR_PRODUCTION } from '../../ports/production';
+import { IN_MEMORY } from './in-memory';
 
 interface UserRecord {
   id: string;
@@ -24,6 +26,8 @@ interface UserRecord {
 }
 
 export class MemoryUserStore implements UserStore<AuthUser> {
+  readonly [NOT_FOR_PRODUCTION] = IN_MEMORY;
+
   private readonly byId = new Map<string, UserRecord>();
   private sequence = 0;
 

@@ -51,6 +51,7 @@ MemoryApiKeyStore [class]
     find(id: string): Promise<StoredApiKey | null>
     listByUser(userId: string): Promise<StoredApiKey[]>
     private readonly keys
+    readonly [NOT_FOR_PRODUCTION] = "in-memory: nothing survives a restart or is shared between processes"
     revoke(userId: string, id: string): Promise<boolean>
     revokeAll(userId: string): Promise<string[]>
     touchLastUsed(id: string, at: number, staleBefore: number): Promise<boolean>
@@ -62,6 +63,7 @@ MemoryCounterStore [class]
     private live
     private readonly clock
     private readonly counters
+    readonly [NOT_FOR_PRODUCTION] = "in-memory: nothing survives a restart or is shared between processes"
     reset(key: string): Promise<void>
     set(key: string, count: number, windowMs: number): Promise<void>
 MemoryInvitationStore [class]
@@ -72,6 +74,7 @@ MemoryInvitationStore [class]
     findByHash(hash: string): Promise<StoredInvitation | null>
     listByScope(scope: string, now: number): Promise<StoredInvitation[]>
     private readonly invitations
+    readonly [NOT_FOR_PRODUCTION] = "in-memory: nothing survives a restart or is shared between processes"
     revoke(scope: string, id: string): Promise<boolean>
 MemoryMembershipStore [class]
     (new) (): MemoryMembershipStore
@@ -81,6 +84,7 @@ MemoryMembershipStore [class]
     listMembers(scope: string): Promise<StoredMember[]>
     private guard
     private readonly scopes
+    readonly [NOT_FOR_PRODUCTION] = "in-memory: nothing survives a restart or is shared between processes"
     removeMember(input: { scope: string; userId: string; from: string; adminRoles: readonly string[]; }): Promise<MemberWrite>
 MemoryProviderAccountStore [class]
     (new) (): MemoryProviderAccountStore
@@ -89,6 +93,7 @@ MemoryProviderAccountStore [class]
     listByUser(userId: string): Promise<StoredProviderAccount[]>
     private ofUser
     private readonly accounts
+    readonly [NOT_FOR_PRODUCTION] = "in-memory: nothing survives a restart or is shared between processes"
     setTokens(provider: string, subject: string, tokens: StoredProviderTokens): Promise<void>
     unlink(input: { userId: string; provider: string; requireAnother: boolean; subject?: string; }): Promise<UnlinkResult>
     unlinkAll(userId: string): Promise<string[]>
@@ -105,6 +110,7 @@ MemorySessionStore [class]
     private readonly clock
     private readonly epochs
     private readonly sessions
+    readonly [NOT_FOR_PRODUCTION] = "in-memory: nothing survives a restart or is shared between processes"
     touch(session: StoredSession): Promise<boolean>
 memoryStores [function]: (clock?: Clock) => MemoryStores
 MemoryStores [interface]
@@ -125,6 +131,7 @@ MemoryTokenStore [class]
     private readonly tokens
     private removeByUser
     put(token: StoredToken): Promise<void>
+    readonly [NOT_FOR_PRODUCTION] = "in-memory: nothing survives a restart or is shared between processes"
 MemoryTwoFactorStore [class]
     (new) (): MemoryTwoFactorStore
     addTrustedDevice(device: StoredTrustedDevice, maxPerUser: number): Promise<void>
@@ -143,6 +150,7 @@ MemoryTwoFactorStore [class]
     private readonly stepUps
     putPendingFactor(factor: { userId: string; secret: string; createdAt: number; }): Promise<boolean>
     putStepUp(stepUp: StoredStepUp): Promise<void>
+    readonly [NOT_FOR_PRODUCTION] = "in-memory: nothing survives a restart or is shared between processes"
     replaceRecoveryCodes(userId: string, hashes: readonly string[]): Promise<void>
 MemoryUserStore [class]
     (new) (clock?: Clock): MemoryUserStore
@@ -161,6 +169,7 @@ MemoryUserStore [class]
     private readonly clock
     private sequence
     private view
+    readonly [NOT_FOR_PRODUCTION] = "in-memory: nothing survives a restart or is shared between processes"
     setEmail(id: string, email: NormalizedEmail): Promise<void>
     setPasswordHash(id: string, passwordHash: string, options?: { readonly expected?: string | null; readonly email?: NormalizedEmail; }): Promise<boolean>
     softDelete(id: string): Promise<void>

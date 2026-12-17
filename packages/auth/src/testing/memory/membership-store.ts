@@ -5,8 +5,12 @@
  * only.
  */
 import type { MembershipStore, MemberWrite, StoredMember } from '../../ports/membership';
+import { NOT_FOR_PRODUCTION } from '../../ports/production';
+import { IN_MEMORY } from './in-memory';
 
 export class MemoryMembershipStore implements MembershipStore {
+  readonly [NOT_FOR_PRODUCTION] = IN_MEMORY;
+
   /** scope -> userId -> role */
   private readonly scopes = new Map<string, Map<string, string>>();
 
