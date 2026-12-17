@@ -1,0 +1,75 @@
+---
+title: Support tools
+description: A support page that lists where a user is signed in, ends one or all of those sessions, and sends a password reset on their behalf, behind your own role check.
+---
+
+import { Aside, Code } from '@astrojs/starlight/components';
+import routesTs from '../../../../snippets/build/support-tools/routes.ts?raw';
+
+`auth.admin` holds the calls a support page needs: the sessions of another user, ending one or all of them, and a password reset sent on the user's behalf. Without them, an admin page would reach into the stores directly, past the [epoch fence](/auth/learn/revocation-races/) and the audit trail. This guide builds on [Membership](/auth/build/membership/), whose store holds the support role below.
+
+<Aside type="caution" title="Not for user-facing routes">
+  The library does not decide who is support. These calls trust their caller: they act on any
+  user id they are given. Put them only behind your own role check, as below, and never on a
+  route a user reaches for their own account. A user's own sessions go through `sessions.list`,
+  `sessions.revoke` and `sessions.revokeAll`, and their own reset through `requestPasswordReset`.
+</Aside>
+
+| Call | Answers |
+| --- | --- |
+| `admin.sessions.list({ userId, actor, meta? })` | The user's live sessions, newest activity first, in the shape `sessions.list` answers: `handle`, `createdAt`, `lastActiveAt`, `expiresAt`, `ip`, `userAgent`, and `current`, always `false` (no session of the user is the caller's). An empty list for a user with none, or no such user. |
+| `admin.sessions.revoke({ userId, handle, actor, meta? })` | `{ revoked: true }` when it ended that session, `{ revoked: false }` when the handle names none of the user's live sessions (garbage, stale, another user's, or already ended). |
+| `admin.sessions.revokeAll({ userId, actor, meta? })` | `{ revoked }`, how many session rows the walk removed. The epoch has ended every other session of the user already, so `0` does not mean one was left live. |
+| `admin.sendPasswordReset({ userId, actor, meta? })` | `{ sent: true }`, or `{ sent: false, reason }`: `unknown_user`, `disabled_account`, a `beforePasswordResetRequest` hook's reason, or `mail_limit`. Never the link, the code or the token. |
+
+`actor` is who is acting: your support user's id, or a named system actor such as `fraud-job`. It is written to every audit row the call writes about the user, as `data.actor`. `userId`, `actor` and `handle` are text of 1 to 255 characters without control characters; anything else throws `AuthConfigError`. `meta` is the support request's own meta, for the audit rows.
+
+## Your role check
+
+Run it first on every support route. The sample keeps support staff in a scope of their own in the [membership](/auth/build/membership/) store, read on every call, so taking the role away closes the page at once. The actions that end sessions or send mail also ask the agent for a fresh sign-in (`requireFreshAuth`), so a support session left open on a shared machine cannot use them.
+
+<Code code={routesTs} lang="ts" title="src/routes/support.ts" />
+
+With a role column on your own user table instead, read it in the same place, from the database on each request, never from the session or the client:
+
+```ts
+const agent = await prisma.user.findUnique({ where: { id: session.userId } });
+
+if (agent?.role !== 'support') return { status: 403, body: null };
+```
+
+## Ending sessions
+
+`revoke` deletes the one session the handle names, like the user's own `sessions.revoke`: the handle is resolved among that user's live sessions only, and a request touching the session meanwhile writes only to a row that still exists, so the session is never written back. A re-issue of that session already under way (a step-up, the user signing out their other devices) can still mint its replacement. For an account being taken over, use `revokeAll`.
+
+`revokeAll` ends every session of the user through the [epoch fence](/auth/learn/revocation-races/): the epoch moves first, then the rows are deleted. A sign-in that read the account before the call mints a session that never validates ([attack A215](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A215-a-sign-in-racing-a-support-sign-out.test.ts)), and the device cookies that skip the lockout are void with it. It also voids a pending email change, as the user's own "sign out everywhere" does. When the session store fails, the call throws without its audit row; call it again.
+
+Both report the ended sessions to `onSessionsRevoked` with reason `admin`. The plugins treat it like any reason they do not keep their state for: the two-factor plugin deletes the user's trusted devices, and the invitations plugin deletes the invitations the user sent. The API keys plugin revokes the user's keys only when you add `'admin'` to its `revokeWithSessions`. Neither call runs `secureAccount`: support ending sessions is not the owner taking the account back, so provider links stay. To close the account instead, see [Closing accounts](/auth/build/closing-accounts/).
+
+The list shows each session by its public handle, never the key the store files it under ([attack A218](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A218-a-support-session-list-exposing-store-keys.test.ts)), so the list is safe to send to the support page.
+
+## Sending a reset
+
+`sendPasswordReset` sends the account the same reset a user's own request sends: the same link or code (`passwordReset.kind`), lifetime and rules, the same `beforePasswordResetRequest` hooks, and the same per-account limit (3 mails an hour by default), which the user's own requests count toward too. It runs inline, so the answer says whether the mail was handed over. A disabled account is sent nothing.
+
+What support cannot do with it:
+
+- **Choose the password.** The call never sets or answers a password. The user picks one through the link.
+- **Read the link.** The answer is `{ sent }` and a reason. An error thrown by your `urls.resetPassword` is replaced by one that cannot quote the token, and the audit rows carry ids, the kind and the actor ([attack A217](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A217-a-support-reset-handing-out-its-link.test.ts)).
+- **Send it elsewhere.** The call takes no address: the mail goes to the address the account holds.
+- **Skip the second factor.** Applying the reset asks for the factor like any reset ([attack A216](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A216-a-support-reset-without-the-second-factor.test.ts)). When the user has lost the factor too, support resets it first with the two-factor plugin's admin `twoFactor.reset` (see [Two-factor](/auth/build/two-factor/)); only then does the reset apply on the link alone.
+
+The mail carries no request `meta`: the support request's IP and user agent are not the user's. Tell the user, on the support channel, that a reset is on its way.
+
+## Audit rows
+
+| Event | Written by | Carries |
+| --- | --- | --- |
+| `admin.sessions_listed` | `list` | `userId`, `data.actor`, `data.count`. |
+| `session.revoked` | `revoke`, when it ended the session | `userId`, reason `admin`, `data.actor`. |
+| `sessions.revoked` | `revokeAll` | `userId`, reason `admin`, `data.actor`. |
+| `password.reset_requested` | `sendPasswordReset`, first | `userId`, `data.actor`. |
+| `password.reset_issued` | `sendPasswordReset`, when it sent | `userId`, `data.kind` (`link` or `code`), `data.actor`. |
+| `password.reset_request_ignored` | `sendPasswordReset`, when it sent nothing | `userId` (absent only when the account's record could not be frozen for the hooks), the reason, `data.actor`. |
+
+A reset refused by the per-account limit also writes the limit's own `rate_limit.exceeded` row, once per window, which names the limit and no user or actor.
