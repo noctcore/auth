@@ -1,5 +1,15 @@
 # @noctcore/auth-nextjs
 
+## 0.18.0
+
+Release notes for every `@noctcore/auth*` package in 0.18.0, with the full text of each entry: [v0.18.0](https://github.com/noctcore/auth/releases/tag/v0.18.0).
+
+### Patch Changes
+
+- `setCookie` in Next.js actions and route handlers now refuses a `maxAge` that is not a safe integer, such as `1e21`, which serializes as an invalid `Max-Age`. ([#531](https://github.com/noctcore/auth/pull/531))
+
+  **Behaviour change:** `maxAge` values above `Number.MAX_SAFE_INTEGER` now throw `AuthConfigError` instead of writing a malformed `Max-Age` attribute.
+
 ## 0.17.0
 
 Release notes for every `@noctcore/auth*` package in 0.17.0, with the full text of each entry: [v0.17.0](https://github.com/noctcore/auth/releases/tag/v0.17.0).

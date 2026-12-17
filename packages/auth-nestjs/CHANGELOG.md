@@ -1,5 +1,15 @@
 # @noctcore/auth-nestjs
 
+## 0.18.0
+
+Release notes for every `@noctcore/auth*` package in 0.18.0, with the full text of each entry: [v0.18.0](https://github.com/noctcore/auth/releases/tag/v0.18.0).
+
+### Minor Changes
+
+- New `safeReturnTo` and `returnToCheck` check a `returnTo` or `next` parameter against open redirects, with `@ReturnTo` for NestJS and `returnToInput` for tRPC. ([#540](https://github.com/noctcore/auth/pull/540), [docs](https://noctcore.github.io/auth/learn/open-redirects/))
+
+  **Behaviour change:** the OAuth plugin's `returnTo` now goes through the same check, so a return path with an encoded slash, backslash, percent sign or control character in its path (`/app/%2Fx`), a path that does not decode cleanly (a `%` without two hex digits after it, an overlong sequence such as `%c0%af`), a C1 control character or a trailing space becomes the fallback, and a `returnTo.allowed` entry or `fallback` of that shape is refused at startup.
+
 ## 0.17.0
 
 No changes of its own: every `@noctcore/auth*` package is released together. See the [0.17.0 release notes](https://github.com/noctcore/auth/releases/tag/v0.17.0).
