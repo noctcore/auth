@@ -274,9 +274,7 @@ async function erase<U extends AuthUser, A>(
     removed = await store.deleteUser(
       userId,
       settings.deletion.tombstone
-        ? {
-            tombstone: { email: core.keyedHash(KEYED_HASH_PURPOSE.accountTombstone, user.email) },
-          }
+        ? { tombstone: { email: tombstoneEmail(core, user) } }
         : undefined,
     );
   } catch (error) {
@@ -296,6 +294,16 @@ async function erase<U extends AuthUser, A>(
   );
 
   return { result: 'deleted' };
+}
+
+/**
+ * What a tombstone holds in place of the address: a keyed hash of the user
+ * id and the address, 64 hex characters and no `@`, so it is never an
+ * address and is unique per account (an address deleted twice, by two
+ * accounts, gives two values).
+ */
+function tombstoneEmail<U extends AuthUser, A>(core: AuthCore<U, A>, user: AuthUser): string {
+  return core.keyedHash(KEYED_HASH_PURPOSE.accountTombstone, `${user.id}\n${user.email}`);
 }
 
 export interface DeleteAccountInput {
