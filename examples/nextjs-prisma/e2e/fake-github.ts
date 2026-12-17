@@ -57,7 +57,19 @@ function authorize(url: URL, response: ServerResponse): void {
 
   back.searchParams.set('code', code);
   back.searchParams.set('state', url.searchParams.get('state') ?? '');
-  response.writeHead(302, { location: back.href }).end();
+
+  // Like GitHub, send the browser back only to a callback the app registered:
+  // here, the app on localhost.
+  const location = back.href;
+  const host = new URL(location).hostname;
+
+  if (host !== 'localhost') {
+    response.writeHead(400, { 'content-type': 'text/plain' }).end('callback is not registered');
+
+    return;
+  }
+
+  response.writeHead(302, { location }).end();
 }
 
 async function token(request: IncomingMessage, response: ServerResponse): Promise<void> {

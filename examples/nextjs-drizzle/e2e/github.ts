@@ -66,8 +66,12 @@ export function standInGitHub() {
     return new URLSearchParams({ code, state: url.searchParams.get('state') ?? '' });
   }
 
-  /** The browser at the authorize page: consents as the person `consentAs` named, back to the callback. */
-  function authorize(url: URL): Response {
+  /**
+   * The browser at the authorize page: consents as the person `consentAs`
+   * named. The callback to send it back to, with the code, is returned as a
+   * URL and the server below redirects there.
+   */
+  function authorize(url: URL): URL | Response {
     const redirectUri = url.searchParams.get('redirect_uri');
 
     if (url.searchParams.get('client_id') !== GITHUB_CLIENT_ID || next === null || !redirectUri)
@@ -77,11 +81,11 @@ export function standInGitHub() {
 
     for (const [name, value] of approve(url.href, next)) back.searchParams.set(name, value);
 
-    return new Response(null, { status: 302, headers: { location: back.href } });
+    return back;
   }
 
   /** One request to the stand-in, at the paths GitHub serves them (the user APIs under `/api`). */
-  async function answer(request: Request): Promise<Response> {
+  async function answer(request: Request): Promise<URL | Response> {
     const url = new URL(request.url);
     const { pathname } = url;
 
@@ -129,12 +133,22 @@ export function standInGitHub() {
           });
 
           void answer(request).then(async (response) => {
-            outgoing.writeHead(response.status, {
-              'content-type': 'application/json',
-              ...(response.headers.has('location')
-                ? { location: response.headers.get('location') ?? '' }
-                : {}),
-            });
+            if (response instanceof URL) {
+              // Like GitHub, send the browser back only to a callback the app
+              // registered: here, the app on localhost.
+              const location = response.href;
+              const host = new URL(location).hostname;
+
+              if (host !== 'localhost')
+                outgoing
+                  .writeHead(400, { 'content-type': 'text/plain' })
+                  .end('callback is not registered');
+              else outgoing.writeHead(302, { location }).end();
+
+              return;
+            }
+
+            outgoing.writeHead(response.status, { 'content-type': 'application/json' });
 
             outgoing.end(await response.text());
           });
