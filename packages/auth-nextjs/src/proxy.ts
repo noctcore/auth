@@ -32,6 +32,7 @@ import {
 } from '@noctcore/auth';
 import { handOut } from './csrf';
 import type { ResolvedOptions } from './options';
+import { sameOriginLocation } from './same-origin';
 
 export interface PresenceProxyOptions {
   /**
@@ -227,15 +228,12 @@ export function createPresenceProxy(
       // base) and turns one on the request's own host back into a relative
       // one, so the browser stays on the origin it asked. `signIn` is a path
       // checked at startup, so only the path and an empty query change.
-      const target = request.nextUrl.clone();
-
-      target.pathname = signIn;
-      target.search = '';
+      const location = sameOriginLocation(request, signIn);
 
       // 303 turns a form post into a GET of the sign-in page; 307 keeps a GET a GET.
       const redirect = new NextResponse(null, {
         status: isSafeMethod(request.method) ? 307 : 303,
-        headers: { location: target.href },
+        headers: { location },
       });
 
       markNoStore(redirect.headers);

@@ -376,6 +376,20 @@ export default tseslint.config(
     },
   },
   {
+    // The proxy sends a browser with no session to the sign-in page. Its Location
+    // names the origin the browser itself asked for, which the rule cannot see,
+    // so it comes from sameOriginLocation: it sets only the pathname (one leading
+    // "/", no backslash, control character or space) and throws if the result
+    // leaves the request's origin. The rule stays on; that call is its sanitizer.
+    files: ['packages/auth-nextjs/src/proxy.ts'],
+    rules: {
+      'noctcore-security/no-user-controlled-redirect': [
+        'error',
+        { sanitizers: ['sameOriginLocation'] },
+      ],
+    },
+  },
+  {
     // The Next.js kit's e2e helpers compute the authenticator code for the
     // current time, which is what Date.now() is for there.
     files: ['examples/nextjs-prisma/e2e/support.ts'],
