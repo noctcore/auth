@@ -836,8 +836,8 @@ describe('the plugin stores', () => {
     };
 
     const expected = [
-      '`membership.stores` could not be read: declare them as a plain object',
-      '`proxied.stores` could not be read: declare them as a plain object',
+      '`membership.stores` could not be read, so the check cannot tell whether it is for production',
+      '`proxied.stores` could not be read, so the check cannot tell whether it is for production',
     ];
 
     const plugins = [hostile, proxied] as never;
@@ -849,6 +849,45 @@ describe('the plugin stores', () => {
     const auth = createAuth({ ...readyConfig(), plugins: [hostile] as never });
 
     expect(checkProduction(auth, ready).map((f) => f.message)).toEqual([expected[0]]);
+  });
+});
+
+describe('a value that cannot be read', () => {
+  /** A proxy over the target that throws on any symbol read, the marker included. */
+  function hostile<T extends object>(target: T): T {
+    return new Proxy(target, {
+      get(object, key, receiver) {
+        if (typeof key === 'symbol') throw new Error('no symbols here');
+
+        return Reflect.get(object, key, receiver) as unknown;
+      },
+    });
+  }
+
+  it('reports a core store whose marker read throws, and createAuth still builds', () => {
+    const config = readyConfig();
+    const sessions = hostile(durable(memoryStores().sessions));
+    const broken: Config = { ...config, stores: { ...config.stores, sessions } };
+
+    const expected = [
+      [
+        'session-store',
+        '`stores.sessions` could not be read, so the check cannot tell whether it is for production',
+      ],
+    ];
+
+    expect(checkProduction(broken, ready).map((f) => [f.id, f.message])).toEqual(expected);
+
+    const auth = createAuth(broken);
+
+    expect(checkProduction(auth, ready).map((f) => [f.id, f.message])).toEqual(expected);
+  });
+
+  it('reports a mailer whose marker read throws', () => {
+    const mailer = hostile({ send: async () => undefined });
+    const findings = checkProduction({ ...readyConfig(), mailer }, ready);
+
+    expect(findings.map((f) => [f.id, f.severity])).toEqual([['mailer', 'error']]);
   });
 });
 

@@ -95,12 +95,23 @@ interface ProductionFacts {
  */
 const PRODUCTION_FACTS = Symbol.for('@noctcore/auth.productionFacts');
 
-function presence(value: unknown): Presence {
-  if (value === undefined || value === null || value === false) return { kind: 'missing' };
+/**
+ * How a collaborator reads, without throwing: a getter on the config or a
+ * proxy that throws on the marker read makes it `unreadable`, a finding of
+ * its own, so `createAuth`, which records these facts, still builds.
+ */
+function presence(read: () => unknown): Presence {
+  try {
+    const value = read();
 
-  const reason = notForProductionReason(value);
+    if (value === undefined || value === null || value === false) return { kind: 'missing' };
 
-  return reason === undefined ? { kind: 'ok' } : { kind: 'marked', reason };
+    const reason = notForProductionReason(value);
+
+    return reason === undefined ? { kind: 'ok' } : { kind: 'marked', reason };
+  } catch {
+    return { kind: 'unreadable' };
+  }
 }
 
 function secretBytes(value: unknown): Uint8Array | null {
@@ -146,7 +157,7 @@ function readPluginStores(plugins: unknown): PluginStore[] {
       return Object.entries(stores).map(([name, store]) => ({
         plugin: id,
         name,
-        presence: presence(store),
+        presence: presence(() => store),
       }));
     } catch {
       return [{ plugin: id, name: 'stores', presence: { kind: 'unreadable' } as const }];
@@ -250,13 +261,13 @@ function factsOf(config: ConfigLike): ProductionFacts {
 
       return digests.some((other) => hexDigestsEqual(other, digest));
     },
-    users: presence(config.stores?.users),
-    sessions: presence(config.stores?.sessions),
-    tokens: presence(config.stores?.tokens),
-    counters: presence(config.stores?.counters),
-    hasher: presence(config.password?.hasher),
-    mailer: presence(config.mailer),
-    audit: presence(config.audit),
+    users: presence(() => config.stores?.users),
+    sessions: presence(() => config.stores?.sessions),
+    tokens: presence(() => config.stores?.tokens),
+    counters: presence(() => config.stores?.counters),
+    hasher: presence(() => config.password?.hasher),
+    mailer: presence(() => config.mailer),
+    audit: presence(() => config.audit),
     breachCheck: typeof breachCheck === 'function',
     pluginStores: Object.freeze(readPluginStores(config.plugins)),
   });
@@ -406,7 +417,10 @@ function presenceFinding(
   if (value.kind === 'missing') return finding(id, `\`${setting}\` is not set`);
 
   if (value.kind === 'unreadable') {
-    return finding(id, `\`${setting}\` could not be read: declare them as a plain object`);
+    return finding(
+      id,
+      `\`${setting}\` could not be read, so the check cannot tell whether it is for production`,
+    );
   }
 
   return finding(
