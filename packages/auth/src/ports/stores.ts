@@ -70,9 +70,9 @@ export interface DeleteUserOptions {
    * Keep the row as a tombstone instead of removing it: mark it deleted the
    * way the store soft-deletes, put `email` in the address column in place
    * of the address and clear the password hash, in one statement. `email` is
-   * a keyed hash of the address, never an address itself (it has no `@`), so
-   * the address is free for a new sign-up. A store that cannot soft-delete
-   * throws.
+   * a keyed hash of the user id and the address, never an address itself (it
+   * has no `@`) and unique per account, so the address is free for a new
+   * sign-up. A store that cannot soft-delete throws.
    */
   readonly tombstone?: { readonly email: string };
 }

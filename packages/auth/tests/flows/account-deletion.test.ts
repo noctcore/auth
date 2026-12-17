@@ -143,14 +143,25 @@ describe('accounts.delete', () => {
     expect(tombstone).not.toContain('ada');
 
     expect(tombstone).toBe(
-      t.auth.context.keyedHash(KEYED_HASH_PURPOSE.accountTombstone, 'ada@example.com'),
+      t.auth.context.keyedHash(
+        KEYED_HASH_PURPOSE.accountTombstone,
+        `${session.userId}\nada@example.com`,
+      ),
     );
 
     expect(await t.stores.users.findById(session.userId)).toBeNull();
 
+    // The address is free, and deleting its next account keeps a second, distinct tombstone.
     expect(
       (await t.auth.register({ email: 'ada@example.com', password: PASSWORD, meta: meta() })).ok,
     ).toBe(true);
+
+    const next = await t.stores.users.findCredentialByEmail('ada@example.com' as never);
+
+    await t.auth.accounts.delete({ userId: next?.id ?? '', actor: ACTOR });
+
+    expect(deleteUser.mock.calls[1]?.[1]?.tombstone?.email).toMatch(/^[0-9a-f]{64}$/u);
+    expect(deleteUser.mock.calls[1]?.[1]?.tombstone?.email).not.toBe(tombstone);
   });
 
   it('refuses malformed input as a config error', async () => {
