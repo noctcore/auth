@@ -111,7 +111,9 @@ export interface AuthPlugin<Id extends string = string, F extends object = objec
   /**
    * The stores the plugin keeps its data in, by option name (`{ store }`).
    * Read only by the production check (`checkProduction`), which reports a
-   * store that is missing or marked not for production.
+   * store that is missing or marked not for production. Leave out an
+   * optional store the plugin was not given: a declared store that is
+   * `undefined` is reported as an error.
    */
   readonly stores?: Readonly<Record<string, unknown>>;
   /** Config the plugin cannot work without, checked by `createAuth`. */
