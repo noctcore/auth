@@ -211,16 +211,19 @@ const nativeMaxmem = (parameters: ScryptParameters): number =>
 /**
  * Whether OpenSSL's scrypt runs `parameters` under the `maxmem` `scryptWith`
  * gives it: N below 2^(16r) and at most 2^32 - 1, 128 * r * p at most 2^31 - 1
- * (OpenSSL's block length, which also keeps r * p below 2^30), and 128 * r * (N + 2 + p)
+ * (OpenSSL's block length, which also keeps r * p below 2^30), a key of at most
+ * 64 bytes (Deno before 2.8 refuses longer ones), and 128 * r * (N + 2 + p)
  * bytes within maxmem. A row outside these makes the native call throw
  * whatever the runtime's memory (Bun's BoringSSL is looser on a few rows with a tiny N and a large r), so it says nothing about the native scrypt
  * and is computed in JavaScript from the start.
  */
-export function nativeAcceptsScrypt(parameters: ScryptParameters): boolean {
+export function nativeAcceptsScrypt(parameters: ScryptParameters, keyLength: number): boolean {
   const { cost, blockSize, parallelism } = parameters;
 
   return (
     16 * blockSize > Math.log2(cost) &&
+    // Deno before 2.8 (a Rust scrypt crate) refuses keys above 64 bytes.
+    keyLength <= 64 &&
     cost <= 2 ** 32 - 1 &&
     128 * blockSize * parallelism <= 2 ** 31 - 1 &&
     128 * blockSize * (cost + 2 + parallelism) <= nativeMaxmem(parameters)

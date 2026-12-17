@@ -383,6 +383,33 @@ describe('scrypt: a native scrypt that fails at run time', () => {
     expect(warn).toHaveBeenCalledTimes(1);
   });
 
+  it('logs a failure met by a verifier without a logger through the logger another verifier was given', async () => {
+    const { native } = failing();
+    const fresh = await freshWith(native);
+    const warn = vi.fn();
+    const quiet = fresh.scryptVerifier();
+
+    fresh.scryptVerifier().useLogger?.({ warn, error: () => undefined });
+    expect(await quiet.verify(phc.hash, phc.password)).toBe(true);
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  it('logs the parameters of the first failure when two rows with different parameters fail before a logger arrives', async () => {
+    const { native } = failing();
+    const fresh = await freshWith(native);
+    const [, second] = SCRYPT as unknown as [unknown, (typeof SCRYPT)[number]];
+    const verifier = fresh.scryptVerifier();
+    const warn = vi.fn();
+
+    expect(await verifier.verify(phc.hash, phc.password)).toBe(true);
+    expect(await verifier.verify(second.hash, second.password)).toBe(true);
+    verifier.useLogger?.({ warn, error: () => undefined });
+
+    expect(warn).toHaveBeenCalledTimes(1);
+
+    expect(warn.mock.calls[0]?.[1]).toMatchObject({ cost: 2 ** 10, blockSize: 8, parallelism: 1 });
+  });
+
   it('logs one warning when two verifies are in flight before the first native callback', async () => {
     const callbacks: Array<() => void> = [];
 
@@ -514,25 +541,46 @@ describe('scrypt: rows the native scrypt refuses for their parameters', () => {
     expect(hasher.admit?.(normal) === undefined).toBe(native);
   });
 
+  it('takes a place for a row with a key above 64 bytes, on every runtime', () => {
+    const long = `$scrypt$ln=4,r=1,p=1$${b64(16, 1)}$${b64(65, 2)}`;
+    const short = `$scrypt$ln=4,r=1,p=1$${b64(16, 1)}$${b64(64, 2)}`;
+    const verifier = scryptVerifier();
+
+    expect(verifier.recognises(long)).toBe(true);
+    expect(verifier.runsOnJavaScript?.(long)).toBe(true);
+    expect(verifier.runsOnJavaScript?.(short)).toBe(findNativeScrypt() === undefined);
+  });
+
   it('mirrors the native rules: N below 2^(16r) and 2^32, block length, memory within maxmem', () => {
-    expect(nativeAcceptsScrypt({ cost: 2 ** 14, blockSize: 8, parallelism: 1 })).toBe(true);
-    expect(nativeAcceptsScrypt({ cost: 2 ** 16, blockSize: 1, parallelism: 1 })).toBe(false);
-    expect(nativeAcceptsScrypt({ cost: 2 ** 15, blockSize: 1, parallelism: 1 })).toBe(true);
+    expect(nativeAcceptsScrypt({ cost: 2 ** 14, blockSize: 8, parallelism: 1 }, 32)).toBe(true);
+    expect(nativeAcceptsScrypt({ cost: 2 ** 16, blockSize: 1, parallelism: 1 }, 32)).toBe(false);
+    expect(nativeAcceptsScrypt({ cost: 2 ** 15, blockSize: 1, parallelism: 1 }, 32)).toBe(true);
     // Memory past maxmem: N = 2 with p blocks beside it leaves no room (the edge is p = 8).
-    expect(nativeAcceptsScrypt({ cost: 2, blockSize: 1024, parallelism: 8 })).toBe(true);
-    expect(nativeAcceptsScrypt({ cost: 2, blockSize: 1024, parallelism: 9 })).toBe(false);
-    expect(nativeAcceptsScrypt({ cost: 2, blockSize: 9999, parallelism: 16 })).toBe(false);
+    expect(nativeAcceptsScrypt({ cost: 2, blockSize: 1024, parallelism: 8 }, 32)).toBe(true);
+    expect(nativeAcceptsScrypt({ cost: 2, blockSize: 1024, parallelism: 9 }, 32)).toBe(false);
+    expect(nativeAcceptsScrypt({ cost: 2, blockSize: 9999, parallelism: 16 }, 32)).toBe(false);
   });
 
   // Pure cases only: the native scrypt is never called with parameters this large.
   it('refuses a block length (128 * r * p) past 2^31 - 1 though everything else fits', () => {
-    expect(nativeAcceptsScrypt({ cost: 2 ** 12, blockSize: 4099, parallelism: 4094 })).toBe(false);
-    expect(nativeAcceptsScrypt({ cost: 2 ** 12, blockSize: 4099, parallelism: 4093 })).toBe(true);
+    expect(nativeAcceptsScrypt({ cost: 2 ** 12, blockSize: 4099, parallelism: 4094 }, 32)).toBe(
+      false,
+    );
+
+    expect(nativeAcceptsScrypt({ cost: 2 ** 12, blockSize: 4099, parallelism: 4093 }, 32)).toBe(
+      true,
+    );
+  });
+
+  it('refuses a key above 64 bytes (Deno before 2.8) though everything else fits', () => {
+    expect(nativeAcceptsScrypt({ cost: 16, blockSize: 1, parallelism: 1 }, 64)).toBe(true);
+    expect(nativeAcceptsScrypt({ cost: 16, blockSize: 1, parallelism: 1 }, 65)).toBe(false);
+    expect(nativeAcceptsScrypt({ cost: 16, blockSize: 1, parallelism: 1 }, 128)).toBe(false);
   });
 
   it('refuses an N of 2^32 or more though everything else fits', () => {
-    expect(nativeAcceptsScrypt({ cost: 2 ** 32, blockSize: 3, parallelism: 1 })).toBe(false);
-    expect(nativeAcceptsScrypt({ cost: 2 ** 31, blockSize: 2, parallelism: 1 })).toBe(true);
+    expect(nativeAcceptsScrypt({ cost: 2 ** 32, blockSize: 3, parallelism: 1 }, 32)).toBe(false);
+    expect(nativeAcceptsScrypt({ cost: 2 ** 31, blockSize: 2, parallelism: 1 }, 32)).toBe(true);
   });
 
   it('agrees with the real native scrypt on the cases it names', async () => {
@@ -540,20 +588,25 @@ describe('scrypt: rows the native scrypt refuses for their parameters', () => {
 
     if (!native) return;
 
-    for (const parameters of [
+    for (const row of [
       { cost: 2 ** 16, blockSize: 1, parallelism: 1 },
       { cost: 2 ** 15, blockSize: 1, parallelism: 1 },
       { cost: 2 ** 14, blockSize: 8, parallelism: 1 },
       { cost: 2, blockSize: 1024, parallelism: 8 },
       { cost: 2, blockSize: 1024, parallelism: 9 },
       { cost: 2, blockSize: 9999, parallelism: 16 },
+      { cost: 2 ** 4, blockSize: 1, parallelism: 1, length: 64 },
+      { cost: 2 ** 4, blockSize: 1, parallelism: 1, length: 65 },
+      { cost: 2 ** 4, blockSize: 1, parallelism: 1, length: 128 },
     ]) {
+      const parameters = { length: 32, ...row };
+
       const refused = await new Promise<boolean>((resolve) => {
         try {
           native(
             utf8('p'),
             utf8('saltsalt'),
-            32,
+            parameters.length,
             {
               N: parameters.cost,
               r: parameters.blockSize,
@@ -567,14 +620,16 @@ describe('scrypt: rows the native scrypt refuses for their parameters', () => {
         }
       });
 
-      const accepts = nativeAcceptsScrypt(parameters);
+      const accepts = nativeAcceptsScrypt(parameters, parameters.length);
 
       // What the pre-check accepts native computes. On Node, OpenSSL refuses exactly the
-      // rest; Bun, Deno and workerd have their own rules and may compute rows the pre-check refuses.
+      // rest (keys above 64 bytes aside, which only Deno before 2.8 refuses); Bun, Deno and workerd have their own rules and may compute rows the pre-check refuses.
       expect(!accepts || !refused).toBe(true);
 
       expect(
-        (process.env['AUTH_EXPECT_RUNTIME'] ?? 'node') !== 'node' || refused === !accepts,
+        (process.env['AUTH_EXPECT_RUNTIME'] ?? 'node') !== 'node' ||
+          parameters.length > 64 ||
+          refused === !accepts,
       ).toBe(true);
     }
   });

@@ -72,6 +72,9 @@ let nativeFailed = false;
 /** What the first failure in this module instance named, kept until a verifier with a logger logs it. */
 let firstFailure: Record<string, unknown> | undefined;
 
+/** The logger most recently given to any verifier of this module instance, for a failure a verifier without one meets. */
+let latestLogger: HasherLogger | undefined;
+
 /** Set once the first failure is logged. */
 let failureLogged = false;
 
@@ -314,11 +317,12 @@ export function scryptVerifier(options?: ScryptVerifierOptions | null): LegacyHa
 
       const parsed = parse(stored);
 
-      return parsed !== undefined && !nativeAcceptsScrypt(parsed);
+      return parsed !== undefined && !nativeAcceptsScrypt(parsed, parsed.key.length);
     },
     useLogger(next) {
       logger = next;
-      logFailure(logger);
+      latestLogger = next;
+      logFailure(next);
     },
     async verify(stored, password, bound?: BoundWork) {
       const parsed = parse(stored);
@@ -328,7 +332,7 @@ export function scryptVerifier(options?: ScryptVerifierOptions | null): LegacyHa
       const input = utf8(parsed.nfkc ? password.normalize('NFKC') : password);
 
       const key = await scryptWith(
-        nativeFailed || !nativeAcceptsScrypt(parsed) ? undefined : native,
+        nativeFailed || !nativeAcceptsScrypt(parsed, parsed.key.length) ? undefined : native,
         input,
         parsed.salt,
         parsed,
@@ -344,7 +348,7 @@ export function scryptVerifier(options?: ScryptVerifierOptions | null): LegacyHa
             error: errorClassName(error),
           };
 
-          logFailure(logger);
+          logFailure(logger ?? latestLogger);
         },
       );
 
