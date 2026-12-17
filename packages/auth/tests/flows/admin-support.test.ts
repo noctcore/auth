@@ -10,6 +10,7 @@ import { requestCode } from './email-change-support';
 import { meta, NEW_PASSWORD, PASSWORD, settled, setup } from './setup';
 import { AuthConfigError, definePlugin, refuse, type PasswordResetJob } from '../../src';
 import { sha256Hex } from '../../src/crypto/hash';
+import { counterKeys } from '../../src/throttle/counter-keys';
 import { SUPPORT_MAIL_TIMEOUT_MS } from '../../src/flows/password-reset-request';
 import { recordingLogger } from '../api-keys/setup';
 import { invitationApp, SCOPE } from '../invitations/setup';
@@ -496,6 +497,32 @@ describe('the ended mark while the counter store is down', () => {
 
     return { t, session, lines, warned };
   }
+
+  it('reads the mark once more after a failed read, so a re-issue of an ended session is still rolled back', async () => {
+    const { logger, lines } = recordingLogger();
+    const t = app({ logger });
+    const { session } = await t.signedInUser();
+    const key = counterKeys.endedSession(session.id);
+    const get = t.stores.counters.get.bind(t.stores.counters);
+    let failures = 0;
+
+    // The mark support wrote, then one read of it that fails.
+    await t.stores.counters.increment(key, 60_000);
+    t.stores.counters.get = async (read) => {
+      if (read === key && failures === 0) {
+        failures += 1;
+        throw new Error('counters blip');
+      }
+
+      return get(read);
+    };
+
+    const answer = await t.auth.sessions.revokeOthers({ session, meta: meta() });
+
+    expect(failures).toBe(1);
+    expect(answer).toEqual({ ok: false, code: 'session_expired', reason: 'reissue_source_ended' });
+    expect(lines).toEqual([]);
+  });
 
   it('lets signing out the other devices go ahead: the user keeps one working session', async () => {
     const { t, session, warned } = await markUnreadable();
