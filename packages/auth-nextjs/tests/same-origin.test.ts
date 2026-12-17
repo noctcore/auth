@@ -37,4 +37,17 @@ describe('sameOriginLocation', () => {
   ])('refuses %s', (_what, path) => {
     expect(() => sameOriginLocation(request, path)).toThrow(AuthConfigError);
   });
+
+  it('refuses a result that left the request origin', () => {
+    // A request whose clone is on another origin: the check that backs the
+    // path rules, should a URL implementation ever read a path as a host.
+    const strayed = {
+      nextUrl: {
+        origin: 'https://app.example.com',
+        clone: () => new URL('https://evil.example/'),
+      },
+    } as unknown as NextRequest;
+
+    expect(() => sameOriginLocation(strayed, '/sign-in')).toThrow(AuthConfigError);
+  });
 });
