@@ -19,7 +19,7 @@
     "test": "bun run --filter '*' test && bun test ./scripts/",
     "test:integration": "bun run --filter './packages/*' test:integration && bun scripts/run-example.ts all test:integration",
     "test:mutation": "bun run --filter '@noctcore/auth' test:mutation && bun run --filter '@noctcore/auth-nextjs' test:mutation",
-    "lint": "eslint .",
+    "lint": "NODE_OPTIONS=--max-old-space-size=8192 eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "check:package": "bun scripts/check-package-shape.ts && bun scripts/check-consumer.ts",
