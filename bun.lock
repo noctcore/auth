@@ -58,9 +58,9 @@
         "@nestjs/common": "12.6.3",
         "@nestjs/core": "12.6.3",
         "@nestjs/platform-express": "12.6.3",
-        "@noctcore/auth": "^0.17.0",
-        "@noctcore/auth-drizzle": "^0.17.0",
-        "@noctcore/auth-nestjs": "^0.17.0",
+        "@noctcore/auth": "^0.18.0",
+        "@noctcore/auth-drizzle": "^0.18.0",
+        "@noctcore/auth-nestjs": "^0.18.0",
         "@node-rs/argon2": "2.2.2",
         "drizzle-orm": "0.45.4",
         "pg": "8.23.1",
@@ -84,9 +84,9 @@
       "dependencies": {
         "@fontsource-variable/manrope": "5.3.0",
         "@fontsource/dm-mono": "5.3.0",
-        "@noctcore/auth": "^0.17.0",
-        "@noctcore/auth-drizzle": "^0.17.0",
-        "@noctcore/auth-nextjs": "^0.17.0",
+        "@noctcore/auth": "^0.18.0",
+        "@noctcore/auth-drizzle": "^0.18.0",
+        "@noctcore/auth-nextjs": "^0.18.0",
         "@node-rs/argon2": "2.2.2",
         "drizzle-orm": "0.45.4",
         "next": "16.5.0",
@@ -199,7 +199,7 @@
         "auth-drizzle-check-migrations": "./dist/check-migrations-cli.js",
       },
       "dependencies": {
-        "@noctcore/auth": "0.17.0",
+        "@noctcore/auth": "0.18.0",
       },
       "devDependencies": {
         "@types/node": "^22.20.7",
@@ -221,7 +221,7 @@
       "name": "@noctcore/auth-nestjs",
       "version": "0.18.0",
       "dependencies": {
-        "@noctcore/auth": "0.17.0",
+        "@noctcore/auth": "0.18.0",
       },
       "devDependencies": {
         "@nestjs/common": "12.6.3",
