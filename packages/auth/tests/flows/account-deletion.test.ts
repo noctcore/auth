@@ -5,41 +5,10 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { AccountStepError, AuthConfigError, type AccountDeletionJob } from '../../src';
 import { KEYED_HASH_PURPOSE, TOKEN_PURPOSE } from '../../src/crypto/purposes';
+import { cancelToken, graceApp } from './deletion-setup';
 import { meta, PASSWORD, setup } from './setup';
 
 const ACTOR = 'support-7';
-const tokenIn = (url: string | undefined) => (url ?? '').split('#')[1] ?? '';
-
-/** An app with a grace period of 7 days, recording the jobs it schedules. */
-function graceApp(overrides: Parameters<typeof setup>[0] = {}) {
-  const jobs: AccountDeletionJob[] = [];
-
-  const t = setup({
-    accounts: {
-      deletion: {
-        gracePeriod: '7d',
-        schedule: async (job) => {
-          jobs.push(job);
-        },
-      },
-    },
-    urls: {
-      resetPassword: (token) => `https://app.example/reset#${token}`,
-      verifyEmail: (token) => `https://app.example/verify#${token}`,
-      confirmEmailChange: (token) => `https://app.example/email/confirm#${token}`,
-      revertEmailChange: (token) => `https://app.example/email/revert#${token}`,
-      cancelAccountDeletion: (token) => `https://app.example/account/keep#${token}`,
-    },
-    ...overrides,
-  });
-
-  return { ...t, jobs };
-}
-
-const cancelToken = (t: ReturnType<typeof graceApp>) =>
-  tokenIn(
-    (t.mailer.last('account-deletion-requested') as { cancelUrl?: string } | undefined)?.cancelUrl,
-  );
 
 describe('accounts.delete', () => {
   it('erases the sessions, every token and the user row, and frees the address', async () => {
