@@ -20,7 +20,7 @@ import { assertList } from '../shared/config-checks';
 import { isBytes } from '../shared/bytes';
 import { AuthConfigError } from '../shared/errors';
 
-const MIN_SECRET_BYTES = 32;
+export const MIN_SECRET_BYTES = 32;
 
 /** A secret as configured: bytes, or a string taken as its UTF-8 bytes. */
 export type SecretInput = Uint8Array | string;

@@ -157,9 +157,11 @@ DEVICE_CLOCK_SKEW_MS
 DEVICE_POLL_ERRORS
 INTERNAL_CODE
 MAIL_EVENTS
+NOT_FOR_PRODUCTION
 NO_STORE
 NO_SUCH_USER_ID
 OneTimeTokens
+PRODUCTION_CHECKS
 RESULT_CODES
 SessionManager
 TOKEN_BYTES
@@ -169,9 +171,11 @@ accountKey
 adoptLegacySessions
 appendSetCookie
 assertExactOrigins
+assertProductionReady
 bindCsrfToSession
 canonicalIp
 checkPasswordPolicy
+checkProduction
 clearsSessionCookie
 clientIp
 createAuth
@@ -196,14 +200,18 @@ isSafeMethod
 isTokenShape
 isTrustedAddress
 markNoStore
+markNotForProduction
 maskIp
 messageFor
 noopMetrics
 normalizeEmail
 normalizePassword
+notForProductionReason
 ok
 parseCookieHeader
 parseTrustProxy
+productionCheckDocs
+productionCheckOnBoot
 pwnedPasswords
 randomBytes
 rateLimitIpKey
@@ -276,6 +284,7 @@ ApiKeyStore [interface]
     touchLastUsed(id: string, at: number, staleBefore: number): Promise<boolean>
 appendSetCookie [function]: (res: SetCookieTarget, spec: CookieSpec) => void
 assertExactOrigins [function]: (origins: readonly string[], option: string) => readonly string[]
+assertProductionReady [function]: (source: ProductionSource, options?: ProductionAssertOptions) => readonly ProductionFinding[]
 AttributeSchema [interface]<A>
     parse(value: unknown): A
 AuditSink [interface]
@@ -379,6 +388,7 @@ CaptchaVerifier [interface]
 ChangedEmail [interface]<A>
     readonly session: IssuedSession<A>
 checkPasswordPolicy [function]: (password: string, policy?: PasswordPolicy) => PasswordPolicyVerdict
+checkProduction [function]: (source: ProductionSource, options?: ProductionCheckOptions) => readonly ProductionFinding[]
 clearsSessionCookie [function]: (result: AuthResult<unknown>) => boolean
 clientIp [function]: (input: { remoteAddress: string | undefined; forwardedFor?: string | readonly string[] | null | undefined; trustedHops: TrustedHops; trustedHeader?: string | readonly string[] | null | undefined; }) => string | undefined
 Clock [interface]
@@ -592,6 +602,7 @@ MailRequestMeta [interface]
     readonly userAgent?: string
 MailTemplates [type] = { readonly [T in MailEventType]: { readonly subject: string; readonly body: string; }; }
 markNoStore [function]: (headers: Headers) => void
+markNotForProduction [function]: <T extends object>(value: T, reason: string) => T
 maskIp [function]: (ip: string) => string
 MembershipStore [interface]
     addMember(member: StoredMember): Promise<boolean>
@@ -631,6 +642,10 @@ NoStoreTarget [interface]
     removeHeader?(name: string): unknown
     setHeader(name: string, value: string | string[]): unknown
     writeHead?(statusCode: number, ...rest: unknown[]): unknown
+NOT_FOR_PRODUCTION [const]: typeof NOT_FOR_PRODUCTION
+NotForProduction [interface]
+    readonly [NOT_FOR_PRODUCTION]: string
+notForProductionReason [function]: (value: unknown) => string | undefined
 ok [function]: { <T>(value: T): AuthSuccess<T>; (): AuthSuccess<void>; }
 OneTimeTokens [class]
     (new) (store: TokenStore, clock: Clock, random: RandomSource, secret: Uint8Array | readonly Uint8Array[] | undefined): OneTimeTokens
@@ -726,6 +741,36 @@ PluginContext [interface]<U extends AuthUser, A>
     sessionHandle(sessionId: string): string
     verifyPassword(passwordHash: string | null | undefined, password: string): Promise<boolean>
 PluginFlows [type]<P extends readonly AuthPlugin[]> = UnionToIntersection<P[number] extends infer Plugin ? Plugin extends AuthPlugin<infer Id, infer F> ? { readonly [K in Id]: F; } : never : never>
+PRODUCTION_CHECKS [const]: Readonly<Record<ProductionCheckId, ProductionCheckEntry>>
+ProductionAssertOptions [interface]
+    readonly accept?: readonly ProductionCheckId[] | undefined
+    readonly csrf?: ProductionCsrfInput | undefined
+    readonly nodeEnv?: string | undefined
+    readonly trustedHops?: TrustedHops | undefined
+productionCheckDocs [function]: (id: ProductionCheckId) => string
+ProductionCheckEntry [interface]
+    readonly expects: string
+    readonly severity: ProductionSeverity
+ProductionCheckId [type] = 'auth-source' | 'cookie-secure' | 'trusted-hops' | 'csrf-origins' | 'secret' | 'previous-secret' | 'secret-distinct' | 'user-store' | 'session-store' | 'token-store' | 'throttle-store' | 'password-hasher' | 'mailer' | 'breach-check' | 'audit-sink'
+ProductionCheckLogger [interface]
+    error(message: string, context?: Record<string, unknown>): void
+    warn?(message: string, context?: Record<string, unknown>): void
+productionCheckOnBoot [function]: (source: ProductionSource, setting: ProductionCheckSetting | undefined, options: ProductionCheckOptions & { readonly logger: ProductionCheckLogger; readonly nodeEnv?: string | undefined; }) => readonly ProductionFinding[]
+ProductionCheckOptions [interface]
+    readonly csrf?: ProductionCsrfInput | undefined
+    readonly trustedHops?: TrustedHops | undefined
+ProductionCheckSetting [type] = boolean | { readonly accept?: readonly ProductionCheckId[] | undefined; }
+ProductionCsrfInput [interface]
+    readonly allowedOrigins?: readonly string[] | undefined
+    readonly crossSiteOrigins?: readonly string[] | undefined
+    readonly secrets?: readonly (string | Uint8Array)[] | undefined
+ProductionFinding [interface]
+    readonly docs: string
+    readonly id: ProductionCheckId
+    readonly message: string
+    readonly severity: ProductionSeverity
+ProductionSeverity [type] = 'error' | 'warning'
+ProductionSource [type] = object
 ProviderAccountStore [interface]
     find(provider: string, subject: string): Promise<StoredProviderAccount | null>
     link(account: StoredProviderAccount): Promise<boolean>

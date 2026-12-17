@@ -8,6 +8,7 @@ import type { RecognisingHasher } from '../password/hasher';
 import type { AuditSink, AuthEvent } from '../ports/audit';
 import type { Clock } from '../ports/clock';
 import type { AuthMailEvent, Mailer } from '../ports/mail';
+import { markNotForProduction } from '../ports/production';
 import type { RequestMeta } from '../shared/meta';
 
 export interface ManualClock extends Clock {
@@ -38,21 +39,24 @@ export interface RecordingMailer extends Mailer {
 export function recordingMailer(): RecordingMailer {
   const sent: AuthMailEvent[] = [];
 
-  return {
-    sent,
-    async send(event) {
-      sent.push(event);
-    },
-    last(type) {
-      for (let i = sent.length - 1; i >= 0; i--) {
-        const event = sent[i];
+  return markNotForProduction<RecordingMailer>(
+    {
+      sent,
+      async send(event) {
+        sent.push(event);
+      },
+      last(type) {
+        for (let i = sent.length - 1; i >= 0; i--) {
+          const event = sent[i];
 
-        if (event?.type === type) return event as never;
-      }
+          if (event?.type === type) return event as never;
+        }
 
-      return undefined;
+        return undefined;
+      },
     },
-  };
+    'a recording mailer: it keeps mail in memory and delivers none',
+  );
 }
 
 export interface RecordingAudit extends AuditSink {
@@ -63,13 +67,16 @@ export interface RecordingAudit extends AuditSink {
 export function recordingAudit(): RecordingAudit {
   const events: Array<AuthEvent & { meta?: RequestMeta | undefined }> = [];
 
-  return {
-    events,
-    async emit(event, meta) {
-      events.push({ ...event, meta });
+  return markNotForProduction<RecordingAudit>(
+    {
+      events,
+      async emit(event, meta) {
+        events.push({ ...event, meta });
+      },
+      types: () => events.map((e) => e.type),
     },
-    types: () => events.map((e) => e.type),
-  };
+    'a recording audit sink: it keeps events in memory only',
+  );
 }
 
 /**
@@ -79,15 +86,18 @@ export function recordingAudit(): RecordingAudit {
 export function plainHasher(version = 1): RecognisingHasher {
   const prefix = `plain$v${version}$`;
 
-  return {
-    hash: async (password) => `${prefix}${sha256Hex(password)}`,
-    verify: async (hash, password) => {
-      const at = hash.lastIndexOf('$');
+  return markNotForProduction<RecognisingHasher>(
+    {
+      hash: async (password) => `${prefix}${sha256Hex(password)}`,
+      verify: async (hash, password) => {
+        const at = hash.lastIndexOf('$');
 
-      return at > 0 && hash.slice(at + 1) === sha256Hex(password);
+        return at > 0 && hash.slice(at + 1) === sha256Hex(password);
+      },
+      needsRehash: (hash) => !hash.startsWith(prefix),
+      // Any version of this fake, so a parameter change is still its own format.
+      recognises: (hash) => /^plain\$v\d+\$[0-9a-f]{64}$/u.test(hash),
     },
-    needsRehash: (hash) => !hash.startsWith(prefix),
-    // Any version of this fake, so a parameter change is still its own format.
-    recognises: (hash) => /^plain\$v\d+\$[0-9a-f]{64}$/u.test(hash),
-  };
+    'a plain SHA-256 test hasher, not a password hash',
+  );
 }
