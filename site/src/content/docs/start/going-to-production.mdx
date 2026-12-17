@@ -35,7 +35,7 @@ A line the code can see at run time ends with the id of its production check, wh
 
 ## Stores
 
-- **Durable stores, never the in-memory ones.** The in-memory stores of `@noctcore/auth/testing` keep nothing across a restart and share nothing between processes. Prevents: a deploy or a second instance handing an attacker a fresh guessing budget, and every restart signing users out and losing their accounts and reset links. [Pick your stack](/auth/start/choose-a-stack/). Checks: [`user-store`](#check-user-store), [`session-store`](#check-session-store), [`token-store`](#check-token-store), [`throttle-store`](#check-throttle-store).
+- **Durable stores, never the in-memory ones, for the core and for every plugin.** The in-memory stores of `@noctcore/auth/testing` keep nothing across a restart and share nothing between processes. Prevents: a deploy or a second instance handing an attacker a fresh guessing budget, and every restart signing users out and losing their accounts and reset links. [Pick your stack](/auth/start/choose-a-stack/). Checks: [`user-store`](#check-user-store), [`session-store`](#check-session-store), [`token-store`](#check-token-store), [`throttle-store`](#check-throttle-store), [`plugin-store`](#check-plugin-store).
 - **A bounded Redis client (short timeouts and a per-command limit, as in the Getting started sample; the [node server guide](/auth/build/node-server/) client also turns the offline queue off and waits for Redis at startup), with `maxmemory-policy noeviction`.** Prevents: an outage hanging requests for over a minute, and an evicting Redis dropping a lockout counter (a free budget for the attacker) or a revocation epoch (a signed-out session valid again). [The Redis package](https://github.com/noctcore/auth/tree/main/packages/auth-redis#run-redis-with-noeviction).
 - **Persistence for account data kept in Redis.** The two-factor factor and recovery codes and the membership rows have no TTL: keep them only on a Redis with persistence (AOF), or put them in PostgreSQL. Prevents: a restart silently removing a user's second factor or an owner's seat. [Pick your stack: which store each plugin needs](/auth/start/choose-a-stack/#3-which-store-each-plugin-needs).
 - **You know what each store does when it is down.** A store that cannot answer never reads as signed in, and your app decides what its users see. Prevents: a catch-all that carries on as signed in, or an outage nobody planned for. [When a store is down](/auth/learn/when-a-store-is-down/).
@@ -54,9 +54,15 @@ A line the code can see at run time ends with the id of its production check, wh
 
 ## Check it at startup
 
-`checkProduction(auth, options)` from `@noctcore/auth` reports every line above that ends with a check id, as findings with an `id`, a `severity` (`error` or `warning`), a `message` and a `docs` link to the row below. Pass the `createAuth(...)` result (or the config you gave it), plus what your request handling holds: `trustedHops` (`0` when no proxy sits in front of the app) and the CSRF `allowedOrigins`, `crossSiteOrigins` and `secrets`. A setting it cannot read becomes a finding rather than an exception, and no message contains a secret value.
+`checkProduction(auth, options)` from `@noctcore/auth` reports what the code can see of each line above that ends with a check id, as findings with an `id`, a `severity` (`error` or `warning`), a `message` and a `docs` link to the row below. Pass the `createAuth(...)` result (or the config you gave it), plus what your request handling holds: `trustedHops` (`0` when no proxy sits in front of the app) and the CSRF `allowedOrigins`, `crossSiteOrigins` and `secrets` (an empty list when the app signs no CSRF token). A setting it cannot read becomes a finding rather than an exception, and no message contains a secret value.
 
-`assertProductionReady(auth, { ...options, accept })` is the boot assertion, and it is opt-in: when `NODE_ENV` is `production` it throws on every error-level finding whose id you have not listed in `accept`, naming each one with its link; elsewhere it only returns the findings. Warnings never stop a start. Accept a finding by id only for a reason you can state, never to get past it.
+What the code can see is less than the line asks for:
+
+- `trusted-hops` checks that `trustedHops` is set and well formed. It cannot tell whether the count matches the proxies you run: test that from outside, as the line says.
+- `mailer` judges the mailer only by its marker. A mailer that does not enqueue, has no timeout or sits on a queue that never retries passes.
+- The store, hasher, mailer and audit checks read "durable" as "not marked not for production". The in-memory stores, the recording mailer and audit sink and the plain hasher of `@noctcore/auth/testing` carry the marker, and an object spread keeps it. A wrapper that builds a new object around one of them (a proxy class, a decorator that copies its methods) hides it: mark the wrapper too, with `markNotForProduction(value, reason)`, as you would your own stand-in (a mailer that writes to stdout, say). A plugin's stores are read from what the plugin declares; every plugin of the package declares its `store`.
+
+`assertProductionReady(auth, { ...options, accept })` is the boot assertion, and it is opt-in: when `NODE_ENV` is `production` it throws on every error-level finding whose id you have not listed in `accept`, naming each one with its link; elsewhere it only returns the findings. Warnings never stop a start. Accept a finding by id only for a reason you can state, never to get past it. Where the environment cannot be read (Deno without `--allow-env`), `NODE_ENV` reads as unset and nothing is asserted.
 
 ```ts
 const findings = assertProductionReady(auth, {
@@ -65,9 +71,7 @@ const findings = assertProductionReady(auth, {
 });
 ```
 
-The NestJS module, the Next.js adapter and the tRPC adapter run it on boot with their own `trustedHops` and `csrf` settings, through their `productionCheck` option. Left out, in production they log each finding through your `logger` and start. `productionCheck: true` (or `{ accept: [...] }`) turns on the assertion, and `false` skips the check. On Next.js, `next build` runs with `NODE_ENV` set to `production` and can import the module that creates the adapter, so once the assertion is on the build needs the production settings too.
-
-The stores, mailer, hasher and audit checks read a marker the implementation carries, never a class name: the in-memory stores, the recording mailer and audit sink and the plain hasher of `@noctcore/auth/testing` carry it. Mark your own stand-in (a mailer that writes to stdout, say) with `markNotForProduction(value, reason)` so the check reports it too.
+The NestJS module, the Next.js adapter and the tRPC adapter run it on boot with their own `trustedHops` and `csrf` settings, through their `productionCheck` option. Left out, in production they log each finding through the `logger` you gave `createAuth` and start. The default logger drops everything, so without a `logger` of your own the default mode shows nothing: pass one, or turn the assertion on. `productionCheck: true` (or `{ accept: [...] }`) turns on the assertion, and `false` skips the check. On Next.js, `next build` runs with `NODE_ENV` set to `production` and can import the module that creates the adapter, so once the assertion is on the build needs the production settings too.
 
 {/* Rows from site/src/components/reference/production-check-table.ts, checked by site/scripts/production-checks.test.ts. */}
 
@@ -84,6 +88,7 @@ The stores, mailer, hasher and audit checks read a marker the implementation car
 | <a id="check-session-store"></a>`session-store` | error | `stores.sessions` is set and not marked not for production (an in-memory store). Checklist: [Stores](#stores). |
 | <a id="check-token-store"></a>`token-store` | error | `stores.tokens` is set and not marked not for production (an in-memory store). Checklist: [Stores](#stores). |
 | <a id="check-throttle-store"></a>`throttle-store` | error | `stores.counters` is set and not marked not for production (an in-memory store). Checklist: [Stores](#stores). |
+| <a id="check-plugin-store"></a>`plugin-store` | error | Each store a plugin declares (`twoFactor`, `apiKeys`, `deviceCode`, `invitations`, `membership`, `oauth`) is set and not marked not for production. Checklist: [Stores](#stores). |
 | <a id="check-password-hasher"></a>`password-hasher` | error | `password.hasher` is set and not marked not for production (the plain test hasher). Checklist: [Passwords and abuse limits](#passwords-and-abuse-limits). |
 | <a id="check-mailer"></a>`mailer` | error | `mailer` is set and not marked not for production (a console or recording mailer). Checklist: [Mail and background work](#mail-and-background-work). |
 | <a id="check-breach-check"></a>`breach-check` | warning | `password.breachCheck` is a checker, such as `pwnedPasswords()`. Checklist: [Passwords and abuse limits](#passwords-and-abuse-limits). |
