@@ -4,7 +4,7 @@
 // before anything is written for a plugin store that cannot erase.
 import { describe, expect, it } from 'vitest';
 
-import type { AccountStepError} from '../../src';
+import type { AccountStepError } from '../../src';
 import { AuthConfigError } from '../../src';
 import { MemoryInvitationStore, MemoryMembershipStore } from '../../src/testing';
 import { apiKeyApp } from '../api-keys/setup';
