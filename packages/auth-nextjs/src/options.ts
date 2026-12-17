@@ -6,6 +6,8 @@
  */
 import {
   AuthConfigError,
+  productionCheckOnBoot,
+  type ProductionCheckSetting,
   resolveCsrfSettings,
   resolveSameSite,
   type AuthResult,
@@ -123,6 +125,15 @@ export interface NextAuthOptions<U extends AuthUser = AuthUser, A = unknown> {
   readonly trustedHops: number;
   readonly csrf: NextCsrfOptions;
   /**
+   * The production readiness check (`checkProduction` in the core), run at
+   * boot when \`NODE_ENV\` is \`production\`. Left out, its findings are
+   * logged through the auth's logger and the app starts. \`true\` or
+   * \`{ accept: [...] }\` turns on the boot assertion: an error-level finding
+   * whose id is not in \`accept\` stops the start with a message naming it.
+   * \`false\` skips the check. See "Going to production" in the docs.
+   */
+  readonly productionCheck?: ProductionCheckSetting;
+  /**
    * The user's roles, for `requireRole` and the `role` guard option. Called
    * with the user just loaded from the store, so a role change takes effect
    * on the next request.
@@ -186,6 +197,13 @@ export function resolveOptions<U extends AuthUser, A>(
   const cookie: SessionCookieConfig = { ...auth.context.cookie, secure };
 
   if (typeof cookie.sameSite !== 'function') resolveSameSite(cookie, undefined);
+
+  // After the settings above are checked, so a broken one is refused by name first.
+  productionCheckOnBoot(auth, options.productionCheck, {
+    trustedHops,
+    csrf,
+    logger: auth.context.logger,
+  });
 
   return {
     auth,

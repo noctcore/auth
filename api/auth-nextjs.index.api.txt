@@ -68,6 +68,7 @@ NextAuthCore [interface]<U extends AuthUser = AuthUser, A = unknown>
 NextAuthOptions [interface]<U extends AuthUser = AuthUser, A = unknown>
     readonly auth: NextAuthCore<U, A>
     readonly csrf: NextCsrfOptions
+    readonly productionCheck?: ProductionCheckSetting
     readonly roles?: (user: U) => readonly string[] | Promise<readonly string[]>
     readonly trustedHops: number
 NextCsrfOptions [interface]

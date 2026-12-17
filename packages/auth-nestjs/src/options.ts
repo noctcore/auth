@@ -6,6 +6,8 @@
 import type { IncomingHttpHeaders } from 'node:http';
 import {
   AuthConfigError,
+  productionCheckOnBoot,
+  type ProductionCheckSetting,
   resolveCsrfSettings,
   resolveSameSite,
   type AuthResult,
@@ -122,6 +124,15 @@ export interface AuthModuleOptions<U extends AuthUser = AuthUser> {
    */
   readonly roles?: (user: U) => readonly string[] | Promise<readonly string[]>;
   /**
+   * The production readiness check (`checkProduction` in the core), run at
+   * boot when \`NODE_ENV\` is \`production\`. Left out, its findings are
+   * logged through the auth's logger and the app starts. \`true\` or
+   * \`{ accept: [...] }\` turns on the boot assertion: an error-level finding
+   * whose id is not in \`accept\` stops the start with a message naming it.
+   * \`false\` skips the check. See "Going to production" in the docs.
+   */
+  readonly productionCheck?: ProductionCheckSetting;
+  /**
    * How long shutdown waits for background work (mail sends) before it gives
    * up, logs what it left running and lets the app close. Default `'10s'`.
    */
@@ -215,6 +226,13 @@ export function resolveOptions<U extends AuthUser>(options: AuthModuleOptions<U>
   const cookie: SessionCookieConfig = { ...auth.context.cookie, secure };
 
   if (typeof cookie.sameSite !== 'function') resolveSameSite(cookie, undefined);
+
+  // After the settings above are checked, so a broken one is refused by name first.
+  productionCheckOnBoot(auth, options.productionCheck, {
+    trustedHops: hops,
+    csrf,
+    logger: auth.context.logger,
+  });
 
   return {
     auth,
