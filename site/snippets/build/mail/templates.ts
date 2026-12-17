@@ -127,6 +127,13 @@ export function renderAuthMail(event: AuthMailEvent): OutgoingMail {
         text: `You were invited to join. Accept before ${event.expiresAt.toISOString()}: ${event.url}`,
       };
 
+    case 'account-deletion-requested':
+      return {
+        to: event.to,
+        subject: 'Your account will be deleted',
+        text: `Your account is closed and will be deleted at ${event.deleteAt.toISOString()}. To keep it, open this link before then: ${event.cancelUrl}`,
+      };
+
     default: {
       const unhandled: never = event;
 

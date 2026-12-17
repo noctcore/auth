@@ -19,6 +19,7 @@ Each page covers one concept: what goes wrong, the attack, the rule the package 
 - [CSRF](/auth/learn/csrf/)
 - [Second factors](/auth/learn/second-factors/)
 - [Invitations](/auth/learn/invitations/)
+- [Erasure and audit trails](/auth/learn/erasure-and-audit-trails/)
 - [Account linking](/auth/learn/account-linking/)
 - [Open redirects](/auth/learn/open-redirects/)
 - [API keys](/auth/learn/api-keys/)

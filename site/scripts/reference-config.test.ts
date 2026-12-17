@@ -64,6 +64,8 @@ const idleTimeout = idleDefaults?.[2] ?? '';
 const maxPerUser = num(SESSION, /options\.maxPerUser === undefined \? (\d+)/u);
 
 const SETTINGS = 'auth/src/flows/resolve-settings.ts';
+// The shortest grace period an account deletion accepts, in hours.
+const minDeletionGraceHours = num(SETTINGS, /const MIN_DELETION_GRACE_HOURS = (\d+);/u);
 const setting = (pattern: string) => read(SETTINGS, new RegExp(pattern, 'u'));
 const freshAuthAge = setting(`freshAuthAge,\\s*'(\\w+)'`);
 const digits = Number(readAll(SETTINGS, /\.digits \?\? (\d+)/u, 3));
@@ -101,9 +103,10 @@ const defaultPolicy = read(
 
 const THROTTLE = 'auth/src/throttle/throttle.ts';
 function windowRule(name: string): string {
-  const match = new RegExp(`windowRule\\(name\\('${name}'\\), options\\.${name}, (\\d+), '(\\w+)'\\)`, 'u').exec(
-    source(THROTTLE),
-  );
+  const match = new RegExp(
+    `windowRule\\(name\\('${name}'\\), options\\.${name}, (\\d+), '(\\w+)'\\)`,
+    'u',
+  ).exec(source(THROTTLE));
 
   expect(match).not.toBeNull();
 
@@ -169,9 +172,10 @@ const touchDefault = (path: string) =>
 const KEYS = 'auth/src/plugins/api-keys/options.ts';
 const keyDefault = (name: string) => read(KEYS, new RegExp(`options\\.${name},\\s*'(\\w+)'`, 'u'));
 function keyRule(name: string): string {
-  const match = new RegExp(`options\\.${name} \\?\\? \\{ limit: (\\d+), window: '(\\w+)' \\}`, 'u').exec(
-    source(KEYS),
-  );
+  const match = new RegExp(
+    `options\\.${name} \\?\\? \\{ limit: (\\d+), window: '(\\w+)' \\}`,
+    'u',
+  ).exec(source(KEYS));
 
   expect(match).not.toBeNull();
 
@@ -179,24 +183,27 @@ function keyRule(name: string): string {
 }
 const keyPrefix = /const PREFIX = \/\^\[a-z\]\[a-z0-9\]\{(\d+),(\d+)\}\$\/u;/u.exec(source(KEYS));
 const keyScope = /const SCOPE = \/\^\[a-z0-9:\._-\]\{(\d+),(\d+)\}\$\/u;/u.exec(source(KEYS));
-const keyGrantMaxMinutes = Number(
-  read(KEYS, /MAX_GRANT_TTL_MS = (\d+) \* 60_000;/u),
-);
+const keyGrantMaxMinutes = Number(read(KEYS, /MAX_GRANT_TTL_MS = (\d+) \* 60_000;/u));
 
 const DEVICE = 'auth/src/plugins/device-code/options.ts';
-const deviceDefault = (name: string) => read(DEVICE, new RegExp(`options\\.${name},\\s*'(\\w+)'`, 'u'));
+const deviceDefault = (name: string) =>
+  read(DEVICE, new RegExp(`options\\.${name},\\s*'(\\w+)'`, 'u'));
 function deviceRule(name: string): string {
-  const match = new RegExp(`options\\.${name} \\?\\? \\{ limit: (\\d+), window: '(\\w+)' \\}`, 'u').exec(
-    source(DEVICE),
-  );
+  const match = new RegExp(
+    `options\\.${name} \\?\\? \\{ limit: (\\d+), window: '(\\w+)' \\}`,
+    'u',
+  ).exec(source(DEVICE));
 
   expect(match).not.toBeNull();
 
   return rule(Number(match?.[1]), match?.[2] ?? '');
 }
 const deviceMaxTtlMinutes = Number(read(DEVICE, /MAX_TTL_MS = (\d+) \* 60_000;/u));
-const deviceIntervalRange = /intervalMs < ([\d_]+) \|\| intervalMs > ([\d_]+)/u.exec(source(DEVICE));
-const deviceClientId = Number(read(DEVICE, /const CLIENT_ID = \/\^\[a-z0-9\]\[a-z0-9\._-\]\{0,(\d+)\}\$\/u;/u)) + 1;
+const deviceIntervalRange = /intervalMs < ([\d_]+) \|\| intervalMs > ([\d_]+)/u.exec(
+  source(DEVICE),
+);
+const deviceClientId =
+  Number(read(DEVICE, /const CLIENT_ID = \/\^\[a-z0-9\]\[a-z0-9\._-\]\{0,(\d+)\}\$\/u;/u)) + 1;
 const deviceClientName = Number(read(DEVICE, /name\.length > (\d+)/u));
 
 // What create-auth.ts falls back to for each collaborator.
@@ -263,6 +270,11 @@ const EXPECTED: Record<string, Record<string, string>> = {
   email: { 'email-normalize': str(defaultPolicy), 'email-domainpolicy': 'none' },
   accounts: {
     'accounts-revealdisabled': revealDisabledOff ? lit(false) : 'not read from the source',
+    'accounts-deletion-graceperiod': 'none',
+    'accounts-deletion-schedule': 'none',
+    'accounts-deletion-tombstone': lit(
+      setting('tombstone: config\\.accounts\\?\\.deletion\\?\\.tombstone \\?\\? (\\w+)'),
+    ),
   },
   registration: {
     'registration-revealexisting': lit(setting('revealExisting \\?\\? (\\w+)')),
@@ -301,6 +313,7 @@ const EXPECTED: Record<string, Record<string, string>> = {
     'urls-resetpassword': 'none',
     'urls-confirmemailchange': 'none',
     'urls-revertemailchange': 'none',
+    'urls-cancelaccountdeletion': 'none',
   },
   lockout: {
     'throttle-lockout-peraccountip': windowRule('perAccountIp'),
@@ -350,8 +363,12 @@ const EXPECTED: Record<string, Record<string, string>> = {
     'apikeys-permits': 'required',
     'apikeys-isactive': /apiKeys: isActive is required/u.test(source(KEYS)) ? 'required' : '',
     'apikeys-maxttl': str(keyDefault('maxTtl')),
-    'apikeys-allownonexpiring':
-      read(KEYS, /allowNonExpiring: (allowNonExpiring === NON_EXPIRING_OPT_IN),/u) ? 'off' : '',
+    'apikeys-allownonexpiring': read(
+      KEYS,
+      /allowNonExpiring: (allowNonExpiring === NON_EXPIRING_OPT_IN),/u,
+    )
+      ? 'off'
+      : '',
     'apikeys-revokewithsessions': `\`[${[...read(KEYS, /export const DEFAULT_REVOKE_WITH_SESSIONS[^=]*= \[([^\]]+)\]/u).matchAll(/'([\w-]+)'/gu)].map((m) => `'${m[1]}'`).join(', ')}]\``,
     'apikeys-lastusedinterval': str(keyDefault('lastUsedInterval')),
     'apikeys-perip': keyRule('perIp'),
@@ -365,7 +382,9 @@ const EXPECTED: Record<string, Record<string, string>> = {
     'devicecode-verificationuri': 'required',
     'devicecode-clients': 'required',
     'devicecode-credential': 'required',
-    'devicecode-scopes': /scopes = resolveScopes\(options\.scopes\)/u.test(source(DEVICE)) ? 'none' : '',
+    'devicecode-scopes': /scopes = resolveScopes\(options\.scopes\)/u.test(source(DEVICE))
+      ? 'none'
+      : '',
     'devicecode-ttl': str(deviceDefault('ttl')),
     'devicecode-interval': str(deviceDefault('interval')),
     'devicecode-locate': /locate: options\.locate \?\? null/u.test(source(DEVICE)) ? 'none' : '',
@@ -494,6 +513,7 @@ const DOES_FACTS: Record<string, readonly string[]> = {
   'session-remembermettl': [`At most ${cookieCeilingDays} days and`],
   'throttle-lockout-devicemaxage': [`At most ${cookieCeilingDays} days,`],
   secret: [`at least ${minSecretBytes} bytes`],
+  'accounts-deletion-graceperiod': [`At least \`${minDeletionGraceHours}h\``],
   previoussecret: [`at least ${minSecretBytes} bytes`],
   'password-policy-minlength': [`below ${minConfigurableLength} is refused`],
   'emailverification-ttl': [`a ${TOKEN_BYTES}-byte link`],
@@ -505,7 +525,9 @@ const DOES_FACTS: Record<string, readonly string[]> = {
   'throttle-ipv6prefix': ['IPv6', `from ${minIpv6Prefix} to ${maxIpv6Prefix}`],
   'argon2id-timecost': [`OWASP's ${owaspTimeCost} at this memory`],
   'adoptlegacysessions-take': ['SHA-256'],
-  'apikeys-prefix': [`${Number(keyPrefix?.[1]) + 1} to ${Number(keyPrefix?.[2]) + 1} lowercase letters`],
+  'apikeys-prefix': [
+    `${Number(keyPrefix?.[1]) + 1} to ${Number(keyPrefix?.[2]) + 1} lowercase letters`,
+  ],
   'apikeys-scopes': [`each ${keyScope?.[1]} to ${keyScope?.[2]} characters`],
   'apikeys-grantttl': [`at most ${keyGrantMaxMinutes} minutes`],
   'devicecode-clients': [

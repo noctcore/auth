@@ -157,7 +157,7 @@ export const password: readonly ConfigRow[] = [
     key: 'password.breachCheckAtLogin',
     type: 'boolean',
     default: '`false`',
-    does: 'Also check a password that proved correct at login, off the response path: a breached one still signs in and writes `password.breached_at_login`; the first such login per stored password hash in a year runs the `onBreachedPassword` hooks and mails the owner. The only check that uses the checker\'s cache. Needs `breachCheck`.',
+    does: "Also check a password that proved correct at login, off the response path: a breached one still signs in and writes `password.breached_at_login`; the first such login per stored password hash in a year runs the `onBreachedPassword` hooks and mails the owner. The only check that uses the checker's cache. Needs `breachCheck`.",
   },
 ];
 
@@ -168,7 +168,12 @@ export const pwnedPasswordsOptions: readonly ConfigRow[] = [
     default: '`3000`',
     does: 'How long to wait for the range API, in milliseconds.',
   },
-  { key: 'fetch', type: 'typeof fetch', default: 'global `fetch`', does: 'The fetch to call it with.' },
+  {
+    key: 'fetch',
+    type: 'typeof fetch',
+    default: 'global `fetch`',
+    does: 'The fetch to call it with.',
+  },
   {
     key: 'userAgent',
     type: 'string',
@@ -187,7 +192,12 @@ export const pwnedPasswordsOptions: readonly ConfigRow[] = [
     default: 'none',
     does: 'Called with every outcome, to log or count it. Not awaited.',
   },
-  { key: 'logger', type: 'Logger', default: 'silent', does: 'Where a throw from `onResult` is reported.' },
+  {
+    key: 'logger',
+    type: 'Logger',
+    default: 'silent',
+    does: 'Where a throw from `onResult` is reported.',
+  },
   {
     key: 'cache',
     type: '{ ttlMs?, maxEntries? } | false',
@@ -206,7 +216,12 @@ export const pwnedPasswordsOptions: readonly ConfigRow[] = [
     default: '`256`',
     does: "The most prefixes kept; the oldest goes first. Each holds that prefix's listed suffixes.",
   },
-  { key: 'clock', type: 'Clock', default: 'the system clock', does: 'What the cache reads the time from.' },
+  {
+    key: 'clock',
+    type: 'Clock',
+    default: 'the system clock',
+    does: 'What the cache reads the time from.',
+  },
 ];
 
 export const session: readonly ConfigRow[] = [
@@ -220,7 +235,7 @@ export const session: readonly ConfigRow[] = [
     key: 'session.rememberMeTtl',
     type: 'Duration',
     default: "`'30d'`",
-    does: "The absolute lifetime with \"remember me\". At most 400 days and the session store's `maxSessionTtlMs`.",
+    does: 'The absolute lifetime with "remember me". At most 400 days and the session store\'s `maxSessionTtlMs`.',
   },
   {
     key: 'session.idleTimeout',
@@ -232,7 +247,7 @@ export const session: readonly ConfigRow[] = [
     key: 'session.touchInterval',
     type: 'Duration',
     default: "`'60s'`",
-    does: 'Last-active is written at most this often, and only for a request that counts as activity (see the adapters\' `touch` option). Must be shorter than the idle timeout: a fixed one is checked at startup, the value of an `idleTimeout` function at each sign-in.',
+    does: "Last-active is written at most this often, and only for a request that counts as activity (see the adapters' `touch` option). Must be shorter than the idle timeout: a fixed one is checked at startup, the value of an `idleTimeout` function at each sign-in.",
   },
   {
     key: 'session.maxPerUser',
@@ -324,6 +339,24 @@ export const accounts: readonly ConfigRow[] = [
     default: '`false`',
     does: 'Answer `account_disabled` to a sign-in of a disabled account once its password and second factor proved correct, instead of `invalid_credentials`. Needs a user store with the disabled state. See [Closing accounts](/auth/build/closing-accounts/).',
   },
+  {
+    key: 'accounts.deletion.gracePeriod',
+    type: 'Duration',
+    default: 'none',
+    does: '`accounts.requestDeletion` closes the account at once and mails a cancel link; your job erases it when the period ends. At least `1h`. Left out, the request erases the account at once. Needs `schedule` and `urls.cancelAccountDeletion`. See [Account deletion](/auth/build/account-deletion/).',
+  },
+  {
+    key: 'accounts.deletion.schedule',
+    type: '(job: AccountDeletionJob) => Promise<void>',
+    default: 'none',
+    does: 'Required with `gracePeriod`: hand `{ userId, deleteAt, scopes? }` to your queue and run `auth.jobs.processAccountDeletion(job)` at `deleteAt`. A throw refuses the request before anything is written.',
+  },
+  {
+    key: 'accounts.deletion.tombstone',
+    type: 'boolean',
+    default: '`false`',
+    does: 'Keep the user row as a soft-deleted tombstone, its address replaced by a keyed hash and its password hash cleared, instead of deleting it. Needs a user store that soft-deletes.',
+  },
 ];
 
 export const emailVerification: readonly ConfigRow[] = [
@@ -373,7 +406,12 @@ export const passwordReset: readonly ConfigRow[] = [
     does: 'Long enough to reach the inbox, short enough that an old mail is useless.',
   },
   { key: 'passwordReset.digits', type: 'number', default: '`8`', does: 'Must be 6 to 9.' },
-  { key: 'passwordReset.maxAttempts', type: 'number', default: '`5`', does: 'Wrong guesses per code.' },
+  {
+    key: 'passwordReset.maxAttempts',
+    type: 'number',
+    default: '`5`',
+    does: 'Wrong guesses per code.',
+  },
   {
     key: 'passwordReset.ticketTtl',
     type: 'Duration',
@@ -452,6 +490,12 @@ export const urls: readonly ConfigRow[] = [
     type: '(token) => string',
     default: 'none',
     does: 'The revert link of an email change; the email change flows throw without it.',
+  },
+  {
+    key: 'urls.cancelAccountDeletion',
+    type: '(token) => string',
+    default: 'none',
+    does: 'The link that keeps an account whose owner asked to delete it; required with `accounts.deletion.gracePeriod`.',
   },
 ];
 
@@ -602,6 +646,11 @@ export const doors: readonly ConfigRow[] = [
   { key: 'email-change', default: "10 per `'1m'`", does: 'IP: confirming an email change.' },
   { key: 'email-change-revert', default: "10 per `'1m'`", does: 'IP: using a revert link.' },
   {
+    key: 'account-deletion-cancel',
+    default: "10 per `'1m'`",
+    does: 'IP: opening or using a deletion cancel link.',
+  },
+  {
     key: 'login-daily',
     default: "100 per `'24h'`",
     does: 'IP: failed sign-ins across every account; a correct password spends nothing. Spent, it answers like a wrong password. Shared addresses share it: see [Daily budgets](#daily-budgets).',
@@ -702,14 +751,24 @@ export const turnstileOptions: readonly ConfigRow[] = [
     default: '`5000`',
     does: 'How long to wait for the provider, in milliseconds.',
   },
-  { key: 'fetch', type: 'typeof fetch', default: 'global `fetch`', does: 'The fetch to call it with.' },
+  {
+    key: 'fetch',
+    type: 'typeof fetch',
+    default: 'global `fetch`',
+    does: 'The fetch to call it with.',
+  },
   {
     key: 'onResult',
     type: '(outcome) => void',
     default: 'none',
     does: 'Called with every outcome, to log or count it. Not awaited.',
   },
-  { key: 'logger', type: 'Logger', default: 'silent', does: 'Where a throw from `onResult` is reported.' },
+  {
+    key: 'logger',
+    type: 'Logger',
+    default: 'silent',
+    does: 'Where a throw from `onResult` is reported.',
+  },
 ];
 
 export const oauthOptions: readonly ConfigRow[] = [
@@ -747,15 +806,20 @@ export const oauthOptions: readonly ConfigRow[] = [
     key: 'autoLink',
     type: 'boolean',
     default: '`true`',
-    does: 'Link a sign-in to an existing account with the same address, only when the provider vouches for it, the account\'s own address is verified and it has no second factor. See [Account linking](/auth/learn/account-linking/).',
+    does: "Link a sign-in to an existing account with the same address, only when the provider vouches for it, the account's own address is verified and it has no second factor. See [Account linking](/auth/learn/account-linking/).",
   },
   {
     key: 'tokens',
     type: '{ cipher } | false',
     default: '`false`',
-    does: 'Keep the provider\'s access and refresh tokens, encrypted with the cipher and bound to the user id.',
+    does: "Keep the provider's access and refresh tokens, encrypted with the cipher and bound to the user id.",
   },
-  { key: 'http.fetch', type: 'typeof fetch', default: 'global `fetch`', does: 'For discovery, keys, the token endpoint and provider APIs.' },
+  {
+    key: 'http.fetch',
+    type: 'typeof fetch',
+    default: 'global `fetch`',
+    does: 'For discovery, keys, the token endpoint and provider APIs.',
+  },
   {
     key: 'http.timeout',
     type: 'Duration',
@@ -783,14 +847,24 @@ export const oauthOptions: readonly ConfigRow[] = [
 ];
 
 export const oidcOptions: readonly ConfigRow[] = [
-  { key: 'id', type: 'string', default: 'required', does: 'Lowercase letters, digits and hyphens: the name in your routes.' },
+  {
+    key: 'id',
+    type: 'string',
+    default: 'required',
+    does: 'Lowercase letters, digits and hyphens: the name in your routes.',
+  },
   {
     key: 'issuer',
     type: 'string',
     default: 'required',
     does: 'An https URL, exactly as the discovery document states it.',
   },
-  { key: 'clientId', type: 'string', default: 'required', does: 'The client registered with the provider.' },
+  {
+    key: 'clientId',
+    type: 'string',
+    default: 'required',
+    does: 'The client registered with the provider.',
+  },
   {
     key: 'clientSecret',
     type: 'string | null',
@@ -852,7 +926,12 @@ export const argon2idOptions: readonly ConfigRow[] = [
 ];
 
 export const apiKeysOptions: readonly ConfigRow[] = [
-  { key: 'store', type: 'ApiKeyStore', default: 'required', does: '`PrismaApiKeyStore` from `@noctcore/auth-prisma`, or your own that passes `apiKeyStoreConformance`.' },
+  {
+    key: 'store',
+    type: 'ApiKeyStore',
+    default: 'required',
+    does: '`PrismaApiKeyStore` from `@noctcore/auth-prisma`, or your own that passes `apiKeyStoreConformance`.',
+  },
   {
     key: 'prefix',
     type: 'string',
@@ -877,7 +956,12 @@ export const apiKeysOptions: readonly ConfigRow[] = [
     default: 'required',
     does: "Asked on every verification after the secret matched; `false` stops every key of a user your app disabled. Pass the same check your own hooks use to disable accounts, or `'no-disabled-accounts'` (`NO_DISABLED_ACCOUNTS`) when your app never disables one. A throw refuses.",
   },
-  { key: 'maxTtl', type: 'Duration', default: "`'365d'`", does: 'The longest expiry a key may be given.' },
+  {
+    key: 'maxTtl',
+    type: 'Duration',
+    default: "`'365d'`",
+    does: 'The longest expiry a key may be given.',
+  },
   {
     key: 'allowNonExpiring',
     type: "'keys-never-expire'",
@@ -890,11 +974,36 @@ export const apiKeysOptions: readonly ConfigRow[] = [
     default: "`['email-reverted', 'password-reset', 'oauth-link-raced']`",
     does: "Revocation reasons that also revoke every key of the user. The cost: a forgotten-password reset ends every key, CI ones included; leave `'password-reset'` out to keep them. `'oauth-link-raced'` also fires when the owner's own linking races their own sign-out everywhere, and then revokes every key too. Add `'revoke-all'` for sign out everywhere. A reason no built-in flow sends is logged as a warning at startup. The reasons of taking the account back revoke the keys in `secureAccount` and fail the flow when the key store fails.",
   },
-  { key: 'lastUsedInterval', type: 'Duration', default: "`'5m'`", does: 'How stale `lastUsedAt` may get before a request writes it again.' },
-  { key: 'perIp', type: 'AttemptRule', default: "20 per `'5m'`", does: 'Failed verifications per client IP. A full window refuses even the right secret from that address.' },
-  { key: 'perKey', type: 'AttemptRule', default: "10 per `'15m'`", does: 'Failed verifications per key id, known or not. A full window refuses wrong secrets only, so a public key id cannot lock its owner out.' },
-  { key: 'perUser', type: 'AttemptRule', default: "10 per `'1h'`", does: 'Keys one user may create.' },
-  { key: 'maxPerUser', type: 'number', default: '`50`', does: 'Keys one user may hold at once, expired ones included until revoked.' },
+  {
+    key: 'lastUsedInterval',
+    type: 'Duration',
+    default: "`'5m'`",
+    does: 'How stale `lastUsedAt` may get before a request writes it again.',
+  },
+  {
+    key: 'perIp',
+    type: 'AttemptRule',
+    default: "20 per `'5m'`",
+    does: 'Failed verifications per client IP. A full window refuses even the right secret from that address.',
+  },
+  {
+    key: 'perKey',
+    type: 'AttemptRule',
+    default: "10 per `'15m'`",
+    does: 'Failed verifications per key id, known or not. A full window refuses wrong secrets only, so a public key id cannot lock its owner out.',
+  },
+  {
+    key: 'perUser',
+    type: 'AttemptRule',
+    default: "10 per `'1h'`",
+    does: 'Keys one user may create.',
+  },
+  {
+    key: 'maxPerUser',
+    type: 'number',
+    default: '`50`',
+    does: 'Keys one user may hold at once, expired ones included until revoked.',
+  },
   {
     key: 'grantTtl',
     type: 'Duration',
@@ -934,7 +1043,12 @@ export const deviceCodeOptions: readonly ConfigRow[] = [
     default: 'none',
     does: 'Every scope a CLI may ask for at start, each also on the API keys allowlist. Closed by default, and not allowed with the session credential.',
   },
-  { key: 'ttl', type: 'Duration', default: "`'10m'`", does: 'How long a code can be approved and polled; positive and at most 15 minutes.' },
+  {
+    key: 'ttl',
+    type: 'Duration',
+    default: "`'10m'`",
+    does: 'How long a code can be approved and polled; positive and at most 15 minutes.',
+  },
   {
     key: 'interval',
     type: 'Duration',
@@ -947,7 +1061,12 @@ export const deviceCodeOptions: readonly ConfigRow[] = [
     default: 'none',
     does: 'A rough location for the address a login started from, shown on the approval screen. Called once at start; `null`, junk or a throw shows none.',
   },
-  { key: 'startsPerIp', type: 'AttemptRule', default: "10 per `'15m'`", does: 'Logins started per client IP.' },
+  {
+    key: 'startsPerIp',
+    type: 'AttemptRule',
+    default: "10 per `'15m'`",
+    does: 'Logins started per client IP.',
+  },
   {
     key: 'approvalsPerUser',
     type: 'AttemptRule',
@@ -964,7 +1083,7 @@ export const deviceCodeOptions: readonly ConfigRow[] = [
     key: 'approvalsSiteWide',
     type: 'AttemptRule',
     default: "3000 per `'15m'`",
-    does: "Code lookups and decisions across the whole site, counted before the code is compared, right or wrong. A full window refuses every one until it resets, and its first refusal writes one `rate_limit.exceeded` row (`device-approve-site`): the bound on guessing with many accounts and addresses, at the price that a guesser can pause approvals for the window. Leave room for your real approvals, which take a lookup and a decision each.",
+    does: 'Code lookups and decisions across the whole site, counted before the code is compared, right or wrong. A full window refuses every one until it resets, and its first refusal writes one `rate_limit.exceeded` row (`device-approve-site`): the bound on guessing with many accounts and addresses, at the price that a guesser can pause approvals for the window. Leave room for your real approvals, which take a lookup and a decision each.',
   },
 ];
 
@@ -1070,7 +1189,12 @@ export const prismaStoresOptions: readonly ConfigRow[] = [
     default: 'required',
     does: '`prisma.user`, or whichever model holds your accounts.',
   },
-  { key: 'tokenDelegate', type: 'PrismaAuthTokenDelegate', default: 'required', does: '`prisma.authToken`.' },
+  {
+    key: 'tokenDelegate',
+    type: 'PrismaAuthTokenDelegate',
+    default: 'required',
+    does: '`prisma.authToken`.',
+  },
   {
     key: 'fields',
     type: 'UserFields',

@@ -1,0 +1,101 @@
+---
+title: Erasure and audit trails
+description: Why an account is erased credentials first and user row last, why a deletion needs fresh proof, and what an audit trail should keep of someone who was deleted.
+---
+
+import { Code } from '@astrojs/starlight/components';
+import InShort from '../../../components/docs/InShort.astro';
+import erasureTs from '../../../../snippets/learn/erasure.ts?raw';
+
+<InShort>
+  <Fragment slot="threat">
+    An erasure that stops halfway, races a sign-in or can be started from a stolen session leaves a
+    way into an account that should be gone, and an audit trail can keep the person after the
+    account.
+  </Fragment>
+  <Fragment slot="rule">
+    Close the account first and delete its row last, ask the owner for fresh proof, and let the app
+    choose what its audit rows keep, with a keyed pseudonym to keep them apart.
+  </Fragment>
+  <Fragment slot="where">`flows/account-deletion.ts`, behind `auth.accounts.delete`.</Fragment>
+</InShort>
+
+## What goes wrong
+
+An account lives in many places: the user row, its sessions, links and codes in the token store, a second factor, provider links, API keys, memberships and invitations. Deleting it means deleting from each, and each delete can fail, race another request or be asked for by the wrong person:
+
+- **A delete that stops halfway.** If the user row goes first and the session store then fails, a session survives for a user that no longer exists, and nothing will retry, because there is no account left to retry for ([A227](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A227-a-session-surviving-a-deletion-that-failed-halfway.test.ts)).
+- **A sign-in racing the delete.** A sign-in that checked the password before the delete mints its session after it ([A223](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A223-a-sign-in-racing-an-account-deletion.test.ts)).
+- **A stolen session.** Deleting is the one change nobody can undo, so a session someone else holds must not be enough ([A222](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A222-deleting-an-account-without-fresh-proof.test.ts)).
+- **What the account left behind.** An invitation it sent, still accepted after it is gone ([A228](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A228-accepting-the-invitation-of-a-deleted-inviter.test.ts)); a scope whose last admin it was, left with nobody to manage it ([A226](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A226-deleting-the-last-admin-of-a-scope.test.ts)); its address, taken by someone else while a grace period runs ([A225](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A225-taking-the-address-of-an-account-pending-deletion.test.ts)).
+- **The audit trail.** Every row about the account carries its user id. Kept as it is, the trail still names the person; deleted, it can no longer answer what happened.
+
+## The rule: credentials first, the row last
+
+An erasure is a sequence of steps, each after the one before, and the user row is always the last.
+
+### Plan before writing
+
+The plugins say first what would block the deletion: the membership plugin names every scope the account is the last admin of. A scope the app gave no decision for (give the role to another member, or delete the scope) refuses the deletion before anything is written.
+
+### Close the account
+
+The first write is the disabled state, the same one [Closing accounts](/auth/build/closing-accounts/) uses. From that moment every flow refuses the account, whatever fails later: no sign-in, no session, no link, no reset.
+
+### End every credential
+
+Then the sessions, through the [epoch fence](/auth/learn/revocation-races/): the epoch moves, so a sign-in racing the erasure is rolled back at mint. Then every link and code of every purpose. Then each plugin deletes what it keeps. These steps all run even when one fails, and the failure is named.
+
+### Delete the row last
+
+The user row goes only when every step before it succeeded. A failure leaves a closed account with nothing that lets anyone in, and the account is still there for the retry to find: calling again runs every step and finishes.
+
+### Keep the epoch
+
+The epoch is moved, never deleted. A deleted epoch reads as zero, so a sign-in that read zero before the erasure would pass the fence. The epoch is a number under a user id; it says nothing about the person.
+
+### Ask the owner for fresh proof
+
+A deletion the owner asks for needs a session that is live, signed in recently, and, for an account with a second factor, a step-up or a code. With a grace period the account closes at once, its address stays taken, and the mail carries a cancel link of 256 random bits: opened by a GET it only shows the date, and only a POST spends it, so a mail scanner cannot use it up.
+
+## Erasure and the audit trail
+
+An audit trail exists to answer what happened to an account. An erasure exists so that the person is gone. The two pull in opposite directions, and the right balance depends on what the rows are for and what your privacy policy promises, so the package leaves the choice to the app and gives it the means for each:
+
+| Choice                 | The rows                                                                     | Fits                                                               |
+| ---------------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| Keep                   | Unchanged; the user id points at nothing once the row is gone.               | Fraud and security investigations that need the full history.      |
+| Pseudonymise           | The user id replaced by a keyed hash of it, which `account.deleted` carries. | Investigations that need rows grouped per account, without the id. |
+| Delete after retention | Dropped when they reach your retention period, like every other row.         | A policy that promises deletion within a fixed time.               |
+
+The pseudonym is a keyed hash, not a plain one: a plain hash of a user id can be recomputed by anyone who has the id, and so links the rows back to the person. Under a key derived from the server secret, only the app can compute it, for the one user a support ticket names.
+
+What the package itself keeps after an erasure is small and named: the epoch, rate limit and lockout counters that expire with their window, and, if the app asks for one, a tombstone row whose address is replaced by a keyed hash of the user id and the address. Everything the app stores outside the package's stores is the app's to delete.
+
+## In code
+
+<Code code={erasureTs} lang="ts" title="erasure.ts" />
+
+## Where the package and the guide differ
+
+Pilcrow's auth guide has no page on deleting an account, so there is nothing here to differ from.
+
+## Attack tests
+
+<div class="nc-attacks">
+
+| Test                                                                                                                                           | Attack                                                                                           | Stopped by                                                                     |
+| ---------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------ |
+| [A222](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A222-deleting-an-account-without-fresh-proof.test.ts)            | Deleting an account from a stolen or forgotten session, without fresh proof or the second factor | `flows/account-deletion.ts`, `plugins/two-factor/hooks.ts`                     |
+| [A223](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A223-a-sign-in-racing-an-account-deletion.test.ts)               | A sign-in racing an account deletion, by support or by the owner                                 | `flows/account-deletion.ts`, `core/auth-core.ts`, `session/session-manager.ts` |
+| [A224](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A224-replaying-a-deletion-cancel-link.test.ts)                   | Replaying or stretching a deletion cancel link                                                   | `flows/account-deletion.ts`, `flows/accounts.ts`, `tokens/one-time-tokens.ts`  |
+| [A225](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A225-taking-the-address-of-an-account-pending-deletion.test.ts)  | Signing up with the address of an account pending deletion                                       | `flows/account-deletion.ts`, `flows/register.ts`                               |
+| [A226](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A226-deleting-the-last-admin-of-a-scope.test.ts)                 | Deleting the last admin of a scope, alone, two at once, or during a grace period                 | `plugins/membership/deletion.ts`, `flows/account-deletion.ts`                  |
+| [A227](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A227-a-session-surviving-a-deletion-that-failed-halfway.test.ts) | A session, link or sign-in surviving a deletion that failed halfway                              | `flows/account-deletion.ts`, `flows/session-validation.ts`                     |
+| [A228](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A228-accepting-the-invitation-of-a-deleted-inviter.test.ts)      | Accepting the invitation of a deleted inviter                                                    | `plugins/invitations/index.ts`, `plugins/invitations/accept.ts`                |
+
+</div>
+
+## Related
+
+[Account deletion](/auth/build/account-deletion/) is the guide: the calls, the job, the audit rows. [Closing accounts](/auth/build/closing-accounts/) covers the disabled state an erasure starts with.
