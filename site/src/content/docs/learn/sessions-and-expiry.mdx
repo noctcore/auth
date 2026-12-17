@@ -155,6 +155,7 @@ The defaults written out, and the two routes behind a "where you're signed in" p
 | [A191](https://github.com/noctcore/auth/blob/main/packages/auth-nextjs/tests/attacks/A191-a-broken-store-or-hook-read-as-signed-in-through-nextjs.test.ts) | A broken store or a throwing hook read as signed in, through Next.js | `auth-nextjs/create.ts`, `auth-nextjs/action.ts` |
 | [A192](https://github.com/noctcore/auth/blob/main/packages/auth-nestjs/tests/attacks/A192-a-broken-store-or-hook-read-as-signed-in-through-nest.test.ts) | A broken store or a throwing hook read as signed in, through NestJS | `auth-nestjs/session.guard.ts`, `auth-nestjs/csrf-check.ts` |
 | [A193](https://github.com/noctcore/auth/blob/main/packages/auth-trpc/tests/attacks/A193-a-broken-store-or-hook-read-as-signed-in-through-trpc.test.ts) | A broken store or a throwing hook read as signed in, through tRPC | `auth-trpc/context.ts`, `auth-trpc/middlewares.ts` |
+| [A218](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A218-a-support-session-list-exposing-store-keys.test.ts) | Reading a session's store key through the support session list | `flows/admin-sessions.ts` |
 
 </div>
 

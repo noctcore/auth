@@ -240,6 +240,7 @@ The guide's MFA page asks for RFC 6238 codes from a 160-bit random secret, a con
 | [A113](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A113-stale-standing-at-issue.test.ts) | A session skipping enforcement on a standing stamped at issue after the user came to need it | `plugins/two-factor/enforcement.ts`, `plugins/two-factor/management.ts`, `session/session-manager.ts` |
 | [A132](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A132-auto-linking-past-a-second-factor.test.ts) | Getting past an account's second factor by signing in through a provider with the same address | `plugins/oauth/linking.ts`, `plugins/two-factor/hooks.ts` |
 | [A206](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A206-moving-or-forging-a-secret-cipher-ciphertext.test.ts) | Moving a TOTP secret's ciphertext of the shipped `aesGcmCipher` to another user, tampering with it, cutting it short, downgrading its version or keeping one under a removed key, or reading the key from an error or a log | `cipher/aes-gcm.ts` |
+| [A216](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A216-a-support-reset-without-the-second-factor.test.ts) | Getting past the second factor with a reset support sends | `flows/password-reset-request.ts`, `plugins/two-factor/hooks.ts` |
 
 </div>
 
