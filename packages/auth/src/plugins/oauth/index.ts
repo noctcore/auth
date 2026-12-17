@@ -197,6 +197,10 @@ export function oauth<A = Record<string, never>>(options: OAuthOptions) {
       onAccountDisabled: async ({ userId }: { userId: string }) => {
         if (runtime) await dropProviderTokens(runtime, userId);
       },
+      // An erased account loses every link, with its stored tokens.
+      onAccountDeleted: async ({ userId }: { userId: string }) => {
+        await options.store.unlinkAll(userId);
+      },
     },
     flows: (context): OAuthFlows<A> => {
       if (runtime) throw new AuthConfigError('oauth: one plugin instance per createAuth');
