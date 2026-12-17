@@ -2,7 +2,7 @@ import type { NextRequest } from 'next/server.js';
 import { AuthConfigError } from '@noctcore/auth';
 
 /** Whether a character is a C0 control, a space or DEL: nothing a path starts with. */
-function hasControlOrSpace(value: string): boolean {
+export function hasControlOrSpace(value: string): boolean {
   for (const char of value) {
     const code = char.charCodeAt(0);
 
