@@ -126,11 +126,12 @@ export interface NextAuthOptions<U extends AuthUser = AuthUser, A = unknown> {
   readonly csrf: NextCsrfOptions;
   /**
    * The production readiness check (`checkProduction` in the core), run at
-   * boot when \`NODE_ENV\` is \`production\`. Left out, its findings are
-   * logged through the auth's logger and the app starts. \`true\` or
-   * \`{ accept: [...] }\` turns on the boot assertion: an error-level finding
-   * whose id is not in \`accept\` stops the start with a message naming it.
-   * \`false\` skips the check. See "Going to production" in the docs.
+   * boot when `NODE_ENV` is `production`. Left out, its findings are
+   * logged through the auth's logger and the app starts (the default
+   * logger drops them: pass a `logger` to `createAuth` to see them). `true` or
+   * `{ accept: [...] }` turns on the boot assertion: an error-level finding
+   * whose id is not in `accept` stops the start with a message naming it.
+   * `false` skips the check. See "Going to production" in the docs.
    */
   readonly productionCheck?: ProductionCheckSetting;
   /**
