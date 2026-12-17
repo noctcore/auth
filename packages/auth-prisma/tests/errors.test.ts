@@ -321,6 +321,36 @@ describe('PrismaUserStore errors', () => {
     expect(await taken.changeEmail('u1', change)).toBe('taken');
     await expect(down.changeEmail('u1', change)).rejects.toBe(outage);
   });
+
+  it('deletes a user: needs deleteMany, a tombstone needs deletedAt, and a refusal keeps the Prisma message out', async () => {
+    await expect(new PrismaUserStore({ delegate: delegate({}) }).deleteUser('u1')).rejects.toThrow(
+      /deleteUser needs a delegate with deleteMany/u,
+    );
+
+    await expect(
+      new PrismaUserStore({
+        delegate: delegate({ updateMany: async () => ({ count: 1 }) }),
+        fields: { deletedAt: null },
+      }).deleteUser('u1', { tombstone: { email: 'x' } }),
+    ).rejects.toThrow(/a tombstone needs the deletedAt column/u);
+
+    const refused = new PrismaUserStore({
+      delegate: delegate({
+        deleteMany: async () => {
+          throw Object.assign(new Error(`Invalid invocation: where: { email: "${email}" }`), {
+            name: 'PrismaClientKnownRequestError',
+            code: 'P2003',
+          });
+        },
+      }),
+    });
+
+    const error: unknown = await refused.deleteUser('u1').catch((caught: unknown) => caught);
+
+    expect(error).toMatchObject({ name: 'PrismaUserStoreError', code: 'P2003' });
+    expect((error as Error).message).toContain('user delete');
+    expect((error as Error).message).not.toContain(email);
+  });
 });
 
 describe('PrismaTwoFactorStore errors', () => {
