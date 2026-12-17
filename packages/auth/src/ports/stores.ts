@@ -57,6 +57,26 @@ export type DisableAccountResult = 'disabled' | 'already' | 'missing';
  */
 export type EnableAccountResult = 'enabled' | 'already' | 'missing';
 
+/**
+ * What `UserStore.deleteUser` did: `deleted` when this call removed a live
+ * user; `missing` when there was none (never created, deleted before, or
+ * soft-deleted), and nothing was written.
+ */
+export type DeleteUserResult = 'deleted' | 'missing';
+
+/** How `UserStore.deleteUser` removes the row. */
+export interface DeleteUserOptions {
+  /**
+   * Keep the row as a tombstone instead of removing it: mark it deleted the
+   * way the store soft-deletes, put `email` in the address column in place
+   * of the address and clear the password hash, in one statement. `email` is
+   * a keyed hash of the address, never an address itself (it has no `@`), so
+   * the address is free for a new sign-up. A store that cannot soft-delete
+   * throws.
+   */
+  readonly tombstone?: { readonly email: string };
+}
+
 export interface UserStore<U extends AuthUser = AuthUser> {
   /**
    * Live users only: a soft-deleted user is not found. Must match the address
@@ -133,6 +153,18 @@ export interface UserStore<U extends AuthUser = AuthUser> {
   disableAccount?(id: string, state: DisabledAccount): Promise<DisableAccountResult>;
   /** Clears the disabled state, in one statement. */
   enableAccount?(id: string): Promise<EnableAccountResult>;
+  /**
+   * Deletes the user: the last step of `auth.accounts.delete`, run only
+   * after every session, link, code and plugin row of the account is gone.
+   * Removes the row (a hard delete), or with `tombstone` keeps it as a
+   * deleted row whose address is replaced. One statement, guarded on the
+   * user being live: of concurrent calls exactly one gets `deleted`, and a
+   * repeat answers `missing` and writes nothing. After it no read finds the
+   * user, `findDisabled` answers null and the address can be registered
+   * again. Optional: `auth.accounts.delete` and `requestDeletion` need it,
+   * with the disabled state, and throw `AuthConfigError` without them.
+   */
+  deleteUser?(id: string, options?: DeleteUserOptions): Promise<DeleteUserResult>;
 }
 
 export interface StoredSession<A = unknown> {

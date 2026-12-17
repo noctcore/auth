@@ -56,4 +56,12 @@ export interface InvitationStore {
   revoke(scope: string, id: string): Promise<boolean>;
   /** Deletes every invitation `inviterId` sent, or with `scope` only those to that scope. */
   deleteByInviter(inviterId: string, scope?: string): Promise<void>;
+  /**
+   * Deletes every invitation to this normalised address, in every scope,
+   * expired or not: the invitations a deleted account received. Optional, so
+   * stores written before it still compile; deleting an account with the
+   * invitations plugin needs it and throws `AuthConfigError` before
+   * anything is written without it.
+   */
+  deleteByEmail?(email: string): Promise<void>;
 }

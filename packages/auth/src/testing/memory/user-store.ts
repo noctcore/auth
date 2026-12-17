@@ -5,6 +5,8 @@
 import { systemClock, type Clock } from '../../ports/clock';
 import type {
   AuthUser,
+  DeleteUserOptions,
+  DeleteUserResult,
   DisableAccountResult,
   DisabledAccount,
   EmailChangeResult,
@@ -159,6 +161,25 @@ export class MemoryUserStore implements UserStore<AuthUser> {
     record.disabled = null;
 
     return 'enabled';
+  }
+
+  async deleteUser(id: string, options: DeleteUserOptions = {}): Promise<DeleteUserResult> {
+    const record = this.byId.get(id);
+
+    if (!this.live(record)) return 'missing';
+
+    if (!options.tombstone) {
+      this.byId.delete(id);
+
+      return 'deleted';
+    }
+
+    record.deletedAt = this.clock.now();
+    record.email = options.tombstone.email;
+    record.passwordHash = null;
+    record.disabled = null;
+
+    return 'deleted';
   }
 
   /** Test helper: soft-delete a user. */

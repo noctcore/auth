@@ -39,6 +39,13 @@ export interface MembershipStore {
   findMember(scope: string, userId: string): Promise<StoredMember | null>;
   /** Every member of the scope, in no particular order. */
   listMembers(scope: string): Promise<StoredMember[]>;
+  /**
+   * Every membership of the user, in every scope, in no particular order:
+   * what `auth.accounts.delete` removes. Optional, so stores written before
+   * it still compile; deleting an account with the membership plugin needs
+   * it and throws `AuthConfigError` before anything is written without it.
+   */
+  listByUser?(userId: string): Promise<StoredMember[]>;
   /** Adds the member. False (and nothing written) when the user is already a member of the scope. */
   addMember(member: StoredMember): Promise<boolean>;
   /**
