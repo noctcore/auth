@@ -19,6 +19,8 @@ import {
 import { getTableConfig, type PgColumn, type PgTable } from 'drizzle-orm/pg-core';
 import type {
   AuthUser,
+  DeleteUserOptions,
+  DeleteUserResult,
   DisableAccountResult,
   DisabledAccount,
   EmailChangeResult,
@@ -27,6 +29,7 @@ import type {
   UserStore,
   WithPasswordHash,
 } from '@noctcore/auth';
+import { systemClock } from '@noctcore/auth';
 import type { AuthDrizzleDatabase } from './database';
 import { guarded, sqlState, UNIQUE_VIOLATION, withoutStatement } from './errors';
 
@@ -403,6 +406,46 @@ export class DrizzleUserStore<U extends AuthUser = AuthUser> implements UserStor
 
       throw withoutStatement(error, STORE, 'email change');
     }
+  }
+
+  /**
+   * Deletes the live row in one guarded DELETE, or with `tombstone`
+   * soft-deletes it in one guarded UPDATE: `deletedAt` set, the address
+   * replaced, the password hash and the disabled state cleared. A tombstone
+   * needs the `deletedAt` column (`columns.deletedAt` not null).
+   */
+  async deleteUser(id: string, options: DeleteUserOptions = {}): Promise<DeleteUserResult> {
+    const where = this.live(eq(this.c.id, id));
+
+    if (options.tombstone) {
+      const { deletedAt, disabledAt, disabledReason, disabledBy } = this.c;
+
+      if (!deletedAt)
+        throw new TypeError('DrizzleUserStore: a tombstone needs the deletedAt column');
+
+      const cleared = [disabledAt, disabledReason, disabledBy].filter(
+        (column): column is PgColumn => column !== undefined,
+      );
+
+      const written = await this.update(
+        'tombstone',
+        {
+          [this.key(deletedAt)]: new Date(systemClock.now()),
+          [this.key(this.c.email)]: options.tombstone.email,
+          [this.key(this.c.passwordHash)]: null,
+          ...Object.fromEntries(cleared.map((column) => [this.key(column), null])),
+        },
+        where,
+      );
+
+      return written ? 'deleted' : 'missing';
+    }
+
+    const rows = await guarded(STORE, 'user delete', () =>
+      this.db.delete(this.table).where(where).returning({ id: this.c.id }),
+    );
+
+    return rows.length > 0 ? 'deleted' : 'missing';
   }
 
   /** One guarded UPDATE; true when it changed a row. */

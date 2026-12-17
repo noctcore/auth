@@ -42,6 +42,7 @@ describe.skipIf(!databaseUrl)('drizzle stores on postgres', () => {
       runConformance(
         'user store',
         userStoreConformance(new DrizzleUserStore({ db: main.db, table: users }), {
+          tombstone: true,
           softDelete: async (id) => {
             await main.db
               .update(users)
@@ -61,6 +62,7 @@ describe.skipIf(!databaseUrl)('drizzle stores on postgres', () => {
             columns: { disabledAt: users.disabledAt },
           }),
           {
+            tombstone: true,
             softDelete: async (id) => {
               await main.db
                 .update(users)
@@ -88,6 +90,7 @@ describe.skipIf(!databaseUrl)('drizzle stores on postgres', () => {
             createData: () => ({ tenant: 'acme' }),
           }),
           {
+            tombstone: true,
             softDelete: async (id) => {
               await main.db
                 .update(accounts)
