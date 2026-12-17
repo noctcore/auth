@@ -121,7 +121,8 @@ export interface AdminPasswordResetInput {
  * disabled (`disabled_account`), a `beforePasswordResetRequest` hook's
  * reason, `mail_limit` (the account's `password-reset-mail` door), or
  * `mail_failed` (the link or code was issued, and `mailer.send` threw or
- * rejected).
+ * rejected) or `mail_timeout` (it did not settle within
+ * `SUPPORT_MAIL_TIMEOUT_MS`, 30 seconds).
  */
 export type AdminPasswordResetOutcome =
   { readonly sent: true } | { readonly sent: false; readonly reason: string };
@@ -135,8 +136,8 @@ export type AdminPasswordResetOutcome =
  * never answers or throws the link, code or token. Every audit row it writes
  * carries `data.actor`; the mail carries no request meta (the support
  * request's IP is not the user's). The call waits for `mailer.send` itself,
- * not a background task, so `background.maxPending` never drops this mail
- * and a send that hangs holds the call.
+ * not a background task, so `background.maxPending` never drops this mail;
+ * a send that hangs holds the call for up to `SUPPORT_MAIL_TIMEOUT_MS`.
  */
 export async function adminSendPasswordReset<U extends AuthUser, A>(
   core: AuthCore<U, A>,
@@ -166,6 +167,16 @@ export async function adminSendPasswordReset<U extends AuthUser, A>(
 
 /** The reason a support reset answers when the mailer refused its mail. */
 const MAIL_FAILED = 'mail_failed';
+
+/** The reason a support reset answers when the mailer did not settle in time. */
+const MAIL_TIMEOUT = 'mail_timeout';
+
+/**
+ * How long the support reset waits for `mailer.send` before it answers
+ * `mail_timeout`: 30 seconds. A send still running then is not cancelled, so
+ * its mail can still arrive, with no `password.reset_issued` row.
+ */
+export const SUPPORT_MAIL_TIMEOUT_MS = 30_000;
 
 /** A reset mail, before its dedupe key. */
 type ResetMail =
@@ -236,12 +247,9 @@ async function sendReset<U extends AuthUser, A>(
     return 'mail_limit';
   }
 
-  const handed =
-    settings.reset.kind === 'code'
-      ? await mailResetCode(core, settings, user, send)
-      : await mailResetLink(core, settings, user, send);
-
-  return handed ? null : MAIL_FAILED;
+  return settings.reset.kind === 'code'
+    ? mailResetCode(core, settings, user, send)
+    : mailResetLink(core, settings, user, send);
 }
 
 /** The audit row for a reset request that sends nothing; the client was answered already. */
@@ -267,7 +275,7 @@ async function mailResetCode<U extends AuthUser, A>(
   settings: FlowSettings,
   user: U,
   send: ResetSend,
-): Promise<boolean> {
+): Promise<string | null> {
   const { code, expiresAt } = await core.tokens.issueCode(
     PURPOSE.passwordReset,
     user.id,
@@ -276,9 +284,7 @@ async function mailResetCode<U extends AuthUser, A>(
     resetAddress(user),
   );
 
-  await issued(core, user.id, 'code', send);
-
-  return handOver(core, send, {
+  return handOver(core, user.id, 'code', send, {
     type: 'password-reset-code',
     to: user.email,
     userId: user.id,
@@ -293,7 +299,7 @@ async function mailResetLink<U extends AuthUser, A>(
   settings: FlowSettings,
   user: U,
   send: ResetSend,
-): Promise<boolean> {
+): Promise<string | null> {
   const url = settings.urls.resetPassword;
 
   if (!url) throw new Error('urls.resetPassword is required for link resets');
@@ -307,9 +313,7 @@ async function mailResetLink<U extends AuthUser, A>(
 
   const link = resetLink(core, url, token, user.id);
 
-  await issued(core, user.id, 'link', send);
-
-  return handOver(core, send, {
+  return handOver(core, user.id, 'link', send, {
     type: 'password-reset',
     to: user.email,
     userId: user.id,
@@ -320,20 +324,72 @@ async function mailResetLink<U extends AuthUser, A>(
 }
 
 /**
- * Hands the reset mail over: awaited for the support call, which answers
- * whether `mailer.send` took it; otherwise a background task, as every
- * user-facing mail is (true: nothing waits for it).
+ * Hands the reset mail over and writes its row. A user's reset writes
+ * `password.reset_issued` first and hands the mail to a background task, as
+ * every user-facing mail is, so the row exists before the mail can arrive.
+ * The support call waits for `mailer.send` (up to `SUPPORT_MAIL_TIMEOUT_MS`)
+ * and writes `password.reset_issued` once it resolved, or
+ * `password.reset_request_ignored` with the reason it answers when it threw
+ * or did not settle in time. Answers that reason, or null when handed over.
  */
 async function handOver<U extends AuthUser, A>(
   core: AuthCore<U, A>,
+  userId: string,
+  kind: 'link' | 'code',
   send: ResetSend,
   mail: ResetMail,
-): Promise<boolean> {
-  if (send.awaitMail) return core.handOver(mail);
+): Promise<string | null> {
+  if (!send.awaitMail) {
+    await issued(core, userId, kind, send);
+    core.mail(mail);
 
-  core.mail(mail);
+    return null;
+  }
 
-  return true;
+  const handed = await handOverInTime(core, mail);
+
+  if (handed === TIMED_OUT) {
+    await ignored(core, userId, MAIL_TIMEOUT, send);
+
+    return MAIL_TIMEOUT;
+  }
+
+  if (!handed) {
+    await ignored(core, userId, MAIL_FAILED, send);
+
+    return MAIL_FAILED;
+  }
+
+  await issued(core, userId, kind, send);
+
+  return null;
+}
+
+/** What `handOverInTime` answers when the mailer did not settle in time. */
+const TIMED_OUT = Symbol('timed out');
+
+/**
+ * Waits for the mailer for at most `SUPPORT_MAIL_TIMEOUT_MS`: whether
+ * `mailer.send` resolved, or `TIMED_OUT`.
+ */
+async function handOverInTime<U extends AuthUser, A>(
+  core: AuthCore<U, A>,
+  mail: ResetMail,
+): Promise<boolean | typeof TIMED_OUT> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const expired = new Promise<typeof TIMED_OUT>((resolve) => {
+    timer = setTimeout(() => resolve(TIMED_OUT), SUPPORT_MAIL_TIMEOUT_MS);
+    // A timer must not keep a finished process alive on its own; a runtime
+    // whose setTimeout returns a number has no unref.
+    (timer as { unref?: () => void }).unref?.();
+  });
+
+  try {
+    return await Promise.race([core.handOver(mail), expired]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /**
@@ -367,9 +423,10 @@ function resetLink<U extends AuthUser, A>(
 }
 
 /**
- * The audit row for a reset that was sent: the link or code is stored, the
- * mail is about to be handed over. Awaited first, so the row exists before the
- * mail can arrive (a mail dropped or lost after the hand-over still has it).
+ * The audit row for a reset that was sent: the link or code is stored. A
+ * user's reset writes it before the mail is handed over, so the row exists
+ * before the mail can arrive (a mail dropped or lost after the hand-over
+ * still has it); the support call writes it once the mailer took the mail.
  */
 async function issued<U extends AuthUser, A>(
   core: AuthCore<U, A>,

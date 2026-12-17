@@ -545,7 +545,8 @@ export function createAuth<
        * Mails the account's own address a normal password reset. Never sets
        * or answers a password, a link or a code; applying it asks for the
        * second factor like any reset. Waits for `mailer.send` itself, so
-       * `{ sent: true }` means it resolved and `mail_failed` that it threw.
+       * `{ sent: true }` means it resolved, `mail_failed` that it threw and
+       * `mail_timeout` that it did not settle within 30 seconds.
        * Answers `{ sent }`, with the `reason` when nothing was sent. Audits
        * `password.reset_requested`.
        */
