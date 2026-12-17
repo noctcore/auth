@@ -37,7 +37,10 @@ runConformance('memory counter store', counterStoreConformance(stores.counters, 
 
 runConformance(
   'memory user store',
-  userStoreConformance(stores.users, { softDelete: (id) => stores.users.softDelete(id) }),
+  userStoreConformance(stores.users, {
+    softDelete: (id) => stores.users.softDelete(id),
+    tombstone: true,
+  }),
   api,
 );
 

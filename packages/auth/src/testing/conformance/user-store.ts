@@ -23,6 +23,11 @@ import { MemorySessionStore } from '../memory/session-store';
 export interface UserStoreConformanceOptions {
   /** Soft-deletes a user, if the adapter supports soft deletion. */
   readonly softDelete?: (id: string) => Promise<void>;
+  /**
+   * Also run the tombstone cases of `deleteUser`: set for a store that can
+   * soft-delete, and so keep a deleted row as a tombstone.
+   */
+  readonly tombstone?: boolean;
 }
 
 export function userStoreConformance(
@@ -271,6 +276,7 @@ export function userStoreConformance(
   }
 
   cases.push(...disabledStateCases(store, email, options));
+  cases.push(...deletionCases(store, email, options));
 
   const softDelete = options.softDelete;
 
@@ -396,6 +402,171 @@ function disabledStateCases(
     });
 
   return cases;
+}
+
+/** The `deleteUser` cases, for a store that has it. */
+function deletionCases(
+  store: UserStore,
+  email: () => NormalizedEmail,
+  options: UserStoreConformanceOptions,
+): ConformanceCase[] {
+  const deleteUser = store.deleteUser?.bind(store);
+
+  if (!deleteUser) return [];
+
+  const gone = async (id: string, address: NormalizedEmail) => {
+    assert.equal(await store.findById(id), null);
+    assert.equal(await store.findCredentialById(id), null);
+    assert.equal(await store.findCredentialByEmail(address), null);
+    assert.equal(await store.setPasswordHash(id, 'new'), false);
+    assert.equal(await store.markEmailVerified(id, address), false);
+
+    if (!hasDisabledState(store)) return;
+
+    assert.equal(await store.findDisabled(id), null);
+
+    assert.equal(
+      await store.disableAccount(id, { disabledAt: systemClock.now(), reason: 'x', actor: null }),
+      'missing',
+    );
+  };
+
+  const cases: ConformanceCase[] = [
+    {
+      name: 'deletes a user: no read finds it, a repeat answers missing, the address is free',
+      async run() {
+        const address = email();
+        const user = await store.create({ email: address, passwordHash: 'h' });
+
+        assert.ok(user);
+        assert.equal(await deleteUser(user.id), 'deleted');
+        await gone(user.id, address);
+        assert.equal(await deleteUser(user.id), 'missing');
+        assert.equal(await deleteUser(uniqueId('missing')), 'missing');
+
+        const again = await store.create({ email: address, passwordHash: 'h2' });
+
+        assert.ok(again);
+        assert.notEqual(again.id, user.id);
+        assert.equal((await store.findCredentialByEmail(address))?.passwordHash, 'h2');
+      },
+    },
+    {
+      name: 'deletes one user only, and of 10 concurrent deletes exactly one answers deleted',
+      async run() {
+        const user = await store.create({ email: email(), passwordHash: 'h' });
+        const other = await store.create({ email: email(), passwordHash: 'h' });
+
+        assert.ok(user && other);
+
+        const results = await times(10, () => deleteUser(user.id));
+
+        assert.equal(results.filter((r) => r === 'deleted').length, 1, 'exactly one may delete');
+        assert.equal(results.filter((r) => r === 'missing').length, 9);
+        assert.equal((await store.findById(other.id))?.id, other.id);
+      },
+    },
+  ];
+
+  if (hasDisabledState(store))
+    cases.push({
+      // The order `auth.accounts.delete` runs: the state, the sessions
+      // through the epoch, then the row. A crash before the row leaves the
+      // account closed with no session; the repeat finds the state kept and
+      // deletes the row.
+      name: 'the erasure order: closed and sessionless before the row goes, then resumed',
+      async run() {
+        await erasureOrder(store, email, deleteUser);
+      },
+    });
+
+  if (options.tombstone)
+    cases.push({
+      name: 'keeps a tombstone: no read finds it, the address is free, a repeat answers missing',
+      async run() {
+        const address = email();
+        const user = await store.create({ email: address, passwordHash: 'h' });
+        const tombstone = uniqueId('tombstone').replace(/[^0-9a-z]/gu, '');
+
+        assert.ok(user);
+
+        if (hasDisabledState(store))
+          await store.disableAccount(user.id, {
+            disabledAt: systemClock.now(),
+            reason: 'deletion',
+            actor: null,
+          });
+
+        assert.equal(await deleteUser(user.id, { tombstone: { email: tombstone } }), 'deleted');
+        await gone(user.id, address);
+        assert.equal(await store.findCredentialByEmail(tombstone as NormalizedEmail), null);
+        assert.equal(await deleteUser(user.id, { tombstone: { email: tombstone } }), 'missing');
+        assert.equal(await deleteUser(user.id), 'missing');
+        assert.ok(await store.create({ email: address, passwordHash: 'h2' }));
+      },
+    });
+
+  return cases;
+}
+
+/**
+ * The erasure order on this store, each step the way the core runs it
+ * (`auth.accounts.delete`): the disabled state, then every session through
+ * the epoch, then (after a simulated crash, and on the repeat) the row.
+ * The store's part: between the steps the account is closed and still
+ * there, a sign-in read the way the core reads it gets nothing, and the
+ * repeat finishes with the row gone. That the core runs the row last, and
+ * only after every earlier step succeeded, is proven through `createAuth` in
+ * `tests/flows/account-deletion.test.ts`.
+ */
+async function erasureOrder(
+  store: DisablingUserStore,
+  email: () => NormalizedEmail,
+  deleteUser: NonNullable<UserStore['deleteUser']>,
+): Promise<void> {
+  const sessions = new MemorySessionStore();
+  const manager = new SessionManager(sessions, {}, systemClock, cryptoRandom, silentLogger);
+  const user = await store.create({ email: email(), passwordHash: 'h' });
+
+  assert.ok(user);
+
+  const signIn = async () => {
+    const epoch = await manager.readEpoch(user.id);
+
+    if (!(await store.findCredentialById(user.id))) return null;
+    if (await store.findDisabled(user.id)) return null;
+
+    return manager.mint({
+      userId: user.id,
+      attributes: {},
+      rememberMe: false,
+      persistentCookie: false,
+      authenticatedAt: systemClock.now(),
+      meta: { ip: '198.51.100.7' },
+      epoch,
+    });
+  };
+
+  const before = await signIn();
+
+  assert.ok(before?.ok);
+
+  const state = { disabledAt: systemClock.now(), reason: 'deletion', actor: 'conformance' };
+
+  assert.equal(await store.disableAccount(user.id, state), 'disabled');
+  await manager.revokeAll(user.id);
+
+  // The crash: the row is still there, closed, and nothing signs in.
+  assert.equal((await store.findById(user.id))?.id, user.id);
+  assert.equal((await manager.validate(before.token)).ok, false);
+  assert.equal(await signIn(), null);
+
+  // The repeat: the state is kept, the epoch moves again, the row goes.
+  assert.equal(await store.disableAccount(user.id, state), 'already');
+  await manager.revokeAll(user.id);
+  assert.equal(await deleteUser(user.id), 'deleted');
+  assert.equal(await signIn(), null);
+  assert.deepEqual(await sessions.listByUser(user.id), []);
 }
 
 /** A user store with the disabled state methods. */
