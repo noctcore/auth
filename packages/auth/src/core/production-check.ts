@@ -55,6 +55,7 @@ export interface ProductionCheckOptions {
 /** A collaborator as the check sees it: missing, marked not for production (and why), or fine. */
 type Presence =
   | { readonly kind: 'missing' }
+  | { readonly kind: 'unreadable' }
   | { readonly kind: 'marked'; readonly reason: string }
   | { readonly kind: 'ok' };
 
@@ -66,9 +67,8 @@ interface PluginStore {
 }
 
 /**
- * What `createAuth` records of its config for the check. Holds no secret:
- * only SHA-256 digests of the secrets, so the secrets themselves are not
- * kept alive by it.
+ * What `createAuth` records of its config for the check. Holds no secret and
+ * no key: only fingerprints of the secrets (see `secretFingerprint`).
  */
 interface ProductionFacts {
   readonly cookieSecure: boolean;
@@ -134,20 +134,53 @@ function readPluginStores(plugins: unknown): PluginStore[] {
   return Array.from(plugins as unknown[]).flatMap((plugin) => {
     if (typeof plugin !== 'object' || plugin === null) return [];
 
-    const { id, stores } = plugin as { id?: unknown; stores?: unknown };
+    const id = pluginId(plugin);
 
-    if (typeof stores !== 'object' || stores === null) return [];
+    // A getter or proxy on `stores` may throw: that is a finding, and
+    // `createAuth`, which records these facts, still builds.
+    try {
+      const { stores } = plugin as { stores?: unknown };
 
-    return Object.entries(stores).map(([name, store]) => ({
-      plugin: String(id),
-      name,
-      presence: presence(store),
-    }));
+      if (typeof stores !== 'object' || stores === null) return [];
+
+      return Object.entries(stores).map(([name, store]) => ({
+        plugin: id,
+        name,
+        presence: presence(store),
+      }));
+    } catch {
+      return [{ plugin: id, name: 'stores', presence: { kind: 'unreadable' } as const }];
+    }
   });
 }
 
-/** SHA-256 of the bytes, as hex: what the facts keep in place of a secret. */
-const digestOf = (bytes: Uint8Array): string => encodeHexLowerCase(sha256(bytes));
+function pluginId(plugin: object): string {
+  try {
+    const { id } = plugin as { id?: unknown };
+
+    return typeof id === 'string' ? id : 'plugin';
+  } catch {
+    return 'plugin';
+  }
+}
+
+const FINGERPRINT_LABEL = new TextEncoder().encode('@noctcore/auth.production-check.v1\0');
+
+/**
+ * What the facts keep in place of a secret: SHA-256 over a fixed label and
+ * the secret, as hex. Not a plain SHA-256 of the secret, because HMAC hashes
+ * a key longer than 64 bytes with SHA-256 and uses that as the key: a plain
+ * digest of a long secret would be a working HMAC key. Both sides of a
+ * comparison go through this.
+ */
+export function secretFingerprint(secret: Uint8Array): string {
+  const input = new Uint8Array(FINGERPRINT_LABEL.length + secret.length);
+
+  input.set(FINGERPRINT_LABEL);
+  input.set(secret, FINGERPRINT_LABEL.length);
+
+  return encodeHexLowerCase(sha256(input));
+}
 
 function readSecrets(config: ConfigLike): {
   secretProblem: string | null;
@@ -163,7 +196,7 @@ function readSecrets(config: ConfigLike): {
   else if (current.byteLength < MIN_SECRET_BYTES)
     secretProblem = `\`secret\` is shorter than ${MIN_SECRET_BYTES} bytes`;
 
-  if (current !== null) digests.push(digestOf(current));
+  if (current !== null) digests.push(secretFingerprint(current));
 
   const previous = config.previousSecret;
 
@@ -189,7 +222,7 @@ function readSecrets(config: ConfigLike): {
     if (bytes.byteLength < MIN_SECRET_BYTES)
       problems.push(`${name} is shorter than ${MIN_SECRET_BYTES} bytes`);
 
-    const digest = digestOf(bytes);
+    const digest = secretFingerprint(bytes);
 
     if (digests.some((other) => hexDigestsEqual(other, digest)))
       problems.push(`${name} repeats \`secret\` or another previous secret`);
@@ -213,7 +246,7 @@ function factsOf(config: ConfigLike): ProductionFacts {
     secretProblem,
     previousSecretProblem,
     sharesSecret: (candidate: Uint8Array) => {
-      const digest = digestOf(candidate);
+      const digest = secretFingerprint(candidate);
 
       return digests.some((other) => hexDigestsEqual(other, digest));
     },
@@ -370,11 +403,15 @@ function presenceFinding(
 ): ProductionFinding | null {
   if (value.kind === 'ok') return null;
 
+  if (value.kind === 'missing') return finding(id, `\`${setting}\` is not set`);
+
+  if (value.kind === 'unreadable') {
+    return finding(id, `\`${setting}\` could not be read: declare them as a plain object`);
+  }
+
   return finding(
     id,
-    value.kind === 'missing'
-      ? `\`${setting}\` is not set`
-      : `\`${setting}\` is not for production (${value.reason}): use a durable implementation`,
+    `\`${setting}\` is not for production (${value.reason}): use a durable implementation`,
   );
 }
 
