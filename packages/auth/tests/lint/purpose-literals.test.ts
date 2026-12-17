@@ -769,7 +769,8 @@ function purposeLiterals(code: string, file = 'file.ts'): string[] {
 }
 
 describe('the purpose literal guard', () => {
-  it('finds no purpose literal in the core outside the registry', () => {
+  // It parses every core source file, which takes over 5 s on the Windows runner.
+  it('finds no purpose literal in the core outside the registry', { timeout: 30_000 }, () => {
     const offenders = sources(SRC)
       .map((path) => relative(SRC, path).split('\\').join('/'))
       .filter((path) => path !== REGISTRY)
