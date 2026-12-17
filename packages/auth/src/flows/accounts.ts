@@ -50,6 +50,7 @@ import type {
   EnableAccountResult,
   UserStore,
 } from '../ports/stores';
+import { assertAdminText } from '../shared/admin-input';
 import { describeError } from '../shared/describe-error';
 import { AccountStepError, AuthConfigError, type AccountStep } from '../shared/errors';
 import type { RequestMeta } from '../shared/meta';
@@ -63,14 +64,8 @@ const VOIDED_ON_DISABLE: readonly string[] = [
   PURPOSE.twoFactorChallenge,
 ];
 
-/** A control character or a lone surrogate: refused in a reason, an actor or a user id. */
-const UNWRITABLE = /[\p{Cc}\p{Cs}]/u;
-
 /** The longest reason code `disable` takes. */
 const MAX_REASON_LENGTH = 100;
-
-/** The longest user id or actor the calls take. */
-const MAX_TEXT_LENGTH = 255;
 
 export interface DisableAccountInput {
   readonly userId: string;
@@ -119,18 +114,8 @@ function disablingStore<U extends AuthUser, A>(
   return users as DisablingUserStore<U>;
 }
 
-function assertText(name: string, value: unknown, required: boolean, max = MAX_TEXT_LENGTH): void {
-  if (value === undefined && !required) return;
-
-  if (
-    typeof value !== 'string' ||
-    value.length === 0 ||
-    value.length > max ||
-    UNWRITABLE.test(value)
-  )
-    throw new AuthConfigError(
-      `accounts: ${name} must be text of 1 to ${max} characters without control characters`,
-    );
+function assertText(name: string, value: unknown, required: boolean, max?: number): void {
+  assertAdminText('accounts', name, value, required, max);
 }
 
 /** Runs each step in order, every one even after one fails; throws once all ran. */
