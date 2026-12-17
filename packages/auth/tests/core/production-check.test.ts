@@ -17,6 +17,7 @@ import {
   PRODUCTION_CHECKS,
   productionCheckDocs,
   productionCheckOnBoot,
+  silentLogger,
   type AuthConfig,
   type AuthPlugin,
   type AuthUser,
@@ -35,6 +36,13 @@ import {
   recordingAudit,
   recordingMailer,
 } from '../../src/testing';
+import { apiKeys, NO_DISABLED_ACCOUNTS } from '../../src/plugins/api-keys';
+import { aesGcmCipher } from '../../src/cipher/aes-gcm';
+import { deviceCode } from '../../src/plugins/device-code';
+import { invitations } from '../../src/plugins/invitations';
+import { membership } from '../../src/plugins/membership';
+import { github, oauth } from '../../src/plugins/oauth';
+import { twoFactor } from '../../src/plugins/two-factor';
 
 const SECRET = 'the-current-server-secret-of-32-bytes-or-more';
 const PREVIOUS = 'the-previous-server-secret-of-32-bytes-or-more';
@@ -122,8 +130,8 @@ const cases: readonly Case[] = [
   },
   {
     id: 'csrf-origins',
-    name: 'no CSRF options',
-    options: { trustedHops: 0 },
+    name: 'no allowed origin',
+    options: { trustedHops: 0, csrf: { secrets: [CSRF] } },
     viaAuth: true,
   },
   {
@@ -139,6 +147,16 @@ const cases: readonly Case[] = [
     'http://[::1]:3000',
     'http://0.0.0.0',
     'http://[::]',
+    'http://localhost.:3000',
+    'http://app.localhost.',
+    'http://LOCALHOST',
+    'http://[::ffff:7f00:1]',
+    'http://[::ffff:127.0.0.1]:3000',
+    'http://127.1',
+    'http://0x7f.1',
+    'http://2130706433',
+    'http://[0:0:0:0:0:0:0:1]',
+    'http://[::ffff:0.0.0.0]',
   ].map((origin): Case => ({
     id: 'csrf-origins',
     name: `a local origin (${origin})`,
@@ -220,6 +238,57 @@ const cases: readonly Case[] = [
         secrets: [CSRF, new TextEncoder().encode(PREVIOUS)],
       },
     },
+    viaAuth: true,
+  },
+  {
+    id: 'secret-distinct',
+    name: 'CSRF settings given without their secrets',
+    options: { ...ready, csrf: { allowedOrigins: ['https://app.example'] } },
+    viaAuth: true,
+  },
+  {
+    id: 'secret-distinct',
+    name: 'CSRF secrets that are not a list',
+    options: {
+      ...ready,
+      csrf: { allowedOrigins: ['https://app.example'], secrets: CSRF as never },
+    },
+    viaAuth: true,
+  },
+  {
+    id: 'csrf-origins',
+    name: 'an origin allowlist given as one string',
+    options: {
+      ...ready,
+      csrf: { allowedOrigins: 'https://app.example' as never, secrets: [CSRF] },
+    },
+    viaAuth: true,
+  },
+  {
+    id: 'csrf-origins',
+    name: 'an origin allowlist given as a number',
+    options: { ...ready, csrf: { allowedOrigins: 7 as never, secrets: [CSRF] } },
+    viaAuth: true,
+  },
+  {
+    id: 'csrf-origins',
+    name: 'an origin entry that is not a string',
+    options: {
+      ...ready,
+      csrf: { allowedOrigins: ['https://app.example', 7 as never], secrets: [CSRF] },
+    },
+    viaAuth: true,
+  },
+  {
+    id: 'trusted-hops',
+    name: 'a proxy list with an entry that is not an address',
+    options: { ...ready, trustedHops: ['10.0.0.0/8', 'not-an-address'] },
+    viaAuth: true,
+  },
+  {
+    id: 'trusted-hops',
+    name: 'a proxy list with an entry that is not a string',
+    options: { ...ready, trustedHops: ['10.0.0.0/8', 7 as never] },
     viaAuth: true,
   },
   {
@@ -412,7 +481,13 @@ describe('checkProduction', () => {
       {},
     );
 
-    expect(ids(findings)).toEqual(['cookie-secure', 'trusted-hops', 'csrf-origins', 'audit-sink']);
+    expect(ids(findings)).toEqual([
+      'cookie-secure',
+      'trusted-hops',
+      'csrf-origins',
+      'secret-distinct',
+      'audit-sink',
+    ]);
   });
 
   it('keeps what createAuth records off the enumerable keys', () => {
@@ -635,5 +710,168 @@ describe('productionCheckOnBoot', () => {
     } finally {
       vi.unstubAllEnvs();
     }
+  });
+});
+
+describe('the plugin stores', () => {
+  const key = Buffer.from(new Uint8Array(32).map((_, i) => i + 1)).toString('base64');
+  const tokens = memoryStores().tokens;
+
+  /** Each shipped plugin, built over the store given. */
+  const plugins: Record<string, (store: never) => AuthPlugin> = {
+    twoFactor: (store) =>
+      twoFactor({
+        store,
+        cipher: aesGcmCipher({ keys: { k1: key }, current: 'k1' }),
+        issuer: 'Acme',
+      }),
+    apiKeys: (store) =>
+      apiKeys({
+        store,
+        prefix: 'acme',
+        scopes: ['read'],
+        permits: () => true,
+        isActive: NO_DISABLED_ACCOUNTS,
+      }),
+    deviceCode: (store) =>
+      deviceCode({
+        store,
+        verificationUri: 'https://app.example/device',
+        clients: { cli: { name: 'Acme CLI' } },
+        credential: { kind: 'session' },
+      }),
+    invitations: (store) =>
+      invitations({
+        store,
+        authorize: () => true,
+        onAccept: () => undefined,
+        url: (token) => `https://app.example/invite#${token}`,
+      }),
+    membership: (store) => membership({ store, adminRoles: ['admin'] }),
+    oauth: (store) =>
+      oauth({
+        store,
+        providers: [
+          github({
+            clientId: 'id',
+            clientSecret: 'secret',
+            redirectUri: 'https://app.example/api/oauth/github/callback',
+          }),
+        ],
+      }),
+  };
+
+  const memory: Record<string, () => object> = {
+    twoFactor: () => new MemoryTwoFactorStore(),
+    apiKeys: () => new MemoryApiKeyStore(),
+    deviceCode: () => tokens,
+    invitations: () => new MemoryInvitationStore(),
+    membership: () => new MemoryMembershipStore(),
+    oauth: () => new MemoryProviderAccountStore(),
+  };
+
+  it.each(Object.keys(plugins))(
+    '%s: reports its in-memory store, and passes a durable one',
+    (id) => {
+      const make = plugins[id] as (store: never) => AuthPlugin;
+      const store = (memory[id] as () => object)();
+      const config = (plugin: AuthPlugin): Config => ({ ...readyConfig(), plugins: [plugin] });
+
+      const findings = checkProduction(config(make(store as never)), ready);
+
+      expect(ids(findings)).toEqual(['plugin-store']);
+
+      expect(findings[0]?.message).toMatch(
+        new RegExp(`^\`${id}\\.store\` is not for production`, 'u'),
+      );
+
+      expect(checkProduction(config(make(durable(store) as never)), ready)).toEqual([]);
+    },
+  );
+
+  it('reads them from the createAuth result too', () => {
+    const plugin = membership({ store: new MemoryMembershipStore(), adminRoles: ['admin'] });
+
+    expect(
+      ids(checkProduction(createAuth({ ...readyConfig(), plugins: [plugin] }), ready)),
+    ).toEqual(['plugin-store']);
+  });
+
+  it('reports a declared store that is missing, and skips what it cannot read', () => {
+    const plugins = [
+      { id: 'custom', stores: { store: undefined } },
+      { id: 'bare' },
+      null,
+      { id: 'odd', stores: 'store' },
+    ];
+
+    const findings = checkProduction({ ...readyConfig(), plugins } as never, ready);
+
+    expect(findings.map((f) => f.message)).toEqual(['`custom.store` is not set']);
+    expect(ids(checkProduction({ ...readyConfig(), plugins: 'x' } as never, ready))).toEqual([]);
+  });
+});
+
+describe('the marker', () => {
+  it('is an enumerable own property wherever it is set, so a spread keeps it', () => {
+    const marked = markNotForProduction({ send: async () => undefined }, 'stdout');
+    const store = memoryStores().sessions;
+
+    for (const value of [marked, store]) {
+      expect(Object.prototype.propertyIsEnumerable.call(value, NOT_FOR_PRODUCTION)).toBe(true);
+      expect(notForProductionReason({ ...value })).toBe(notForProductionReason(value));
+    }
+  });
+});
+
+describe('the environment', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  const unsafe = () => ({ ...readyConfig(), session: { cookie: { secure: false } } });
+
+  it('reads NODE_ENV when nodeEnv is given as undefined', () => {
+    vi.stubEnv('NODE_ENV', 'production');
+
+    expect(() => assertProductionReady(unsafe(), { ...ready, nodeEnv: undefined })).toThrow(
+      /cookie-secure/u,
+    );
+
+    expect(() =>
+      productionCheckOnBoot(unsafe(), true, { ...ready, logger: silentLogger, nodeEnv: undefined }),
+    ).toThrow(/cookie-secure/u);
+  });
+
+  it('reads no environment where reading it throws, and does not crash', () => {
+    vi.stubGlobal('process', {
+      get env(): never {
+        throw new Error('NotCapable: requires env access');
+      },
+    });
+
+    expect(ids(assertProductionReady(unsafe(), ready))).toEqual(['cookie-secure']);
+    expect(productionCheckOnBoot(unsafe(), true, { ...ready, logger: silentLogger })).toEqual([]);
+  });
+
+  it('says the CSRF secrets were not given, rather than passing silently', () => {
+    const [found] = checkProduction(readyConfig(), {
+      trustedHops: 0,
+      csrf: { allowedOrigins: ['https://app.example'] },
+    });
+
+    expect(found?.id).toBe('secret-distinct');
+    expect(found?.message).toMatch(/^`csrf\.secrets` was not given/u);
+  });
+
+  it('passes an empty CSRF secret list: an app that signs no CSRF token', () => {
+    expect(
+      checkProduction(readyConfig(), {
+        trustedHops: 0,
+        csrf: { allowedOrigins: ['https://app.example'], secrets: [] },
+      }),
+    ).toEqual([]);
   });
 });

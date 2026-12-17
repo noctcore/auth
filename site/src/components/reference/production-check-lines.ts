@@ -22,6 +22,7 @@ export const productionCheckLines = {
   'session-store': under('Stores', 'stores'),
   'token-store': under('Stores', 'stores'),
   'throttle-store': under('Stores', 'stores'),
+  'plugin-store': under('Stores', 'stores'),
   'password-hasher': under('Passwords and abuse limits', 'passwords-and-abuse-limits'),
   mailer: under('Mail and background work', 'mail-and-background-work'),
   'breach-check': under('Passwords and abuse limits', 'passwords-and-abuse-limits'),

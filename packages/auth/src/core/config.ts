@@ -108,6 +108,12 @@ export interface AuthPlugin<Id extends string = string, F extends object = objec
   readonly hooks?: HookInput<any, any>;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   readonly flows?: (context: PluginContext<any, any>) => F;
+  /**
+   * The stores the plugin keeps its data in, by option name (`{ store }`).
+   * Read only by the production check (`checkProduction`), which reports a
+   * store that is missing or marked not for production.
+   */
+  readonly stores?: Readonly<Record<string, unknown>>;
   /** Config the plugin cannot work without, checked by `createAuth`. */
   readonly requires?: ReadonlyArray<'captcha'>;
 }

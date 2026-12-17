@@ -54,6 +54,7 @@ export function membership<A = Record<string, never>>(options: MembershipOptions
 
   return definePlugin({
     id: 'membership',
+    stores: { store: options.store },
     flows: (context) => {
       if (bound) throw new AuthConfigError('membership: one plugin instance per createAuth');
 

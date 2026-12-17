@@ -361,6 +361,7 @@ AuthPlugin [interface]<Id extends string = string, F extends object = object>
     readonly hooks?: HookInput<any, any>
     readonly id: Id
     readonly requires?: ReadonlyArray<'captcha'>
+    readonly stores?: Readonly<Record<string, unknown>>
 AuthResult [type]<T> = AuthSuccess<T> | AuthFailure
 AuthSuccess [interface]<T>
     readonly ok: true
@@ -751,7 +752,7 @@ productionCheckDocs [function]: (id: ProductionCheckId) => string
 ProductionCheckEntry [interface]
     readonly expects: string
     readonly severity: ProductionSeverity
-ProductionCheckId [type] = 'auth-source' | 'cookie-secure' | 'trusted-hops' | 'csrf-origins' | 'secret' | 'previous-secret' | 'secret-distinct' | 'user-store' | 'session-store' | 'token-store' | 'throttle-store' | 'password-hasher' | 'mailer' | 'breach-check' | 'audit-sink'
+ProductionCheckId [type] = 'auth-source' | 'cookie-secure' | 'trusted-hops' | 'csrf-origins' | 'secret' | 'previous-secret' | 'secret-distinct' | 'user-store' | 'session-store' | 'token-store' | 'throttle-store' | 'plugin-store' | 'password-hasher' | 'mailer' | 'breach-check' | 'audit-sink'
 ProductionCheckLogger [interface]
     error(message: string, context?: Record<string, unknown>): void
     warn?(message: string, context?: Record<string, unknown>): void

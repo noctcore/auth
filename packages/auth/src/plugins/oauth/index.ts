@@ -178,6 +178,7 @@ export function oauth<A = Record<string, never>>(options: OAuthOptions) {
 
   return definePlugin({
     id: 'oauth',
+    stores: { store: options.store },
     hooks: {
       // Taking the account back removes every way in an intruder may have
       // added, before and after the sessions go; a failure fails the flow.

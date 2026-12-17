@@ -12,13 +12,16 @@
  * A finding's message never carries a secret value: it names the setting and
  * what is wrong with it, never the bytes.
  */
+import { sha256 } from '@oslojs/crypto/sha2';
 import { encodeHexLowerCase } from '@oslojs/encoding';
-import { secretsEqual } from '../crypto/hash';
+import { hexDigestsEqual } from '../crypto/hash';
 import { MIN_SECRET_BYTES } from '../crypto/keys';
 import type { TrustedHops } from '../http/ip';
+import { resolveTrustedProxies } from '../http/ip-ranges';
 import { notForProductionReason } from '../ports/production';
 import { isBytes } from '../shared/bytes';
 import { AuthConfigError } from '../shared/errors';
+import { canonicalIp } from '../shared/ip-canonical';
 import {
   PRODUCTION_CHECKS,
   productionCheckDocs,
@@ -30,7 +33,11 @@ import {
 export interface ProductionCsrfInput {
   readonly allowedOrigins?: readonly string[] | undefined;
   readonly crossSiteOrigins?: readonly string[] | undefined;
-  /** Compared with the auth secrets for `secret-distinct`. Left out: that check is skipped. */
+  /**
+   * Compared with the auth secrets for `secret-distinct`. Left out, that
+   * check cannot run and reports so; pass an empty list when the app signs
+   * no CSRF token.
+   */
   readonly secrets?: readonly (string | Uint8Array)[] | undefined;
 }
 
@@ -51,7 +58,18 @@ type Presence =
   | { readonly kind: 'marked'; readonly reason: string }
   | { readonly kind: 'ok' };
 
-/** What `createAuth` records of its config for the check. Holds no secret value it hands out. */
+/** A plugin's store as the check sees it. */
+interface PluginStore {
+  readonly plugin: string;
+  readonly name: string;
+  readonly presence: Presence;
+}
+
+/**
+ * What `createAuth` records of its config for the check. Holds no secret:
+ * only SHA-256 digests of the secrets, so the secrets themselves are not
+ * kept alive by it.
+ */
 interface ProductionFacts {
   readonly cookieSecure: boolean;
   /** Why `secret` fails, or null. */
@@ -68,6 +86,7 @@ interface ProductionFacts {
   readonly mailer: Presence;
   readonly audit: Presence;
   readonly breachCheck: boolean;
+  readonly pluginStores: readonly PluginStore[];
 }
 
 /**
@@ -105,14 +124,37 @@ interface ConfigLike {
   readonly previousSecret?: unknown;
   readonly mailer?: unknown;
   readonly audit?: unknown;
+  readonly plugins?: unknown;
 }
+
+/** The stores each plugin declares (`AuthPlugin.stores`), read without throwing. */
+function readPluginStores(plugins: unknown): PluginStore[] {
+  if (!Array.isArray(plugins)) return [];
+
+  return Array.from(plugins as unknown[]).flatMap((plugin) => {
+    if (typeof plugin !== 'object' || plugin === null) return [];
+
+    const { id, stores } = plugin as { id?: unknown; stores?: unknown };
+
+    if (typeof stores !== 'object' || stores === null) return [];
+
+    return Object.entries(stores).map(([name, store]) => ({
+      plugin: String(id),
+      name,
+      presence: presence(store),
+    }));
+  });
+}
+
+/** SHA-256 of the bytes, as hex: what the facts keep in place of a secret. */
+const digestOf = (bytes: Uint8Array): string => encodeHexLowerCase(sha256(bytes));
 
 function readSecrets(config: ConfigLike): {
   secretProblem: string | null;
   previousSecretProblem: string | null;
-  hexes: string[];
+  digests: string[];
 } {
-  const hexes: string[] = [];
+  const digests: string[] = [];
   const current = secretBytes(config.secret);
   let secretProblem: string | null = null;
 
@@ -121,7 +163,7 @@ function readSecrets(config: ConfigLike): {
   else if (current.byteLength < MIN_SECRET_BYTES)
     secretProblem = `\`secret\` is shorter than ${MIN_SECRET_BYTES} bytes`;
 
-  if (current !== null) hexes.push(encodeHexLowerCase(current));
+  if (current !== null) digests.push(digestOf(current));
 
   const previous = config.previousSecret;
 
@@ -147,23 +189,23 @@ function readSecrets(config: ConfigLike): {
     if (bytes.byteLength < MIN_SECRET_BYTES)
       problems.push(`${name} is shorter than ${MIN_SECRET_BYTES} bytes`);
 
-    const hex = encodeHexLowerCase(bytes);
+    const digest = digestOf(bytes);
 
-    if (hexes.some((other) => secretsEqual(other, hex)))
+    if (digests.some((other) => hexDigestsEqual(other, digest)))
       problems.push(`${name} repeats \`secret\` or another previous secret`);
 
-    hexes.push(hex);
+    digests.push(digest);
   }
 
   return {
     secretProblem,
     previousSecretProblem: problems.length > 0 ? problems.join('; ') : null,
-    hexes,
+    digests,
   };
 }
 
 function factsOf(config: ConfigLike): ProductionFacts {
-  const { secretProblem, previousSecretProblem, hexes } = readSecrets(config);
+  const { secretProblem, previousSecretProblem, digests } = readSecrets(config);
   const breachCheck: unknown = config.password?.breachCheck;
 
   return Object.freeze({
@@ -171,9 +213,9 @@ function factsOf(config: ConfigLike): ProductionFacts {
     secretProblem,
     previousSecretProblem,
     sharesSecret: (candidate: Uint8Array) => {
-      const hex = encodeHexLowerCase(candidate);
+      const digest = digestOf(candidate);
 
-      return hexes.some((other) => secretsEqual(other, hex));
+      return digests.some((other) => hexDigestsEqual(other, digest));
     },
     users: presence(config.stores?.users),
     sessions: presence(config.stores?.sessions),
@@ -183,6 +225,7 @@ function factsOf(config: ConfigLike): ProductionFacts {
     mailer: presence(config.mailer),
     audit: presence(config.audit),
     breachCheck: typeof breachCheck === 'function',
+    pluginStores: Object.freeze(readPluginStores(config.plugins)),
   });
 }
 
@@ -207,7 +250,12 @@ const finding = (id: ProductionCheckId, message: string): ProductionFinding => (
 
 const LOOPBACK_V4 = /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/u;
 
-/** Whether an origin names this machine: localhost, a `.localhost` name or a loopback or unspecified address. */
+/**
+ * Whether an origin names this machine: `localhost` or a `.localhost` name
+ * (a trailing dot included), or a loopback or unspecified address in any
+ * spelling the URL parser and `canonicalIp` agree on (`127.1`, `0x7f.1`,
+ * `[::ffff:7f00:1]`, `[0:0:0:0:0:0:0:1]`).
+ */
 function isLocalOrigin(origin: string): boolean {
   let host: string;
 
@@ -217,42 +265,82 @@ function isLocalOrigin(origin: string): boolean {
     return false;
   }
 
+  const name = host.replace(/\.+$/u, '');
+
+  if (name === 'localhost' || name.endsWith('.localhost')) return true;
+
+  const ip = canonicalIp(host.replace(/^\[(.*)\]$/u, '$1'));
+
   return (
-    host === 'localhost' ||
-    host.endsWith('.localhost') ||
-    LOOPBACK_V4.test(host) ||
-    host === '0.0.0.0' ||
-    host === '[::1]' ||
-    host === '[::]'
+    ip !== undefined && (LOOPBACK_V4.test(ip) || ip === '0.0.0.0' || ip === '::1' || ip === '::')
   );
+}
+
+/** A list option as the check reads it: the list, or why it is not one. */
+function readList(value: unknown): { list: readonly unknown[] } | { problem: string } {
+  if (value === undefined || value === null) return { list: [] };
+  if (!Array.isArray(value)) return { problem: 'is not a list' };
+
+  return { list: Array.from(value as unknown[]) };
+}
+
+function hopsProblem(hops: unknown): string | null {
+  if (hops === undefined || hops === null)
+    return '`trustedHops` is not set: set the number of reverse proxies in front of the app (0 when none) or their addresses';
+
+  if (typeof hops === 'number')
+    return Number.isSafeInteger(hops) && hops >= 0
+      ? null
+      : '`trustedHops` is not a whole number of proxies';
+
+  if (!Array.isArray(hops))
+    return '`trustedHops` is neither a whole number of proxies nor a list of proxy addresses';
+
+  const entries = Array.from(hops as unknown[]);
+
+  if (!entries.every((entry) => typeof entry === 'string'))
+    return '`trustedHops` holds an entry that is not an address, a range or a preset';
+
+  try {
+    resolveTrustedProxies(entries);
+  } catch (error) {
+    return `\`trustedHops\` holds an entry that is not an address, a range or a preset: ${(error as Error).message}`;
+  }
+
+  return null;
 }
 
 function adapterFindings(options: ProductionCheckOptions): ProductionFinding[] {
   const findings: ProductionFinding[] = [];
-  const hops: unknown = options.trustedHops;
+  const hops = hopsProblem(options.trustedHops);
 
-  if (hops === undefined || hops === null) {
-    findings.push(
-      finding(
-        'trusted-hops',
-        '`trustedHops` is not set: set the number of reverse proxies in front of the app (0 when none) or their addresses',
-      ),
-    );
-  } else if (!(Number.isSafeInteger(hops) && (hops as number) >= 0) && !Array.isArray(hops)) {
-    findings.push(
-      finding(
-        'trusted-hops',
-        '`trustedHops` is neither a whole number of proxies nor a list of proxy addresses',
-      ),
-    );
+  if (hops !== null) findings.push(finding('trusted-hops', hops));
+
+  const csrf: { allowedOrigins?: unknown; crossSiteOrigins?: unknown } =
+    typeof options.csrf === 'object' && options.csrf !== null ? options.csrf : {};
+
+  const origins: string[] = [];
+  let unreadable = false;
+
+  for (const key of ['allowedOrigins', 'crossSiteOrigins'] as const) {
+    const read = readList(csrf[key]);
+
+    if ('problem' in read) {
+      findings.push(finding('csrf-origins', `\`csrf.${key}\` ${read.problem}: list exact origins`));
+      unreadable = true;
+      continue;
+    }
+
+    for (const origin of read.list) {
+      if (typeof origin === 'string') origins.push(origin);
+      else
+        findings.push(
+          finding('csrf-origins', `\`csrf.${key}\` holds an entry that is not a string`),
+        );
+    }
   }
 
-  const origins = [
-    ...(options.csrf?.allowedOrigins ?? []),
-    ...(options.csrf?.crossSiteOrigins ?? []),
-  ].filter((origin): origin is string => typeof origin === 'string');
-
-  if (origins.length === 0) {
+  if (origins.length === 0 && !unreadable) {
     findings.push(
       finding(
         'csrf-origins',
@@ -309,15 +397,28 @@ function coreFindings(
       : finding('previous-secret', facts.previousSecretProblem),
   ];
 
-  const csrfSecrets = options.csrf?.secrets ?? [];
+  const csrf: { secrets?: unknown } =
+    typeof options.csrf === 'object' && options.csrf !== null ? options.csrf : {};
 
-  const shared = Array.from(csrfSecrets).some((value) => {
-    const bytes = secretBytes(value);
+  const csrfSecrets: unknown = csrf.secrets;
 
-    return bytes !== null && facts.sharesSecret(bytes);
-  });
+  // Not knowing the CSRF secrets is reported, not passed: the check could not run.
+  if (csrfSecrets === undefined || csrfSecrets === null) {
+    findings.push(
+      finding(
+        'secret-distinct',
+        '`csrf.secrets` was not given, so whether they differ from `secret` could not be checked: pass them (an empty list when the app signs no CSRF token)',
+      ),
+    );
+  } else if (!Array.isArray(csrfSecrets)) {
+    findings.push(finding('secret-distinct', '`csrf.secrets` is not a list of secrets'));
+  } else if (
+    Array.from(csrfSecrets as unknown[]).some((value) => {
+      const bytes = secretBytes(value);
 
-  if (shared) {
+      return bytes !== null && facts.sharesSecret(bytes);
+    })
+  ) {
     findings.push(
       finding(
         'secret-distinct',
@@ -340,6 +441,9 @@ function coreFindings(
           '`password.breachCheck` is off: pass `pwnedPasswords()` so passwords from known breaches are refused',
         ),
     presenceFinding('audit-sink', 'audit', facts.audit),
+    ...facts.pluginStores.map(({ plugin, name, presence: store }) =>
+      presenceFinding('plugin-store', `${plugin}.${name}`, store),
+    ),
   );
 
   return findings.filter((entry): entry is ProductionFinding => entry !== null);
@@ -411,11 +515,20 @@ export interface ProductionAssertOptions extends ProductionCheckOptions {
   readonly nodeEnv?: string | undefined;
 }
 
+/**
+ * `process.env.NODE_ENV`, or undefined where there is no process or reading
+ * the environment is refused (Deno without `--allow-env` throws): a boot
+ * check must never be what crashes the boot.
+ */
 function readNodeEnv(): string | undefined {
-  const host = globalThis as { process?: { env?: Record<string, unknown> } };
-  const env: unknown = host.process?.env?.['NODE_ENV'];
+  try {
+    const host = globalThis as { process?: { env?: Record<string, unknown> } };
+    const env: unknown = host.process?.env?.['NODE_ENV'];
 
-  return typeof env === 'string' ? env : undefined;
+    return typeof env === 'string' ? env : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function resolveAccept(accept: unknown): ReadonlySet<ProductionCheckId> {
@@ -449,7 +562,7 @@ export function assertProductionReady(
 ): readonly ProductionFinding[] {
   const accepted = resolveAccept(options.accept);
   const findings = checkProduction(source, options);
-  const nodeEnv = 'nodeEnv' in options ? options.nodeEnv : readNodeEnv();
+  const nodeEnv = options.nodeEnv ?? readNodeEnv();
 
   if (nodeEnv !== 'production') return findings;
 
@@ -493,6 +606,8 @@ export interface ProductionCheckLogger {
  * only in production, asserts when the option asks for it, and logs every
  * finding that does not stop the start: an error-level one through
  * `logger.error`, a warning through `logger.warn` (or `error` without one).
+ * The default `silentLogger` drops them: an app that wants to see them
+ * passes a `logger` to `createAuth`, or turns the assertion on.
  */
 export function productionCheckOnBoot(
   source: ProductionSource,
@@ -513,7 +628,7 @@ export function productionCheckOnBoot(
 
   resolveAccept(accept);
 
-  const nodeEnv = 'nodeEnv' in options ? options.nodeEnv : readNodeEnv();
+  const nodeEnv = options.nodeEnv ?? readNodeEnv();
 
   if (nodeEnv !== 'production') return [];
 
@@ -528,11 +643,13 @@ export function productionCheckOnBoot(
           nodeEnv,
         });
 
+  const { logger } = options;
+
   for (const entry of findings) {
     const log =
-      entry.severity === 'warning' && options.logger.warn
-        ? options.logger.warn.bind(options.logger)
-        : options.logger.error.bind(options.logger);
+      entry.severity === 'warning' && logger.warn
+        ? logger.warn.bind(logger)
+        : logger.error.bind(logger);
 
     log(`Production check ${entry.id}: ${entry.message}`, {
       check: entry.id,
