@@ -165,8 +165,8 @@ function graceMilliseconds(value: unknown): number | null {
     : configMilliseconds('accounts.deletion.gracePeriod', value, '1h');
 }
 
-/** The shortest grace period of a deletion: time for the owner to see the mail. */
-export const MIN_DELETION_GRACE_MS = 60 * 60 * 1000;
+/** The shortest grace period of a deletion, in hours: time for the owner to see the mail. */
+const MIN_DELETION_GRACE_HOURS = 1;
 
 /** A grace period needs its job and its cancel link, and must give the owner time to read the mail. */
 function assertDeletionSettings(settings: FlowSettings): void {
@@ -174,8 +174,10 @@ function assertDeletionSettings(settings: FlowSettings): void {
 
   if (graceMs === null) return;
 
-  if (graceMs < MIN_DELETION_GRACE_MS)
-    throw new AuthConfigError('accounts.deletion.gracePeriod must be at least 1 hour');
+  if (graceMs < MIN_DELETION_GRACE_HOURS * 3_600_000)
+    throw new AuthConfigError(
+      `accounts.deletion.gracePeriod must be at least ${MIN_DELETION_GRACE_HOURS} hour`,
+    );
   if (!schedule)
     throw new AuthConfigError('accounts.deletion.schedule is required with a gracePeriod');
   if (!settings.urls.cancelAccountDeletion)
