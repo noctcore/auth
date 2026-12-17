@@ -32,7 +32,7 @@ import {
 } from '@noctcore/auth';
 import { handOut } from './csrf';
 import type { ResolvedOptions } from './options';
-import { sameOriginLocation } from './same-origin';
+import { hasControlOrSpace, sameOriginLocation } from './same-origin';
 
 export interface PresenceProxyOptions {
   /**
@@ -209,8 +209,12 @@ export function createPresenceProxy(
   }
 
   // A plain path on this site only: `//host` and `/\host` would leave it,
-  // and a query or a fragment has no place in it.
-  if (typeof config.signIn !== 'string' || !/^\/(?![/\\])[^\s\\?#]*$/u.test(config.signIn)) {
+  // and a query, a fragment, whitespace or a control character has no place in it.
+  if (
+    typeof config.signIn !== 'string' ||
+    !/^\/(?![/\\])[^\s\\?#]*$/u.test(config.signIn) ||
+    hasControlOrSpace(config.signIn)
+  ) {
     throw new AuthConfigError('signIn must be a path on this site, such as `/login`');
   }
 

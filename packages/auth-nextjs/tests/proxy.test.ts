@@ -213,6 +213,11 @@ describe('presenceProxy', () => {
       'https://evil.example',
       '/a b',
       '/login?next=x',
+      '/log\u0000in',
+      '/log\u0008in',
+      '/log\u000ein',
+      '/log\u001fin',
+      '/log\u007fin',
       1,
     ])
       expect(() => next.presenceProxy({ protect: [], signIn } as never)).toThrow(AuthConfigError);
