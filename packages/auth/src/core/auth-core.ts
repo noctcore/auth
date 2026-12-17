@@ -305,14 +305,20 @@ export class AuthCore<U extends AuthUser, A> implements PluginContext<U, A> {
 
   /**
    * Whether support ended this re-issue's source session (the ended mark).
-   * A counter store that cannot be read answers false, logged with the
-   * session's handle: the admin revoke writes the mark before its delete, so
+   * A failed read is tried once more; a counter store that still cannot be
+   * read answers false, logged with the session's handle: the admin revoke writes the mark before its delete, so
    * while the store is down no admin revoke completes, and failing closed
    * would end the user's sessions with no new one (a re-issue that ends its
    * source first). Only a mark written just before the outage, read by a
    * re-issue during it, is missed.
    */
   async #sourceEnded(sessionId: string): Promise<boolean> {
+    try {
+      return await this.throttle.isSessionEnded(sessionId);
+    } catch {
+      // One blip of the store must not let a revoked session's replacement through.
+    }
+
     try {
       return await this.throttle.isSessionEnded(sessionId);
     } catch {
