@@ -1,10 +1,11 @@
 // A003: account enumeration by the answer.
 //
-// An attacker submits a list of addresses to login, sign-up and password reset
-// and reads which ones have an account from the answers.
+// An attacker submits a list of addresses to login, sign-up, password reset
+// and the verification resend and reads which ones have an account from the answers.
 //
 // Stopped by: shared/errors.ts (public codes that never name account state),
-//   flows/login.ts, flows/register.ts, flows/password-reset-request.ts.
+//   flows/login.ts, flows/register.ts, flows/password-reset-request.ts,
+//   flows/email-verification-resend.ts.
 // Learn: Enumeration (/auth/learn/enumeration/)
 import { describe, expect, it } from 'vitest';
 
@@ -72,6 +73,40 @@ describe('A003: account enumeration by the answer', () => {
 
     expect(t.audit.events.find((e) => e.type === 'password.reset_request_ignored')?.reason).toBe(
       'unknown_user',
+    );
+  });
+
+  it('answers a verification resend the same for an unknown, a verified and an unverified address, also past the mail limit', async () => {
+    const t = setup();
+
+    await t.signedInUser('unverified@example.com');
+    await t.signedInUser('verified@example.com');
+
+    const verified = await t.stores.users.findCredentialByEmail('verified@example.com' as never);
+
+    await t.stores.users.markEmailVerified(verified?.id ?? '', 'verified@example.com' as never);
+    t.mailer.sent.length = 0;
+
+    const answers = async (email: string) => {
+      const seen = [];
+
+      // Four asks: the last is past the three mails an hour of one address.
+      for (let i = 0; i < 4; i++) {
+        seen.push(await t.auth.resendEmailVerification({ email, meta: meta(`192.0.2.${i}`) }));
+        await settled();
+      }
+
+      return seen;
+    };
+
+    const unverified = await answers('unverified@example.com');
+
+    expect(unverified).toEqual(Array.from({ length: 4 }, () => ({ ok: true, value: undefined })));
+    expect(await answers('verified@example.com')).toEqual(unverified);
+    expect(await answers('ghost@example.com')).toEqual(unverified);
+
+    expect(t.mailer.sent.map((m) => m.to)).toEqual(
+      Array.from({ length: 3 }, () => 'unverified@example.com'),
     );
   });
 });

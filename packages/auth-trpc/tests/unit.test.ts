@@ -28,6 +28,7 @@ import {
   inspectPasswordResetInput,
   MAX_TRUSTED_HOPS,
   RateLimitMiddleware,
+  resendEmailVerificationInput,
   resetInspectionOutput,
   toTRPCError,
   type AuthContextOptions,
@@ -1117,5 +1118,19 @@ describe('the reset inspection schemas', () => {
       expiresAt: 1,
       secondFactorRequired: true,
     });
+  });
+});
+
+describe('resendEmailVerificationInput', () => {
+  it('takes an address and an optional captcha token, and caps the address', () => {
+    expect(resendEmailVerificationInput.parse({ email: EMAIL, extra: 1 })).toEqual({
+      email: EMAIL,
+    });
+
+    expect(
+      resendEmailVerificationInput.safeParse({ email: EMAIL, captchaToken: 'token' }).success,
+    ).toBe(true);
+
+    expect(resendEmailVerificationInput.safeParse({ email: 'a'.repeat(321) }).success).toBe(false);
   });
 });
