@@ -60,7 +60,7 @@ const narrow = {
 
 const title = 'The captcha is checked first, and an outage counts as a failure';
 const description =
-  'On login, sign-up and the password reset request, three requests reach the captcha check, ' +
+  'On login, sign-up, the password reset request and the verification resend, three requests reach the captcha check, ' +
   'which comes before the door limit, any store call and any password hash. A token solved on ' +
   'your own form for this door passes and goes on through the door limit, the store calls and the ' +
   'password hash. A token solved on another hostname, or for another door, is rejected with ' +

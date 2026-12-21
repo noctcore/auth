@@ -45,6 +45,7 @@ Every door gives one answer, and both of its paths do the same work.
 | *Login*           | An unknown address, a wrong password, a locked account and an account a hook refused all answer `invalid_credentials` (unless the app opts into `throttle.lockout.revealLocked`, below).                                                              |
 | *Registration*    | A taken address answers exactly like a new one. Its owner gets an "account exists" mail instead of a verification mail, so a real person who forgot they had an account still learns it.                                                            |
 | *Password reset*  | The request always answers the same.                                                                                                                                                                                                               |
+| *Verification resend* | Without a session (`resendEmailVerification`), an unknown, a verified and an unverified address answer the same. |
 
 ### The same work on both paths
 
@@ -60,6 +61,7 @@ The other doors follow the same rule:
 - The lockout counters are keyed on the normalised address, not on the user id, so an unknown address spends and checks counters exactly like a known one.
 - Registration checks and hashes the password before it looks the address up.
 - The reset request does none of the per-account work on the response path: looking up the account, its mail limit and the mail itself run in a job, on your queue or detached.
+- A verification mail asked for without a session does the same: the address's own limit, the lookup and the mail run off the response path, and a spent limit is not answered.
 
 ### Nothing waits on mail
 

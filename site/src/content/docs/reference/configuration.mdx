@@ -425,9 +425,9 @@ A door rule also takes `mode`: `'enforce'`, the default for every door, refuses 
 
 <ConfigTable rows={doors} prefix="throttle-doors" label="Door" third="Keyed by" />
 
-**Mail budgets are spent before the mail is handed over.** `password-reset-mail`, `email-verification-request` and `email-change-request` count a request even when its mail is then dropped or fails (see [Mail](/auth/build/mail/#a-dropped-or-failed-mail-still-spends-the-budget)).
+**Mail budgets are spent before the mail is handed over.** `password-reset-mail`, `email-verification-request`, `email-verification-address` and `email-change-request` count a request even when its mail is then dropped or fails (see [Mail](/auth/build/mail/#a-dropped-or-failed-mail-still-spends-the-budget)).
 
-**The per-address door has a trade-off**: anyone who knows an address can spend its budget and block that address's code-mode reset for 15 minutes. Link-mode reset, the default, does not use it.
+**The per-address doors have a trade-off**: anyone who knows an address can spend its budget. At `password-reset-code-address` that blocks the address's code-mode reset for 15 minutes (link-mode reset, the default, does not use it). At `email-verification-address` it stops verification mails asked for without a session for up to an hour; the signed-in request has its own budget.
 
 #### Daily budgets
 

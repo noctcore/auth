@@ -106,6 +106,8 @@ const PAGES: Record<string, readonly string[]> = {
     `A code lives ${inUnit(emailVerification.ttl, MINUTE)} minutes`,
     `allows ${emailVerification.maxAttempts} wrong guesses`,
     `limited to ${verificationMail.limit} mails an hour per account`,
+    `ask ${DEFAULT_DOOR_LIMITS['email-verification-resend'].limit} times a minute`,
+    `gets ${DEFAULT_DOOR_LIMITS['email-verification-address'].limit} mails an hour`,
     `(${TOKEN_BYTES} random bytes, stored as SHA-256, ${inUnit(verificationTtl?.[2] ?? '', HOUR)} hours)`,
     `capped at ${emailVerification.maxAttempts} attempts`,
   ],
