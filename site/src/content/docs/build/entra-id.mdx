@@ -1,0 +1,54 @@
+---
+title: Microsoft Entra ID
+description: Sign-in with work and school accounts through the OAuth plugin, with the issuer checked per tenant, a tenant allowlist and an address that links only when its domain owner is verified.
+---
+
+import { Code } from '@astrojs/starlight/components';
+import providersTs from '../../../../snippets/build/oidc/providers.ts?raw';
+
+`entraId()` from `@noctcore/auth/oauth` signs people in with their Microsoft Entra ID (formerly Azure AD) work or school account. The state, PKCE S256, the ID token checks and the linking rules are the plugin's own, as on the [generic OIDC](/auth/build/oidc/) page. It is a provider of its own because an app open to several organisations has no single issuer: each organisation (tenant) issues its own ID tokens, so the issuer is checked per token.
+
+## Register the app
+
+1. In the Microsoft Entra admin center, open **App registrations** and create a registration. Choose who can use it: accounts in this directory only (one tenant), or accounts in any directory (several tenants).
+2. Add a **Web** redirect URI: the exact URL of your callback route, for example `https://app.example/auth/microsoft/callback`. Pass the same string as `redirectUri`; the plugin never builds it from a request.
+3. Under **Certificates and secrets**, create a client secret and copy its value into your secret store. It expires on the date you choose, so plan its rotation.
+4. Under **Token configuration**, add the optional claim `email` for the ID token, and the optional claim `xms_edov`. If the form does not list `xms_edov`, add it in the registration's manifest under `optionalClaims.idToken`. Without it no address is ever vouched for ([below](#what-entra-id-vouches-for)).
+
+## Wire it
+
+<Code code={providersTs} lang="ts" title="src/oauth.ts" />
+
+| Option | Default | |
+| --- | --- | --- |
+| `id` | `'microsoft'` | The provider id in your routes, stored with each account. |
+| `clientId` | required | The application (client) id. |
+| `clientSecret` | required | Sent as HTTP Basic credentials to the token endpoint. |
+| `redirectUri` | required | The registered redirect URI, exactly. |
+| `tenant` | required | One tenant id (a GUID), or `organizations` for any work or school account. `common` also shows personal accounts on the sign-in page, but they are refused. |
+| `allowedTenants` | none | The tenant ids that may sign in. Left out, every tenant that `tenant` covers may; an empty list is refused at startup, so an unset variable cannot open the app to everyone. |
+| `scopes` | `['openid', 'email', 'profile']` | Must include `openid` and `profile`, which carries the `oid` claim. |
+| `authority` | `'https://login.microsoftonline.com'` | A national cloud such as `https://login.microsoftonline.us`, or a local stand-in for end-to-end tests (plain http only on a loopback host). Accounts store it as their issuer. |
+
+## Who can sign in
+
+With `tenant: 'organizations'` and no `allowedTenants`, **every organisation on Entra ID can sign in**, and anyone can create one. That fits an app whose sign-up is open. For an app of known customers, list their tenant ids. A tenant that is not admitted is refused with `oauth_failed`, and the audit row has the reason `tenant_not_allowed`. Personal Microsoft accounts are always refused that way.
+
+Removing a tenant from the list stops its sign-ins from then on; it does not end the sessions its people already have. [End those](/auth/build/support-tools/) if you need to.
+
+## What Entra ID vouches for
+
+- **The identity is the tenant id and the object id**, stored as `<tid>:<oid>`. Neither the address nor the user name plays a part, so both can change at Microsoft. The `sub` claim is not used: it differs per app registration, so replacing the registration would lose every link. A guest has another object id in each tenant and is another person there.
+- **The address links only when `xms_edov` is the boolean `true`**: Microsoft's statement that the owner of the address's domain was verified. A tenant's admin can write any address into a user's `email`, so without the claim an address neither links to an existing account nor creates one ([the linking rules](/auth/learn/account-linking/#the-linking-rules)). A person who is linked already still signs in.
+- **The ID token is verified against its own tenant**: the issuer is `<authority>/<tid>/v2.0`, a key that Microsoft publishes for one issuer signs for that issuer only, and the signature (RS256), the audience, the expiry and the nonce are checked as for every provider ([A219](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A219-crossing-tenants-at-microsoft-entra-id.test.ts)).
+
+## What it does not do
+
+- **Read groups, roles or the directory.** It answers who signed in. Map them to your own roles in your app.
+- **Notice that a person left the organisation.** Disabling someone at Microsoft stops new sign-ins, not the sessions they have here. Keep sessions short or [close the account](/auth/build/closing-accounts/).
+- **Take a tenant by its domain name** (`contoso.onmicrosoft.com`): use the tenant id, which never changes.
+
+## Go live and fix problems
+
+- [Going to production](/auth/start/going-to-production/): one checklist to walk through before real users sign in.
+- [Troubleshooting](/auth/start/troubleshooting/): the symptom you see, its cause and its fix.
