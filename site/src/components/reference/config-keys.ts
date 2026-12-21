@@ -710,6 +710,12 @@ export const oauthOptions: readonly ConfigRow[] = [
     does: 'Provider accounts, keyed on provider and subject. `PrismaProviderAccountStore` from `@noctcore/auth-prisma`.',
   },
   {
+    key: 'stateStore',
+    type: 'TokenStore',
+    default: '`stores.tokens`',
+    does: 'Where the states of sign-ins in progress are kept. Needed when your token table has a foreign key to your users, which refuses a state (it has no user yet). See [Where the state is kept](/auth/build/oidc/#where-the-state-is-kept).',
+  },
+  {
     key: 'providers',
     type: 'OAuthProvider[]',
     default: 'required',
