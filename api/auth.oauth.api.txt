@@ -3,6 +3,7 @@
 ## runtime exports
 GOOGLE_ISSUER
 ID_TOKEN_ALGORITHMS
+OAUTH_STATE_PURPOSE
 OAuthError
 codeChallenge
 discord
@@ -108,6 +109,7 @@ LinkedAccount [interface]
     readonly createdAt: number
     readonly provider: string
 oauth [function]: <A = Record<string, never>>(options: OAuthOptions) => AuthPlugin<"oauth", OAuthFlows<A>>
+OAUTH_STATE_PURPOSE [const]: "oauth-state"
 OAuth2ProviderOptions [interface]
     readonly clientId: string
     readonly clientSecret: string
@@ -147,6 +149,7 @@ OAuthOptions [interface]
     readonly perIp?: AttemptRule
     readonly providers: readonly OAuthProvider[]
     readonly returnTo?: { readonly allowed?: readonly string[]; readonly fallback?: string; }
+    readonly stateStore?: TokenStore
     readonly store: ProviderAccountStore
     readonly tokens?: { readonly cipher: SecretCipher; } | false
 OAuthOutcome [type]<A> = { readonly kind: 'session'; readonly session: IssuedSession<A>; readonly returnTo: string; /** A new account was created for this sign-in. */ readonly created: boolean; } | { /** * A second factor is due: finish through the two-factor plugin, then * redirect to `returnTo`. Carry it through the challenge page yourself. */ readonly kind: 'challenge'; readonly challenge: string; readonly methods: readonly string[]; readonly returnTo: string; } | { /** The provider was linked to the signed-in account; no session was issued. */ readonly kind: 'linked'; readonly provider: string; readonly returnTo: string; }
@@ -374,6 +377,7 @@ OneTimeTokens [class]
     issueCodeAndLink(purpose: string, userId: string, ttlMs: number, digits: number, data?: Record<string, string>): Promise<{ code: string; token: string; expiresAt: number; }>
     issueLink(purpose: string, userId: string, ttlMs: number, data?: Record<string, string>): Promise<{ token: string; expiresAt: number; }>
     issueLinkToHash(purpose: string, userId: string, ttlMs: number, hash: string, data?: Record<string, string>): Promise<{ expiresAt: number; }>
+    over(store: TokenStore): OneTimeTokens
     peekLink(purpose: string, token: unknown): Promise<TokenRedemption>
     private classify
     private codeHash

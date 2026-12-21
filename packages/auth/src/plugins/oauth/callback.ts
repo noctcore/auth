@@ -7,7 +7,7 @@
  * 2. the state cookie must be there and well formed, and its state must
  *    equal the `state` parameter (constant time): a callback the browser did
  *    not start (login CSRF, a link sent to a victim) stops here;
- * 3. the cookie's state is spent in the token store whatever happens next,
+ * 3. the cookie's state is spent in its store whatever happens next,
  *    so a flow is used once, and must be live (10 minutes) and name the
  *    provider of this callback;
  * 4. an `error` parameter from the provider ends the flow;
@@ -23,7 +23,7 @@
 import { OAuthError } from './errors';
 import { checkedIdentity, type ProviderIdentity } from './provider';
 import { linkIdentity, loginWithIdentity, type OAuthOutcome } from './linking';
-import { limit, providerContext, refused, STATE_PURPOSE, type Runtime } from './runtime';
+import { limit, providerContext, refused, OAUTH_STATE_PURPOSE, type Runtime } from './runtime';
 import { clearStateCookie, readStateCookie } from './state';
 import { secretsEqual } from '../../crypto/hash';
 import type { CookieSpec } from '../../http/cookie';
@@ -87,7 +87,7 @@ async function finish<A>(
   if (!secrets) return refused(r, 'oauth_failed', 'state_cookie_missing', meta);
 
   // Spent first, whatever the answer: a flow that was tampered with is over.
-  const redeemed = await core.tokens.redeemLink(STATE_PURPOSE, secrets.state);
+  const redeemed = await r.states.redeemLink(OAUTH_STATE_PURPOSE, secrets.state);
   const state = param(params, 'state');
 
   if (state === null || !secretsEqual(state, secrets.state))

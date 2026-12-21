@@ -1,10 +1,10 @@
 /**
  * Starting a flow: the authorization request.
  *
- * Each request mints a 256-bit state (a one-time token in the token store,
- * 10 minutes, filed under a subject of its own so flows in several tabs never
- * replace one another), a 256-bit PKCE verifier and a 256-bit nonce. The
- * store row holds what the callback must trust (the provider, sign-in or
+ * Each request mints a 256-bit state (a one-time token in `stateStore`, or in
+ * `stores.tokens` without one, 10 minutes, filed under a subject of its own so
+ * flows in several tabs never replace one another), a 256-bit PKCE verifier
+ * and a 256-bit nonce. The store row holds what the callback must trust (the provider, sign-in or
  * link, the linking user and session, the return path); the cookie holds the
  * secrets. The provider builds the URL, and the plugin refuses one that does
  * not carry the state, the configured `redirect_uri` and the S256 challenge.
@@ -19,7 +19,7 @@ import {
   providerContext,
   refused,
   actingSession,
-  STATE_PURPOSE,
+  OAUTH_STATE_PURPOSE,
   type Runtime,
 } from './runtime';
 import { stateCookie, STATE_TTL_MS } from './state';
@@ -80,8 +80,8 @@ async function start(
 ): Promise<AuthResult<AuthorizationRequest>> {
   const { core } = r;
 
-  const { token: state } = await core.tokens.issueLink(
-    STATE_PURPOSE,
+  const { token: state } = await r.states.issueLink(
+    OAUTH_STATE_PURPOSE,
     `${NO_SUCH_USER_ID}:oauth:${generateToken(core.random)}`,
     STATE_TTL_MS,
     {
@@ -105,7 +105,7 @@ async function start(
   try {
     url = await provider.authorizationUrl(secrets, providerContext(r, provider));
   } catch (error) {
-    await core.tokens.redeemLink(STATE_PURPOSE, state);
+    await r.states.redeemLink(OAUTH_STATE_PURPOSE, state);
 
     core.logger.warn('OAuth provider could not build an authorization request', {
       provider: provider.id,
@@ -118,7 +118,7 @@ async function start(
   const problem = authorizationUrlProblem(url, provider, secrets);
 
   if (problem) {
-    await core.tokens.redeemLink(STATE_PURPOSE, state);
+    await r.states.redeemLink(OAUTH_STATE_PURPOSE, state);
 
     core.logger.error('OAuth provider built an authorization URL the plugin refuses', {
       provider: provider.id,

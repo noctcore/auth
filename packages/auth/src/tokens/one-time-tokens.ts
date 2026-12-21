@@ -94,6 +94,14 @@ export class OneTimeTokens {
     this.keys = secret === undefined ? [] : isBytes(secret) ? [secret] : [...secret];
   }
 
+  /**
+   * The same tokens (clock, randomness, code keys) kept in `store` instead:
+   * for a plugin whose rows must not sit in the app's token table.
+   */
+  over(store: TokenStore): OneTimeTokens {
+    return new OneTimeTokens(store, this.clock, this.random, this.keys);
+  }
+
   private codeHash(purpose: string, userId: string, code: string, key = this.keys[0]): string {
     if (!key) throw new Error('A server secret is required for code tokens');
 
