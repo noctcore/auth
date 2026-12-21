@@ -10,6 +10,8 @@
 //
 // To cascade on user deletion, add a relation to your user model:
 //   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+// With that relation and the OAuth plugin, copy `AuthOAuthState` below too: a
+// sign-in's state has no user yet, and the foreign key refuses its row.
 
 model AuthToken {
   id        String   @id @default(cuid())
@@ -199,6 +201,29 @@ model AuthProviderAccountOwner {
   userId  String @id
   // Bumped by every unlink of the user's accounts.
   version Int    @default(0)
+}
+
+// The states of the OAuth plugin's sign-ins in progress, for its `stateStore`
+// option (`new PrismaTokenStore(prisma.authOAuthState)`). Needed when your
+// AuthToken has a relation to your user model; otherwise the states can stay
+// in AuthToken and you can leave this model out. A state is minted before
+// anyone is known, so `userId` holds an id no user has: never add a relation
+// here. Rows live ten minutes; the ones nobody came back for stay until a sweep:
+//   prisma.authOAuthState.deleteMany({ where: { expiresAt: { lt: new Date() } } })
+
+model AuthOAuthState {
+  id        String   @id @default(cuid())
+  purpose   String
+  userId    String
+  hash      String
+  expiresAt DateTime
+  attempts  Int      @default(0)
+  data      Json     @default("{}")
+  createdAt DateTime @default(now())
+
+  @@unique([userId, purpose])
+  @@unique([purpose, hash])
+  @@index([expiresAt])
 }
 
 // The API keys plugin (@noctcore/auth/api-keys). Only a SHA-256 of the
