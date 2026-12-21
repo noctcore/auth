@@ -1,4 +1,4 @@
-import { discord, github, google, oauth } from '@noctcore/auth/oauth';
+import { discord, entraId, github, google, oauth } from '@noctcore/auth/oauth';
 import { providerAccounts } from './auth';
 
 const origin = process.env.APP_ORIGIN ?? 'https://app.example';
@@ -14,6 +14,14 @@ export const oauthPlugin = oauth({
       clientId: process.env.GOOGLE_CLIENT_ID ?? '',
       clientSecret: process.env.GOOGLE_CLIENT_SECRET ?? '',
       redirectUri: callback('google'),
+    }),
+    // OpenID Connect, one issuer per organisation: only the listed tenants may sign in.
+    entraId({
+      clientId: process.env.ENTRA_CLIENT_ID ?? '',
+      clientSecret: process.env.ENTRA_CLIENT_SECRET ?? '',
+      redirectUri: callback('microsoft'),
+      tenant: 'organizations',
+      allowedTenants: ['11111111-2222-4333-8444-555555555555'],
     }),
     // OAuth 2: the user id from /user, the address from /user/emails (scope user:email).
     github({

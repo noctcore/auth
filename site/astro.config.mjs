@@ -226,6 +226,7 @@ export default defineConfig({
             { label: 'Invitations', link: '/build/invitations/' },
             { label: 'Generic OIDC', link: '/build/oidc/' },
             { label: 'Google', link: '/build/google/' },
+            { label: 'Microsoft Entra ID', link: '/build/entra-id/' },
             { label: 'GitHub', link: '/build/github/' },
             { label: 'Discord', link: '/build/discord/' },
             { label: 'API keys', link: '/build/api-keys/' },
