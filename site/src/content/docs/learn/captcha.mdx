@@ -35,7 +35,7 @@ The captcha is a gate in front of the expensive work, and anything short of a cl
 
 ### Checked first, on the doors bots target
 
-When `captcha` is configured, login, sign-up and the password reset request check it before anything else: before the door's rate limit, before any store call and before any password hash. Plugins can call the same check through their context.
+When `captcha` is configured, login, sign-up, the password reset request and a verification resend without a session check it before anything else: before the door's rate limit, before any store call and before any password hash. Plugins can call the same check through their context.
 
 Every verdict is counted in the `auth_captcha` metric by door and verdict, and a refused login is audited as a `login.failure`.
 
@@ -53,7 +53,7 @@ A verifier answers `pass`, `reject` or `unavailable`. Both refusals stop the req
 `turnstile(options)` sends the token, and the client IP when there is one, to Cloudflare's siteverify endpoint.
 
 - **`expectedHostnames`**: a token solved on any other hostname is rejected.
-- **`checkAction: true`**: the widget's `action` must equal the door name (`login`, `register` or `password-reset`), so a token solved on the sign-up form cannot be spent at login.
+- **`checkAction: true`**: the widget's `action` must equal the door name (`login`, `register`, `password-reset` or `email-verification`), so a token solved on the sign-up form cannot be spent at login.
 
 <Aside type="caution" title="Both checks are off unless you set them">
   Without them any successful token for your sitekey passes: set both. The IP sent along is the one

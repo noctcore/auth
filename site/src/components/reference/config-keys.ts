@@ -570,6 +570,16 @@ export const doors: readonly ConfigRow[] = [
     does: 'User: verification mails one account can request. Spent before the mail is handed over.',
   },
   {
+    key: 'email-verification-resend',
+    default: "10 per `'1m'`",
+    does: 'IP: asking for a verification mail without a session.',
+  },
+  {
+    key: 'email-verification-address',
+    default: "3 per `'1h'`",
+    does: 'Address: verification mails asked for without a session, for one email from every IP. Spent before the lookup; past it nothing is mailed and the answer stays the same.',
+  },
+  {
     key: 'password-change',
     default: "5 per `'5m'`",
     does: "User. Each attempt also spends login's lockout budgets (`throttle.lockout`).",
@@ -608,7 +618,7 @@ export const collaborators: readonly ConfigRow[] = [
     key: 'captcha',
     type: 'CaptchaVerifier',
     default: 'none',
-    does: 'Checked on login, register and the reset request. Fails closed with `captcha_unavailable`.',
+    does: 'Checked on login, register, the reset request and a verification resend without a session. Fails closed with `captcha_unavailable`.',
   },
   {
     key: 'audit',

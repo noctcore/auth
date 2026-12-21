@@ -9,6 +9,7 @@ import {
   reauthenticateInput,
   registerInput,
   requestPasswordResetInput,
+  resendEmailVerificationInput,
   revokedOutput,
   revokeSessionInput,
   sessionListOutput,
@@ -74,6 +75,18 @@ export function createAppRouter(auth: AppAuth) {
       .output(acceptedOutput)
       .mutation(async ({ ctx, input }) => {
         const result = await auth.requestPasswordReset({ ...input, meta: ctx.auth.meta });
+
+        if (!result.ok) throw toTRPCError(result);
+
+        return { status: 'accepted' as const };
+      }),
+
+    // For a visitor with no session. The same answer for every address.
+    resendEmailVerification: publicProcedure
+      .input(resendEmailVerificationInput)
+      .output(acceptedOutput)
+      .mutation(async ({ ctx, input }) => {
+        const result = await auth.resendEmailVerification({ ...input, meta: ctx.auth.meta });
 
         if (!result.ok) throw toTRPCError(result);
 

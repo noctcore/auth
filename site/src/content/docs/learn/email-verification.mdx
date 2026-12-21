@@ -8,6 +8,7 @@ import InShort from '../../../components/docs/InShort.astro';
 import EmailVerificationSquatter from '../../../components/docs/diagrams/EmailVerificationSquatter.astro';
 import verificationTs from '../../../../snippets/learn/email-verification.ts?raw';
 import linkTs from '../../../../snippets/learn/email-verification-link.ts?raw';
+import resendTs from '../../../../snippets/learn/email-verification-resend.ts?raw';
 
 <InShort>
   <Fragment slot="threat">
@@ -91,9 +92,21 @@ That page, shared with the reset, invitation and revert links, is [The link page
 
 Word the mail so the reader knows what they are confirming ("if you did not create an account, ignore this mail"), verify only on a POST from a click, and keep trust that matters (invitations, linking a social login) behind something the registrant cannot pass, such as a password reset. Leave the option off when that risk outweighs the convenience.
 
+### A new mail without a session
+
+A visitor who just registered has no session, and neither has one whose link expired. `auth.resendEmailVerification({ email, meta })` takes the address they type and mails a new code or link if it belongs to an unverified account.
+
+**It answers the same for every address**, unknown, verified, disabled or unverified, after the same work: the lookup, the token and the mail run off the response path ([A003](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A003-enumeration-by-response.test.ts), [A004](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A004-enumeration-by-timing.test.ts)). So show one text whatever the address: "if this address needs confirming, a mail is on its way". Why nothing was sent is in the audit trail, as the reason of `email.verification_request_ignored`.
+
+**Two limits hold it.** One client IP may ask 10 times a minute, and is told when it asks too often. One address gets 3 mails an hour from all clients together; past that nothing is mailed and the answer does not change, so nobody learns that someone else asked. That budget is separate from the signed-in one, so a stranger who spends it cannot stop the user from asking inside their own session.
+
+**The new mail replaces the old one**, as every resend does: the earlier code or link stops working, also when a stranger asked for it. With `captcha` configured the request is checked first, under the door name `email-verification`.
+
+The mail changes nothing about how it is spent. A code, and a link without `linkWithoutSession`, still needs the account's own session, so send the visitor to sign in first.
+
 ## In code
 
-The defaults written out, and a link route that verifies only on a click.
+The defaults written out, a link route that verifies only on a click, and a route that asks for a new mail without a session.
 
 <Tabs>
   <TabItem label="The defaults">
@@ -102,12 +115,15 @@ The defaults written out, and a link route that verifies only on a click.
   <TabItem label="A link route">
     <Code code={linkTs} lang="ts" title="email-verification-link.ts" />
   </TabItem>
+  <TabItem label="A new mail, no session">
+    <Code code={resendTs} lang="ts" title="email-verification-resend.ts" />
+  </TabItem>
 </Tabs>
 
 ## Where the package and the guide differ
 
 - **Codes.** The guide prefers codes, suggests 8 digits, and says a code at that rate limit need not be hashed or attempt-counted. The package follows the shape and is stricter on storage: codes are HMACed and capped at 5 attempts, which costs nothing and survives a leaked token table.
-- **Rate limits.** The guide keys its rate limit on the email address; the package limits guesses per code (the attempt cap) and per IP, and resends per account.
+- **Rate limits.** The guide keys its rate limit on the email address; the package limits guesses per code (the attempt cap) and per IP, and resends per account (per address and per IP without a session).
 
 ## Attack tests
 
