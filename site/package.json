@@ -12,11 +12,11 @@
     "test:snippets": "node --test snippets/build/adapter/sqlite-counter-store.test.ts snippets/build/trpc/router.test.ts snippets/build/migrating-an-app/hasher.test.ts snippets/migrate/import.test.ts snippets/migrate/hash-formats.test.ts snippets/build/nextjs/lib/hops.test.ts snippets/build/several-hostnames/several-hostnames.test.ts"
   },
   "dependencies": {
-    "@astrojs/starlight": "^0.43.2",
+    "@astrojs/starlight": "^0.43.3",
     "@fontsource-variable/manrope": "^5.3.0",
     "@fontsource/dm-mono": "^5.3.0",
     "@types/hast": "3.0.5",
-    "astro": "^7.4.13",
+    "astro": "^7.5.1",
     "hast-util-select": "6.0.4",
     "rehype-parse": "9.0.1",
     "rehype-remark": "10.0.1",
