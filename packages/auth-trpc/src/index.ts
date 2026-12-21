@@ -94,6 +94,7 @@ export {
   reauthenticateInput,
   registerInput,
   requestPasswordResetInput,
+  resendEmailVerificationInput,
   resetInspectionOutput,
   resetPasswordInput,
   resetTicketOutput,

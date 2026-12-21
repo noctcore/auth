@@ -39,6 +39,7 @@ import * as emailChange from './flows/email-change';
 import { clearEmailRevertLockout, lockoutHooks } from './flows/email-lockout';
 import { heldAccount, isAddressHeld } from './flows/email-reservation';
 import * as verification from './flows/email-verification';
+import { resendEmailVerification } from './flows/email-verification-resend';
 import { sendLockNotice } from './flows/lock-notice';
 import { login, type LoginInput } from './flows/login';
 import { clearLock, inspectLock, type LockTarget } from './flows/lockout-admin';
@@ -395,6 +396,13 @@ export function createAuth<
       reauthenticate(core, input),
     requestEmailVerification: (input: { session: StoredSession<A>; meta: RequestMeta }) =>
       verification.requestEmailVerification(core, settings, input),
+    /**
+     * Mails a new code or link to an unverified account by its address, with
+     * no session: after sign-up, or from a link that expired. Answers the
+     * same for every address, so show one "check your mail" text.
+     */
+    resendEmailVerification: (input: { email: string; captchaToken?: string; meta: RequestMeta }) =>
+      resendEmailVerification(core, settings, input),
     verifyEmailCode: (input: { session: StoredSession<A>; code: string; meta: RequestMeta }) =>
       verification.verifyEmailCode(core, settings, input),
     verifyEmailLink: (input: {

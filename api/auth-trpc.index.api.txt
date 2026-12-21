@@ -44,6 +44,7 @@ loginOutput
 reauthenticateInput
 registerInput
 requestPasswordResetInput
+resendEmailVerificationInput
 resetInspectionOutput
 resetPasswordInput
 resetTicketOutput
@@ -181,6 +182,7 @@ RateLimitMiddleware [const]: (name: string, rule?: TrpcRateLimitRule) => NestTrp
 reauthenticateInput [const]: z.ZodObject<{ password: z.ZodString; }, z.core.$strip>
 registerInput [const]: z.ZodObject<{ email: z.ZodString; password: z.ZodString; captchaToken: z.ZodExactOptional<z.ZodString>; }, z.core.$strip>
 requestPasswordResetInput [const]: z.ZodObject<{ email: z.ZodString; captchaToken: z.ZodExactOptional<z.ZodString>; }, z.core.$strip>
+resendEmailVerificationInput [const]: z.ZodObject<{ email: z.ZodString; captchaToken: z.ZodExactOptional<z.ZodString>; }, z.core.$strip>
 resetInspectionOutput [const]: z.ZodObject<{ userId: z.ZodString; email: z.ZodString; expiresAt: z.ZodNumber; secondFactorRequired: z.ZodBoolean; }, z.core.$strip>
 resetPasswordInput [const]: z.ZodObject<{ token: z.ZodString; password: z.ZodString; secondFactor: z.ZodExactOptional<z.ZodString>; }, z.core.$strip>
 resetTicketOutput [const]: z.ZodObject<{ ticket: z.ZodString; expiresAt: z.ZodNumber; }, z.core.$strip>

@@ -387,6 +387,7 @@ describe('A198: malformed request input refuses, it does not crash', { timeout: 
         refused(await t.auth.revertEmailChange({ token: value, meta }));
 
         refused(await t.auth.requestPasswordReset({ email: value, captchaToken: value, meta }));
+        refused(await t.auth.resendEmailVerification({ email: value, captchaToken: value, meta }));
         expect(t.auth.normalizeEmail(value)).toBeNull();
         expect(await t.auth.isAddressHeld(value)).toBe(false);
         expect((await t.auth.logout({ token: value, meta })).cookie.value).toBe('');

@@ -34,6 +34,15 @@ export type Door =
   | 'email-verification'
   /** Per user: verification mails one account can request. */
   | 'email-verification-request'
+  /** Asking for a verification mail with no session (`resendEmailVerification`). */
+  | 'email-verification-resend'
+  /**
+   * Per address: verification mails asked for with no session, for one email,
+   * known or not, from all IPs. Spent, nothing is mailed and the answer stays
+   * the same. Trade-off: anyone who knows an address can spend it; the
+   * account's own `email-verification-request` budget is separate.
+   */
+  | 'email-verification-address'
   /** Per user. */
   | 'password-change'
   /** Per user: re-entering the password for a sensitive action. */
@@ -76,6 +85,8 @@ export const DEFAULT_DOOR_LIMITS: Readonly<Record<Door, DoorRule>> = {
   'password-reset-code': { limit: 10, window: '1m' },
   'email-verification': { limit: 10, window: '1m' },
   'email-verification-request': { limit: 3, window: '1h' },
+  'email-verification-resend': { limit: 10, window: '1m' },
+  'email-verification-address': { limit: 3, window: '1h' },
   'password-change': { limit: 5, window: '5m' },
   reauthenticate: { limit: 5, window: '5m' },
   'password-reset-code-address': { limit: 5, window: '15m' },
@@ -309,7 +320,7 @@ export interface AuthConfig<U extends AuthUser, A, P extends readonly AuthPlugin
      */
     readonly ipv6Prefix?: number;
   };
-  /** Checked on login, register and the reset request. Fails closed. */
+  /** Checked on login, register, the reset request and a verification resend without a session. Fails closed. */
   readonly captcha?: CaptchaVerifier;
   readonly mailer: Mailer;
   readonly audit?: AuditSink;

@@ -9,7 +9,7 @@
 //   (same HMAC and lookup for an unknown user), throttle/counter-keys.ts (keys from
 //   the address, never the user id), core/auth-core.ts (mail is handed over, never
 //   awaited), flows/register.ts (everything after the insert runs off the response
-//   path), auth-prisma src/user-store.ts (a taken address is a skipped insert, not a
+//   path), flows/email-verification-resend.ts (the lookup and the mail run off it), auth-prisma src/user-store.ts (a taken address is a skipped insert, not a
 //   failed statement). Checked by counting calls, not wall-clock
 //   time, so CI cannot flake: tests/timing/benchmark.ts (`bun run bench:timing`)
 //   measures the clock.
@@ -135,6 +135,41 @@ describe('A004: account enumeration by timing', () => {
 
     // The lookup, the token and the mail happen in the job, off the request path.
     expect(await trace('ghost@example.com')).toEqual(await trace(EMAIL));
+  });
+
+  // Everything past the limit of the client runs off the response path: the
+  // limit of the address, the lookup, the token, the mail and their audit rows.
+  it('answers a verification resend after the same work for an unknown, a verified and an unverified address, waiting on no lookup', async () => {
+    const env = await registered();
+    const user = await env.stores.users.findCredentialByEmail(EMAIL as never);
+    const hang = () => new Promise<never>(() => undefined);
+
+    env.stores.users.findCredentialByEmail = hang;
+    env.stores.tokens.put = hang;
+    env.mailer.send = hang;
+
+    const { calls } = recordStoreCalls(env.stores);
+
+    const answer = async (email: string) => {
+      calls.length = 0;
+
+      const result = await onFakeClock(() =>
+        env.auth.resendEmailVerification({ email, meta: meta() }),
+      );
+
+      return { result, calls: [...calls] };
+    };
+
+    const unverified = await answer(EMAIL);
+
+    await env.stores.users.markEmailVerified(user?.id ?? '', EMAIL as never);
+
+    const verified = await answer(EMAIL);
+    const unknown = await answer('ghost@example.com');
+
+    expect(unverified.result).toEqual({ ok: true, value: undefined });
+    expect(verified).toEqual(unverified);
+    expect(unknown).toEqual(unverified);
   });
 
   // Not the same sequence: a taken address looks the owner up where a new

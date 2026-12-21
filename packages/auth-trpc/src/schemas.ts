@@ -47,6 +47,8 @@ export const changePasswordInput = z.object({
   secondFactor: code.exactOptional(),
 });
 export const reauthenticateInput = z.object({ password });
+/** Asking for a verification mail with no session (`auth.resendEmailVerification`). */
+export const resendEmailVerificationInput = z.object({ email, captchaToken });
 export const verifyEmailCodeInput = z.object({ code });
 export const verifyEmailLinkInput = z.object({ token });
 /** Revoking one session: its public `handle` from the session list, never a store key. */

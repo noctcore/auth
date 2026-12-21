@@ -26,6 +26,10 @@ export type AuthEventType =
    */
   | 'admin.sessions_listed'
   | 'email.verification_sent'
+  /** Someone with no session asked for a verification mail; uniform for every address, so it names no account. */
+  | 'email.verification_requested'
+  /** That request mailed nothing; `reason` says why. */
+  | 'email.verification_request_ignored'
   | 'email.verified'
   | 'email.verification_failed'
   /** Email change: a request (uniform whether or not the new address is taken), a refusal, a confirmed change. */
