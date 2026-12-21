@@ -11,6 +11,7 @@ import {
   apiKeyStoreConformance,
   deviceCodeStoreConformance,
   invitationStoreConformance,
+  MemoryProviderAccountStore,
   memoryStores,
   plainHasher,
   recordingAudit,
@@ -23,6 +24,7 @@ import {
   uniqueId,
   userStoreConformance,
 } from '@noctcore/auth/testing';
+import { github, oauth } from '@noctcore/auth/oauth';
 import {
   PrismaApiKeyStore,
   PrismaInvitationStore,
@@ -83,6 +85,64 @@ describe.skipIf(!url)('prisma stores on postgres', () => {
     deviceCodeStoreConformance(new PrismaTokenStore(prisma.authToken)),
     api,
   );
+
+  runConformance(
+    'prisma token store on the OAuth state table',
+    tokenStoreConformance(new PrismaTokenStore(prisma.authOAuthState)),
+    api,
+  );
+
+  describe('oauth sign-ins with a token table that has a foreign key to the users', () => {
+    const app = (separate: boolean) =>
+      createAuth({
+        stores: { ...memoryStores(), tokens: new PrismaTokenStore(prisma.authTokenOfUser) },
+        secret: 'an-integration-test-secret-of-32-bytes',
+        password: { hasher: plainHasher(), breachCheck: false },
+        mailer: recordingMailer(),
+        urls: { resetPassword: (token) => `https://app.example/reset#${token}` },
+        plugins: [
+          oauth({
+            store: new MemoryProviderAccountStore(),
+            ...(separate ? { stateStore: new PrismaTokenStore(prisma.authOAuthState) } : {}),
+            providers: [
+              github({
+                clientId: 'id',
+                clientSecret: 'secret',
+                redirectUri: 'https://app.example/api/oauth/github/callback',
+              }),
+            ],
+          }),
+        ],
+      });
+
+    const start = (auth: ReturnType<typeof app>) =>
+      auth.oauth.authorize({ provider: 'github', meta: { ip: '203.0.113.9' } });
+
+    it('are refused by the database without a state store', async () => {
+      await expect(start(app(false))).rejects.toMatchObject({ code: 'P2003' });
+    });
+
+    it('start and finish with one, and the state is spent', async () => {
+      const auth = app(true);
+      const started = await start(auth);
+
+      if (!started.ok) throw new Error(started.reason);
+
+      const { state, cookie } = started.value;
+
+      const callback = () =>
+        auth.oauth.callback({
+          provider: 'github',
+          // The provider's own refusal: reached only once the state was accepted.
+          params: { state, error: 'access_denied' },
+          cookieHeader: `${cookie.name}=${cookie.value}`,
+          meta: { ip: '203.0.113.9' },
+        });
+
+      expect(await callback()).toMatchObject({ ok: false, reason: 'provider_error' });
+      expect(await callback()).toMatchObject({ ok: false, reason: 'state_unknown' });
+    });
+  });
 
   const twoFactor = new PrismaTwoFactorStore({
     factor: prisma.authTwoFactor,

@@ -22,6 +22,7 @@ model User {
   disabledBy     String?
   displayName   String    @default("")
   profile       Profile?
+  tokens        AuthTokenOfUser[]
 }
 
 // Only for the test of a `createData` with a nested write.
@@ -200,6 +201,41 @@ model AuthProviderAccountOwner {
   userId  String @id
   // Bumped by every unlink of the user's accounts.
   version Int    @default(0)
+}
+
+// The states of the OAuth plugin's sign-ins in progress, for its `stateStore`.
+
+model AuthOAuthState {
+  id        String   @id @default(cuid())
+  purpose   String
+  userId    String
+  hash      String
+  expiresAt DateTime
+  attempts  Int      @default(0)
+  data      Json     @default("{}")
+  createdAt DateTime @default(now())
+
+  @@unique([userId, purpose])
+  @@unique([purpose, hash])
+  @@index([expiresAt])
+}
+
+// Only for the test of the OAuth `stateStore`: AuthToken with the relation
+// the shipped schema recommends for cascading on user deletion.
+model AuthTokenOfUser {
+  id        String   @id @default(cuid())
+  purpose   String
+  userId    String
+  hash      String
+  expiresAt DateTime
+  attempts  Int      @default(0)
+  data      Json     @default("{}")
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, purpose])
+  @@unique([purpose, hash])
+  @@index([expiresAt])
 }
 
 // The API keys plugin (@noctcore/auth/api-keys). Only a SHA-256 of the
