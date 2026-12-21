@@ -59,7 +59,7 @@
     "@noctcore/auth": "0.18.0"
   },
   "devDependencies": {
-    "@types/node": "^22.20.7",
+    "@types/node": "^22.20.8",
     "@types/pg": "8.23.1",
     "@vitest/coverage-v8": "^5.1.2",
     "drizzle-kit": "0.31.11",
