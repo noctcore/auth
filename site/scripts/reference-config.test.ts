@@ -407,6 +407,7 @@ const EXPECTED: Record<string, Record<string, string>> = {
   },
   oauthOptions: {
     'oauth-store': 'required',
+    'oauth-statestore': '`stores.tokens`',
     'oauth-providers': 'required',
     'oauth-returnto-allowed': 'none',
     'oauth-returnto-fallback': str(read(OAUTH, /options\.returnTo\?\.fallback \?\? '([^']+)'/u)),
