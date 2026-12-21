@@ -6,7 +6,7 @@ import { oauth, OAuthError, type OAuthProvider } from '../../src/plugins/oauth';
 import { isAllowedUrlString } from '../../src/plugins/oauth/base-url';
 import { createHttp } from '../../src/plugins/oauth/http';
 import { resolveSettings } from '../../src/plugins/oauth/options';
-import { STATE_PURPOSE } from '../../src/plugins/oauth/runtime';
+import { OAUTH_STATE_PURPOSE } from '../../src/plugins/oauth';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -281,6 +281,6 @@ describe('oauth defaults that no other path reads back', () => {
   });
 
   it('keeps the token purpose of a flow state', () => {
-    expect(STATE_PURPOSE).toBe('oauth-state');
+    expect(OAUTH_STATE_PURPOSE).toBe('oauth-state');
   });
 });

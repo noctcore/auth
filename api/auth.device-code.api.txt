@@ -245,6 +245,7 @@ OneTimeTokens [class]
     issueCodeAndLink(purpose: string, userId: string, ttlMs: number, digits: number, data?: Record<string, string>): Promise<{ code: string; token: string; expiresAt: number; }>
     issueLink(purpose: string, userId: string, ttlMs: number, data?: Record<string, string>): Promise<{ token: string; expiresAt: number; }>
     issueLinkToHash(purpose: string, userId: string, ttlMs: number, hash: string, data?: Record<string, string>): Promise<{ expiresAt: number; }>
+    over(store: TokenStore): OneTimeTokens
     peekLink(purpose: string, token: unknown): Promise<TokenRedemption>
     private classify
     private codeHash

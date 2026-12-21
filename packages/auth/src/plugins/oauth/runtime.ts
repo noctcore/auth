@@ -28,11 +28,16 @@ export type Context = PluginContext<AuthUser, any>;
 export interface Runtime {
   readonly core: Context;
   readonly store: ProviderAccountStore;
+  /** The flows' states: the core's tokens, or tokens of their own over `stateStore`. */
+  readonly states: Context['tokens'];
   readonly settings: OAuthSettings;
 }
 
-/** The token store purpose of a flow's state. */
-export const STATE_PURPOSE = TOKEN_PURPOSE.oauthState;
+/**
+ * The token store purpose of a flow's state: every row the plugin writes to a
+ * token store has it, and no other row does.
+ */
+export const OAUTH_STATE_PURPOSE = TOKEN_PURPOSE.oauthState;
 /** The keyed-hash purpose of the per-account throttle key, so no provider subject is a counter key. */
 const ACCOUNT_PURPOSE = KEYED_HASH_PURPOSE.oauthAccount;
 

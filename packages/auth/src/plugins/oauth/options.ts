@@ -7,6 +7,7 @@ import type { HttpSettings } from './http';
 import type { OAuthProvider } from './provider';
 import { checkAllowedPath } from './return-to';
 import type { ProviderAccountStore } from '../../ports/provider-accounts';
+import type { TokenStore } from '../../ports/stores';
 import type { SecretCipher } from '../../ports/two-factor';
 import {
   assertBoolean,
@@ -28,6 +29,15 @@ export interface AttemptRule {
 export interface OAuthOptions {
   /** Provider accounts, keyed on provider and subject. `@noctcore/auth-prisma` ships one. */
   readonly store: ProviderAccountStore;
+  /**
+   * Where each flow's state is kept, instead of `stores.tokens`. A state is
+   * minted before anyone is known, so its row is filed under a `userId` no
+   * account has: a token table with a foreign key to your users refuses it.
+   * Give the plugin a store on a table of the same shape without that key
+   * (`AuthOAuthState` in `@noctcore/auth-prisma`). Only the state goes there.
+   * Default: `stores.tokens`.
+   */
+  readonly stateStore?: TokenStore;
   /** The providers: `oidc({ ... })`, or your own `OAuthProvider`. Ids must be unique. */
   readonly providers: readonly OAuthProvider[];
   /**
@@ -155,8 +165,22 @@ function resolveCipher(tokens: OAuthOptions['tokens']): SecretCipher | null {
   return tokens.cipher;
 }
 
+/** The `TokenStore` methods a state needs: written once, read and spent once. */
+const STATE_STORE_METHODS = ['put', 'find', 'consume'] as const;
+
+/** Refuses a `stateStore` that is not a token store, now rather than on the first sign-in. */
+function checkStateStore(store: unknown): void {
+  if (store === undefined) return;
+
+  const methods = store as Partial<Record<string, unknown>> | null;
+
+  if (STATE_STORE_METHODS.some((name) => typeof methods?.[name] !== 'function'))
+    throw new AuthConfigError('oauth: stateStore must be a TokenStore, or left out');
+}
+
 export function resolveSettings(options: OAuthOptions): OAuthSettings {
   assertRequired('oauth: store', options.store);
+  checkStateStore(options.stateStore);
   assertBoolean('oauth: autoLink', options.autoLink);
   assertStringList('oauth: returnTo.allowed', options.returnTo?.allowed);
 

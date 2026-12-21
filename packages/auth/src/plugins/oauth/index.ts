@@ -94,6 +94,7 @@ export type {
   ProviderIdentity,
   ProviderTokens,
 } from './provider';
+export { OAUTH_STATE_PURPOSE } from './runtime';
 export { codeChallenge, exchangeCode } from './token';
 export type { ExchangeCodeInput, ExchangedTokens } from './token';
 export type {
@@ -178,7 +179,11 @@ export function oauth<A = Record<string, never>>(options: OAuthOptions) {
 
   return definePlugin({
     id: 'oauth',
-    stores: { store: options.store },
+    stores: {
+      store: options.store,
+      // Declared only when given: without it the states are in `stores.tokens`, checked already.
+      ...(options.stateStore === undefined ? {} : { stateStore: options.stateStore }),
+    },
     hooks: {
       // Taking the account back removes every way in an intruder may have
       // added, before and after the sessions go; a failure fails the flow.
@@ -194,7 +199,14 @@ export function oauth<A = Record<string, never>>(options: OAuthOptions) {
     flows: (context): OAuthFlows<A> => {
       if (runtime) throw new AuthConfigError('oauth: one plugin instance per createAuth');
 
-      const r: Runtime = { core: context as Context, store: options.store, settings };
+      const core = context as Context;
+
+      const r: Runtime = {
+        core,
+        store: options.store,
+        states: options.stateStore ? core.tokens.over(options.stateStore) : core.tokens,
+        settings,
+      };
 
       runtime = r;
 
