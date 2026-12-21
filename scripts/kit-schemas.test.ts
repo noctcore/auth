@@ -626,7 +626,18 @@ describe('stores need their models', () => {
   test('every shipped model belongs to a store', () => {
     const owned = new Set([...stores.values()].flat());
 
-    expect([...prismaModels(shipped).keys()].filter((name) => !owned.has(name))).toEqual([]);
+    // AuthOAuthState is a second table for PrismaTokenStore, so no store names it.
+    expect([...prismaModels(shipped).keys()].filter((name) => !owned.has(name))).toEqual([
+      'AuthOAuthState',
+    ]);
+  });
+
+  test('the oauth state table has the columns PrismaTokenStore writes', () => {
+    const fields = (name: string) =>
+      (prismaModels(shipped).get(name) ?? []).filter((line) => !line.startsWith('//'));
+
+    expect(fields('AuthOAuthState')).toEqual(fields('AuthToken'));
+    expect(fields('AuthOAuthState')).not.toEqual([]);
   });
 
   test('fails when a used store lacks a model, including a companion table', () => {
