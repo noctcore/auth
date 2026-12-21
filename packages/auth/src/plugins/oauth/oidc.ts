@@ -25,12 +25,8 @@
 import { CodeChallengeMethod, OAuth2Client } from 'arctic';
 import { allowLoopbackBases, isAllowedUrlString } from './base-url';
 import { OAuthError } from './errors';
-import {
-  ID_TOKEN_ALGORITHMS,
-  verifyIdTokenWithAliases,
-  type IdTokenAlgorithm,
-  type Jwk,
-} from './jwt';
+import { ID_TOKEN_ALGORITHMS, verifyIdTokenWithAliases, type IdTokenAlgorithm } from './jwt';
+import { cachedKeySet } from './key-set';
 import { checkProviderId, checkRedirectUri } from './options';
 import type { OAuthProvider, ProviderContext } from './provider';
 import { exchangeCode } from './token';
@@ -72,8 +68,6 @@ interface Cached<T> {
 const MAX_CACHE_TTL_MS = 24 * 3_600_000;
 /** How long a failed discovery is remembered before it is tried again. */
 const DISCOVERY_RETRY_MS = 30_000;
-/** The key set is fetched again for an unknown `kid` at most this often. */
-const KEY_REFRESH_INTERVAL_MS = 60_000;
 
 /** An endpoint of the document: https, or plain http on the origin of a loopback issuer a named provider was given. */
 function endpoint(
@@ -169,11 +163,10 @@ export function oidcProvider(
 
   const client = new OAuth2Client(clientId, clientSecret, redirectUri);
 
+  const keySet = cachedKeySet(cacheTtlMs);
   let discovery: Cached<Discovery> | null = null;
   let discovering: Promise<Discovery> | null = null;
   let failed: { readonly error: Error; readonly until: number } | null = null;
-  let keys: Cached<readonly Jwk[]> | null = null;
-  let keysFetchedAt = Number.NEGATIVE_INFINITY;
 
   /** The cached document, the fetch already under way, or a fresh one; a recent failure again. */
   function discover(context: ProviderContext): Promise<Discovery> {
@@ -224,29 +217,6 @@ export function oidcProvider(
     };
 
     discovery = { value, expiresAt: context.now() + cacheTtlMs };
-
-    return value;
-  }
-
-  async function keySet(
-    context: ProviderContext,
-    jwksUri: string,
-    refresh: boolean,
-  ): Promise<readonly Jwk[]> {
-    const now = context.now();
-    const mayRefetch = refresh && now - keysFetchedAt >= KEY_REFRESH_INTERVAL_MS;
-
-    if (keys !== null && keys.expiresAt > now && !mayRefetch) return keys.value;
-
-    const document = await context.http.getJson(jwksUri);
-    const found = document['keys'];
-
-    if (!Array.isArray(found)) throw new OAuthError('jwks_malformed');
-
-    const value = found.filter((key): key is Jwk => typeof key === 'object' && key !== null);
-
-    keys = { value, expiresAt: now + cacheTtlMs };
-    keysFetchedAt = now;
 
     return value;
   }

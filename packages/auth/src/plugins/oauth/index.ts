@@ -36,7 +36,7 @@
  * const request = await auth.oauth.authorize({ provider: 'acme', returnTo: '/app', meta });
  * ```
  *
- * Named providers: `google()`, `github()` and `discord()`, each a plain
+ * Named providers: `google()`, `entraId()`, `github()` and `discord()`, each a plain
  * `OAuthProvider` that only supplies endpoints and the identity, so every
  * rule above applies to them unchanged.
  *
@@ -73,6 +73,8 @@ export type { AuthorizationRequest, AuthorizeInput, AuthorizeLinkInput } from '.
 export type { CallbackInput, CallbackParams, CallbackResult } from './callback';
 export { discord } from './discord';
 export type { DiscordProviderOptions } from './discord';
+export { entraId, ENTRA_AUTHORITY } from './entra-id';
+export type { EntraIdProviderOptions } from './entra-id';
 export { OAuthError } from './errors';
 export { github } from './github';
 export type { GitHubProviderOptions } from './github';

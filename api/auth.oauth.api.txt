@@ -1,12 +1,14 @@
 # @noctcore/auth /oauth
 
 ## runtime exports
+ENTRA_AUTHORITY
 GOOGLE_ISSUER
 ID_TOKEN_ALGORITHMS
 OAUTH_STATE_PURPOSE
 OAuthError
 codeChallenge
 discord
+entraId
 exchangeCode
 github
 google
@@ -55,6 +57,17 @@ DiscordProviderOptions [interface]
     readonly id?: string
     readonly redirectUri: string
     readonly scopes?: readonly string[]
+ENTRA_AUTHORITY [const]: "https://login.microsoftonline.com"
+entraId [function]: (options: EntraIdProviderOptions) => OAuthProvider
+EntraIdProviderOptions [interface]
+    readonly allowedTenants?: readonly string[]
+    readonly authority?: string
+    readonly clientId: string
+    readonly clientSecret: string
+    readonly id?: string
+    readonly redirectUri: string
+    readonly scopes?: readonly string[]
+    readonly tenant: string
 exchangeCode [function]: (http: OAuthHttp, input: ExchangeCodeInput) => Promise<ExchangedTokens>
 ExchangeCodeInput [interface]
     readonly clientId: string
