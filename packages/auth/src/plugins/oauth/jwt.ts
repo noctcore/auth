@@ -233,6 +233,15 @@ function checkClaims(
   return claims as IdTokenClaims;
 }
 
+/**
+ * The claims of an ID token nobody has checked: only for choosing what to
+ * check the token against (which tenant issued it), never for an identity.
+ * Not exported from the package.
+ */
+export function unverifiedClaims(token: string): Record<string, unknown> {
+  return decodeJson(token.split('.')[1] ?? '', 'id_token_malformed');
+}
+
 /** Verifies an OIDC ID token: signature first, then every claim. Throws `OAuthError`. */
 export function verifyIdToken(input: VerifyIdTokenInput): Promise<IdTokenClaims> {
   return verifyIdTokenWithAliases(input, []);
