@@ -52,7 +52,7 @@ results instead of throwing HTTP errors, and plugins add flows (functions), neve
 | Throttle | Brute force and lockout abuse: per-door rate limits that fail closed, two lockout budgets, capped exponential backoff with no permanent lock by default (an admin-cleared tier is opt-in), trusted devices |
 | CSRF | Cross-site requests riding the user's cookies: `Sec-Fetch-Site`, an Origin allowlist and a signed double-submit token bound to the session |
 | Client IP | Spoofed `X-Forwarded-For`: trust exactly as many proxy hops as you run, counted from the right |
-| Captcha | Bots on the login, register and reset doors: a Turnstile verifier that checks hostname and action, and treats an outage as a failure, never a pass |
+| Captcha | Bots on the login, register, reset and verification resend doors: a Turnstile verifier that checks hostname and action, and treats an outage as a failure, never a pass |
 | OAuth and OIDC | Account takeover through a provider: the identity is the provider and its subject, never the address; state, PKCE and nonce in one `__Host-` cookie; an existing account is linked only when the provider vouches for the address and the account has no second factor |
 | API keys | Leaked or over-powered machine credentials: a public prefix, only the SHA-256 stored, a required expiry, the `Authorization` header only, and never more than the owner may do |
 | Device codes | A phished approval on a CLI login: counted user-code guesses, a server-enforced poll interval and a credential minted once, at the poll |

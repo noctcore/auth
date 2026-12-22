@@ -18,6 +18,7 @@
  * session is issued, so the link alone never signs anyone in. Nothing is
  * required of the epoch on the way in: there is no session to check it against.
  */
+import { mailLink } from './mail-link';
 import { permanentLockRefusal } from './permanent-lock';
 import { PURPOSE, type FlowSettings } from './settings';
 import type { AuthCore } from '../core/auth-core';
@@ -68,6 +69,9 @@ export async function sendVerification<U extends AuthUser, A>(
 
     if (!url) throw new Error('urls.verifyEmail is required for link verification');
 
+    const linkFor = (token: string) =>
+      mailLink(core, { option: 'urls.verifyEmail', mail: 'verification', url }, token, user.id);
+
     if (kind === 'both') {
       // One token: the code and the link are the same verification.
       const { code, token, expiresAt } = await core.tokens.issueCodeAndLink(
@@ -83,7 +87,7 @@ export async function sendVerification<U extends AuthUser, A>(
         to: user.email,
         userId: user.id,
         code,
-        url: url(token),
+        url: linkFor(token),
         expiresAt: new Date(expiresAt),
       });
     } else {
@@ -98,7 +102,7 @@ export async function sendVerification<U extends AuthUser, A>(
         type: 'verify-email',
         to: user.email,
         userId: user.id,
-        url: url(token),
+        url: linkFor(token),
         expiresAt: new Date(expiresAt),
       });
     }

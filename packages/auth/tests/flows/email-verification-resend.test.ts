@@ -217,3 +217,81 @@ describe('limits on verification mails asked for without a session', () => {
     });
   });
 });
+
+describe('a verification mail that cannot be sent', () => {
+  const link = { kind: 'link', linkWithoutSession: true } as const;
+
+  it('leaves the old link working, and says nothing was sent, when `maxPending` drops it', async () => {
+    const app = setup({ emailVerification: link, background: { maxPending: 1 } });
+
+    await app.auth.register({ email: EMAIL, password: PASSWORD, meta: meta() });
+    await settled();
+
+    const older = tokenOf(app);
+
+    const sentRows = () =>
+      app.audit.types().filter((type) => type === 'email.verification_sent').length;
+
+    const before = sentRows();
+
+    // Someone else's mail never settles and holds the only slot.
+    app.mailer.send = () => new Promise<void>(() => undefined);
+    await app.auth.register({ email: 'grace@example.com', password: PASSWORD, meta: meta() });
+    await settled();
+
+    const afterOther = sentRows();
+
+    expect(await resend(app)).toEqual({ ok: true, value: undefined });
+    expect(sentRows()).toBe(afterOther);
+    expect(afterOther).toBe(before + 1);
+
+    expect(
+      await app.auth.verifyEmailLink({ token: older, session: null, meta: meta() }),
+    ).toMatchObject({ ok: true });
+  });
+
+  it.each(['link', 'both'] as const)(
+    'keeps the token out of the log and the error when `urls.verifyEmail` throws (%s)',
+    async (kind) => {
+      const tokens: string[] = [];
+      const lines: string[] = [];
+
+      const write = (message: string, context?: unknown) =>
+        void lines.push(`${message} ${JSON.stringify(context)}`);
+
+      const app = setup({
+        emailVerification: { kind },
+        logger: { warn: write, error: write },
+        urls: {
+          resetPassword: (token) => `https://app.example/reset#${token}`,
+          verifyEmail: (token) => {
+            tokens.push(token);
+
+            throw new Error(`no link for ${token}`, { cause: token });
+          },
+        },
+      });
+
+      // Sign-up, the resend, and the request from a session: one shared function.
+      const { session } = await app.signedInUser(EMAIL);
+
+      await resend(app);
+
+      const thrown = await app.auth
+        .requestEmailVerification({ session, meta: meta() })
+        .catch((error: unknown) => error);
+
+      expect(tokens).toHaveLength(3);
+      expect(thrown).toEqual(new Error('urls.verifyEmail threw; no verification mail was sent'));
+      expect((thrown as Error).cause).toBeUndefined();
+
+      for (const token of tokens) expect(lines.join('\n')).not.toContain(token);
+
+      expect(
+        lines.filter((line) =>
+          line.startsWith('urls.verifyEmail threw; no verification mail was sent'),
+        ),
+      ).toHaveLength(3);
+    },
+  );
+});

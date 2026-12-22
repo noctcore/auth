@@ -12,6 +12,7 @@
  * work inline for one user id, so the mail, the link or code and its rules
  * are the ones a user's own request gets.
  */
+import { mailLink } from './mail-link';
 import { publicUser, PURPOSE, resetAddress, type FlowSettings } from './settings';
 import type { AuthCore } from '../core/auth-core';
 import { DISABLED_REASON } from '../core/hooks';
@@ -20,7 +21,6 @@ import { sha256Hex } from '../crypto/hash';
 import { mailMeta, type AuthMailEvent } from '../ports/mail';
 import type { AuthUser } from '../ports/stores';
 import { assertAdminText } from '../shared/admin-input';
-import { errorClassName } from '../shared/describe-error';
 import { ok, type AuthResult } from '../shared/errors';
 import type { RequestMeta } from '../shared/meta';
 import { storableText } from '../shared/text';
@@ -311,7 +311,7 @@ async function mailResetLink<U extends AuthUser, A>(
     resetAddress(user),
   );
 
-  const link = resetLink(core, url, token, user.id);
+  const link = mailLink(core, { option: 'urls.resetPassword', mail: 'reset', url }, token, user.id);
 
   return handOver(core, user.id, 'link', send, {
     type: 'password-reset',
@@ -390,36 +390,6 @@ async function handOverInTime<U extends AuthUser, A>(
   } finally {
     clearTimeout(timer);
   }
-}
-
-/**
- * The link the mail carries, from your `urls.resetPassword`. When that
- * throws, the error is replaced by one that cannot carry the token (yours
- * could quote it, and it would reach the caller of the reset, a support
- * page included); the log names its class only.
- */
-function resetLink<U extends AuthUser, A>(
-  core: AuthCore<U, A>,
-  url: (token: string) => string,
-  token: string,
-  userId: string,
-): string {
-  let built: { readonly link: string } | null = null;
-
-  try {
-    built = { link: url(token) };
-  } catch (error) {
-    core.logger.error('urls.resetPassword threw; no reset mail was sent', {
-      userId,
-      error: errorClassName(error),
-    });
-  }
-
-  // Thrown outside the catch and with no cause on purpose: the cause is the
-  // error that could quote the token.
-  if (built === null) throw new Error('urls.resetPassword threw; no reset mail was sent');
-
-  return built.link;
 }
 
 /**
