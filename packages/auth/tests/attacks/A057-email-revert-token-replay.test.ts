@@ -13,7 +13,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { meta, setup } from './support';
-import { changed } from '../flows/email-change-support';
+import { changed, verifyAddress } from '../flows/email-change-support';
 
 describe('A057: replaying an email revert link', () => {
   it('works once, even under 20 concurrent clicks', async () => {
@@ -54,6 +54,7 @@ describe('A057: replaying an email revert link', () => {
     const t = setup({ emailChange: { kind: 'link' } });
     const { session } = await t.signedInUser();
 
+    await verifyAddress(t, session.userId);
     await t.auth.requestEmailChange({ session, newEmail: 'grace@example.com', meta: meta() });
 
     const confirm = (t.mailer.last('email-change-confirm')?.url ?? '').split('#')[1] ?? '';

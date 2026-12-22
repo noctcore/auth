@@ -8,6 +8,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { AuthConfigError, sha256Hex, type EmailDomainPolicy, type Logger } from '../../src';
 import { invitationApp } from '../invitations/setup';
 import { oauthApp } from '../oauth/setup';
+import { verifyAddress } from './email-change-support';
 import { meta, NEW_PASSWORD, PASSWORD, settled, setup } from './setup';
 
 const DENIED = {
@@ -179,6 +180,7 @@ describe('email change', () => {
     const t = setup({ email: { domainPolicy } });
     const { session } = await t.signedInUser('ada@old.example');
 
+    await verifyAddress(t, session.userId);
     await t.auth.requestEmailChange({ session, newEmail: 'ada@new.example', meta: meta() });
 
     const code = t.mailer.last('email-change-confirm')?.code ?? '';
