@@ -25,14 +25,16 @@ import providersTs from '../../../../snippets/build/oidc/providers.ts?raw';
 | `clientId` | required | The application (client) id. |
 | `clientSecret` | required | Sent as HTTP Basic credentials to the token endpoint. |
 | `redirectUri` | required | The registered redirect URI, exactly. |
-| `tenant` | required | One tenant id (a GUID), or `organizations` for any work or school account. `common` also shows personal accounts on the sign-in page, but they are refused. |
-| `allowedTenants` | none | The tenant ids that may sign in. Left out, every tenant that `tenant` covers may; an empty list is refused at startup, so an unset variable cannot open the app to everyone. |
-| `scopes` | `['openid', 'email', 'profile']` | Must include `openid` and `profile`, which carries the `oid` claim. |
+| `tenant` | required | One tenant id (a GUID), or `organizations` for any work or school account. `common` also shows personal accounts on the sign-in page, but signing in as one is refused. |
+| `allowedTenants` | none | The tenant ids that may sign in. Without the key, every tenant that `tenant` covers may. An empty list is refused at startup, and so is a key that is there but `undefined` (`process.env.TENANTS?.split(',')` with the variable unset), so a missing setting cannot open the app to everyone. To admit everyone on purpose, leave the key out. |
+| `scopes` | `['openid', 'email', 'profile']` | Must include `openid` and `profile`, which carries the `oid` claim. Keep `email` too: without it Microsoft sends no `xms_edov`, so nobody can link or sign up by address, and only people already linked get in. |
 | `authority` | `'https://login.microsoftonline.com'` | A national cloud such as `https://login.microsoftonline.us`, or a local stand-in for end-to-end tests (plain http only on a loopback host). Accounts store it as their issuer. |
 
 ## Who can sign in
 
-With `tenant: 'organizations'` and no `allowedTenants`, **every organisation on Entra ID can sign in**, and anyone can create one. That fits an app whose sign-up is open. For an app of known customers, list their tenant ids. A tenant that is not admitted is refused with `oauth_failed`, and the audit row has the reason `tenant_not_allowed`. Personal Microsoft accounts are always refused that way.
+With `tenant: 'organizations'` and no `allowedTenants`, **every organisation on Entra ID can sign in**, and anyone can create one. That fits an app whose sign-up is open. For an app of known customers, list their tenant ids. A tenant that is not admitted is refused with `oauth_failed`, and the audit row has the reason `tenant_not_allowed`. Someone who signs in as a personal Microsoft account is refused that way too.
+
+**Guests count as people of the tenant that invited them.** An admitted tenant can invite anyone as a guest, a personal Microsoft account included, and the guest's token carries the inviting tenant's id, so they are admitted like its own people. Who may be a guest is that tenant's decision, in its own external collaboration settings.
 
 Removing a tenant from the list stops its sign-ins from then on; it does not end the sessions its people already have. [End those](/auth/build/support-tools/) if you need to.
 
@@ -40,7 +42,9 @@ Removing a tenant from the list stops its sign-ins from then on; it does not end
 
 - **The identity is the tenant id and the object id**, stored as `<tid>:<oid>`. Neither the address nor the user name plays a part, so both can change at Microsoft. The `sub` claim is not used: it differs per app registration, so replacing the registration would lose every link. A guest has another object id in each tenant and is another person there.
 - **The address links only when `xms_edov` is the boolean `true`**: Microsoft's statement that the owner of the address's domain was verified. A tenant's admin can write any address into a user's `email`, so without the claim an address neither links to an existing account nor creates one ([the linking rules](/auth/learn/account-linking/#the-linking-rules)). A person who is linked already still signs in.
-- **The ID token is verified against its own tenant**: the issuer is `<authority>/<tid>/v2.0`, a key that Microsoft publishes for one issuer signs for that issuer only, and the signature (RS256), the audience, the expiry and the nonce are checked as for every provider ([A219](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A219-crossing-tenants-at-microsoft-entra-id.test.ts)).
+
+  Only the boolean counts. Some tenants are reported to send the string `"1"` instead, and that is refused like a missing claim: the person sees your page for `oauth_failed`, the same as for any failed sign-in, and the audit row has the reason `provider_email_unverified`. If they have an account here, they can sign in their usual way and link Microsoft from their settings, which does not use the address.
+- **The ID token is verified against its own tenant**: the issuer is `<authority>/<tid>/v2.0`, a key that Microsoft publishes for one issuer signs for that issuer only (at Microsoft's own authorities a key that names no issuer is refused; a stand-in at another `authority` may leave it out), and the signature (RS256), the audience, the expiry and the nonce are checked as for every provider ([A219](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A219-crossing-tenants-at-microsoft-entra-id.test.ts)).
 
 ## What it does not do
 
