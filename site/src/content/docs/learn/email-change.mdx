@@ -15,7 +15,7 @@ import emailChangeTs from '../../../../snippets/learn/email-change.ts?raw';
   </Fragment>
   <Fragment slot="rule">
     A fresh credential to ask, nothing moves until the new address proves itself, and the old
-    address gets a notice with a link that undoes the change.
+    address, if it was verified, gets a notice with a link that undoes the change.
   </Fragment>
   <Fragment slot="where">`flows/email-change.ts`, configured under `emailChange`.</Fragment>
 </InShort>
@@ -71,9 +71,11 @@ The store moves the address in one compare-and-set on the old address, and the u
 
 **Then the sessions end.** Every session of the account is revoked through the epoch fence and the caller's is re-issued. The old address is mailed the new one and the revert link.
 
+**Only a verified old address gets a way back.** An address the account never verified may belong to somebody else, a typo at sign-up for instance, so it proves nothing about the owner. When the old address is unverified at the confirm, no revert link is issued, nothing is mailed to it and it is not held ([A220](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A220-an-email-change-trusting-an-old-address-nobody-verified.test.ts)). That change cannot be undone, and the user may change the address again at once. A revert therefore only ever restores an address that was verified before.
+
 ### The old address stays the owner's while the link lives
 
-Until the revert link expires or is used, the old address is held for the account that gave it up. Without the hold, the intruder could register the old address and leave the revert nowhere to go back to ([A061](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A061-registering-the-old-address-before-the-revert.test.ts)).
+Until the revert link expires or is used, a verified old address is held for the account that gave it up. Without the hold, the intruder could register the old address and leave the revert nowhere to go back to ([A061](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A061-registering-the-old-address-before-the-revert.test.ts)).
 
 - **Sign-up on it** gives the answer for an address with an account, and an "account exists" mail to the old address for its owner, after the same number of store round trips. A read of the holder stands where a taken or new address does its insert, so the timing is not the same; the lookup and mail run after the answer, as for a taken address.
 - **Sign-up through an invitation to it** answers `email_in_use`, as for an address with an account, and spends nothing. The answer is the same but the timing is not: a held address costs three store reads where a taken one costs one, and only the holder of the invitation token can see the difference, a token that was mailed to the held address.
@@ -120,6 +122,8 @@ The guide's [email addresses](https://auth.pilcrowonpaper.com/email-addresses) p
 
 ## What it does not cover
 
+**An account that never verified its address.** It has no way back from a change made inside a hijacked session, so verify addresses, and early. An app that never does has no revert at all.
+
 **The rest of the account.** A revert restores the address, not the rest of the account. It never removes a second factor, because it cannot tell the owner's from one an intruder enrolled. The owner's own factor stays, so the reset asks for it; one the intruder enrolled stays too, and the owner, who cannot pass it, needs support to verify them some other way and remove it.
 
 **An old address that has an account anyway.** The owner needs support to free it; until then the account stays locked out, however long that takes. Support clearing the lockout while the account still names the intruder's address would hand that address a working reset.
@@ -154,6 +158,7 @@ The guide's [email addresses](https://auth.pilcrowonpaper.com/email-addresses) p
 | [A163](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A163-a-reset-link-redeemed-inside-an-email-revert.test.ts) | Redeeming a reset link inside an email revert | `flows/password-reset.ts`, `flows/email-change.ts` |
 | [A164](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A164-a-password-change-landing-after-an-email-revert.test.ts) | Changing the password while the owner reverts | `flows/password-change.ts` |
 | [A208](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A208-guessing-a-mailed-link-through-the-code-path.test.ts) | Burning a mailed email change link by sending wrong codes in `kind: 'link'` mode | `flows/email-change.ts` |
+| [A220](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A220-an-email-change-trusting-an-old-address-nobody-verified.test.ts) | An email change trusting an old address nobody verified | `flows/email-change.ts` |
 
 </div>
 

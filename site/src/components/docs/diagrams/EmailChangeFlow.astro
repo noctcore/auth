@@ -67,7 +67,7 @@ const description =
   `Asking to change the address needs a session whose last password proof is within ${fresh}. ` +
   `A ${emailChange.digits}-digit code goes to the new address; it lives ${codeLife} and allows ` +
   `${emailChange.maxAttempts} wrong guesses, and nothing changes until it is typed in a live session of the account. ` +
-  'Confirming moves the address and ends every other session. The old address is mailed a notice and a ' +
+  'Confirming moves the address and ends every other session. The old address, if it was verified, is mailed a notice and a ' +
   `revert link that lives ${revertLife} or more, and until it is used or lapses the old address is held for the account. ` +
   'A revert puts the address back and removes the password; every session, trusted device and pending ' +
   `token ends, and second factors stay. For ${block} after a revert, the account may not change back to ` +
@@ -259,8 +259,8 @@ const description =
   </svg>
 
   <Fragment slot="caption">
-    <strong>Nothing moves until the new address proves itself, and the old address keeps a way
-    back</strong>: a revert restores the address and ends every session, but never removes a second
+    <strong>Nothing moves until the new address proves itself, and a verified old address keeps
+    a way back</strong>: a revert restores the address and ends every session, but never removes a second
     factor.
   </Fragment>
 </DiagramFrame>
