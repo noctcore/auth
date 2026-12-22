@@ -4,7 +4,7 @@ import { LOCKOUT_EXPIRES_AT } from '../../src/shared/duration';
 import { manualClock, MemoryCounterStore, type ManualClock } from '../../src/testing';
 import { createDeviceToken, verifyDeviceToken } from '../../src/throttle/device-token';
 import { accountKey, counterKeys } from '../../src/throttle/counter-keys';
-import { ENDED_MARK_MIN_MS, Throttle } from '../../src/throttle/throttle';
+import { EMAIL_CHANGE_CLAIM_MS, ENDED_MARK_MIN_MS, Throttle } from '../../src/throttle/throttle';
 
 const MIN = 60_000;
 let clock: ManualClock;
@@ -1134,5 +1134,28 @@ describe('ended session mark', () => {
     clock.advance(MIN);
     expect(await throttle.isSessionEnded('s-2')).toBe(false);
     expect(await throttle.isSessionEnded('s-3')).toBe(false);
+  });
+});
+
+describe('email change claim', () => {
+  it('goes to one caller at a time, and to the next once it is let go', async () => {
+    const first = await throttle.claimEmailChange('u-1');
+
+    expect(first).toEqual({ claimed: true, until: clock.now() + EMAIL_CHANGE_CLAIM_MS });
+    expect((await throttle.claimEmailChange('u-1')).claimed).toBe(false);
+    expect((await throttle.claimEmailChange('u-2')).claimed).toBe(true);
+
+    await throttle.releaseEmailChange('u-1', first.until);
+    expect((await throttle.claimEmailChange('u-1')).claimed).toBe(true);
+  });
+
+  it('lapses by itself, and a late release leaves the next claim alone', async () => {
+    const slow = await throttle.claimEmailChange('u-1');
+
+    clock.advance(EMAIL_CHANGE_CLAIM_MS);
+    expect((await throttle.claimEmailChange('u-1')).claimed).toBe(true);
+
+    await throttle.releaseEmailChange('u-1', slow.until);
+    expect((await throttle.claimEmailChange('u-1')).claimed).toBe(false);
   });
 });
