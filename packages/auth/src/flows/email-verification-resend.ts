@@ -41,8 +41,8 @@ export async function resendEmailVerification<U extends AuthUser, A>(
 
   if (!parsed.ok) return parsed;
 
-  // Uncapped: every branch writes an audit row, which `maxPending` must not
-  // drop. The mail it hands over is a capped task of its own.
+  // Uncapped: a request that mails nothing writes an audit row, which
+  // `maxPending` must not drop. The mail is a capped task of its own.
   core.background(
     'verification resend',
     () => resendTo(core, settings, parsed.value, meta),
@@ -86,5 +86,9 @@ async function resendTo<U extends AuthUser, A>(
   if (await core.isAccountDisabled(user.id)) return ignored(DISABLED_REASON, user.id);
   if (user.emailVerified) return ignored('already_verified', user.id);
 
-  await sendVerification(core, settings, user, meta);
+  // One capped task for the new code or link and its mail, as at sign-up:
+  // dropped, it replaces nothing, so the one mailed before keeps working.
+  core.background('verification mail', () => sendVerification(core, settings, user, meta, true), {
+    userId: user.id,
+  });
 }
