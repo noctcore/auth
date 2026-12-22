@@ -33,7 +33,7 @@
  * `auth.isAddressHeld` themselves.
  */
 import { heldAccount } from './email-reservation';
-import { sendVerification } from './email-verification';
+import { mailVerification } from './email-verification';
 import type { FlowSettings } from './settings';
 import type { AuthCore } from '../core/auth-core';
 import type { IssuedSession } from '../core/plugin-context';
@@ -168,11 +168,7 @@ export async function register<U extends AuthUser, A>(
 
   core.auditInBackground({ type: 'register.created', userId: created.id }, meta);
 
-  core.background(
-    'verification mail',
-    () => sendVerification(core, settings, created, meta, true),
-    { userId: created.id },
-  );
+  mailVerification(core, settings, created, meta);
 
   if (!settings.autoLogin) return ok({ session: null });
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { meta, setup } from './setup';
+import { meta, settled, setup } from './setup';
 
 describe('email verification by code (default)', () => {
   it('expires the code after 15 minutes', async () => {
@@ -22,6 +22,8 @@ describe('email verification by code (default)', () => {
       sends.push(await env.auth.requestEmailVerification({ session, meta: meta() }));
 
     expect(sends.map((s) => s.ok)).toEqual([true, true, true, false]);
+    await settled();
+
     const code = env.mailer.last('verify-email')?.code ?? '';
     const verified = await env.auth.verifyEmailCode({ session, code, meta: meta() });
 

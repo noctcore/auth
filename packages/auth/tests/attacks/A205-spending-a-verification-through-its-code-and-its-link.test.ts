@@ -24,7 +24,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { AuthMailEvent } from '../../src';
 import { TOKEN_PURPOSE } from '../../src/crypto/purposes';
-import { EMAIL, meta, recordStoreCalls, setup, tokenOf } from './support';
+import { EMAIL, meta, recordStoreCalls, settled, setup, tokenOf } from './support';
 
 const both = (extra: Record<string, unknown> = {}) =>
   setup({ emailVerification: { kind: 'both', ...extra } as never });
@@ -199,6 +199,7 @@ describe('A205: spending a verification through its code and its link', () => {
     const resent = await app.auth.requestEmailVerification({ session, meta: meta() });
 
     expect(resent).toEqual({ ok: true, value: { sent: true } });
+    await settled();
 
     const fresh = secrets(app);
 

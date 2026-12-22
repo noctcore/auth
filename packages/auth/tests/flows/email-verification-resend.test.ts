@@ -3,11 +3,13 @@
 import { describe, expect, it } from 'vitest';
 
 import { meta, PASSWORD, settled, setup } from './setup';
+import type { StoredSession } from '../../src/ports/stores';
 
 const EMAIL = 'ada@example.com';
 const HOUR = 3_600_000;
 
 type App = ReturnType<typeof setup>;
+type Session = StoredSession<Record<string, never>>;
 
 /** An app where `EMAIL` registered and has no session, as after a sign-up. */
 async function justRegistered(overrides: Parameters<typeof setup>[0] = {}) {
@@ -221,10 +223,16 @@ describe('limits on verification mails asked for without a session', () => {
 describe('a verification mail that cannot be sent', () => {
   const link = { kind: 'link', linkWithoutSession: true } as const;
 
-  it('leaves the old link working, and says nothing was sent, when `maxPending` drops it', async () => {
-    const app = setup({ emailVerification: link, background: { maxPending: 1 } });
+  const fromSession = async (app: App, session: Session) =>
+    app.auth.requestEmailVerification({ session, meta: meta() });
 
-    await app.auth.register({ email: EMAIL, password: PASSWORD, meta: meta() });
+  it.each([
+    ['without a session', (app: App) => resend(app), undefined],
+    ['from a session', fromSession, { sent: true }],
+  ])('leaves the old link working when `maxPending` drops it, asked %s', async (_, ask, value) => {
+    const app = setup({ emailVerification: link, background: { maxPending: 1 } });
+    const { session } = await app.signedInUser(EMAIL);
+
     await settled();
 
     const older = tokenOf(app);
@@ -241,17 +249,20 @@ describe('a verification mail that cannot be sent', () => {
 
     const afterOther = sentRows();
 
-    expect(await resend(app)).toEqual({ ok: true, value: undefined });
-    expect(sentRows()).toBe(afterOther);
-    expect(afterOther).toBe(before + 1);
+    expect(await ask(app, session)).toEqual({ ok: true, value });
+    await settled();
 
     expect(
       await app.auth.verifyEmailLink({ token: older, session: null, meta: meta() }),
     ).toMatchObject({ ok: true });
+
+    // And no row says a mail was sent.
+    expect(sentRows()).toBe(afterOther);
+    expect(afterOther).toBe(before + 1);
   });
 
   it.each(['link', 'both'] as const)(
-    'keeps the token out of the log and the error when `urls.verifyEmail` throws (%s)',
+    'keeps the token out of the log when `urls.verifyEmail` throws (%s)',
     async (kind) => {
       const tokens: string[] = [];
       const lines: string[] = [];
@@ -277,13 +288,10 @@ describe('a verification mail that cannot be sent', () => {
 
       await resend(app);
 
-      const thrown = await app.auth
-        .requestEmailVerification({ session, meta: meta() })
-        .catch((error: unknown) => error);
-
+      // The same answer as for a mail that fails: the log says it, as at sign-up.
+      expect(await fromSession(app, session)).toEqual({ ok: true, value: { sent: true } });
+      await settled();
       expect(tokens).toHaveLength(3);
-      expect(thrown).toEqual(new Error('urls.verifyEmail threw; no verification mail was sent'));
-      expect((thrown as Error).cause).toBeUndefined();
 
       for (const token of tokens) expect(lines.join('\n')).not.toContain(token);
 
@@ -292,6 +300,15 @@ describe('a verification mail that cannot be sent', () => {
           line.startsWith('urls.verifyEmail threw; no verification mail was sent'),
         ),
       ).toHaveLength(3);
+
+      const failed = lines.filter((line) =>
+        line.startsWith('Background task failed: verification mail'),
+      );
+
+      expect(failed).toHaveLength(3);
+
+      for (const line of failed)
+        expect(line).toContain('urls.verifyEmail threw; no verification mail was sent');
     },
   );
 });
