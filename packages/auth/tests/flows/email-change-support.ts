@@ -2,6 +2,7 @@
 // mailed to the new address, and the revert link mailed to the old one.
 import { meta, type setup } from './setup';
 import type { StoredSession } from '../../src/ports/stores';
+import type { NormalizedEmail } from '../../src/shared/email';
 import type { RecordingMailer } from '../../src/testing';
 
 type Session = StoredSession<Record<string, never>>;
@@ -9,12 +10,32 @@ type Session = StoredSession<Record<string, never>>;
 type Env = {
   auth: Pick<ReturnType<typeof setup>['auth'], 'requestEmailChange' | 'confirmEmailChangeCode'>;
   mailer: RecordingMailer;
+  stores: {
+    users: Pick<ReturnType<typeof setup>['stores']['users'], 'findById' | 'markEmailVerified'>;
+  };
 };
+
+/**
+ * Marks the address the account has now as verified, as its owner would have:
+ * only a verified old address gets a revert link and a hold (A220).
+ */
+export async function verifyAddress(env: Pick<Env, 'stores'>, userId: string): Promise<void> {
+  const user = await env.stores.users.findById(userId);
+
+  if (user) await env.stores.users.markEmailVerified(userId, user.email as NormalizedEmail);
+}
 
 export const tokenOf = (url: string | undefined) => (url ?? '').split('#')[1] ?? '';
 
-/** Requests a change to `newEmail` and returns the code mailed to it. */
-export async function requestCode(env: Env, session: Session, newEmail: string): Promise<string> {
+/** Requests a change to `newEmail` and returns the code mailed to it. The old address is verified first. */
+export async function requestCode(
+  env: Env,
+  session: Session,
+  newEmail: string,
+  { verified = true }: { verified?: boolean } = {},
+): Promise<string> {
+  if (verified) await verifyAddress(env, session.userId);
+
   const requested = await env.auth.requestEmailChange({ session, newEmail, meta: meta() });
 
   if (!requested.ok) throw new Error(`request failed: ${requested.reason ?? ''}`);
@@ -27,8 +48,9 @@ export async function changed(
   env: Env,
   session: Session,
   newEmail: string,
+  options: { verified?: boolean } = {},
 ): Promise<{ session: Session; revert: string }> {
-  const code = await requestCode(env, session, newEmail);
+  const code = await requestCode(env, session, newEmail, options);
   const confirmed = await env.auth.confirmEmailChangeCode({ session, code, meta: meta() });
 
   if (!confirmed.ok) throw new Error(`confirm failed: ${confirmed.reason}`);

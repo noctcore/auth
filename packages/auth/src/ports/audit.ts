@@ -35,6 +35,7 @@ export type AuthEventType =
   /** Email change: a request (uniform whether or not the new address is taken), a refusal, a confirmed change. */
   | 'email.change_requested'
   | 'email.change_failed'
+  /** Carries `revertible: false` when the old address was not verified, so nothing can undo it. */
   | 'email.changed'
   /** A revert link restored the old address. Carries `review: true`: look at the account. */
   | 'email.change_reverted'

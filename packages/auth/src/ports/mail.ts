@@ -163,7 +163,10 @@ export type AuthMailEvent =
       readonly userId: string;
       readonly dedupeKey: string;
     }
-  /** An email change was confirmed: sent to the address it replaced. `revertUrl` undoes it until `revertExpiresAt`. */
+  /**
+   * An email change was confirmed: sent to the address it replaced, when that
+   * was verified. `revertUrl` undoes it until `revertExpiresAt`.
+   */
   | {
       readonly type: 'email-changed';
       readonly to: string;

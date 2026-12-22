@@ -23,7 +23,10 @@
  *   compare-and-set that keeps it unique, so of two accounts racing for one
  *   address exactly one gets it. Every session of the account is then revoked
  *   (the epoch fence), the caller's is re-issued, and the old address is
- *   mailed the revert link.
+ *   mailed the revert link. Only an old address the account had verified gets
+ *   that link, that mail and the hold: an unverified one may be somebody
+ *   else's, so it gets no say over the account, and a revert only ever
+ *   restores a verified address.
  * - Revert: the link (32 random bytes, SHA-256 at rest, 7 days by default)
  *   voids every outstanding reset, verification and change token, restores
  *   the old address and removes the password in one write (the next sign-in
@@ -393,29 +396,39 @@ async function finishChange<U extends AuthUser, A>(
   // mailed for an address that did not move, which pendingRevert ignores.
   await core.tokens.revokeAll(user.id, VOIDED_BY_CHANGE);
 
-  const revert = await issueRevert(core, settings, support, user.id, { from, to });
+  // An old address nobody verified proves nothing about its mailbox: no way
+  // back is issued to it, and none an earlier confirm left stays.
+  const revert = user.emailVerified
+    ? await issueRevert(core, settings, support, user.id, { from, to })
+    : await dropRevert(core, user.id);
+
   const changed = await support.changeEmail(user.id, { from, to });
 
   if (changed !== 'changed') {
-    await core.tokens.revokeAll(user.id, [PURPOSE.emailRevert]);
-    await releaseAddress(core, user.id);
+    await dropRevert(core, user.id);
 
     return changeFailed(core, user.id, writeRefusal(changed), meta);
   }
 
   await core.revokeAllSessions(user.id, 'email-changed');
-  await core.emit({ type: 'email.changed', userId: user.id }, meta);
 
-  core.mail({
-    type: 'email-changed',
-    to: from,
-    userId: user.id,
-    newEmail: to,
-    at: new Date(core.clock.now()),
-    revertUrl: revert.url,
-    revertExpiresAt: new Date(revert.expiresAt),
-    ...mailMeta(meta),
-  });
+  await core.emit(
+    { type: 'email.changed', userId: user.id, ...(revert ? {} : { data: { revertible: false } }) },
+    meta,
+  );
+
+  if (revert) {
+    core.mail({
+      type: 'email-changed',
+      to: from,
+      userId: user.id,
+      newEmail: to,
+      at: new Date(core.clock.now()),
+      revertUrl: revert.url,
+      revertExpiresAt: new Date(revert.expiresAt),
+      ...mailMeta(meta),
+    });
+  }
 
   // `live` is this user's: the code was looked up under its user, and a link
   // for another account was refused before it was spent.
@@ -475,6 +488,17 @@ async function issueRevert<U extends AuthUser, A>(
   } as const;
 
   return { url: mailLink(core, source, token, userId), expiresAt };
+}
+
+/** Voids the account's revert link and releases the address it holds. */
+async function dropRevert<U extends AuthUser, A>(
+  core: AuthCore<U, A>,
+  userId: string,
+): Promise<null> {
+  await core.tokens.revokeAll(userId, [PURPOSE.emailRevert]);
+  await releaseAddress(core, userId);
+
+  return null;
 }
 
 /**
