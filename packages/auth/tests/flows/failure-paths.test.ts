@@ -1,13 +1,14 @@
 // What the flows do when a dependency fails: an audit sink, a mailer, a hook
 // or a captcha provider that throws or cannot answer, a store write that is
 // refused, and the startup checks on a config that is missing a piece.
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createAuth, type AuthConfig, type AuthPlugin, type PluginContext } from '../../src';
 import type { Logger } from '../../src/ports/logger';
 import type { AuthUser } from '../../src/ports/stores';
 import type { NormalizedEmail } from '../../src/shared/email';
 import { manualClock, memoryStores, plainHasher, recordingMailer } from '../../src/testing';
+import { requestCode } from './email-change-support';
 import { meta, NEW_PASSWORD, PASSWORD, SECRET, settled, setup } from './setup';
 
 const EMAIL = 'ada@example.com';
@@ -28,6 +29,150 @@ function recordingLogger() {
 }
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+describe('a logger that fails while a failure is reported', () => {
+  const unhandled = vi.fn();
+
+  afterEach(() => {
+    process.off('unhandledRejection', unhandled);
+    unhandled.mockClear();
+  });
+
+  /** TypeScript accepts an async logger as `Logger`; its rejection is nobody's to await. */
+  const failures: [string, () => void][] = [
+    [
+      'throws',
+      () => {
+        throw new Error('logger down');
+      },
+    ],
+    ['rejects', (() => Promise.reject(new Error('logger down'))) as () => void],
+  ];
+
+  /**
+   * A logger that keeps what it was told, then fails. Not a `vi.fn`: the spy
+   * attaches to a promise it returns, which can hide the rejection.
+   */
+  function failingLogger(fail: () => void) {
+    const lines: { message: string; context?: Record<string, unknown> | undefined }[] = [];
+
+    const log: Logger['error'] = (message, context) => {
+      lines.push({ message, context });
+
+      return fail();
+    };
+
+    return { logger: { warn: log, error: log }, lines };
+  }
+
+  it.each(failures)(
+    'confirms an email change whose audit row fails during a slow revocation (the logger %s)',
+    async (_how, fail) => {
+      process.on('unhandledRejection', unhandled);
+
+      const { logger, lines } = failingLogger(fail);
+      let sinkDown = false;
+
+      const t = setup({
+        logger,
+        audit: {
+          emit: async () => {
+            if (sinkDown) throw new Error('audit down');
+          },
+        },
+      });
+
+      const { session } = await t.signedInUser();
+      const code = await requestCode(t, session, 'ada@new.example');
+      const bumpEpoch = t.stores.sessions.bumpEpoch.bind(t.stores.sessions);
+
+      // Long enough for Node to report the audit write's rejection as unhandled.
+      t.stores.sessions.bumpEpoch = async (userId) => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+
+        return bumpEpoch(userId);
+      };
+
+      sinkDown = true;
+
+      const confirmed = await t.auth.confirmEmailChangeCode({ session, code, meta: meta() });
+
+      await tick();
+      expect(unhandled).not.toHaveBeenCalled();
+      expect(confirmed.ok).toBe(true);
+
+      expect(lines).toContainEqual({
+        message: 'Audit sink failed',
+        context: { type: 'email.changed', error: 'audit down' },
+      });
+    },
+  );
+
+  it.each(failures)(
+    'keeps a failed background mail off the process (the logger %s)',
+    async (_how, fail) => {
+      process.on('unhandledRejection', unhandled);
+
+      const { logger, lines } = failingLogger(fail);
+
+      const t = setup({
+        logger,
+        mailer: { send: () => Promise.reject(new Error('smtp down')) },
+      } as never);
+
+      const registered = await t.auth.register({ email: EMAIL, password: PASSWORD, meta: meta() });
+
+      expect(registered.ok).toBe(true);
+      await t.auth.flush();
+      await tick();
+      expect(unhandled).not.toHaveBeenCalled();
+      expect(lines.map((line) => line.message)).toContain('Mailer failed');
+    },
+  );
+
+  it.each(failures)(
+    'answers when the background queue drops, times out or cannot hand over a mail (the logger %s)',
+    async (_how, fail) => {
+      process.on('unhandledRejection', unhandled);
+
+      const { logger, lines } = failingLogger(fail);
+
+      const t = setup({
+        logger,
+        mailer: { send: () => new Promise<void>(() => undefined) },
+        background: {
+          maxPending: 1,
+          timeout: '5ms',
+          waitUntil: () => {
+            throw new Error('no request');
+          },
+        },
+      } as never);
+
+      const first = await t.auth.register({ email: EMAIL, password: PASSWORD, meta: meta() });
+
+      const second = await t.auth.register({
+        email: 'bob@example.com',
+        password: PASSWORD,
+        meta: meta(),
+      });
+
+      await t.auth.flush();
+      await tick();
+
+      expect([first.ok, second.ok]).toEqual([true, true]);
+      expect(unhandled).not.toHaveBeenCalled();
+
+      expect(lines.map((line) => line.message.split(':')[0])).toEqual(
+        expect.arrayContaining([
+          'Background waitUntil failed',
+          'Background task dropped',
+          'Background task timed out',
+        ]),
+      );
+    },
+  );
+});
 
 describe('a failing audit sink, mailer or hook', () => {
   it('logs an audit sink that throws and still answers the flow', async () => {

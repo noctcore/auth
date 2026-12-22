@@ -66,6 +66,7 @@ import {
   revokeOtherSessions,
   revokeSession,
 } from './flows/session-management';
+import { guardedLogger } from './core/guarded-logger';
 import { guardedMetrics } from './core/guarded-metrics';
 import { recordProductionFacts } from './core/production-check';
 import { requireFreshAuth, validateRequest } from './flows/session-validation';
@@ -248,7 +249,9 @@ export function createAuth<
 
   const clock = config.clock ?? systemClock;
   const random = config.random ?? cryptoRandom;
-  const logger = config.logger ?? silentLogger;
+  const appLogger = config.logger ?? silentLogger;
+  // A logger that throws is ignored, never thrown into a flow (guarded-logger.ts).
+  const logger = guardedLogger(appLogger);
   const appMetrics = config.metrics ?? noopMetrics;
   // A port that throws is logged, never thrown into a flow (guarded-metrics.ts).
   const metrics = guardedMetrics(appMetrics, logger);
@@ -259,7 +262,7 @@ export function createAuth<
   // reports once would spend its one line on a logger that drops it. One
   // that throws here still hashes.
   try {
-    if (logger !== silentLogger) config.password.hasher.useLogger?.(logger);
+    if (appLogger !== silentLogger) config.password.hasher.useLogger?.(appLogger);
   } catch (error) {
     logger.error('The password hasher refused the logger', { error: errorClassName(error) });
   }
