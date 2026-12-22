@@ -507,7 +507,7 @@ async function applyChange<U extends AuthUser, A>(
 
   // Started here, awaited after the revocation: a sink that hangs must not
   // keep the sessions alive. `emit` never rejects, not even when the app's
-  // logger throws (guarded-logger.ts), so nothing goes unhandled meanwhile.
+  // logger throws (ports/guarded-logger.ts), so nothing goes unhandled meanwhile.
   const written = core.emit(
     { type: 'email.changed', userId: user.id, ...(revert ? {} : { data: { revertible: false } }) },
     meta,

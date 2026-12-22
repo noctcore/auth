@@ -329,6 +329,20 @@ describe('turnstile outcome', () => {
       }),
     };
 
+    /** Counts on `throwingLogger`; not a spy itself, which would handle the promise it returns. */
+    const rejectingLogger = {
+      warn: () => undefined,
+      error: (() => {
+        try {
+          throwingLogger.error();
+        } catch (error) {
+          return Promise.reject(error as Error);
+        }
+
+        return undefined;
+      }) as () => void,
+    };
+
     it.each<[string, Partial<TurnstileOptions>]>([
       [
         'a sync throw of a null-prototype object',
@@ -358,6 +372,15 @@ describe('turnstile outcome', () => {
       [
         'a rejection, with a logger that throws',
         { logger: throwingLogger, onResult: () => Promise.reject(new Error('meter down')) },
+      ],
+      [
+        'a sync throw, with a logger that rejects',
+        {
+          logger: rejectingLogger,
+          onResult: () => {
+            throw new Error('meter down');
+          },
+        },
       ],
     ])('%s leaves the verdict alone', async (_name, options) => {
       process.on('unhandledRejection', unhandled);

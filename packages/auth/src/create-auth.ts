@@ -66,7 +66,6 @@ import {
   revokeOtherSessions,
   revokeSession,
 } from './flows/session-management';
-import { guardedLogger } from './core/guarded-logger';
 import { guardedMetrics } from './core/guarded-metrics';
 import { recordProductionFacts } from './core/production-check';
 import { requireFreshAuth, validateRequest } from './flows/session-validation';
@@ -78,6 +77,7 @@ import {
 } from './http/cookie';
 import { DEFAULT_PASSWORD_POLICY } from './password/policy';
 import { systemClock } from './ports/clock';
+import { guardedLogger } from './ports/guarded-logger';
 import { noopMetrics, silentLogger } from './ports/logger';
 import type { AuthUser, SessionStore, StoredSession } from './ports/stores';
 import { SessionManager } from './session/session-manager';
@@ -250,7 +250,7 @@ export function createAuth<
   const clock = config.clock ?? systemClock;
   const random = config.random ?? cryptoRandom;
   const appLogger = config.logger ?? silentLogger;
-  // A logger that throws is ignored, never thrown into a flow (guarded-logger.ts).
+  // A logger that throws is ignored, never thrown into a flow (ports/guarded-logger.ts).
   const logger = guardedLogger(appLogger);
   const appMetrics = config.metrics ?? noopMetrics;
   // A port that throws is logged, never thrown into a flow (guarded-metrics.ts).

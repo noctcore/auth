@@ -15,6 +15,7 @@ import type { HasherLogger, LegacyHashVerifier } from './verifier';
 import { bytesEqual } from '../crypto/hash';
 import { assertCount } from '../shared/config-checks';
 import { errorClassName } from '../shared/describe-error';
+import { guardedCall } from '../shared/guarded-call';
 
 export interface Pbkdf2VerifierOptions {
   /**
@@ -57,14 +58,14 @@ function logRefusal(logger: HasherLogger | undefined, parsed: Parsed, error: unk
 
   refusalLogged = true;
 
-  try {
+  const warn = () =>
     logger.warn(
       "PBKDF2 hash refused: this runtime's Web Crypto will not run its iteration count, so the sign-in failed as a wrong password. Set pbkdf2Verifier({ maxIterations }) to the runtime's limit and send these users a password reset.",
       { digest: parsed.digest, iterations: parsed.iterations, error: errorClassName(error) },
     );
-  } catch {
-    // A logger that throws never turns a refusal into a thrown verify.
-  }
+
+  // A logger that fails never turns a refusal into a thrown verify.
+  guardedCall(warn, () => undefined);
 }
 
 const DIGESTS: Readonly<Record<string, Pbkdf2Digest>> = { sha256: 'SHA-256', sha512: 'SHA-512' };

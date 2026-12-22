@@ -24,6 +24,7 @@ import { bytesEqual } from '../crypto/hash';
 import { assertBoolean, assertCount } from '../shared/config-checks';
 import { errorClassName } from '../shared/describe-error';
 import { AuthConfigError } from '../shared/errors';
+import { guardedCall } from '../shared/guarded-call';
 
 /**
  * `<salt>:<key>` in lowercase hex, with the parameters fixed by the app
@@ -93,11 +94,11 @@ function flushWarnings(logger: HasherLogger | undefined): void {
   if (!logger) return;
 
   for (const { message, fields } of pendingWarnings.splice(0)) {
-    try {
-      logger.warn(message, fields);
-    } catch {
-      // A logger that throws never turns a verify into a thrown one.
-    }
+    // A logger that fails never turns a verify into a thrown one.
+    guardedCall(
+      () => logger.warn(message, fields),
+      () => undefined,
+    );
   }
 }
 

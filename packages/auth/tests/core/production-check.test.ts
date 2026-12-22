@@ -22,6 +22,7 @@ import {
   type AuthPlugin,
   type AuthUser,
   type BreachChecker,
+  type Logger,
   type ProductionCheckId,
   type ProductionCheckOptions,
 } from '../../src';
@@ -661,6 +662,27 @@ describe('productionCheckOnBoot', () => {
     });
 
     expect(error).toHaveBeenCalledTimes(2);
+  });
+
+  it('logs a warning through error when the logger createAuth got has no warn', () => {
+    const lines: string[] = [];
+
+    // Plain JavaScript can leave `warn` out.
+    const { audit: _none, ...config } = mixed();
+
+    const auth = createAuth({
+      ...config,
+      logger: { error: (message: string) => void lines.push(message) } as unknown as Logger,
+    });
+
+    const findings = productionCheckOnBoot(auth, undefined, {
+      ...ready,
+      logger: auth.context.logger,
+      nodeEnv: 'production',
+    });
+
+    expect(findings.some((finding) => finding.severity === 'warning')).toBe(true);
+    expect(lines).toEqual(findings.map(({ id, message }) => `Production check ${id}: ${message}`));
   });
 
   it('asserts with true or an accept list', () => {
