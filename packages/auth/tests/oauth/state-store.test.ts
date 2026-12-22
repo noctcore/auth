@@ -102,6 +102,34 @@ describe('oauth stateStore', () => {
     expect(await stateStore.find(OAUTH_STATE_PURPOSE, states[0]?.hash ?? '')).toBeNull();
   });
 
+  it('removes the state there when the plugin refuses the URL of the provider', async () => {
+    const stateStore = memoryStores().tokens;
+    const states = watched(stateStore);
+
+    const app = await oauthApp({
+      plugin: {
+        stateStore,
+        providers: [
+          {
+            id: 'stateless',
+            issuer: 'https://idp.example',
+            redirectUri: 'https://app.example/auth/callback/stateless',
+            // Leaves the state and the challenge out.
+            authorizationUrl: () => Promise.resolve(new URL('https://idp.example/authorize')),
+            exchange: () => Promise.reject(new Error('never reached')),
+          },
+        ],
+      },
+    });
+
+    expect(await app.auth.oauth.authorize({ provider: 'stateless', meta: meta() })).toMatchObject({
+      reason: expect.stringMatching(/^authorization_url_/u) as string,
+    });
+
+    expect(states).toHaveLength(1);
+    expect(await stateStore.find(OAUTH_STATE_PURPOSE, states[0]?.hash ?? '')).toBeNull();
+  });
+
   it('keeps the states in `stores.tokens` without the option', async () => {
     const app = await oauthApp();
     const tokens = watched(app.stores.tokens);
