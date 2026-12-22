@@ -29,23 +29,35 @@ import { fail, ok, type AuthResult } from '../shared/errors';
 import type { RequestMeta } from '../shared/meta';
 import type { TokenRedemption } from '../tokens/one-time-tokens';
 
-/** Issues a verification code, link, or both for the user's current address and mails it. */
-export async function sendVerification<U extends AuthUser, A>(
+/**
+ * Mails the user a new verification code, link, or both, off the response
+ * path. One capped task issues it and hands the mail over: dropped under
+ * `maxPending`, it replaces nothing, so what was mailed before keeps working.
+ */
+export function mailVerification<U extends AuthUser, A>(
   core: AuthCore<U, A>,
   settings: FlowSettings,
   user: U,
-  meta: RequestMeta | undefined,
-  inline = false,
+  meta: RequestMeta,
+): void {
+  core.background('verification mail', () => sendVerification(core, settings, user, meta), {
+    userId: user.id,
+  });
+}
+
+/**
+ * Issues a verification code, link, or both for the user's current address and
+ * mails it, inside a background task. The audit row is written at the
+ * hand-over, not after delivery.
+ */
+async function sendVerification<U extends AuthUser, A>(
+  core: AuthCore<U, A>,
+  settings: FlowSettings,
+  user: U,
+  meta: RequestMeta,
 ): Promise<void> {
   const data = { email: user.email };
-
-  // Inside a background task (`inline`) the send belongs to that task and is
-  // awaited; on the response path it is handed over and not awaited. Either
-  // way the audit row is written at the hand-over, not after delivery.
-  const send = (event: Parameters<typeof core.deliver>[0]) =>
-    inline ? core.deliver(event) : core.mail(event);
-
-  let sent: Promise<void> | void;
+  let sent: Promise<void>;
   const { kind } = settings.verification;
 
   if (kind === 'code') {
@@ -57,7 +69,7 @@ export async function sendVerification<U extends AuthUser, A>(
       data,
     );
 
-    sent = send({
+    sent = core.deliver({
       type: 'verify-email',
       to: user.email,
       userId: user.id,
@@ -82,7 +94,7 @@ export async function sendVerification<U extends AuthUser, A>(
         data,
       );
 
-      sent = send({
+      sent = core.deliver({
         type: 'verify-email',
         to: user.email,
         userId: user.id,
@@ -98,7 +110,7 @@ export async function sendVerification<U extends AuthUser, A>(
         data,
       );
 
-      sent = send({
+      sent = core.deliver({
         type: 'verify-email',
         to: user.email,
         userId: user.id,
@@ -121,7 +133,11 @@ export async function sendVerification<U extends AuthUser, A>(
   ]);
 }
 
-/** A signed-in user asks for a new verification mail. Already verified: nothing is sent. */
+/**
+ * A signed-in user asks for a new verification mail. Already verified: nothing
+ * is sent. `sent: true` says one was asked for: a mail that is dropped or fails
+ * is only logged, as at sign-up.
+ */
 export async function requestEmailVerification<U extends AuthUser, A>(
   core: AuthCore<U, A>,
   settings: FlowSettings,
@@ -141,7 +157,7 @@ export async function requestEmailVerification<U extends AuthUser, A>(
   if (await core.isAccountDisabled(user.id)) return fail('session_expired', DISABLED_REASON);
   if (user.emailVerified) return ok({ sent: false });
 
-  await sendVerification(core, settings, user, input.meta);
+  mailVerification(core, settings, user, input.meta);
 
   return ok({ sent: true });
 }

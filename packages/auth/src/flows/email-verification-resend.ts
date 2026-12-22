@@ -9,7 +9,7 @@
  * the lookup and keyed on the address, and a spent one is not answered, so it
  * tells nobody that someone else asked for the address.
  */
-import { sendVerification } from './email-verification';
+import { mailVerification } from './email-verification';
 import { publicUser, type FlowSettings } from './settings';
 import type { AuthCore } from '../core/auth-core';
 import { DISABLED_REASON } from '../core/hooks';
@@ -86,9 +86,5 @@ async function resendTo<U extends AuthUser, A>(
   if (await core.isAccountDisabled(user.id)) return ignored(DISABLED_REASON, user.id);
   if (user.emailVerified) return ignored('already_verified', user.id);
 
-  // One capped task for the new code or link and its mail, as at sign-up:
-  // dropped, it replaces nothing, so the one mailed before keeps working.
-  core.background('verification mail', () => sendVerification(core, settings, user, meta, true), {
-    userId: user.id,
-  });
+  mailVerification(core, settings, user, meta);
 }
