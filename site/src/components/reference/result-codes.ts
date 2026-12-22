@@ -131,7 +131,7 @@ export const troubleshooting = {
   },
   session_expired: {
     reasons:
-      '`session_past_expiry`, `session_idle`, `session_revoked`, `session_not_active`, `session_not_live`, `session_adopting`, `session_corrupt`, `session_epoch`, `session_malformed`, `session_unknown`, `session_not_readable`, `session_too_deep`, `no_session`, `epoch_fence`, `write_refused`, `user_missing`, `owner_missing`, `disabled_account`, `permanently_locked`, `reissue_without_session:<via>`, `reissue_source_ended`, `link_raced`, `link_session_mismatch`, `email_change_session_required`, `verification_session_required`, a hook refusal',
+      '`session_past_expiry`, `session_idle`, `session_revoked`, `session_not_active`, `session_not_live`, `session_adopting`, `session_corrupt`, `session_epoch`, `session_malformed`, `session_unknown`, `session_not_readable`, `session_too_deep`, `no_session`, `epoch_fence`, `write_refused`, `user_missing`, `owner_missing`, `disabled_account`, `permanently_locked`, `reissue_without_session:<via>`, `reissue_source_ended`, `link_raced`, `link_session_mismatch`, `email_change_session_required`, `email_change_address_changed` (the change was reverted while it was being confirmed), `verification_session_required`, a hook refusal',
     cause:
       'No live session: none was sent, it expired or was revoked, or its user is gone or was disabled; or a check on the session refused it (an `onSessionValidate` hook, a permanent lock).',
     fix: 'Send the user to sign in; see [The cookie is not kept](#cookie-not-kept) and [A session that was valid is gone](#session-gone).',

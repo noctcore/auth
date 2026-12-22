@@ -22,9 +22,10 @@
  *   moved without its revert link. The store moves the address as a
  *   compare-and-set that keeps it unique, so of two accounts racing for one
  *   address exactly one gets it. Confirms of one account run one at a time,
- *   so none can void the revert link of another. Every session of the
- *   account is then revoked (the epoch fence), the caller's is re-issued, and the old address is
- *   mailed the revert link. Only an old address the account had verified gets
+ *   so none can void the revert link of another. The old
+ *   address is then mailed the revert link, every session of the account is
+ *   revoked (the epoch fence), and the caller's is re-issued unless the change
+ *   was reverted meanwhile. Only an old address the account had verified gets
  *   that link, that mail and the hold. Verified is the stored flag, no more:
  *   with `emailVerification.linkWithoutSession` whoever opens the mailed link
  *   sets it, so it may not be the account's own user who proved the address.
@@ -485,46 +486,59 @@ async function applyChange<U extends AuthUser, A>(
     return changeFailed(core, user.id, writeRefusal(changed), meta);
   }
 
+  // The address has moved: the old one is told first, so nothing below that
+  // fails or hangs keeps its way back from it. Never dropped by `maxPending`;
+  // the request and confirm limits bound how many there can be.
+  if (revert) {
+    core.mail(
+      {
+        type: 'email-changed',
+        to: from,
+        userId: user.id,
+        newEmail: to,
+        at: new Date(core.clock.now()),
+        revertUrl: revert.url,
+        revertExpiresAt: new Date(revert.expiresAt),
+        ...mailMeta(meta),
+      },
+      { uncapped: true },
+    );
+  }
+
+  // Started here, awaited after the revocation: a sink that hangs must not
+  // keep the sessions alive. `emit` never rejects.
+  const written = core.emit(
+    { type: 'email.changed', userId: user.id, ...(revert ? {} : { data: { revertible: false } }) },
+    meta,
+  );
+
   try {
     await core.revokeAllSessions(user.id, 'email-changed');
   } finally {
-    // The address has moved, so the old one is told and the row written even
-    // when the sessions could not be ended; that error still rejects the
-    // confirm. After the revocation, not before: a revert that ran while it
-    // was under way could not end the session issued below.
-    if (revert) {
-      // Never dropped by `maxPending`: it is the owner's only way back. The
-      // request and confirm limits bound how many there can be.
-      core.mail(
-        {
-          type: 'email-changed',
-          to: from,
-          userId: user.id,
-          newEmail: to,
-          at: new Date(core.clock.now()),
-          revertUrl: revert.url,
-          revertExpiresAt: new Date(revert.expiresAt),
-          ...mailMeta(meta),
-        },
-        { uncapped: true },
-      );
-    }
+    await written;
+  }
 
-    await core.emit(
-      {
-        type: 'email.changed',
-        userId: user.id,
-        ...(revert ? {} : { data: { revertible: false } }),
-      },
+  // From the mail on, the owner can revert at any moment. A revert moves the
+  // address, then the epoch. One that moved the address by now is seen in the
+  // read of the user; any later one moves the epoch past the one read before
+  // it, and the mint is refused. (When the old address is taken, the account
+  // keeps this one; the lockout filed before the epoch moves refuses the issue.)
+  // So no session issued here outlives a revert.
+  const epoch = await core.sessions.readEpoch(user.id);
+
+  if ((await core.users.findById(user.id))?.email !== to)
+    return changeFailed(
+      core,
+      user.id,
+      fail('session_expired', 'email_change_address_changed'),
       meta,
     );
-  }
 
   // `live` is this user's: the code was looked up under its user, and a link
   // for another account was refused before it was spent.
   const issued = await core.issueSession(
     { ...user, email: to, emailVerified: true },
-    { via: 'email-changed', meta, inherit: live, authenticatedAt: live.authenticatedAt },
+    { via: 'email-changed', meta, epoch, inherit: live, authenticatedAt: live.authenticatedAt },
   );
 
   return issued.ok ? ok({ session: issued.value }) : issued;
@@ -732,8 +746,9 @@ async function secureAndFinish<U extends AuthUser, A>(
   const { meta } = input;
 
   // Right after the write that removed the password (the lockout came before
-  // it, when the old address is taken): a
-  // session signed in before it is ended here, and none can start after it.
+  // it, when the old address is taken): a session signed in before it is ended
+  // here, and a sign-in or a confirm still under way is refused at its mint,
+  // since it holds the epoch it read before this moves it.
   // The tokens were voided before the write; they are voided again here, for
   // one a reset request minted while the write ran. The revocation throws
   // when a `secureAccount` hook fails (after the sessions are gone): the
