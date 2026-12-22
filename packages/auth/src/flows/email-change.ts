@@ -24,9 +24,9 @@
  *   address exactly one gets it. Every session of the account is then revoked
  *   (the epoch fence), the caller's is re-issued, and the old address is
  *   mailed the revert link. Only an old address the account had verified gets
- *   that link, that mail and the hold: an unverified one may be somebody
- *   else's, so it gets no say over the account, and a revert only ever
- *   restores a verified address.
+ *   that link, that mail and the hold. Verified is the stored flag, no more:
+ *   with `emailVerification.linkWithoutSession` whoever opens the mailed link
+ *   sets it, so it may not be the account's own user who proved the address.
  * - Revert: the link (32 random bytes, SHA-256 at rest, 7 days by default)
  *   voids every outstanding reset, verification and change token, restores
  *   the old address and removes the password in one write (the next sign-in
@@ -396,9 +396,18 @@ async function finishChange<U extends AuthUser, A>(
   // mailed for an address that did not move, which pendingRevert ignores.
   await core.tokens.revokeAll(user.id, VOIDED_BY_CHANGE);
 
-  // An old address nobody verified proves nothing about its mailbox: no way
-  // back is issued to it, and none an earlier confirm left stays.
-  const revert = user.emailVerified
+  // Read again after the sweep, as late as the port allows: a verification or
+  // a move that finished meanwhile counts. The store cannot make the flag part
+  // of the address write.
+  const old = await core.users.findById(user.id);
+
+  if (old?.email !== from)
+    return changeFailed(core, user.id, fail('invalid_token', 'email_change_address_changed'), meta);
+
+  // An unverified old address gets no way back, and none an earlier confirm
+  // left stays. The flag is all this knows: under `linkWithoutSession` it says
+  // that the mailed link was opened, not by whom.
+  const revert = old.emailVerified
     ? await issueRevert(core, settings, support, user.id, { from, to })
     : await dropRevert(core, user.id);
 
@@ -476,9 +485,13 @@ async function issueRevert<U extends AuthUser, A>(
 
   await reserveAddress(core, change.from, userId, ttl);
 
+  // `verified` tells this link from one of a version that issued it to any old
+  // address. Nothing reads it yet: refusing unmarked links is for a later
+  // version, once the ones already mailed have expired.
   const { token, expiresAt } = await core.tokens.issueLink(PURPOSE.emailRevert, userId, ttl, {
     email: change.from,
     to: change.to,
+    verified: 'true',
   });
 
   const source = {
