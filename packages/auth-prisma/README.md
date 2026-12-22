@@ -30,11 +30,7 @@ const { users, tokens } = prismaStores({
 For a project with PostgreSQL and no Redis, copy the `AuthSession`, `AuthSessionEpoch` and `AuthCounter` models (unchanged: no `@@map` or `@map`), migrate, and hand the stores your client:
 
 ```ts
-import {
-  deleteExpiredAuthRows,
-  PrismaCounterStore,
-  PrismaSessionStore,
-} from '@noctcore/auth-prisma';
+import { deleteExpiredAuthRows, PrismaCounterStore, PrismaSessionStore } from '@noctcore/auth-prisma';
 
 const sessions = new PrismaSessionStore({ client: prisma });
 const counters = new PrismaCounterStore({ client: prisma });
@@ -133,7 +129,7 @@ const providerAccounts = new PrismaProviderAccountStore({
 - An account is identified by `(provider, subject)`, and a user holds at most one account of each provider.
 - `issuer` is the issuer the provider was configured with when the account was linked; a sign-in after the configuration moved to another issuer is refused.
 - An unlink bumps the owner row's `version` in the same transaction, so two unlinks decided on the same rows cannot both commit and an account without a password always keeps one provider.
-- When your `AuthToken` has a relation to your user model (`onDelete: Cascade`), copy the `AuthOAuthState` model too and pass `stateStore: new PrismaTokenStore(prisma.authOAuthState)` to `oauth()`. A sign-in's state is stored before anyone is known, under a `userId` no user has, so the foreign key refuses it. Sweep the table on `expiresAt` as you do `AuthToken`.
+- When your `AuthToken` has a relation to your user model (`onDelete: Cascade`), copy the `AuthOAuthState` model too and pass `stateStore: new PrismaTokenStore(prisma.authOAuthState)` to `oauth()`. A sign-in's state is stored before anyone is known, under a `userId` no user has, so the foreign key refuses it. The device-code plugin files rows under ids of no user too: give its `store` a table without the relation as well. Sweep the table on `expiresAt` as you do `AuthToken`.
 - Access and refresh token columns hold only what your `SecretCipher` wrote, never a token in the clear. Delete both tables' rows with the user (or add relations with `onDelete: Cascade`).
 
 Every store passes the conformance suite from `@noctcore/auth/testing` on PostgreSQL in CI.

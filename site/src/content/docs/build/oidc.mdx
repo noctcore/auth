@@ -50,7 +50,7 @@ oauth({
 });
 ```
 
-Only the states go there; every other token stays in `stores.tokens`. Any `TokenStore` works, and `checkProduction` reads its marker like the plugin's `store`. If you would rather keep one table without the relation, or route tokens by purpose in a store of your own, the states are the rows with the purpose `OAUTH_STATE_PURPOSE`, exported from `@noctcore/auth/oauth`. Turning the option on, or off, ends the sign-ins in progress at that moment: those people see `oauth_failed` once and start again.
+Only the states go there; every other token stays in `stores.tokens`. Sweep the table as you sweep `AuthToken`, or the states nobody came back for pile up: `prisma.authOAuthState.deleteMany({ where: { expiresAt: { lt: new Date() } } })`. The device-code plugin also files rows under ids no account has, so with that foreign key its `store` needs a table without it too. Any `TokenStore` works, and `checkProduction` reads its marker like the plugin's `store`. If you would rather keep one table without the relation, or route tokens by purpose in a store of your own, the states are the rows with the purpose `OAUTH_STATE_PURPOSE`, exported from `@noctcore/auth/oauth`. Turning the option on, or off, ends the sign-ins in progress at that moment: those people see `oauth_failed` once and start again.
 
 ### Moving an issuer
 
@@ -65,7 +65,7 @@ await prisma.authProviderAccount.updateMany({
 
 Rows linked before the column existed hold `null` and are refused too; set them the same way (`where: { provider: 'acme', issuer: null }`). Only do this when the provider confirms the subjects carried over: under a new issuer, the same subject can be another person. Until the column is rewritten, users of that provider cannot sign in with it. A user with a password signs in with it; a user without one has no way in but a password reset through their address, which then also removes their provider links (they link again afterwards). Rewrite the column before you switch the configuration, or in the same deploy, to keep that window short.
 
-Every `authorize` writes the flow's state to the token store (or `stateStore`), also for visitors who never come back. The rows expire after ten minutes: on Redis the keys expire by themselves, and on Postgres the sweep [the Node server guide](/auth/build/node-server/) recommends, a `deleteMany` on `expiresAt`, removes them with the other expired tokens. The per-IP limit bounds how fast one client can add them.
+Every `authorize` writes the flow's state to the token store (or `stateStore`), also for visitors who never come back. The rows expire after ten minutes: on Redis the keys expire by themselves, and on Postgres the sweep [the Node server guide](/auth/build/node-server/) recommends, a `deleteMany` on `expiresAt`, removes them with the other expired tokens. That sweep reads `authToken` only: with `stateStore` on a table of its own, run `prisma.authOAuthState.deleteMany({ where: { expiresAt: { lt: new Date() } } })` beside it. The per-IP limit bounds how fast one client can add them.
 
 ## Wiring the plugin
 
