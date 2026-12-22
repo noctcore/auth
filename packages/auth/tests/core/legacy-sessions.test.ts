@@ -10,6 +10,7 @@ import {
 import { sha256Hex } from '../../src/crypto/hash';
 import { generateToken } from '../../src/crypto/random';
 import type { SessionStore } from '../../src/ports/stores';
+import { lookUpSession } from '../../src/session/legacy-sessions';
 import { manualClock, MemorySessionStore } from '../../src/testing';
 import { meta, setup } from '../flows/setup';
 
@@ -227,6 +228,63 @@ describe('adoptLegacySessions', () => {
     expect(logger.warn).toHaveBeenCalledTimes(6);
     expect(logger.warn.mock.calls.at(-2)?.[1]).toEqual({ userId: undefined });
     expect(JSON.stringify(logger.warn.mock.calls)).not.toContain('legacy browser');
+  });
+
+  it.each<[string, () => void]>([
+    [
+      'throws',
+      () => {
+        throw new Error('log sink down');
+      },
+    ],
+    // Typed to return nothing, but an async logger type-checks too.
+    ['rejects', (() => Promise.reject(new Error('log sink down'))) as () => void],
+  ])('drops a legacy record it cannot adopt when the logger %s', async (_how, fail) => {
+    const unhandled = vi.fn();
+    const clock = manualClock(Date.UTC(2026, 0, 1));
+    const now = clock.now();
+    const inner = new MemorySessionStore(clock);
+    const fencing = slowCreates(inner, 0);
+    const legacy = legacyStore();
+    const lines: string[] = [];
+
+    fencing.create = async () => ({ evicted: [], fenced: true });
+
+    const store = adoptLegacySessions(fencing, {
+      take: legacy.take,
+      maxTtl: '30d',
+      clock,
+      logger: {
+        warn: (message) => {
+          lines.push(message);
+
+          return fail();
+        },
+        error: () => undefined,
+      },
+    });
+
+    legacy.rows.set('malformed', legacyRow('', now));
+    legacy.rows.set('idle', legacyRow('u1', now, { idleTimeoutMs: 1_000 }));
+    legacy.rows.set('fenced', legacyRow('u1', now));
+    process.on('unhandledRejection', unhandled);
+
+    try {
+      expect(await store.get('malformed')).toBeNull();
+      expect((await lookUpSession(store, 'idle', 60_000)).session).toBeNull();
+      expect(await store.get('fenced')).toBeNull();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    } finally {
+      process.off('unhandledRejection', unhandled);
+    }
+
+    expect(lines).toEqual([
+      'Dropped a legacy session that is not well formed',
+      'Dropped a legacy session whose idle timeout is not longer than session.touchInterval',
+      'Dropped a legacy session issued before a revocation',
+    ]);
+
+    expect(unhandled).not.toHaveBeenCalled();
   });
 
   it('clamps a future last-active or authentication time to now', async () => {

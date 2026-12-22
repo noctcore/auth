@@ -33,7 +33,8 @@
  * sessions".
  */
 import { systemClock, type Clock } from '../ports/clock';
-import type { Logger } from '../ports/logger';
+import { guardedLogger } from '../ports/guarded-logger';
+import { silentLogger, type Logger } from '../ports/logger';
 import type { SessionStore, StoredSession } from '../ports/stores';
 import { toMilliseconds, type Duration } from '../shared/duration';
 import { AuthConfigError } from '../shared/errors';
@@ -143,6 +144,7 @@ export function adoptLegacySessions(
 
   const maxTtlMs = Math.min(configuredMs, store.maxSessionTtlMs ?? Infinity);
   const clock = options.clock ?? systemClock;
+  const logger = guardedLogger(options.logger ?? silentLogger);
 
   function convert(id: string, legacy: LegacySession, now: number): StoredSession | null {
     const times = [legacy.createdAt, legacy.authenticatedAt, legacy.lastActiveAt, legacy.expiresAt];
@@ -193,7 +195,7 @@ export function adoptLegacySessions(
     const session = convert(id, legacy, now);
 
     if (!session) {
-      options.logger?.warn('Dropped a legacy session that is not well formed', {
+      logger.warn('Dropped a legacy session that is not well formed', {
         userId: typeof legacy.userId === 'string' ? legacy.userId : undefined,
       });
 
@@ -208,7 +210,7 @@ export function adoptLegacySessions(
       touchIntervalMs !== undefined &&
       !idleOutlastsTouch(session.idleTimeoutMs, touchIntervalMs)
     ) {
-      options.logger?.warn(
+      logger.warn(
         'Dropped a legacy session whose idle timeout is not longer than session.touchInterval',
         { userId: session.userId },
       );
@@ -225,7 +227,7 @@ export function adoptLegacySessions(
     // the user revoked every session after this one was issued (their epoch
     // is above 0). Handing it back would serve a session that is not stored.
     if (created?.fenced === true) {
-      options.logger?.warn('Dropped a legacy session issued before a revocation', {
+      logger.warn('Dropped a legacy session issued before a revocation', {
         userId: session.userId,
       });
 

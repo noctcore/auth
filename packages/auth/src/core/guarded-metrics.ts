@@ -10,10 +10,10 @@
  * rejection is logged with the counter's name, and a logger that fails while
  * doing so is ignored, so nothing from either port reaches the flow.
  */
-import { guardedCall } from './guarded-call';
-import { guardedLogger } from './guarded-logger';
+import { guardedLogger } from '../ports/guarded-logger';
 import type { Logger, Metrics } from '../ports/logger';
 import { describeError } from '../shared/describe-error';
+import { guardedCall } from '../shared/guarded-call';
 
 export function guardedMetrics(metrics: Metrics, logger: Logger): Metrics {
   const log = guardedLogger(logger);

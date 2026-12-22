@@ -216,6 +216,36 @@ describe('pbkdf2Verifier: telling the operator about a count the runtime refuses
     expect(await throwing.verify(djangoVector.hash, djangoVector.password)).toBe(false);
   });
 
+  it('leaves no unhandled rejection when the logger rejects', async () => {
+    const unhandled = vi.fn();
+    const { pbkdf2Verifier: make } = await fresh();
+    const rejecting = make();
+    let warned = 0;
+
+    rejecting.useLogger?.({
+      // Typed to return nothing, but an async logger type-checks too.
+      warn: (() => {
+        warned += 1;
+
+        return Promise.reject(new Error('log sink down'));
+      }) as () => void,
+      error: () => undefined,
+    });
+
+    refuse();
+    process.on('unhandledRejection', unhandled);
+
+    try {
+      expect(await rejecting.verify(djangoVector.hash, djangoVector.password)).toBe(false);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    } finally {
+      process.off('unhandledRejection', unhandled);
+    }
+
+    expect(warned).toBe(1);
+    expect(unhandled).not.toHaveBeenCalled();
+  });
+
   it('logs nothing while Web Crypto runs the count', async () => {
     const { pbkdf2Verifier: make } = await fresh();
     const log = logger();

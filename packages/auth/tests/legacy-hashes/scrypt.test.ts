@@ -676,6 +676,36 @@ describe('scrypt: a native scrypt that fails at run time', () => {
     expect(await verifier.verify(phc.hash, phc.password)).toBe(true);
   });
 
+  it('leaves no unhandled rejection when the logger rejects', async () => {
+    const unhandled = vi.fn();
+    const { native } = failing();
+    const fresh = await freshWith(native);
+    const verifier = fresh.scryptVerifier();
+    let warned = 0;
+
+    verifier.useLogger?.({
+      // Typed to return nothing, but an async logger type-checks too.
+      warn: (() => {
+        warned += 1;
+
+        return Promise.reject(new Error('log sink down'));
+      }) as () => void,
+      error: () => undefined,
+    });
+
+    process.on('unhandledRejection', unhandled);
+
+    try {
+      expect(await verifier.verify(phc.hash, phc.password)).toBe(true);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    } finally {
+      process.off('unhandledRejection', unhandled);
+    }
+
+    expect(warned).toBe(1);
+    expect(unhandled).not.toHaveBeenCalled();
+  });
+
   it('keeps reporting a place-free native verify while the native scrypt works', async () => {
     const fresh = await freshWith((_p, _s, length, _o, done) => done(null, new Uint8Array(length)));
     const verifier = fresh.scryptVerifier();

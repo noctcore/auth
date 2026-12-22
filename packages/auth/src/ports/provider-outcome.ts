@@ -5,8 +5,10 @@
  * hook; the hook can log or count it but never change the verdict, and an
  * outcome never carries the token, the password or the secret.
  */
+import { guardedLogger } from './guarded-logger';
 import type { Logger } from './logger';
 import { describeError } from '../shared/describe-error';
+import { guardedCall } from '../shared/guarded-call';
 
 /**
  * Why a provider could not answer:
@@ -44,23 +46,14 @@ export function reportOutcome<O>(
 ): void {
   if (!hook) return;
 
-  // Guarded itself: an app logger that throws must not turn a failing hook
+  // Guarded itself: an app logger that fails must not turn a failing hook
   // into a failed request, or into an unhandled rejection.
-  const failed = (error: unknown): void => {
-    try {
-      logger.error('onResult hook failed', { provider, error: describeError(error) });
-    } catch {
-      // Nowhere left to report it.
-    }
-  };
+  const log = guardedLogger(logger);
 
-  try {
-    const pending = hook(outcome);
-
-    if (pending && typeof pending.then === 'function') pending.then(undefined, failed);
-  } catch (error) {
-    failed(error);
-  }
+  guardedCall(
+    () => hook(outcome),
+    (error) => log.error('onResult hook failed', { provider, error: describeError(error) }),
+  );
 }
 
 /** The cause of a failed fetch or body read: our own timeout, or the network. */
