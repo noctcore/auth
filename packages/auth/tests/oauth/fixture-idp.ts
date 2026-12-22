@@ -72,8 +72,16 @@ export function rsaKey(kid = 'k1'): Promise<KeyPair> {
   return made;
 }
 
-/** Signs a JWT with an RS256 key. */
-export async function signRs256(
+/** What signs with this key: RS256, PS256 or ES256, by the key's own algorithm. */
+function signingParams({ algorithm: { name } }: CryptoKey) {
+  if (name === 'RSA-PSS') return { name, saltLength: 32 };
+  if (name === 'ECDSA') return { name, hash: 'SHA-256' };
+
+  return { name };
+}
+
+/** Signs a JWT, with an RS256 key unless the test hands another. */
+export async function signJwt(
   privateKey: CryptoKey,
   header: Record<string, unknown>,
   claims: Record<string, unknown>,
@@ -81,7 +89,7 @@ export async function signRs256(
   const data = `${b64url(header)}.${b64url(claims)}`;
 
   const signature = await crypto.subtle.sign(
-    { name: 'RSASSA-PKCS1-v1_5' },
+    signingParams(privateKey),
     privateKey,
     encoder.encode(data),
   );
@@ -141,7 +149,7 @@ export async function fixtureIdp(options: FixtureOptions) {
 
     const header = { alg: 'RS256', kid: key.jwk.kid, typ: 'JWT' };
 
-    return signRs256(
+    return signJwt(
       tweaks.signWith ?? key.privateKey,
       tweaks.header ? tweaks.header(header) : header,
       tweaks.claims ? tweaks.claims(claims) : claims,

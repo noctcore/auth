@@ -14,8 +14,17 @@
 //   address links nothing and creates nothing).
 // Learn: Account linking (/auth/learn/account-linking/)
 import { describe, expect, it } from 'vitest';
+import { AuthConfigError } from '../../src';
 import { ENTRA_AUTHORITY } from '../../src/plugins/oauth';
-import { entraApp, OID, OTHER_TENANT, person, PERSONAL, TENANT } from '../oauth/entra-setup';
+import {
+  entraApp,
+  OID,
+  OTHER_TENANT,
+  person,
+  PERSONAL,
+  published,
+  TENANT,
+} from '../oauth/entra-setup';
 import { rsaKey } from '../oauth/fixture-idp';
 
 const issuerOf = (tenant: string) => `${ENTRA_AUTHORITY}/${tenant}/v2.0`;
@@ -55,7 +64,7 @@ describe('A219: crossing tenants at Microsoft Entra ID', () => {
 
   it("refuses a key Microsoft publishes for another issuer, and takes the shared template's", async () => {
     const app = await entraApp();
-    const named = (issuer: unknown) => () => [{ ...app.entra.key.jwk, issuer }];
+    const named = (issuer: unknown) => () => [published(app.entra.key.jwk, issuer)];
 
     for (const issuer of [issuerOf(PERSONAL), issuerOf(OTHER_TENANT), 42]) {
       app.entra.tweaks.keys = named(issuer);
@@ -68,6 +77,30 @@ describe('A219: crossing tenants at Microsoft Entra ID', () => {
     app.entra.tweaks.keys = named(`${ENTRA_AUTHORITY}/{tenantid}/v2.0`);
 
     expect(await app.signInWith(person())).toMatchObject({ ok: true });
+  });
+
+  it.each([
+    ENTRA_AUTHORITY,
+    'https://login.microsoftonline.us',
+    'https://login.partner.microsoftonline.cn',
+  ])('refuses a key that names no issuer at %s', async (authority) => {
+    const app = await entraApp({ authority });
+
+    app.entra.tweaks.keys = () => [app.entra.key.jwk];
+
+    expect(await app.signInWith(person(TENANT, {}, authority))).toMatchObject({
+      reason: 'id_token_key_unknown',
+    });
+  });
+
+  // `process.env.ENTRA_TENANTS?.split(',')` with the variable unset.
+  it('does not open to every tenant when the list is there but undefined', async () => {
+    const unset = undefined as readonly string[] | undefined;
+
+    const signIn = async () =>
+      (await entraApp({ allowedTenants: unset } as never)).signInWith(person(OTHER_TENANT));
+
+    await expect(signIn()).rejects.toThrow(AuthConfigError);
   });
 
   it('refuses a token of an admitted tenant made for another app or another flow', async () => {
@@ -111,7 +144,7 @@ describe('A219: crossing tenants at Microsoft Entra ID', () => {
     expect(second).toMatchObject({ ok: true, value: { created: true } });
   });
 
-  it.each([undefined, false, 'true', 1])(
+  it.each([undefined, false, 'true', '1', 1])(
     'neither links nor creates by an address with xms_edov %j',
     async (xms_edov) => {
       const app = await entraApp();

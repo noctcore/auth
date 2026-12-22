@@ -28,6 +28,12 @@ export const person = (
 export const provider = (options: Partial<EntraIdProviderOptions> = {}) =>
   entraId({ ...credentials('microsoft'), tenant: 'organizations', ...options });
 
+/** `jwk` as Entra publishes it: naming the issuer it signs for, by default the template of every tenant. */
+export const published = (
+  jwk: object,
+  issuer: unknown = `${ENTRA_AUTHORITY}/{tenantid}/v2.0`,
+): object => ({ ...jwk, issuer });
+
 export interface EntraApp extends BaseUrlApp {
   readonly entra: Awaited<ReturnType<typeof fixtureIdp>>;
   /** A whole sign-in of the person with these claims. */
@@ -51,6 +57,9 @@ export async function entraApp(
     clientId: PROVIDER_CLIENT_ID,
     clientSecret: PROVIDER_CLIENT_SECRET,
   });
+
+  // A stand-in at another authority serves a plain key set.
+  if (options.authority === undefined) entra.tweaks.keys = () => [published(entra.key.jwk)];
 
   // Entra's paths, served by the fixture's own.
   const paths: Record<string, string> = {

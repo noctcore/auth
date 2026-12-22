@@ -14,7 +14,7 @@ import {
   REDIRECT_URI,
   fixtureIdp,
   rsaKey,
-  signRs256,
+  signJwt,
 } from './fixture-idp';
 
 const credentials = {
@@ -307,7 +307,7 @@ describe('an ID token offered without the issuer aliases', () => {
   it('refuses an issuer that only an alias list would take', async () => {
     const { privateKey, jwk } = await rsaKey();
 
-    const token = await signRs256(
+    const token = await signJwt(
       privateKey,
       { alg: 'RS256', kid: 'k1' },
       {
@@ -334,7 +334,7 @@ describe('an ID token offered without the issuer aliases', () => {
 
     expect(await refused).toBe('id_token_issuer');
 
-    const withExtra = await signRs256(
+    const withExtra = await signJwt(
       privateKey,
       { alg: 'RS256', kid: 'k1' },
       {

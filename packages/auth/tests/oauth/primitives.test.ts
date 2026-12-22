@@ -18,7 +18,7 @@ import { createHttp, type OAuthHttp } from '../../src/plugins/oauth/http';
 import { authorizationUrlProblem } from '../../src/plugins/oauth/provider';
 import { safeReturnPath } from '../../src/plugins/oauth/return-to';
 import { readStateCookie } from '../../src/plugins/oauth/state';
-import { CLIENT_ID, ISSUER, REDIRECT_URI, rsaKey, signRs256 } from './fixture-idp';
+import { CLIENT_ID, ISSUER, REDIRECT_URI, rsaKey, signJwt } from './fixture-idp';
 
 const NOW = Date.UTC(2026, 0, 1);
 const encoder = new TextEncoder();
@@ -324,7 +324,7 @@ describe('oauth ID token verification', () => {
   ) => {
     const { privateKey } = await rsaKey();
 
-    return signRs256(privateKey, { alg: 'RS256', kid: 'k1', ...header }, claims(extra));
+    return signJwt(privateKey, { alg: 'RS256', kid: 'k1', ...header }, claims(extra));
   };
 
   it('accepts a token signed by the key set, with every claim right', async () => {
@@ -433,7 +433,7 @@ describe('oauth ID token verification', () => {
   it('refuses a bad signature, another key, and a key that cannot be imported', async () => {
     const { jwk } = await rsaKey();
     const { privateKey: wrongKey } = await rsaKey('k2');
-    const forged = await signRs256(wrongKey, { alg: 'RS256', kid: 'k1' }, claims());
+    const forged = await signJwt(wrongKey, { alg: 'RS256', kid: 'k1' }, claims());
 
     expect(await reason((await verify(forged)).result)).toBe('id_token_signature');
 
