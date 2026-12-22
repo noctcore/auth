@@ -3,13 +3,15 @@
 // The revert link mailed to the old address is the owner's only way to undo a
 // change. It must reach the mailer when the background queue is full and when
 // the sessions cannot be ended, and a second confirm for the same account must
-// not void it.
+// not void it. And once the owner used it, the confirm must hand out no session.
 //
 // Stopped by: flows/email-change.ts (the `email-changed` mail takes no slot of
-//   `background.maxPending`, is never dropped by it, and goes out even when
-//   ending the sessions fails; once a code or link checked out, confirms of
-//   one account run one at a time, and one that finds another running is
-//   refused), throttle/throttle.ts (`claimEmailChange`: an
+//   `background.maxPending`, is never dropped by it, and is handed over right
+//   after the address moved, before the sessions are ended; the session is
+//   issued at the epoch read after that, once the account is seen still at the
+//   new address, so a revert in between fences it; once a code or link
+//   checked out, confirms of one account run one at a time, and one that finds
+//   another running is refused), throttle/throttle.ts (`claimEmailChange`: an
 //   atomic count in the counter store).
 // Learn: Email change (/auth/learn/email-change/)
 import { describe, expect, it } from 'vitest';
@@ -138,7 +140,7 @@ describe('A221: an email change that leaves the verified old address no way back
     ).rejects.toThrow('sessions down');
 
     expect((await t.stores.users.findById(t.session.userId))?.email).toBe(NEW);
-    expect(t.audit.types().filter((type) => type === 'email.changed')).toHaveLength(1);
+    expectOwnerTold(t);
 
     t.stores.sessions.bumpEpoch = bump;
 
@@ -191,5 +193,176 @@ describe('A221: an email change that leaves the verified old address no way back
     expect(
       await t.auth.confirmEmailChangeCode({ session: t.session, code, meta: meta() }),
     ).toMatchObject({ ok: true });
+  });
+
+  /** One mail with the revert link to the old address, and one row for the change. */
+  function expectOwnerTold(t: Pick<Account, 'audit' | 'mailer'>) {
+    const mails = t.mailer.sent.filter((mail) => mail.type === 'email-changed');
+
+    expect(mails.map((mail) => mail.to)).toEqual([OLD]);
+    expect(t.audit.types().filter((type) => type === 'email.changed')).toHaveLength(1);
+  }
+
+  /**
+   * An account whose confirm meets a whole revert at one point: call `revert`
+   * there. The token comes from the link builder, so it is known before the
+   * mail goes out.
+   */
+  async function revertedMidway(
+    arrange: (revert: () => Promise<void>) => Parameters<typeof setup>[0],
+  ) {
+    let token = '';
+    let reverted: unknown;
+    const link = (path: string) => (value: string) => `https://app.example/${path}#${value}`;
+
+    const revert = async () => {
+      if (reverted !== undefined) return;
+
+      reverted = 'running';
+      reverted = await t.auth.revertEmailChange({ token, meta: meta() });
+    };
+
+    const t: Account = await account({
+      urls: {
+        resetPassword: link('reset'),
+        verifyEmail: link('verify'),
+        revertEmailChange: (value) => {
+          token = value;
+
+          return link('revert')(value);
+        },
+      },
+      ...arrange(revert),
+    });
+
+    return { t, revert, outcome: () => reverted };
+  }
+
+  async function expectNoSessionLeft(
+    { t, outcome }: Awaited<ReturnType<typeof revertedMidway>>,
+    code: string,
+  ) {
+    const confirmed = await t.auth.confirmEmailChangeCode({
+      session: t.session,
+      code,
+      meta: meta(),
+    });
+
+    expect(outcome()).toMatchObject({ ok: true });
+    expect((await t.stores.users.findById(t.session.userId))?.email).toBe(OLD);
+
+    const token = confirmed.ok ? confirmed.value.session.token : null;
+
+    expect(token && (await t.sessionOf(token))).toBeNull();
+
+    expect(confirmed).toMatchObject({ ok: false, code: 'session_expired' });
+    expect(await t.stores.sessions.listByUser(t.session.userId)).toEqual([]);
+    expectOwnerTold(t);
+  }
+
+  it('hands out no session when a revert finishes while the sessions are being ended', async () => {
+    const run = await revertedMidway(() => ({}));
+    const code = await requestCode(run.t, run.t.session, NEW);
+    const bump = run.t.stores.sessions.bumpEpoch.bind(run.t.stores.sessions);
+
+    run.t.stores.sessions.bumpEpoch = async (userId) => {
+      const epoch = await bump(userId);
+
+      await run.revert();
+
+      return epoch;
+    };
+
+    await expectNoSessionLeft(run, code);
+  });
+
+  it('hands out no session when a revert finishes during the audit write of the change', async () => {
+    const run = await revertedMidway(() => ({}));
+    const code = await requestCode(run.t, run.t.session, NEW);
+    const emit = run.t.audit.emit.bind(run.t.audit);
+
+    run.t.audit.emit = async (event, about) => {
+      await emit(event, about);
+
+      if (event.type === 'email.changed') await run.revert();
+    };
+
+    await expectNoSessionLeft(run, code);
+  });
+
+  it('hands out no session when a revert finishes during a beforeSessionCreate hook', async () => {
+    const run = await revertedMidway((revert) => ({
+      hooks: {
+        beforeSessionCreate: async ({ via }) => {
+          if (via === 'email-changed') await revert();
+
+          return undefined;
+        },
+      },
+    }));
+
+    await expectNoSessionLeft(run, await requestCode(run.t, run.t.session, NEW));
+  });
+
+  it('keeps the change and asks for a new sign-in when a hook ends the sessions itself', async () => {
+    const t: Account = await account({
+      hooks: {
+        beforeSessionCreate: async ({ user, via }) => {
+          if (via === 'email-changed') await t.stores.sessions.bumpEpoch(user.id);
+
+          return undefined;
+        },
+      },
+    });
+
+    const code = await requestCode(t, t.session, NEW);
+
+    expect(
+      await t.auth.confirmEmailChangeCode({ session: t.session, code, meta: meta() }),
+    ).toMatchObject({ ok: false, code: 'session_expired' });
+
+    expect(await t.auth.login({ email: NEW, password: PASSWORD, meta: meta() })).toMatchObject({
+      ok: true,
+    });
+  });
+
+  it.each(['session store', 'sessions.revoked audit write', 'onSessionsRevoked hook'] as const)(
+    'mails the revert link while the %s hangs',
+    async (hanging) => {
+      const never = () => new Promise<never>(() => undefined);
+
+      const t = await account(
+        hanging === 'onSessionsRevoked hook' ? { hooks: { onSessionsRevoked: never } } : {},
+      );
+
+      const code = await requestCode(t, t.session, NEW);
+      const emit = t.audit.emit.bind(t.audit);
+
+      if (hanging === 'session store') t.stores.sessions.bumpEpoch = never;
+
+      if (hanging === 'sessions.revoked audit write')
+        t.audit.emit = (event, about) =>
+          event.type === 'sessions.revoked' ? never() : emit(event, about);
+
+      void t.auth.confirmEmailChangeCode({ session: t.session, code, meta: meta() });
+      await settled();
+
+      expectOwnerTold(t);
+    },
+  );
+
+  it('ends the sessions while the audit write of the change hangs', async () => {
+    const t = await account();
+    const code = await requestCode(t, t.session, NEW);
+    const emit = t.audit.emit.bind(t.audit);
+
+    t.audit.emit = (event, about) =>
+      event.type === 'email.changed' ? new Promise<never>(() => undefined) : emit(event, about);
+
+    void t.auth.confirmEmailChangeCode({ session: t.session, code, meta: meta() });
+    await settled();
+
+    expect(t.mailer.last('email-changed')?.to).toBe(OLD);
+    expect(await t.stores.sessions.listByUser(t.session.userId)).toEqual([]);
   });
 });
