@@ -70,7 +70,9 @@ export async function requestPasswordReset<U extends AuthUser, A>(
     // stores no link or code and writes no `password.reset_issued` row.
     core.background(
       'password reset job',
-      () => processPasswordReset(core, settings, job),
+      async () => {
+        await runPasswordReset(core, settings, job);
+      },
       undefined,
       { uncapped: true },
     );
@@ -81,12 +83,26 @@ export async function requestPasswordReset<U extends AuthUser, A>(
   return ok();
 }
 
-/** The per-account half of a reset request. Your queue worker calls it with the job. */
+/**
+ * The per-account half of a reset request. Your queue worker calls it with the
+ * job. Rejects when the reset could not be stored, or was dropped under
+ * `background.maxPending`, so the queue can try the job again.
+ */
 export async function processPasswordReset<U extends AuthUser, A>(
   core: AuthCore<U, A>,
   settings: FlowSettings,
   job: PasswordResetJob,
 ): Promise<void> {
+  if ((await runPasswordReset(core, settings, job)) === MAIL_DROPPED)
+    throw new Error('The reset mail was dropped: background.maxPending tasks are still running');
+}
+
+/** Runs the job; answers why it sent nothing, or null. */
+async function runPasswordReset<U extends AuthUser, A>(
+  core: AuthCore<U, A>,
+  settings: FlowSettings,
+  job: PasswordResetJob,
+): Promise<string | null> {
   // The request's own meta, carried on the job: the job may run on a queue
   // worker, long after and far from the request.
   const meta: RequestMeta =
@@ -99,10 +115,10 @@ export async function processPasswordReset<U extends AuthUser, A>(
   if (!credential) {
     await ignored(core, undefined, 'unknown_user', send);
 
-    return;
+    return 'unknown_user';
   }
 
-  await sendReset(core, settings, publicUser(credential), send);
+  return sendReset(core, settings, publicUser(credential), send);
 }
 
 export interface AdminPasswordResetInput {
@@ -168,6 +184,9 @@ export async function adminSendPasswordReset<U extends AuthUser, A>(
 /** The reason a support reset answers when the mailer refused its mail. */
 const MAIL_FAILED = 'mail_failed';
 
+/** What a user's own reset answers its job when `maxPending` dropped it; written to no row. */
+const MAIL_DROPPED = 'mail_dropped';
+
 /** The reason a support reset answers when the mailer did not settle in time. */
 const MAIL_TIMEOUT = 'mail_timeout';
 
@@ -200,9 +219,9 @@ interface ResetSend {
 
 /**
  * The checks and the mail of a reset for an account found: answers null when
- * the link or code was issued and its mail handed over (or, for a user's own
- * reset, dropped under `maxPending`), or the reason it sent nothing (written
- * as `password.reset_request_ignored`).
+ * the link or code was issued and its mail handed over, or the reason it sent
+ * nothing (written as `password.reset_request_ignored`, except `MAIL_DROPPED`,
+ * which the background runner logs).
  */
 async function sendReset<U extends AuthUser, A>(
   core: AuthCore<U, A>,
@@ -260,7 +279,7 @@ async function sendReset<U extends AuthUser, A>(
   // One task that stores, writes the row and mails: dropped under
   // `maxPending`, it leaves the link or code mailed before working. The row is
   // written before the mail can arrive.
-  await core.storeAndMail(
+  const outcome = await core.storeAndMail(
     kind === 'code' ? 'mail password-reset-code' : 'mail password-reset',
     async () => {
       const mail = await issue();
@@ -272,7 +291,7 @@ async function sendReset<U extends AuthUser, A>(
     { userId: user.id },
   );
 
-  return null;
+  return outcome === 'dropped' ? MAIL_DROPPED : null;
 }
 
 /** The audit row for a reset request that sends nothing; the client was answered already. */

@@ -1,13 +1,15 @@
 // A221: an email change that leaves the verified old address no way back.
 //
 // The revert link mailed to the old address is the owner's only way to undo a
-// change. It must reach the mailer when the background queue is full, and a
-// second confirm for the same account must not void it.
+// change. It must reach the mailer when the background queue is full and when
+// the sessions cannot be ended, and a second confirm for the same account must
+// not void it.
 //
 // Stopped by: flows/email-change.ts (the `email-changed` mail takes no slot of
-//   `background.maxPending` and is never dropped by it; once a code or link
-//   checked out, confirms of one account run one at a time, and one that finds
-//   another running is refused), throttle/throttle.ts (`claimEmailChange`: an
+//   `background.maxPending`, is never dropped by it, and goes out even when
+//   ending the sessions fails; once a code or link checked out, confirms of
+//   one account run one at a time, and one that finds another running is
+//   refused), throttle/throttle.ts (`claimEmailChange`: an
 //   atomic count in the counter store).
 // Learn: Email change (/auth/learn/email-change/)
 import { describe, expect, it } from 'vitest';
@@ -123,6 +125,31 @@ describe('A221: an email change that leaves the verified old address no way back
       expect((await t.stores.users.findById(t.session.userId))?.email).toBe(OLD);
     },
   );
+
+  it('mails the revert link and writes the row when the sessions cannot be ended', async () => {
+    const t = await account();
+    const code = await requestCode(t, t.session, NEW);
+    const bump = t.stores.sessions.bumpEpoch.bind(t.stores.sessions);
+
+    t.stores.sessions.bumpEpoch = () => Promise.reject(new Error('sessions down'));
+
+    await expect(
+      t.auth.confirmEmailChangeCode({ session: t.session, code, meta: meta() }),
+    ).rejects.toThrow('sessions down');
+
+    expect((await t.stores.users.findById(t.session.userId))?.email).toBe(NEW);
+    expect(t.audit.types().filter((type) => type === 'email.changed')).toHaveLength(1);
+
+    t.stores.sessions.bumpEpoch = bump;
+
+    const revert = t.mailer.last('email-changed');
+
+    expect(revert?.to).toBe(OLD);
+
+    expect(
+      await t.auth.revertEmailChange({ token: tokenOf(revert?.revertUrl), meta: meta() }),
+    ).toMatchObject({ ok: true });
+  });
 
   it('lets the next confirm through when the first one failed', async () => {
     const t = await account();
