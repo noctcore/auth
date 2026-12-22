@@ -577,7 +577,7 @@ export const doors: readonly ConfigRow[] = [
   {
     key: 'email-verification-address',
     default: "3 per `'1h'`",
-    does: 'Address: verification mails asked for without a session, for one email from every IP. Spent before the lookup; past it nothing is mailed and the answer stays the same.',
+    does: 'Address: verification mails asked for without a session, for one email from every IP, in fixed windows. Spent before the lookup; past it nothing is mailed and the answer stays the same.',
   },
   {
     key: 'password-change',
