@@ -666,7 +666,7 @@ export const collaborators: readonly ConfigRow[] = [
     key: 'background.maxPending',
     type: 'number',
     default: 'none',
-    does: 'While this many tasks are still running, new ones are dropped, logged and counted as `dropped`.',
+    does: 'While this many tasks are still running, new ones are dropped, logged and counted as `dropped`. Audit rows and the `email-changed` mail are never dropped.',
   },
   {
     key: 'clock',

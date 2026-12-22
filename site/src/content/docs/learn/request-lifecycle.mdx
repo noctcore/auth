@@ -68,7 +68,7 @@ Four things in it decide most questions about order:
 | User store | `core.users` | Login, register, reset, password change, email change, and the adapters' per-request user lookup. `validateRequest` itself does not read it, except through the two-factor plugin's `sessionStanding` hook for a user with no confirmed factor. |
 | Token store | `tokens/one-time-tokens.ts` | Email verification, password reset, email change, the second-factor challenge and OAuth state. The device code plugin keeps its rows in a token store of its own choosing. |
 | Audit sink | `core.emit` | Every flow, after the outcome. |
-| Mailer | `core.mail`, `core.deliver` | Background tasks: every mail is handed to `mailer.send` off the response path. |
+| Mailer | `core.mail`, `core.storeAndMail`, `core.deliver` | Background tasks: every mail is handed to `mailer.send` off the response path. |
 
 What each does when it cannot answer is in [When a store is down](/auth/learn/when-a-store-is-down/).
 
