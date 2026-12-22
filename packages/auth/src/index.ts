@@ -276,7 +276,12 @@ export {
   type TwoFactorStanding,
   type ValidatedSession,
 } from './core/hooks';
-export type { IssuedSession, IssueOptions, PluginContext } from './core/plugin-context';
+export type {
+  IssuedSession,
+  IssueOptions,
+  PluginContext,
+  StoreAndMailOutcome,
+} from './core/plugin-context';
 export type { LoginInput, LoginOutcome } from './flows/login';
 export type { LockTarget } from './flows/lockout-admin';
 export type { AccountStatus, DisableAccountInput, EnableAccountInput } from './flows/accounts';

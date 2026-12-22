@@ -64,6 +64,11 @@ export const counterKeys = {
    * a session's store key.
    */
   endedSession: (sessionId: string) => `ends:${sha256Hex(`ended-session:${sessionId}`)}`,
+  /**
+   * Present while a confirm of this user's email change runs: the next one
+   * waits its turn. Hashed, so the counter store never holds a user id.
+   */
+  emailChange: (userId: string) => `emc:${sha256Hex(`email-change:${userId}`)}`,
   /** The scope of a second factor's lock, tier and attempts: never an account's own keys. */
   factor: (account: string) => `2fa:${account}`,
 } as const;

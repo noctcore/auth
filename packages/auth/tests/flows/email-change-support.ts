@@ -1,6 +1,6 @@
 // Helpers for the email change tests: a signed-in user, a request, the code
 // mailed to the new address, and the revert link mailed to the old one.
-import { meta, type setup } from './setup';
+import { meta, settled, type setup } from './setup';
 import type { StoredSession } from '../../src/ports/stores';
 import type { NormalizedEmail } from '../../src/shared/email';
 import type { RecordingMailer } from '../../src/testing';
@@ -39,6 +39,9 @@ export async function requestCode(
   const requested = await env.auth.requestEmailChange({ session, newEmail, meta: meta() });
 
   if (!requested.ok) throw new Error(`request failed: ${requested.reason ?? ''}`);
+
+  // The code is stored and mailed off the response path.
+  await settled();
 
   return env.mailer.last('email-change-confirm')?.code ?? '';
 }

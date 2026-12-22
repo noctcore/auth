@@ -27,6 +27,9 @@ import type { RequestMeta } from '../../shared/meta';
 import { unnamedSession } from '../../shared/session-shape';
 import { isStorableText } from '../../shared/text';
 
+/** When to try again after a full background queue: a guess, nothing says when it drains. */
+const DROPPED_RETRY_SECONDS = 60;
+
 export interface CreateInvitationInput<A> {
   readonly session: StoredSession<A>;
   readonly scope: string;
@@ -129,7 +132,31 @@ export async function createInvitation<A>(
     expiresAt: now + r.settings.ttlMs,
   };
 
-  if (!(await r.store.create(invitation, now))) {
+  // One task: a mail dropped under `background.maxPending` leaves no row that
+  // would refuse the next invite as a duplicate.
+  const outcome = await r.core.storeAndMail(
+    'mail invitation',
+    async () =>
+      (await r.store.create(invitation, now))
+        ? {
+            type: 'invitation',
+            to: email,
+            scope,
+            inviterId: inviter.id,
+            url: link,
+            expiresAt: new Date(invitation.expiresAt),
+          }
+        : null,
+    { userId: inviter.id },
+  );
+
+  if (outcome === 'dropped')
+    return {
+      ...(await refused(r, 'rate_limited', 'invitation_mail_dropped', inviter.id, meta)),
+      retryAfterSeconds: DROPPED_RETRY_SECONDS,
+    };
+
+  if (outcome === 'nothing-to-mail') {
     await r.core.emit(
       { type: 'invitation.deduplicated', userId: inviter.id, data: { scope } },
       meta,
@@ -137,15 +164,6 @@ export async function createInvitation<A>(
 
     return ok({ invitation: null });
   }
-
-  r.core.mail({
-    type: 'invitation',
-    to: email,
-    scope,
-    inviterId: inviter.id,
-    url: link,
-    expiresAt: new Date(invitation.expiresAt),
-  });
 
   await r.core.emit(
     { type: 'invitation.created', userId: inviter.id, data: { scope, invitation: invitation.id } },

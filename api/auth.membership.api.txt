@@ -279,6 +279,7 @@ PluginContext [interface]<U extends AuthUser, A>
     requireFreshLiveSession(session: StoredSession<A>): Promise<AuthResult<StoredSession<A>>>
     revokeAllSessions(userId: string, reason: RevocationReason, options?: { scope?: string; }): Promise<void>
     sessionHandle(sessionId: string): string
+    storeAndMail(label: string, store: () => Promise<DistributiveOmit<AuthMailEvent, 'dedupeKey'> | null>, details?: Readonly<Record<string, string>>): Promise<StoreAndMailOutcome>
     verifyPassword(passwordHash: string | null | undefined, password: string): Promise<boolean>
 RandomSource [type] = (bytes: Uint8Array) => void
 RateLimitRule [interface]
@@ -356,6 +357,7 @@ SessionStore [interface]
     readonly epochTtlMs?: number
     readonly maxSessionTtlMs?: number
     touch(session: StoredSession): Promise<boolean>
+StoreAndMailOutcome [type] = 'handed-over' | 'nothing-to-mail' | 'dropped'
 StoredSession [interface]<A = unknown>
     readonly attributes: A
     readonly authenticatedAt: number
@@ -381,6 +383,7 @@ Throttle [class]
     (new) (counters: CounterStore, clock: Clock, lockout?: LockoutOptions | null, ipv6Prefix?: number | null): Throttle
     addressSignedUp(account: string): Promise<void>
     breachNoticeOnce(userId: string, passwordHash: string | null): Promise<boolean>
+    claimEmailChange(userId: string): Promise<{ readonly claimed: boolean; readonly until: number; }>
     claimRecoveryCodeRotation(userId: string, windowMs: number): Promise<boolean>
     clearAccount(account: string): Promise<void>
     clearPermanent(account: string, owner?: string | null): Promise<LockState>
@@ -429,6 +432,7 @@ Throttle [class]
     recordFailure(account: string, owner?: string | null): Promise<{ newLock?: NewLock; }>
     refund(scope: string, rule: RateLimitRule, reserved: number): Promise<void>
     refundSuccess(account: string): Promise<void>
+    releaseEmailChange(userId: string, until: number): Promise<void>
     signInCompleted(account: string): Promise<void>
     windowHit(scope: string, rule: RateLimitRule): Promise<WindowHit>
 TokenRedemption [type] = { readonly status: 'valid'; readonly userId: string; readonly data: Readonly<Record<string, string>>; /** When the token stops working, in ms since the epoch. */ readonly expiresAt: number; } | { readonly status: 'expired' | 'consumed' | 'exhausted' | 'mismatch'; readonly namedUserId: string; } | { readonly status: 'unknown'; }

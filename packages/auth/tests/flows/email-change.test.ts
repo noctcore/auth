@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { changed, requestCode, tokenOf } from './email-change-support';
-import { meta, NEW_PASSWORD, PASSWORD, setup } from './setup';
+import { meta, NEW_PASSWORD, PASSWORD, settled, setup } from './setup';
 import { counterKeys } from '../../src/throttle/counter-keys';
 
 const holdKey = (email: string) => `email-reserved:${email}`;
@@ -1468,11 +1468,24 @@ describe('a link builder of the email change that throws', () => {
 
       if (address === 'taken') await broken.t.signedInUser(NEW);
 
-      await expectNoToken(
-        broken.t.auth.requestEmailChange({ session, newEmail: NEW, meta: meta() }),
-        broken,
-        'urls.confirmEmailChange threw; no email change mail was sent',
-      );
+      const message = 'urls.confirmEmailChange threw; no email change mail was sent';
+
+      // The mail is off the response path, so the answer is the one of any request.
+      expect(
+        await broken.t.auth.requestEmailChange({ session, newEmail: NEW, meta: meta() }),
+      ).toMatchObject({ ok: true });
+
+      await settled();
+
+      expect(broken.tokens).toHaveLength(1);
+
+      expect(broken.lines).toEqual([
+        expect.stringContaining(`${message} {"userId":`),
+        expect.stringContaining('Background task failed: mail email-change'),
+      ]);
+
+      expect(broken.lines[1]).toContain(message);
+      expect(broken.lines.join()).not.toContain(broken.tokens[0]);
     },
   );
 
