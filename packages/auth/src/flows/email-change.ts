@@ -485,28 +485,38 @@ async function applyChange<U extends AuthUser, A>(
     return changeFailed(core, user.id, writeRefusal(changed), meta);
   }
 
-  await core.revokeAllSessions(user.id, 'email-changed');
+  try {
+    await core.revokeAllSessions(user.id, 'email-changed');
+  } finally {
+    // The address has moved, so the old one is told and the row written even
+    // when the sessions could not be ended; that error still rejects the
+    // confirm. After the revocation, not before: a revert that ran while it
+    // was under way could not end the session issued below.
+    if (revert) {
+      // Never dropped by `maxPending`: it is the owner's only way back. The
+      // request and confirm limits bound how many there can be.
+      core.mail(
+        {
+          type: 'email-changed',
+          to: from,
+          userId: user.id,
+          newEmail: to,
+          at: new Date(core.clock.now()),
+          revertUrl: revert.url,
+          revertExpiresAt: new Date(revert.expiresAt),
+          ...mailMeta(meta),
+        },
+        { uncapped: true },
+      );
+    }
 
-  await core.emit(
-    { type: 'email.changed', userId: user.id, ...(revert ? {} : { data: { revertible: false } }) },
-    meta,
-  );
-
-  if (revert) {
-    // Never dropped by `maxPending`: it is the owner's only way back. The
-    // live revert link keeps an account to one of these per `revertTtl`.
-    core.mail(
+    await core.emit(
       {
-        type: 'email-changed',
-        to: from,
+        type: 'email.changed',
         userId: user.id,
-        newEmail: to,
-        at: new Date(core.clock.now()),
-        revertUrl: revert.url,
-        revertExpiresAt: new Date(revert.expiresAt),
-        ...mailMeta(meta),
+        ...(revert ? {} : { data: { revertible: false } }),
       },
-      { uncapped: true },
+      meta,
     );
   }
 

@@ -98,6 +98,43 @@ describe('a dropped password reset mail', () => {
     expect(rows(t, 'password.reset_issued')).toEqual([]);
   });
 
+  it('rejects a queue job whose mail was dropped, so the queue retries it', async () => {
+    const jobs: Parameters<App['auth']['jobs']['processPasswordReset']>[0][] = [];
+
+    const t = setup({
+      passwordReset: { enqueue: async (job) => void jobs.push(job) },
+      background: { maxPending: 1 },
+    });
+
+    await t.signedInUser(EMAIL);
+    await ask(t);
+
+    const queue = await fillQueue(t);
+    const run = () => t.auth.jobs.processPasswordReset(jobs[0] as (typeof jobs)[0]);
+
+    await expect(run()).rejects.toThrow('background.maxPending');
+    expect(rows(t, 'password.reset_issued')).toEqual([]);
+
+    await queue.free();
+    await run();
+    expect(t.mailer.last('password-reset')?.to).toBe(EMAIL);
+  });
+
+  it('logs a mail dropped in-process once, as a drop', async () => {
+    const errors: string[] = [];
+
+    const t = setup({
+      background: { maxPending: 1 },
+      logger: { warn: () => undefined, error: (message: string) => void errors.push(message) },
+    });
+
+    await t.signedInUser(EMAIL);
+    await fillQueue(t);
+    await ask(t);
+
+    expect(errors).toEqual(['Background task dropped: mail password-reset']);
+  });
+
   it('does not hold a queue job for a mailer that hangs', async () => {
     const jobs: Parameters<App['auth']['jobs']['processPasswordReset']>[0][] = [];
     const t = setup({ passwordReset: { enqueue: async (job) => void jobs.push(job) } });
