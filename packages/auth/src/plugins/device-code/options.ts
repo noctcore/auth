@@ -44,7 +44,9 @@ export interface DeviceCodeOptions {
   /**
    * The token store the flows keep their state in: the one you give
    * `createAuth` works, since the rows use purposes of their own
-   * (`device-code`, `device-user-code`, `device-decision`).
+   * (`device-code`, `device-user-code`, `device-decision`). It does not work
+   * when that table has a foreign key to your users: the rows are filed under
+   * ids no account has, so give the plugin a table without the key.
    */
   readonly store: TokenStore;
   /**

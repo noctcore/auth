@@ -65,7 +65,8 @@ export interface EntraIdProviderOptions {
    * The tenant ids that may sign in, for an app of several organisations. At
    * least one; leave the key out to admit every tenant that `tenant` covers.
    * A key that is there but `undefined` is refused, as an empty list is, so an
-   * unset environment variable cannot open the app to everyone.
+   * unset environment variable cannot open the app to everyone. Do not drop
+   * the key when the variable is unset: that admits everyone.
    */
   readonly allowedTenants?: readonly string[];
   /** Default `['openid', 'email', 'profile']`. Must include `openid` and `profile` (which carries `oid`). */

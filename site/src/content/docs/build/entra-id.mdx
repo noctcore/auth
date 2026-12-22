@@ -26,8 +26,8 @@ import providersTs from '../../../../snippets/build/oidc/providers.ts?raw';
 | `clientSecret` | required | Sent as HTTP Basic credentials to the token endpoint. |
 | `redirectUri` | required | The registered redirect URI, exactly. |
 | `tenant` | required | One tenant id (a GUID), or `organizations` for any work or school account. `common` also shows personal accounts on the sign-in page, but signing in as one is refused. |
-| `allowedTenants` | none | The tenant ids that may sign in. Without the key, every tenant that `tenant` covers may. An empty list is refused at startup, and so is a key that is there but `undefined` (`process.env.TENANTS?.split(',')` with the variable unset), so a missing setting cannot open the app to everyone. To admit everyone on purpose, leave the key out. |
-| `scopes` | `['openid', 'email', 'profile']` | Must include `openid` and `profile`, which carries the `oid` claim. Keep `email` too: without it Microsoft sends no `xms_edov`, so nobody can link or sign up by address, and only people already linked get in. |
+| `allowedTenants` | none | The tenant ids that may sign in. Without the key, every tenant that `tenant` covers may. An empty list is refused at startup, and so is a key that is there but `undefined` (`process.env.TENANTS?.split(',')` with the variable unset), so a missing setting cannot open the app to everyone. So do not drop the key when the variable is unset: that admits everyone. Leave it out only to admit every tenant on purpose. |
+| `scopes` | `['openid', 'email', 'profile']` | Must include `openid` and `profile`, which carries the `oid` claim. Keep `email` too: without the scope or the [optional claim](#register-the-app) Microsoft sends no `xms_edov`, so nobody can link or sign up by address, and only people already linked get in. |
 | `authority` | `'https://login.microsoftonline.com'` | A national cloud such as `https://login.microsoftonline.us`, or a local stand-in for end-to-end tests (plain http only on a loopback host). Accounts store it as their issuer. |
 
 ## Who can sign in
