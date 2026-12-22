@@ -1,5 +1,17 @@
 # @noctcore/auth-prisma
 
+## 0.19.0
+
+Release notes for every `@noctcore/auth*` package in 0.19.0, with the full text of each entry: [v0.19.0](https://github.com/noctcore/auth/releases/tag/v0.19.0).
+
+### Minor Changes
+
+- `oauth({ stateStore })` keeps the states of sign-ins in progress in a token store of their own, so your token table can have a foreign key to your users. ([#569](https://github.com/noctcore/auth/pull/569), [docs](https://noctcore.github.io/auth/build/oidc/#where-the-state-is-kept))
+
+### Patch Changes
+
+- A `logger` given to `PrismaUserStore` that throws or rejects no longer fails the sign-up or ends the process: its error is ignored. ([#576](https://github.com/noctcore/auth/pull/576))
+
 ## 0.18.0
 
 Release notes for every `@noctcore/auth*` package in 0.18.0, with the full text of each entry: [v0.18.0](https://github.com/noctcore/auth/releases/tag/v0.18.0).

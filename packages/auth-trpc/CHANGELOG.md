@@ -1,5 +1,19 @@
 # @noctcore/auth-trpc
 
+## 0.19.0
+
+Release notes for every `@noctcore/auth*` package in 0.19.0, with the full text of each entry: [v0.19.0](https://github.com/noctcore/auth/releases/tag/v0.19.0).
+
+### Minor Changes
+
+- `checkProduction` reports the "Going to production" items the code can see, `assertProductionReady` refuses an unsafe production start, and the kits run it on boot. ([#563](https://github.com/noctcore/auth/pull/563), [docs](https://noctcore.github.io/auth/start/going-to-production/#check-it-at-startup))
+
+  **Behaviour change:** when `NODE_ENV` is `production`, the NestJS module, the Next.js adapter and the tRPC adapter now run the check at boot and log each finding through the auth's `logger` (`Production check <id>: ...`); the default logger drops them, so pass a `logger` to see them. Nothing is refused unless you set `productionCheck: true` or `{ accept: [...] }`; `productionCheck: false` turns it off.
+
+- `auth.resendEmailVerification` mails a new verification code or link to an address with no session, after sign-up or from a link that expired, with the same answer for every address. ([#571](https://github.com/noctcore/auth/pull/571), [docs](https://noctcore.github.io/auth/learn/email-verification/))
+
+  **Behaviour change:** an error thrown by your `urls.verifyEmail` is replaced by `Error('urls.verifyEmail threw; no verification mail was sent')` and logged by class only, at sign-up and for `requestEmailVerification` too, so it cannot carry the token into your logs.
+
 ## 0.18.0
 
 Release notes for every `@noctcore/auth*` package in 0.18.0, with the full text of each entry: [v0.18.0](https://github.com/noctcore/auth/releases/tag/v0.18.0).

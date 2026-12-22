@@ -7,6 +7,116 @@ Every `@noctcore/auth*` package shares one version, so one section covers all of
 > [!WARNING]
 > Early 0.x releases are not meant for production apps yet. The API may have breaking changes before 1.0.
 
+## 0.19.0 (2026-12-22)
+
+### Behaviour changes and actions needed
+
+- `@noctcore/auth`: New support calls: `auth.admin.sessions.list`, `revoke` and `revokeAll` for another user's sessions, and `auth.admin.sendPasswordReset` to mail a user a normal reset. ([#562](https://github.com/noctcore/auth/pull/562), [docs](https://noctcore.github.io/auth/build/support-tools/))
+
+  **Behaviour change:** `createAuth` refuses a plugin whose id is `admin`, since the core flows now hold that name. An error thrown by your `urls.resetPassword` is replaced by `Error('urls.resetPassword threw; no reset mail was sent')` and logged by class only, on a user's reset as well, so it cannot carry the token. The `Mailer failed` log line now carries the mailer error's class name only, for every mail, so a mailer error that quotes the mail cannot write a link or code into your logs.
+
+  **Action needed:** an `onSessionsRevoked` hook of your own that ends state for every reason it does not list will now also run for the new reason `admin`; add it to that list if support ending sessions should leave the state alone.
+
+  <details><summary>Details</summary>
+
+  The calls are admin calls: they trust their caller, so run your own role check first and never put them on a user-facing route. Each takes an `actor` (your support user's id, or a named system actor) and writes it into its audit rows as `data.actor`. `list` answers the user's live sessions by public handle, never a store key, and writes `admin.sessions_listed`. `revoke` ends the one session a handle names, marking it ended first so a re-issue of it already under way (a step-up, a password change, a device-code poll) deletes its replacement and answers `session_expired` (the mark lives in the counter store, so it needs a store every process shares; a re-issue that cannot read it on two tries keeps its session and logs `Ended-session mark unreadable; the re-issue went ahead`); `revokeAll` ends every session through the epoch fence, so a sign-in racing it mints a session that never validates, and voids a pending email change. Both report to `onSessionsRevoked` with reason `admin`, so the two-factor plugin deletes the user's trusted devices and the invitations plugin deletes the invitations the user sent; neither runs `secureAccount`. `sendPasswordReset` runs the per-account work of a user's own reset request for one user id: the same link or code and rules, the `beforePasswordResetRequest` hooks and the per-account mail limit, mailed to the address the account holds, with no request meta in the mail. It waits for `mailer.send` itself, so `background.maxPending` cannot drop the mail: it answers `{ sent: true }` once `mailer.send` resolved and `{ sent: false, reason: 'mail_failed' }` when it threw (`mail_timeout` when it did not settle within 30 seconds), writing `password.reset_issued` only once the mailer took the mail and `password.reset_request_ignored` with that reason otherwise, other reasons when nothing was sent, never the link, code or token, and applying the reset asks for the second factor like any reset. Attack tests A215 to A218.
+
+  </details>
+
+- `@noctcore/auth`, `@noctcore/auth-nestjs`, `@noctcore/auth-nextjs`, `@noctcore/auth-trpc`: `checkProduction` reports the "Going to production" items the code can see, `assertProductionReady` refuses an unsafe production start, and the kits run it on boot. ([#563](https://github.com/noctcore/auth/pull/563), [docs](https://noctcore.github.io/auth/start/going-to-production/#check-it-at-startup))
+
+  **Behaviour change:** when `NODE_ENV` is `production`, the NestJS module, the Next.js adapter and the tRPC adapter now run the check at boot and log each finding through the auth's `logger` (`Production check <id>: ...`); the default logger drops them, so pass a `logger` to see them. Nothing is refused unless you set `productionCheck: true` or `{ accept: [...] }`; `productionCheck: false` turns it off.
+
+  <details><summary>Details</summary>
+
+  Each finding has an `id`, a `severity` (`error` or `warning`), a `message` that never contains a secret value and a `docs` link to its row on the page. The checks: secure cookies, `trustedHops` set and well formed, CSRF origins present and not local, the secret and previous secrets valid and apart from the CSRF secrets, user, session, token and counter stores and every store a plugin declares not marked not for production, a hasher and a mailer not so marked, the breach check on and an audit sink not so marked. `assertProductionReady` throws in production on every error-level finding not accepted by id, and returns the findings elsewhere. The in-memory stores, the recording mailer and audit sink and the plain hasher of `@noctcore/auth/testing` now carry the `NOT_FOR_PRODUCTION` marker the store, mailer, hasher and audit checks read, and every plugin of the package declares its store (`AuthPlugin.stores`) for the check; mark your own stand-ins with `markNotForProduction(value, reason)`.
+
+  </details>
+
+- `@noctcore/auth`: An email change gives its revert link, its notice and its hold only to an old address the account had verified. ([#573](https://github.com/noctcore/auth/pull/573), [docs](https://noctcore.github.io/auth/learn/email-change/))
+
+  **Behaviour change:** after a change from an address that was never verified, nothing is mailed to that address, it is not held, and the change cannot be reverted. The `email.changed` audit row then carries `revertible: false`. An app that never verifies addresses no longer has a revert.
+
+  **Action needed:** revert links stored by earlier versions do not say whether the old address was verified, and they keep working until they expire (7 days by default). To end them now, delete the `email-revert` and `email-reserved` token rows when you upgrade, except those of accounts with an `email-revert-lockout` row (see the limits in the email change guide).
+
+  <details><summary>Details</summary>
+
+  "Verified" is the account's `emailVerified` flag. With `emailVerification.linkWithoutSession` on, whoever opens the mailed link sets that flag, so such an address still gets the revert link. The user may change the address again at once, since no revert is pending. The flag is read again just before the link is issued, and new revert links carry a `verified` marker in their token row, so a later version can tell them apart. No schema change. Attack test A220 covers it.
+
+  </details>
+
+- `@noctcore/auth`: A mail dropped by `background.maxPending` no longer voids an older reset or email change code or blocks an invite, and the mail with an email change's revert link is never dropped. ([#574](https://github.com/noctcore/auth/pull/574), [docs](https://noctcore.github.io/auth/build/mail/#keeping-sends-alive-and-bounding-them))
+
+  **Behaviour change:** `requestEmailChange` answers before the code or link is stored, so an error while storing it, or one thrown by `urls.confirmEmailChange`, is logged and no longer thrown. On a runtime that freezes after the response, set `background.waitUntil`: without it the code or link may not be stored, or may replace the older one without being mailed. `invitations.create` answers `rate_limited` (reason `invitation_mail_dropped`) and stores nothing when the queue has no room for its mail. A second confirm of an email change that runs beside another one of the same account answers `rate_limited` (reason `email_change_in_progress`), so it cannot void the revert link of the first. A dropped reset mail writes no `password.reset_issued` row, and `jobs.processPasswordReset` rejects for one, so your queue can try the job again. An email change mails the old address its revert link and writes `email.changed` right after the address moves, before it ends the sessions, so a failing session store no longer costs the owner the link (the confirm still throws). The confirm then issues its session at the epoch it reads after the revocation: when the change is reverted meanwhile, or a `beforeSessionCreate` hook ends the user's sessions itself, it answers `session_expired` and the user signs in again; the change stands unless it was reverted. The background tasks `mail email-change-confirm` and `mail email-change-in-use` are now both `mail email-change`.
+
+  <details><summary>Details</summary>
+
+  The claim that keeps confirms apart lives in the counter store and lapses after a minute. Attack test A221 covers the revert link.
+
+  </details>
+
+- `@noctcore/auth`: Plugins get `context.storeAndMail`, which stores something and mails it in one background task, so a mail dropped by `background.maxPending` stores nothing either. ([#574](https://github.com/noctcore/auth/pull/574), [docs](https://noctcore.github.io/auth/build/mail/#keeping-sends-alive-and-bounding-them))
+
+  **Action needed:** only if you wrote a test double of `PluginContext` by hand. Add `storeAndMail` to it, or it no longer typechecks, and a plugin that calls the method (the invitations plugin does) fails against it.
+
+  <details><summary>Details</summary>
+
+  It answers `handed-over`, `nothing-to-mail` (your `store` answered null) or `dropped`, typed as `StoreAndMailOutcome`, and rejects with the error of your `store`. `context.mail` is unchanged and stays the call for a mail that stores nothing first.
+
+  </details>
+
+- `@noctcore/auth`: `requestEmailVerification` keeps the old code or link when `background.maxPending` drops the new mail, and an error from an email change or invitation link builder no longer carries the token. ([#572](https://github.com/noctcore/auth/pull/572), [docs](https://noctcore.github.io/auth/build/mail/#keeping-sends-alive-and-bounding-them))
+
+  **Behaviour change:** `requestEmailVerification` answers before the new code or link is stored, so an error while storing it, or one thrown by `urls.verifyEmail`, is logged and the answer stays `{ sent: true }`, as at sign-up. On a runtime that freezes after the response, set `background.waitUntil`: without it the new code or link may not be stored at all, not only not mailed. An error thrown by `urls.confirmEmailChange` or `urls.revertEmailChange`, or by the `url` of `invitations`, is replaced by one such as `Error('urls.confirmEmailChange threw; no email change mail was sent')` and logged by class only.
+
+  <details><summary>Details</summary>
+
+  The code or link and its mail are now one background task (`verification mail`), as they are at sign-up and for `resendEmailVerification`: dropped, it replaces nothing and writes no `email.verification_sent` row. An invitation whose `url` throws is no longer stored either, so the next one to that address is not refused as a duplicate of an invitation nobody was mailed. The docs also say that the device-code plugin's `store` cannot be a token table with a foreign key to your users.
+
+  </details>
+
+- `@noctcore/auth`, `@noctcore/auth-trpc`: `auth.resendEmailVerification` mails a new verification code or link to an address with no session, after sign-up or from a link that expired, with the same answer for every address. ([#571](https://github.com/noctcore/auth/pull/571), [docs](https://noctcore.github.io/auth/learn/email-verification/))
+
+  **Behaviour change:** an error thrown by your `urls.verifyEmail` is replaced by `Error('urls.verifyEmail threw; no verification mail was sent')` and logged by class only, at sign-up and for `requestEmailVerification` too, so it cannot carry the token into your logs.
+
+  <details><summary>Details</summary>
+
+  `requestEmailVerification` still needs a session. The new call takes `{ email, captchaToken?, meta }` and answers `ok` for an unknown, a verified, a disabled and an unverified address alike, with the lookup and the mail off the response path. It is limited by two new doors: `email-verification-resend` (10 a minute per client IP, answered as `rate_limited`) and `email-verification-address` (3 per address in a fixed hour, from every client, never answered). A new mail replaces the one before, as every resend does; one dropped under `background.maxPending` replaces nothing. With `captcha` configured it is checked under the door `email-verification`, so a widget used with `checkAction` needs that action. It writes the new audit events `email.verification_requested` and `email.verification_request_ignored`; a sink that lists every event type needs both. `@noctcore/auth-trpc` exports `resendEmailVerificationInput`. Attack tests A003 and A004 cover it.
+
+  </details>
+
+### New
+
+- `@noctcore/auth`: `entraId()` in `@noctcore/auth/oauth` signs people in with Microsoft Entra ID work and school accounts, for one organisation or many. ([#570](https://github.com/noctcore/auth/pull/570), [docs](https://noctcore.github.io/auth/build/entra-id/))
+
+  <details><summary>Details</summary>
+
+  An app open to several organisations has no single issuer, so `oidc()` could not serve it. `entraId()` builds the issuer from each ID token's own tenant and verifies the token against it, with a key published for that issuer. `tenant` names one tenant or `organizations`, and `allowedTenants` lists the ones that may sign in; anyone else, and anyone signing in as a personal account, is refused (`tenant_not_allowed`). A guest of an admitted tenant is admitted, a personal account invited there included. A list that names nobody is refused at startup, a key that is there but `undefined` included. The account is stored under the provider id `microsoft`, the subject `<tid>:<oid>` and the issuer `https://login.microsoftonline.com`. The address links or creates an account only when the optional claim `xms_edov` is the boolean `true`, so the app registration has to request it. `authority` points it at a national cloud or a local stand-in. Attack test A219.
+
+  </details>
+
+- `@noctcore/auth`, `@noctcore/auth-prisma`: `oauth({ stateStore })` keeps the states of sign-ins in progress in a token store of their own, so your token table can have a foreign key to your users. ([#569](https://github.com/noctcore/auth/pull/569), [docs](https://noctcore.github.io/auth/build/oidc/#where-the-state-is-kept))
+
+  <details><summary>Details</summary>
+
+  A state is stored before anyone is known, under a `userId` no account has, so a token table with the `onDelete: Cascade` relation `auth.prisma` describes refused it and no provider sign-in could start. Pass any `TokenStore` on a table without that key: `@noctcore/auth-prisma` ships the `AuthOAuthState` model for it (`new PrismaTokenStore(prisma.authOAuthState)`). Without the option nothing changes: the states stay in `stores.tokens`. The device-code plugin also files rows under ids no account has, so with such a key its `store` needs a table without it too. The purpose the states are filed under is exported as `OAUTH_STATE_PURPOSE` from `@noctcore/auth/oauth`, for a store that routes tokens by purpose, and `checkProduction` reads the new store's not for production marker.
+
+  </details>
+
+### Fixes
+
+- `@noctcore/auth-nextjs`: The presence proxy builds its sign-in redirect through a check that the target stays on the request's own origin. ([#561](https://github.com/noctcore/auth/pull/561))
+
+- `@noctcore/auth-prisma`: A `logger` given to `PrismaUserStore` that throws or rejects no longer fails the sign-up or ends the process: its error is ignored. ([#576](https://github.com/noctcore/auth/pull/576))
+
+- `@noctcore/auth`: A `logger` that throws or rejects no longer fails a flow or ends the process while an audit sink, a mailer or a background task is failing: its error is ignored. ([#575](https://github.com/noctcore/auth/pull/575))
+
+  <details><summary>Details</summary>
+
+  The same holds for the `logger` of `adoptLegacySessions`, of the captcha and breach checks, and for the logger the PBKDF2 and scrypt verifiers get.
+
+  </details>
+
 ## 0.18.0 (2026-12-17)
 
 ### Behaviour changes and actions needed
