@@ -12,11 +12,11 @@
  * work inline for one user id, so the mail, the link or code and its rules
  * are the ones a user's own request gets.
  */
-import { mailLink } from './mail-link';
 import { publicUser, PURPOSE, resetAddress, type FlowSettings } from './settings';
 import type { AuthCore } from '../core/auth-core';
 import { DISABLED_REASON } from '../core/hooks';
 import type { PasswordResetJob } from '../core/config';
+import { mailLink } from '../core/mail-link';
 import { sha256Hex } from '../crypto/hash';
 import { mailMeta, type AuthMailEvent } from '../ports/mail';
 import type { AuthUser } from '../ports/stores';

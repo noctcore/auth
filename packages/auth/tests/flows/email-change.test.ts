@@ -1409,3 +1409,84 @@ describe('email change configuration', () => {
       await expect(run()).rejects.toThrow('user store with changeEmail');
   });
 });
+
+describe('a link builder of the email change that throws', () => {
+  /** `urls` whose `broken` one throws an error quoting its token, and what the app could log. */
+  function brokenLink(broken: 'confirmEmailChange' | 'revertEmailChange') {
+    const tokens: string[] = [];
+    const lines: string[] = [];
+
+    const write = (message: string, context?: unknown) =>
+      void lines.push(`${message} ${JSON.stringify(context)}`);
+
+    const link = (token: string) => `https://app.example/change#${token}`;
+
+    const t = setup({
+      emailChange: { kind: broken === 'confirmEmailChange' ? 'link' : 'code' },
+      logger: { warn: write, error: write },
+      urls: {
+        resetPassword: link,
+        verifyEmail: link,
+        confirmEmailChange: link,
+        revertEmailChange: link,
+        [broken]: (token: string) => {
+          tokens.push(token);
+
+          throw new Error(`no link for ${token}`, { cause: token });
+        },
+      },
+    });
+
+    return { t, tokens, lines };
+  }
+
+  /** The caller gets the replaced error, and neither it nor the log can name the token. */
+  async function expectNoToken(
+    call: Promise<unknown>,
+    { tokens, lines }: { tokens: string[]; lines: string[] },
+    message: string,
+  ) {
+    const thrown = await call.then(
+      () => null,
+      (error: unknown) => error as Error,
+    );
+
+    expect(tokens).toHaveLength(1);
+    expect(thrown).toEqual(new Error(message));
+    expect(thrown?.cause).toBeUndefined();
+    expect(String(thrown?.stack)).not.toContain(tokens[0]);
+    expect(lines).toEqual([expect.stringContaining(`${message} {"userId":`)]);
+    expect(lines[0]).toContain('"error":"Error"');
+    expect(lines[0]).not.toContain(tokens[0]);
+  }
+
+  it.each(['free', 'taken'])(
+    'keeps the confirm token from the caller, whose address it does not prove (%s address)',
+    async (address) => {
+      const broken = brokenLink('confirmEmailChange');
+      const { session } = await broken.t.signedInUser();
+
+      if (address === 'taken') await broken.t.signedInUser(NEW);
+
+      await expectNoToken(
+        broken.t.auth.requestEmailChange({ session, newEmail: NEW, meta: meta() }),
+        broken,
+        'urls.confirmEmailChange threw; no email change mail was sent',
+      );
+    },
+  );
+
+  it('keeps the revert token from the caller, and moves no address', async () => {
+    const broken = brokenLink('revertEmailChange');
+    const { session } = await broken.t.signedInUser();
+    const code = await requestCode(broken.t, session, NEW);
+
+    await expectNoToken(
+      broken.t.auth.confirmEmailChangeCode({ session, code, meta: meta() }),
+      broken,
+      'urls.revertEmailChange threw; no email change mail was sent',
+    );
+
+    expect((await broken.t.stores.users.findById(session.userId))?.email).toBe('ada@example.com');
+  });
+});
