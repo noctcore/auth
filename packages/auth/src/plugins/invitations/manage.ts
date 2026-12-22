@@ -18,6 +18,7 @@ import {
   type InvitationView,
   type Runtime,
 } from './runtime';
+import { mailLink } from '../../core/mail-link';
 import { generateToken } from '../../crypto/random';
 import type { StoredInvitation } from '../../ports/invitations';
 import type { StoredSession } from '../../ports/stores';
@@ -107,6 +108,15 @@ export async function createInvitation<A>(
   const token = generateToken(r.core.random);
   const now = r.core.clock.now();
 
+  // Built before the row is written: a `url` that throws leaves no invitation
+  // that nobody was mailed, which would refuse the next one as a duplicate.
+  const link = mailLink(
+    r.core,
+    { option: 'invitations: url', mail: 'invitation', url: r.settings.url },
+    token,
+    inviter.id,
+  );
+
   const invitation: StoredInvitation = {
     // 128 random bits: an id to show and revoke by, never a credential.
     id: generateToken(r.core.random).slice(0, 32),
@@ -133,7 +143,7 @@ export async function createInvitation<A>(
     to: email,
     scope,
     inviterId: inviter.id,
-    url: r.settings.url(token),
+    url: link,
     expiresAt: new Date(invitation.expiresAt),
   });
 

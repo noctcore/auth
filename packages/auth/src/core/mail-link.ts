@@ -1,12 +1,16 @@
 /** The link a mail carries, built by the app's own function from a fresh token. */
-import type { AuthCore } from '../core/auth-core';
-import type { AuthUser } from '../ports/stores';
+import type { Logger } from '../ports/logger';
 import { errorClassName } from '../shared/describe-error';
 
-/** Which of the app's `urls` builds the link, and the mail it is for. */
+/** Which of the app's functions builds the link, and the mail it is for. */
 interface MailLinkSource {
-  readonly option: 'urls.resetPassword' | 'urls.verifyEmail';
-  readonly mail: 'reset' | 'verification';
+  readonly option:
+    | 'urls.resetPassword'
+    | 'urls.verifyEmail'
+    | 'urls.confirmEmailChange'
+    | 'urls.revertEmailChange'
+    | 'invitations: url';
+  readonly mail: 'reset' | 'verification' | 'email change' | 'invitation';
   readonly url: (token: string) => string;
 }
 
@@ -16,8 +20,8 @@ interface MailLinkSource {
  * reach the caller of the flow or the background task's log line); the log
  * names its class only.
  */
-export function mailLink<U extends AuthUser, A>(
-  core: AuthCore<U, A>,
+export function mailLink(
+  core: { readonly logger: Logger },
   { option, mail, url }: MailLinkSource,
   token: string,
   userId: string,

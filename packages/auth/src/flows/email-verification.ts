@@ -18,11 +18,11 @@
  * session is issued, so the link alone never signs anyone in. Nothing is
  * required of the epoch on the way in: there is no session to check it against.
  */
-import { mailLink } from './mail-link';
 import { permanentLockRefusal } from './permanent-lock';
 import { PURPOSE, type FlowSettings } from './settings';
 import type { AuthCore } from '../core/auth-core';
 import { DISABLED_REASON } from '../core/hooks';
+import { mailLink } from '../core/mail-link';
 import type { IssuedSession } from '../core/plugin-context';
 import type { AuthUser, StoredSession } from '../ports/stores';
 import { fail, ok, type AuthResult } from '../shared/errors';

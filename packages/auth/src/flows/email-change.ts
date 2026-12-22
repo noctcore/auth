@@ -47,6 +47,7 @@ import { permanentLockRefusal } from './permanent-lock';
 import { PURPOSE, RESET_PURPOSES, type FlowSettings } from './settings';
 import type { AuthCore } from '../core/auth-core';
 import { DISABLED_REASON, firstRefusal } from '../core/hooks';
+import { mailLink } from '../core/mail-link';
 import type { IssuedSession } from '../core/plugin-context';
 import { mailMeta } from '../ports/mail';
 import type { AuthUser, EmailChangeResult, StoredSession, UserStore } from '../ports/stores';
@@ -231,7 +232,9 @@ async function issueConfirmation<U extends AuthUser, A>(
     data,
   );
 
-  return { secret: { url: url(token) }, expiresAt };
+  const source = { option: 'urls.confirmEmailChange', mail: 'email change', url } as const;
+
+  return { secret: { url: mailLink(core, source, token, userId) }, expiresAt };
 }
 
 export interface ChangedEmail<A> {
@@ -465,7 +468,13 @@ async function issueRevert<U extends AuthUser, A>(
     to: change.to,
   });
 
-  return { url: support.revertUrl(token), expiresAt };
+  const source = {
+    option: 'urls.revertEmailChange',
+    mail: 'email change',
+    url: support.revertUrl,
+  } as const;
+
+  return { url: mailLink(core, source, token, userId), expiresAt };
 }
 
 /**

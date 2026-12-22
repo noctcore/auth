@@ -1519,3 +1519,47 @@ describe('invitations text a database cannot hold', () => {
     for (const call of calls) expect(call).not.toHaveBeenCalled();
   });
 });
+
+describe('an invitations url that throws', () => {
+  it('keeps the token from the caller and the log, and leaves nothing that blocks the next try', async () => {
+    const tokens: string[] = [];
+    const { errors, logger } = recordingLogger();
+    let broken = false;
+
+    const app = invitationApp(
+      {
+        url: (token) => {
+          if (!broken) return url(token);
+
+          tokens.push(token);
+
+          throw new Error(`no link for ${token}`, { cause: token });
+        },
+      },
+      { logger },
+    );
+
+    const inviter = await app.user({ canInvite: true });
+
+    broken = true;
+
+    const thrown = await app.invite(inviter, 'new@example.com').then(
+      () => null,
+      (error: unknown) => error as Error,
+    );
+
+    const message = 'invitations: url threw; no invitation mail was sent';
+
+    expect(tokens).toHaveLength(1);
+    expect(thrown).toEqual(new Error(message));
+    expect(thrown?.cause).toBeUndefined();
+    expect(String(thrown?.stack)).not.toContain(tokens[0]);
+    expect(errors).toEqual([{ message, context: { userId: inviter.userId, error: 'Error' } }]);
+    expect(await app.store.listByScope(SCOPE, app.clock.now())).toEqual([]);
+
+    broken = false;
+
+    // A row left behind would answer this one `invitation: null`, with no mail.
+    expect((await app.invite(inviter, 'new@example.com')).token).not.toBe('');
+  });
+});
