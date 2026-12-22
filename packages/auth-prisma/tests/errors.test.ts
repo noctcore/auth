@@ -1,7 +1,7 @@
 // How the Prisma stores map database errors: a unique violation or a missing
 // row becomes a result, anything else is rethrown so an outage is never read
 // as "no such token" or "address taken".
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { NormalizedEmail } from '@noctcore/auth';
 import {
   PrismaApiKeyStore,
@@ -190,6 +190,50 @@ describe('PrismaUserStore errors', () => {
     });
 
     await expect(down.create({ email, passwordHash: 'x' })).rejects.toBe(outage);
+  });
+
+  it.each<[string, () => void]>([
+    [
+      'throws',
+      () => {
+        throw new Error('log sink down');
+      },
+    ],
+    // Typed to return nothing, but an async logger type-checks too.
+    ['rejects', (() => Promise.reject(new Error('log sink down'))) as () => void],
+  ])('signs up through create when the logger told of the refusal %s', async (_how, fail) => {
+    const unhandled = vi.fn();
+    const row = { id: 'u1', email, emailVerified: false };
+    let warned = 0;
+
+    const store = new PrismaUserStore({
+      // Not a spy: it would handle the promise it returns.
+      logger: {
+        warn: () => {
+          warned++;
+
+          return fail();
+        },
+      },
+      delegate: delegate({
+        createManyAndReturn: async () => {
+          throw Object.assign(new Error('refused'), { name: 'PrismaClientValidationError' });
+        },
+        create: async () => row,
+      }),
+    });
+
+    process.on('unhandledRejection', unhandled);
+
+    try {
+      expect(await store.create({ email, passwordHash: 'x' })).toEqual(row);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    } finally {
+      process.off('unhandledRejection', unhandled);
+    }
+
+    expect(warned).toBe(1);
+    expect(unhandled).not.toHaveBeenCalled();
   });
 
   it('falls back to create for good once Prisma refuses the bulk insert as invalid', async () => {

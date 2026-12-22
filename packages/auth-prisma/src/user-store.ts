@@ -59,7 +59,8 @@ export interface PrismaUserStoreOptions<U extends AuthUser> {
   /**
    * Told once, as a warning, when Prisma refuses the skipped insert and the
    * store switches to `create` for good (SQLite, a nested `createData`). Pass
-   * the logger you give `createAuth`. Default: silent.
+   * the logger you give `createAuth`. Default: silent. A logger that throws or
+   * rejects is ignored: the sign-up goes on.
    */
   readonly logger?: Pick<Logger, 'warn'>;
   /**
@@ -87,6 +88,21 @@ export interface PrismaUserStoreOptions<U extends AuthUser> {
    * Default none.
    */
   readonly writeWhere?: Readonly<Record<string, unknown>>;
+}
+
+/**
+ * Never rejects, so nobody has to await it: a logger that throws must not
+ * fail the sign-up, and an async one that rejects must not end the process.
+ */
+async function warn(logger: Pick<Logger, 'warn'> | undefined, message: string): Promise<void> {
+  try {
+    // Typed to return nothing, but an async logger returns a promise.
+    const told: unknown = logger?.warn(message);
+
+    await told;
+  } catch {
+    // The logger is the last place to report to.
+  }
 }
 
 /** A user row as selected: the mapped auth columns plus your `select`. */
@@ -302,7 +318,8 @@ export class PrismaUserStore<U extends AuthUser = AuthUser> implements UserStore
 
         // No error text: a Prisma validation message prints the whole call,
         // the new user's password hash included.
-        this.options.logger?.warn(
+        void warn(
+          this.options.logger,
           'Prisma user store: the skipped insert was refused, so sign-up uses create from now on',
         );
       }
