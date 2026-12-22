@@ -21,8 +21,9 @@
  *   old address) BEFORE the address moves, so no failure leaves the address
  *   moved without its revert link. The store moves the address as a
  *   compare-and-set that keeps it unique, so of two accounts racing for one
- *   address exactly one gets it. Every session of the account is then revoked
- *   (the epoch fence), the caller's is re-issued, and the old address is
+ *   address exactly one gets it. Confirms of one account run one at a time,
+ *   so none can void the revert link of another. Every session of the
+ *   account is then revoked (the epoch fence), the caller's is re-issued, and the old address is
  *   mailed the revert link. Only an old address the account had verified gets
  *   that link, that mail and the hold. Verified is the stored flag, no more:
  *   with `emailVerification.linkWithoutSession` whoever opens the mailed link
@@ -173,34 +174,43 @@ export async function requestEmailChange<U extends AuthUser, A>(
 
   if (refusal) return changeFailed(core, user.id, fail(refusal.code, refusal.reason), meta);
 
-  // Every path looks the address up (account, then hold) and issues
-  // (replacing any pending request) before they part, so the store calls and
-  // the answer are the same. A taken or held address gets a token nobody is
-  // ever shown, and the "in use" mail goes to its owner instead of a code to
-  // the requester.
+  // Every path looks the address up (account, then hold) and starts one task
+  // that issues (replacing any pending request) before they part, so the store
+  // calls, the answer and what a full queue drops are the same. A taken or
+  // held address gets a token nobody is ever shown, and the "in use" mail goes
+  // to its owner instead of a code to the requester. Dropped, the task
+  // replaces nothing: the code mailed before keeps working.
   const account = await core.findCredentialByEmail(newEmail);
   const heldBy = await addressHolder(core, newEmail);
   const holder = account ?? heldFor(heldBy, user.id, newEmail);
-  const issued = await issueConfirmation(core, settings, user.id, user.email, newEmail);
+  const expiresAt = core.clock.now() + settings.emailChange.ttlMs;
 
-  if (holder) {
-    core.mail({ type: 'email-change-in-use', to: holder.email, userId: holder.id });
-  } else {
-    core.mail({
-      type: 'email-change-confirm',
-      to: newEmail,
-      userId: user.id,
-      ...issued.secret,
-      expiresAt: new Date(issued.expiresAt),
-    });
-  }
+  core.background(
+    'mail email-change',
+    async () => {
+      const secret = await issueConfirmation(core, settings, user.id, user.email, newEmail);
+
+      await core.deliver(
+        holder
+          ? { type: 'email-change-in-use', to: holder.email, userId: holder.id }
+          : {
+              type: 'email-change-confirm',
+              to: newEmail,
+              userId: user.id,
+              ...secret,
+              expiresAt: new Date(expiresAt),
+            },
+      );
+    },
+    { userId: user.id },
+  );
 
   await core.emit(
     { type: 'email.change_requested', userId: user.id, data: { kind: settings.emailChange.kind } },
     meta,
   );
 
-  return ok({ expiresAt: issued.expiresAt });
+  return ok({ expiresAt });
 }
 
 async function issueConfirmation<U extends AuthUser, A>(
@@ -209,12 +219,12 @@ async function issueConfirmation<U extends AuthUser, A>(
   userId: string,
   from: string,
   to: NormalizedEmail,
-): Promise<{ secret: { code: string } | { url: string }; expiresAt: number }> {
+): Promise<{ code: string } | { url: string }> {
   const { emailChange } = settings;
   const data = { email: to, from };
 
   if (emailChange.kind === 'code') {
-    const { code, expiresAt } = await core.tokens.issueCode(
+    const { code } = await core.tokens.issueCode(
       PURPOSE.emailChange,
       userId,
       emailChange.ttlMs,
@@ -222,13 +232,13 @@ async function issueConfirmation<U extends AuthUser, A>(
       data,
     );
 
-    return { secret: { code }, expiresAt };
+    return { code };
   }
 
   // resolveSettings refuses link mode without this URL.
   const url = settings.urls.confirmEmailChange as (token: string) => string;
 
-  const { token, expiresAt } = await core.tokens.issueLink(
+  const { token } = await core.tokens.issueLink(
     PURPOSE.emailChange,
     userId,
     emailChange.ttlMs,
@@ -237,7 +247,7 @@ async function issueConfirmation<U extends AuthUser, A>(
 
   const source = { option: 'urls.confirmEmailChange', mail: 'email change', url } as const;
 
-  return { secret: { url: mailLink(core, source, token, userId) }, expiresAt };
+  return { url: mailLink(core, source, token, userId) };
 }
 
 export interface ChangedEmail<A> {
@@ -341,6 +351,48 @@ export async function confirmEmailChangeLink<U extends AuthUser, A>(
   return finishChange(core, settings, support, redemption, live, input.meta);
 }
 
+/**
+ * Runs one confirm of the account at a time. An account has one revert link,
+ * so a second confirm running beside the first would replace or drop the link
+ * the first one mails. Claimed once the code or link checked out, so a wrong
+ * guess never keeps the owner out; the one refused here is spent, like every
+ * refusal after that check.
+ *
+ * The claim lapses after `EMAIL_CHANGE_CLAIM_MS`, so a process that dies
+ * holding it blocks nobody for longer; a confirm that takes longer than that
+ * is no longer alone.
+ */
+async function oneConfirmAtATime<U extends AuthUser, A, T>(
+  core: AuthCore<U, A>,
+  userId: string,
+  meta: RequestMeta,
+  confirm: () => Promise<AuthResult<T>>,
+): Promise<AuthResult<T>> {
+  const { claimed, until } = await core.throttle.claimEmailChange(userId);
+
+  if (!claimed)
+    return changeFailed(
+      core,
+      userId,
+      fail('rate_limited', 'email_change_in_progress', {
+        retryAfterSeconds: Math.max(1, Math.ceil((until - core.clock.now()) / 1000)),
+      }),
+      meta,
+    );
+
+  try {
+    return await confirm();
+  } finally {
+    // The confirm's own outcome stands; the claim lapses by itself.
+    await core.throttle.releaseEmailChange(userId, until).catch((error: unknown) => {
+      core.logger.error('Email change claim not released', {
+        userId,
+        error: describeError(error),
+      });
+    });
+  }
+}
+
 async function finishChange<U extends AuthUser, A>(
   core: AuthCore<U, A>,
   settings: FlowSettings,
@@ -357,6 +409,20 @@ async function finishChange<U extends AuthUser, A>(
       meta,
     );
 
+  return oneConfirmAtATime(core, redemption.userId, meta, () =>
+    applyChange(core, settings, support, redemption, live, meta),
+  );
+}
+
+/** Every check on the account as it is now, then the move. Runs under the account's claim. */
+async function applyChange<U extends AuthUser, A>(
+  core: AuthCore<U, A>,
+  settings: FlowSettings,
+  support: ReturnType<typeof requireSupport>,
+  redemption: Extract<TokenRedemption, { status: 'valid' }>,
+  live: StoredSession<A>,
+  meta: RequestMeta,
+): Promise<AuthResult<ChangedEmail<A>>> {
   const user = await core.users.findById(redemption.userId);
   const to = core.normalizeEmail(redemption.data['email']);
   const from = core.normalizeEmail(redemption.data['from']);
@@ -427,16 +493,21 @@ async function finishChange<U extends AuthUser, A>(
   );
 
   if (revert) {
-    core.mail({
-      type: 'email-changed',
-      to: from,
-      userId: user.id,
-      newEmail: to,
-      at: new Date(core.clock.now()),
-      revertUrl: revert.url,
-      revertExpiresAt: new Date(revert.expiresAt),
-      ...mailMeta(meta),
-    });
+    // Never dropped by `maxPending`: it is the owner's only way back. The
+    // live revert link keeps an account to one of these per `revertTtl`.
+    core.mail(
+      {
+        type: 'email-changed',
+        to: from,
+        userId: user.id,
+        newEmail: to,
+        at: new Date(core.clock.now()),
+        revertUrl: revert.url,
+        revertExpiresAt: new Date(revert.expiresAt),
+        ...mailMeta(meta),
+      },
+      { uncapped: true },
+    );
   }
 
   // `live` is this user's: the code was looked up under its user, and a link

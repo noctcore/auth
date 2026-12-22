@@ -13,7 +13,13 @@ import {
   type RevocationReason,
   type SecuringReason,
 } from './hooks';
-import type { IssuedSession, IssueOptions, PluginContext, SessionAccess } from './plugin-context';
+import type {
+  IssuedSession,
+  IssueOptions,
+  PluginContext,
+  SessionAccess,
+  StoreAndMailOutcome,
+} from './plugin-context';
 import { narrowSessions } from './session-access';
 import { resolveSessionAttributes } from './session-attributes';
 import { hmacSha256Base64url, hmacSha256Hex, secretsEqual } from '../crypto/hash';
@@ -292,7 +298,10 @@ export class AuthCore<U extends AuthUser, A> implements PluginContext<U, A> {
     }
   }
 
-  mail(event: DistributiveOmit<AuthMailEvent, 'dedupeKey'>): void {
+  mail(
+    event: DistributiveOmit<AuthMailEvent, 'dedupeKey'>,
+    options?: { readonly uncapped?: boolean },
+  ): void {
     // Everything inside the task, the dedupe key included, so nothing here can
     // throw into the flow. `send` itself is still called before `mail`
     // returns: its synchronous part runs on the response path.
@@ -300,7 +309,40 @@ export class AuthCore<U extends AuthUser, A> implements PluginContext<U, A> {
       `mail ${event.type}`,
       () => this.deliver(event),
       'userId' in event ? { userId: event.userId } : undefined,
+      options,
     );
+  }
+
+  async storeAndMail(
+    label: string,
+    store: () => Promise<DistributiveOmit<AuthMailEvent, 'dedupeKey'> | null>,
+    details?: Readonly<Record<string, string>>,
+  ): Promise<StoreAndMailOutcome> {
+    // `sent` is wrapped, so waiting for the store does not wait for the mail.
+    const task: { stored?: Promise<{ readonly sent: Promise<void> | null }> } = {};
+
+    this.background(
+      label,
+      async () => {
+        task.stored = (async () => {
+          const mail = await store();
+
+          return { sent: mail && this.deliver(mail) };
+        })();
+
+        // An error of `store` is the caller's to handle, so it is not logged
+        // here as a failed task too.
+        const stored = await task.stored.catch(() => null);
+
+        await stored?.sent;
+      },
+      details,
+    );
+
+    // A task starts before `background` returns, unless the cap dropped it.
+    if (!task.stored) return 'dropped';
+
+    return (await task.stored).sent ? 'handed-over' : 'nothing-to-mail';
   }
 
   /**

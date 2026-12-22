@@ -25,6 +25,13 @@ import type { LockTarget, NewLock } from '../throttle/rules';
 import type { Throttle } from '../throttle/throttle';
 import type { OneTimeTokens } from '../tokens/one-time-tokens';
 
+/**
+ * What `storeAndMail` did: `handed-over` once the mailer was called,
+ * `nothing-to-mail` when your `store` answered null, `dropped` when
+ * `background.maxPending` kept the task from starting (`store` never ran).
+ */
+export type StoreAndMailOutcome = 'handed-over' | 'nothing-to-mail' | 'dropped';
+
 /** A session just issued: the token for the cookie, the stored record, and the cookie itself. */
 export interface IssuedSession<A> {
   readonly token: string;
@@ -262,6 +269,20 @@ export interface PluginContext<U extends AuthUser, A> {
    * mailer or queue. No timeout: a `send` that never settles stays pending.
    */
   mail(event: DistributiveOmit<AuthMailEvent, 'dedupeKey'>): void;
+  /**
+   * For a mail that carries something you store first (a token, an
+   * invitation): one background task that runs `store` and hands over the
+   * mail it answers, so a task dropped under `background.maxPending` stores
+   * nothing either. Waits for `store` and for the call to `mailer.send`, not
+   * for the delivery; rejects with the error of `store`. `label` names the
+   * task in logs and metrics, `details` (ids, never user input) go into its
+   * log lines.
+   */
+  storeAndMail(
+    label: string,
+    store: () => Promise<DistributiveOmit<AuthMailEvent, 'dedupeKey'> | null>,
+    details?: Readonly<Record<string, string>>,
+  ): Promise<StoreAndMailOutcome>;
   /** One hit on a door's window; a failure result when over the limit. */
   rateLimit(door: Door, key: string, meta: RequestMeta | undefined): Promise<AuthFailure | null>;
   /** Verifies the captcha when one is configured; a failure result when it does not pass. */

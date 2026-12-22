@@ -85,6 +85,9 @@ import { LOCKOUT_EXPIRES_AT, toMilliseconds } from '../shared/duration';
 /** How long the owner's breach mail at login stays sent for one stored password hash: a year. */
 export const BREACH_NOTICE_WINDOW_MS = 365 * 24 * 60 * 60 * 1000;
 
+/** How long one confirm of an email change may keep others out, if it never lets go: a minute. */
+export const EMAIL_CHANGE_CLAIM_MS = 60_000;
+
 /**
  * How long before its window ends a rate limit's notice marker lapses: more
  * than the round trip between the hit that read the window's end and the
@@ -500,6 +503,32 @@ export class Throttle {
     const window = await this.counters.increment(keys.recoveryCodeRotation(userId), windowMs);
 
     return window.count === 1;
+  }
+
+  /**
+   * Claims the user's email change for one confirm (an atomic increment, so
+   * of parallel callers one gets it). `until` is when the claim lapses if
+   * `releaseEmailChange` never runs, at most `EMAIL_CHANGE_CLAIM_MS` away.
+   * Throws when the store fails.
+   *
+   * @internal The email change flow uses it.
+   */
+  async claimEmailChange(
+    userId: string,
+  ): Promise<{ readonly claimed: boolean; readonly until: number }> {
+    const claim = await this.counters.increment(keys.emailChange(userId), EMAIL_CHANGE_CLAIM_MS);
+
+    return { claimed: claim.count === 1, until: claim.resetAt };
+  }
+
+  /**
+   * Lets go of a claim. One that lapsed is left alone: the key may be the
+   * next confirm's by now.
+   *
+   * @internal The email change flow uses it.
+   */
+  async releaseEmailChange(userId: string, until: number): Promise<void> {
+    if (this.clock.now() < until) await this.counters.reset(keys.emailChange(userId));
   }
 
   /** A correct second-factor code: the account's attempt budget starts over. */

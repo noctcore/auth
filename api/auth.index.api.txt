@@ -741,6 +741,7 @@ PluginContext [interface]<U extends AuthUser, A>
     requireFreshLiveSession(session: StoredSession<A>): Promise<AuthResult<StoredSession<A>>>
     revokeAllSessions(userId: string, reason: RevocationReason, options?: { scope?: string; }): Promise<void>
     sessionHandle(sessionId: string): string
+    storeAndMail(label: string, store: () => Promise<DistributiveOmit<AuthMailEvent, 'dedupeKey'> | null>, details?: Readonly<Record<string, string>>): Promise<StoreAndMailOutcome>
     verifyPassword(passwordHash: string | null | undefined, password: string): Promise<boolean>
 PluginFlows [type]<P extends readonly AuthPlugin[]> = UnionToIntersection<P[number] extends infer Plugin ? Plugin extends AuthPlugin<infer Id, infer F> ? { readonly [K in Id]: F; } : never : never>
 PRODUCTION_CHECKS [const]: Readonly<Record<ProductionCheckId, ProductionCheckEntry>>
@@ -943,6 +944,7 @@ SetCookieTarget [interface]
 sha256Hex [function]: (value: string) => string
 silentLogger [const]: Logger
 startCsrfPreSession [function]: (options: CsrfContext, sameSite: SameSite) => CsrfHandout
+StoreAndMailOutcome [type] = 'handed-over' | 'nothing-to-mail' | 'dropped'
 StoredApiKey [interface]
     readonly createdAt: number
     readonly expiresAt: number | null
@@ -1017,6 +1019,7 @@ Throttle [class]
     (new) (counters: CounterStore, clock: Clock, lockout?: LockoutOptions | null, ipv6Prefix?: number | null): Throttle
     addressSignedUp(account: string): Promise<void>
     breachNoticeOnce(userId: string, passwordHash: string | null): Promise<boolean>
+    claimEmailChange(userId: string): Promise<{ readonly claimed: boolean; readonly until: number; }>
     claimRecoveryCodeRotation(userId: string, windowMs: number): Promise<boolean>
     clearAccount(account: string): Promise<void>
     clearPermanent(account: string, owner?: string | null): Promise<LockState>
@@ -1065,6 +1068,7 @@ Throttle [class]
     recordFailure(account: string, owner?: string | null): Promise<{ newLock?: NewLock; }>
     refund(scope: string, rule: RateLimitRule, reserved: number): Promise<void>
     refundSuccess(account: string): Promise<void>
+    releaseEmailChange(userId: string, until: number): Promise<void>
     signInCompleted(account: string): Promise<void>
     windowHit(scope: string, rule: RateLimitRule): Promise<WindowHit>
 TOKEN_BYTES [const]: 32

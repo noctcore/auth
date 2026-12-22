@@ -64,10 +64,10 @@ export async function requestPasswordReset<U extends AuthUser, A>(
   if (settings.reset.enqueue) {
     await settings.reset.enqueue(job);
   } else {
-    // Uncapped, like the other audit-writing work off the response path: every
-    // branch of the job writes an audit row, and `maxPending` must not drop
-    // it. Only the mail it hands over is a capped task, so a cap drops the
-    // mail (logged with the user id), never the row.
+    // Uncapped, like the other audit-writing work off the response path:
+    // `maxPending` must not drop the row of a request that sends nothing. Only
+    // the reset itself is a capped task: dropped (logged with the user id), it
+    // stores no link or code and writes no `password.reset_issued` row.
     core.background(
       'password reset job',
       () => processPasswordReset(core, settings, job),
@@ -193,15 +193,16 @@ interface ResetSend {
   readonly data: Readonly<Record<string, string>>;
   /**
    * Wait for `mailer.send` and report a failure as `mail_failed` (the support
-   * call), instead of handing the mail to a background task.
+   * call), instead of issuing and mailing in one background task.
    */
   readonly awaitMail: boolean;
 }
 
 /**
  * The checks and the mail of a reset for an account found: answers null when
- * the link or code was issued and its mail handed over, or the reason it
- * sent nothing (written as `password.reset_request_ignored`).
+ * the link or code was issued and its mail handed over (or, for a user's own
+ * reset, dropped under `maxPending`), or the reason it sent nothing (written
+ * as `password.reset_request_ignored`).
  */
 async function sendReset<U extends AuthUser, A>(
   core: AuthCore<U, A>,
@@ -247,9 +248,31 @@ async function sendReset<U extends AuthUser, A>(
     return 'mail_limit';
   }
 
-  return settings.reset.kind === 'code'
-    ? mailResetCode(core, settings, user, send)
-    : mailResetLink(core, settings, user, send);
+  const { kind } = settings.reset;
+
+  const issue = () =>
+    kind === 'code'
+      ? issueResetCode(core, settings, user, send)
+      : issueResetLink(core, settings, user, send);
+
+  if (send.awaitMail) return handOver(core, user.id, kind, send, await issue());
+
+  // One task that stores, writes the row and mails: dropped under
+  // `maxPending`, it leaves the link or code mailed before working. The row is
+  // written before the mail can arrive.
+  await core.storeAndMail(
+    kind === 'code' ? 'mail password-reset-code' : 'mail password-reset',
+    async () => {
+      const mail = await issue();
+
+      await issued(core, user.id, kind, send);
+
+      return mail;
+    },
+    { userId: user.id },
+  );
+
+  return null;
 }
 
 /** The audit row for a reset request that sends nothing; the client was answered already. */
@@ -270,12 +293,12 @@ async function ignored<U extends AuthUser, A>(
   );
 }
 
-async function mailResetCode<U extends AuthUser, A>(
+async function issueResetCode<U extends AuthUser, A>(
   core: AuthCore<U, A>,
   settings: FlowSettings,
   user: U,
   send: ResetSend,
-): Promise<string | null> {
+): Promise<ResetMail> {
   const { code, expiresAt } = await core.tokens.issueCode(
     PURPOSE.passwordReset,
     user.id,
@@ -284,22 +307,22 @@ async function mailResetCode<U extends AuthUser, A>(
     resetAddress(user),
   );
 
-  return handOver(core, user.id, 'code', send, {
+  return {
     type: 'password-reset-code',
     to: user.email,
     userId: user.id,
     code,
     expiresAt: new Date(expiresAt),
     ...mailMeta(send.mailMeta),
-  });
+  };
 }
 
-async function mailResetLink<U extends AuthUser, A>(
+async function issueResetLink<U extends AuthUser, A>(
   core: AuthCore<U, A>,
   settings: FlowSettings,
   user: U,
   send: ResetSend,
-): Promise<string | null> {
+): Promise<ResetMail> {
   const url = settings.urls.resetPassword;
 
   if (!url) throw new Error('urls.resetPassword is required for link resets');
@@ -313,22 +336,20 @@ async function mailResetLink<U extends AuthUser, A>(
 
   const link = mailLink(core, { option: 'urls.resetPassword', mail: 'reset', url }, token, user.id);
 
-  return handOver(core, user.id, 'link', send, {
+  return {
     type: 'password-reset',
     to: user.email,
     userId: user.id,
     url: link,
     expiresAt: new Date(expiresAt),
     ...mailMeta(send.mailMeta),
-  });
+  };
 }
 
 /**
- * Hands the reset mail over and writes its row. A user's reset writes
- * `password.reset_issued` first and hands the mail to a background task, as
- * every user-facing mail is, so the row exists before the mail can arrive.
- * The support call waits for `mailer.send` (up to `SUPPORT_MAIL_TIMEOUT_MS`)
- * and writes `password.reset_issued` once it resolved, or
+ * Hands a support reset's mail over and writes its row. The call waits for
+ * `mailer.send` (up to `SUPPORT_MAIL_TIMEOUT_MS`) and writes
+ * `password.reset_issued` once it resolved, or
  * `password.reset_request_ignored` with the reason it answers when it threw
  * or did not settle in time. Answers that reason, or null when handed over.
  */
@@ -339,13 +360,6 @@ async function handOver<U extends AuthUser, A>(
   send: ResetSend,
   mail: ResetMail,
 ): Promise<string | null> {
-  if (!send.awaitMail) {
-    await issued(core, userId, kind, send);
-    core.mail(mail);
-
-    return null;
-  }
-
   const handed = await handOverInTime(core, mail);
 
   if (handed === TIMED_OUT) {
@@ -395,8 +409,8 @@ async function handOverInTime<U extends AuthUser, A>(
 /**
  * The audit row for a reset that was sent: the link or code is stored. A
  * user's reset writes it before the mail is handed over, so the row exists
- * before the mail can arrive (a mail dropped or lost after the hand-over
- * still has it); the support call writes it once the mailer took the mail.
+ * before the mail can arrive (a mail lost after the hand-over still has it);
+ * the support call writes it once the mailer took the mail.
  */
 async function issued<U extends AuthUser, A>(
   core: AuthCore<U, A>,
