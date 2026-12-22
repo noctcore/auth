@@ -13,14 +13,18 @@
  *   the shared key set that Microsoft publishes for one tenant signs for that
  *   tenant only.
  * - Who may sign in: with a tenant id as `tenant`, that tenant only; with
- *   `allowedTenants`, the listed ones only. Personal Microsoft accounts are
- *   never admitted, under `common` either. Refused as `tenant_not_allowed`.
+ *   `allowedTenants`, the listed ones only. A person who signs in as a
+ *   personal Microsoft account is refused, under `common` too. All refused as
+ *   `tenant_not_allowed`. A guest of an admitted tenant is admitted, a
+ *   personal account invited there included: its token carries the inviting
+ *   tenant's `tid`, so who is a guest is that tenant's decision.
  * - The subject is `<tid>:<oid>`, both lowercase: the pair Microsoft names as
  *   the key of a person across apps. `oid` alone is scoped to its tenant, and
  *   `sub` differs per app registration. Stored accounts are found by it, so it
  *   never changes.
  * - The address counts as vouched only when the optional claim `xms_edov` is
- *   the boolean `true` (the owner of the address's domain was verified). A
+ *   the boolean `true` (the owner of the address's domain was verified); the
+ *   string `'1'`, which some tenants are reported to send, does not count. A
  *   tenant's admin can write any address into `email`, so one without the
  *   claim links nothing and creates nothing.
  * - The issuer stored with an account is the authority, not the tenant's: the
@@ -53,13 +57,15 @@ export interface EntraIdProviderOptions {
   /**
    * Whose accounts the sign-in page offers: one tenant id (a GUID), or
    * `organizations` for any work or school account. `common` shows personal
-   * accounts too, but they are refused. With `organizations` or `common` and
-   * no `allowedTenants`, every organisation on Entra ID can sign in.
+   * accounts too, but signing in as one is refused. With `organizations` or
+   * `common` and no `allowedTenants`, every organisation on Entra ID can sign in.
    */
   readonly tenant: string;
   /**
    * The tenant ids that may sign in, for an app of several organisations. At
-   * least one; leave it out to admit every tenant that `tenant` covers.
+   * least one; leave the key out to admit every tenant that `tenant` covers.
+   * A key that is there but `undefined` is refused, as an empty list is, so an
+   * unset environment variable cannot open the app to everyone.
    */
   readonly allowedTenants?: readonly string[];
   /** Default `['openid', 'email', 'profile']`. Must include `openid` and `profile` (which carries `oid`). */
@@ -75,6 +81,13 @@ export interface EntraIdProviderOptions {
    */
   readonly authority?: string;
 }
+
+/** Microsoft's sign-in hosts. The keys they publish all name the issuer they sign for. */
+const MICROSOFT_HOSTS: readonly string[] = [
+  'login.microsoftonline.com',
+  'login.microsoftonline.us',
+  'login.partner.microsoftonline.cn',
+];
 
 /** The tenant of every personal Microsoft account; never an organisation. */
 const PERSONAL_ACCOUNTS_TENANT = '9188040d-6c67-4c5b-b112-36a304b66dad';
@@ -105,20 +118,24 @@ function checkTenant(id: string, value: unknown): string {
   return tenant;
 }
 
-/** The allowed tenant ids; null when the option was left out. An empty list is refused, not read as "everyone". */
+/**
+ * The allowed tenant ids; null when the option was left out. A list that names
+ * nobody (empty, or a key that is there but undefined or null) is refused, not
+ * read as "everyone".
+ */
 function checkAllowedTenants(
   id: string,
-  values: readonly string[] | undefined,
+  options: EntraIdProviderOptions,
 ): ReadonlySet<string> | null {
-  assertStringList(`entraId ${id}: allowedTenants`, values);
+  if (!('allowedTenants' in options)) return null;
 
-  if (values === undefined) return null;
+  assertStringList(`entraId ${id}: allowedTenants`, options.allowedTenants);
 
-  const tenants = values.map(lowerCased);
+  const tenants = (options.allowedTenants ?? []).map(lowerCased);
 
   if (tenants.length === 0 || !tenants.every((tenant) => GUID.test(tenant)))
     throw new AuthConfigError(
-      `entraId ${id}: allowedTenants must name at least one tenant id (a GUID), or be left out`,
+      `entraId ${id}: allowedTenants must name at least one tenant id (a GUID); to admit every tenant leave the key out, not undefined`,
     );
 
   return new Set(tenants);
@@ -140,12 +157,15 @@ function checkOptions(id: string, options: EntraIdProviderOptions): void {
     throw new AuthConfigError(`entraId ${id}: scopes must include 'openid' and 'profile'`);
 }
 
-/** Whether a key of the shared set may sign for `issuer`: Microsoft names the issuer each key is for. */
-function signsFor(key: Jwk, issuer: string, tenant: string): boolean {
+/**
+ * Whether a key of the shared set may sign for `issuer`: Microsoft names the
+ * issuer each key is for, so there one that names none is refused. Another
+ * authority, such as a stand-in, may publish a plain key set.
+ */
+function signsFor(key: Jwk, issuer: string, tenant: string, atMicrosoft: boolean): boolean {
   const { issuer: named } = key as { readonly issuer?: unknown };
 
-  // A stand-in's plain key set names none.
-  if (named === undefined) return true;
+  if (named === undefined) return !atMicrosoft;
 
   return typeof named === 'string' && named.replace(/\{tenantid\}/iu, tenant) === issuer;
 }
@@ -157,13 +177,14 @@ export function entraId(options: EntraIdProviderOptions): OAuthProvider {
   checkOptions(id, options);
 
   const tenant = checkTenant(id, options.tenant);
-  const allowed = checkAllowedTenants(id, options.allowedTenants);
+  const allowed = checkAllowedTenants(id, options);
 
   const authority =
     options.authority === undefined
       ? ENTRA_AUTHORITY
       : checkBaseUrl(`entraId ${id}: authority`, options.authority);
 
+  const atMicrosoft = MICROSOFT_HOSTS.includes(new URL(authority).hostname);
   const { clientId, clientSecret, redirectUri } = options;
   const scopes = [...(options.scopes ?? DEFAULT_SCOPES)];
   const base = `${authority}/${tenant}`;
@@ -228,7 +249,7 @@ export function entraId(options: EntraIdProviderOptions): OAuthProvider {
         token: idToken,
         keys: async (refresh) =>
           (await keySet(context, `${base}/discovery/v2.0/keys`, refresh)).filter((key) =>
-            signsFor(key, issuer, tid),
+            signsFor(key, issuer, tid, atMicrosoft),
           ),
         issuer,
         clientId,

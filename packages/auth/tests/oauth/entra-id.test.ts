@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { AuthConfigError } from '../../src';
 import { entraId, ENTRA_AUTHORITY, type EntraIdProviderOptions } from '../../src/plugins/oauth';
 import { credentials } from './base-url-setup';
-import { entraApp, OID, person, provider, TENANT } from './entra-setup';
+import { entraApp, OID, person, provider, published, TENANT } from './entra-setup';
 import { redirectUriFor } from './fixture-providers';
 
 describe('entraId', () => {
@@ -101,7 +101,7 @@ describe('entraId', () => {
     expect(reads()).toBe(1);
 
     app.clock.advance(60_000);
-    app.entra.tweaks.keys = () => [{ ...app.entra.key.jwk, kid: 'rotated' }];
+    app.entra.tweaks.keys = () => [published({ ...app.entra.key.jwk, kid: 'rotated' })];
 
     expect(await app.signInWith(person())).toMatchObject({ ok: true });
     expect(reads()).toBe(2);
@@ -114,6 +114,32 @@ describe('entraId', () => {
     expect(await app.signInWith(person(TENANT, {}, authority))).toMatchObject({ ok: true });
     expect((await app.store.find('microsoft', `${TENANT}:${OID}`))?.issuer).toBe(authority);
     expect(await app.signInWith(person())).toMatchObject({ reason: 'id_token_issuer' });
+  });
+
+  it.each([
+    [
+      'PS256',
+      {
+        name: 'RSA-PSS',
+        hash: 'SHA-256',
+        modulusLength: 2048,
+        publicExponent: new Uint8Array([1, 0, 1]),
+      } satisfies RsaHashedKeyGenParams,
+    ],
+    ['ES256', { name: 'ECDSA', namedCurve: 'P-256' } satisfies EcKeyGenParams],
+  ])('refuses an ID token signed with %s, by a key it publishes', async (alg, params) => {
+    const app = await entraApp();
+    const pair = await crypto.subtle.generateKey(params, true, ['sign', 'verify']);
+    const jwk = await crypto.subtle.exportKey('jwk', pair.publicKey);
+
+    app.entra.tweaks.keys = () => [
+      published({ kty: jwk.kty, crv: jwk.crv, n: jwk.n, e: jwk.e, x: jwk.x, y: jwk.y, kid: 'k1' }),
+    ];
+
+    app.entra.tweaks.signWith = pair.privateKey;
+    app.entra.tweaks.header = (header) => ({ ...header, alg });
+
+    expect(await app.signInWith(person())).toMatchObject({ reason: 'id_token_algorithm' });
   });
 
   it('refuses a token response without an ID token, or a token without a tenant or object id', async () => {
@@ -159,6 +185,8 @@ describe('entraId', () => {
     ['allowedTenants must name', { allowedTenants: [] }],
     ['allowedTenants must name', { allowedTenants: [TENANT, 'contoso'] }],
     ['allowedTenants', { allowedTenants: TENANT }],
+    ['allowedTenants must name', { allowedTenants: undefined }],
+    ['allowedTenants must name', { allowedTenants: null }],
     ['clientId is required', { clientId: '' }],
     ['clientSecret is required', { clientSecret: undefined }],
     ["scopes must include 'openid' and 'profile'", { scopes: ['openid', 'email'] }],
