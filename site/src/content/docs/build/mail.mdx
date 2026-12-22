@@ -47,7 +47,7 @@ Timeouts and drops are counted on your `metrics` as `auth_background_task`, with
 | `lockout` | failed sign-ins locked the account | `until`, `permanent` (only with the opt-in permanent tier: the lock holds until an admin clears it and `until` is only its stored far-future expiry, so say that instead of printing the date) |
 | `email-change-confirm` | an email change was requested for a free address; sent to the new address | `code` (code mode) or `url` (link mode), `expiresAt` |
 | `email-change-in-use` | an email change named an address that already has an account; sent to that address, `userId` is its account | none |
-| `email-changed` | an email change was confirmed; sent to the address it replaced | `newEmail`, `at`, `revertUrl`, `revertExpiresAt` |
+| `email-changed` | an email change was confirmed; sent to the address it replaced, if that was verified | `newEmail`, `at`, `revertUrl`, `revertExpiresAt` |
 | `email-change-reverted` | a revert link restored the address; every session ended and the password must be reset | `at` |
 | `two-factor-enabled` | the two-factor plugin: a second factor was turned on | `at` |
 | `two-factor-disabled` | the two-factor plugin: the second factor was turned off, by the owner or by an admin's `twoFactor.reset` | `at`, `reset` (`true` when an admin reset it) |
