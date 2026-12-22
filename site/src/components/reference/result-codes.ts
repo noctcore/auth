@@ -124,9 +124,9 @@ export const troubleshooting = {
   },
   rate_limited: {
     reasons:
-      "`rate_limited:<door>`, and the plugins' `rate_limited:api-key-<door>`, `rate_limited:device-<door>`, `rate_limited:oauth-<door>`; `reset_rate_limited:two-factor` for the second-factor limit behind a password reset; `verify_queue_full` when a sign-in to an imported account finds no place among the old-format verifies",
+      "`rate_limited:<door>`, and the plugins' `rate_limited:api-key-<door>`, `rate_limited:device-<door>`, `rate_limited:oauth-<door>`; `reset_rate_limited:two-factor` for the second-factor limit behind a password reset; `verify_queue_full` when a sign-in to an imported account finds no place among the old-format verifies; `email_change_in_progress` when another confirm of the same account is running; `invitation_mail_dropped` when the background queue is full",
     cause:
-      'A door limit or a plugin limit is spent for this client or this account; a shared proxy address spends one budget for everyone. With `migratingHasher`, a flood of sign-ins to imported accounts can fill the places of the old-format verifies (`retryAfterSeconds` is 1).',
+      'A door limit or a plugin limit is spent for this client or this account; a shared proxy address spends one budget for everyone. With `migratingHasher`, a flood of sign-ins to imported accounts can fill the places of the old-format verifies (`retryAfterSeconds` is 1). An invitation is refused, and not stored, when `background.maxPending` leaves no room for its mail.',
     fix: 'Wait for `retryAfterSeconds`; if everyone is limited together, see [Wrong client IP behind a proxy](#wrong-client-ip).',
   },
   session_expired: {

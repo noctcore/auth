@@ -67,7 +67,7 @@ The store moves the address in one compare-and-set on the old address, and the u
 
 ### A confirmed change ends every other session and tells the old address at once
 
-**The way back is written first.** Reset and verification tokens that went to the old address die and the revert link is written before the address moves, so no failure leaves a moved address without its way back.
+**The way back is written first.** Reset and verification tokens that went to the old address die and the revert link is written before the address moves, so no failure leaves a moved address without its way back. The mail that carries the link is never dropped by a full background queue, and confirms of one account run one at a time, so a second one cannot replace or drop the link the first one mails ([A221](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A221-an-email-change-that-leaves-no-way-back.test.ts)).
 
 **Then the sessions end.** Every session of the account is revoked through the epoch fence and the caller's is re-issued. The old address is mailed the new one and the revert link.
 
@@ -161,6 +161,7 @@ The guide's [email addresses](https://auth.pilcrowonpaper.com/email-addresses) p
 | [A164](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A164-a-password-change-landing-after-an-email-revert.test.ts) | Changing the password while the owner reverts | `flows/password-change.ts` |
 | [A208](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A208-guessing-a-mailed-link-through-the-code-path.test.ts) | Burning a mailed email change link by sending wrong codes in `kind: 'link'` mode | `flows/email-change.ts` |
 | [A220](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A220-an-email-change-trusting-an-old-address-nobody-verified.test.ts) | An email change trusting an old address nobody verified | `flows/email-change.ts` |
+| [A221](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A221-an-email-change-that-leaves-no-way-back.test.ts) | An email change that leaves the verified old address no way back | `flows/email-change.ts`, `throttle/throttle.ts` |
 
 </div>
 
