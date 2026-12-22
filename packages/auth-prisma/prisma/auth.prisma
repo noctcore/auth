@@ -11,7 +11,9 @@
 // To cascade on user deletion, add a relation to your user model:
 //   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 // With that relation and the OAuth plugin, copy `AuthOAuthState` below too: a
-// sign-in's state has no user yet, and the foreign key refuses its row.
+// sign-in's state has no user yet, and the foreign key refuses its row. The
+// device-code plugin files rows under ids of no user too: give its `store` a
+// table without the relation as well.
 
 model AuthToken {
   id        String   @id @default(cuid())
