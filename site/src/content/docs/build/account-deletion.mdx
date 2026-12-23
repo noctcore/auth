@@ -51,7 +51,7 @@ Each step starts after the one before it:
 | Plan       | The `beforeAccountDeletion` hooks name every scope the account is the last admin of. A scope without a decision refuses the deletion with `last_admin`, before anything is written.                  |
 | `state`    | The disabled state, reason `deletion` (an account that was closed keeps its reason). From here every flow refuses the account, and a sign-in that read it before is ended when it mints its session. |
 | `sessions` | Every session, through the [epoch fence](/auth/learn/revocation-races/) (reason `account-deleted`).                                                                                                  |
-| `tokens`   | Every link, code and marker filed under the account, of every purpose: reset, verification, email change and revert, an API key grant, the cancel link.                                              |
+| `tokens`   | Every link, code and marker filed under the account, of every purpose: reset, verification, email change and revert, the hold on the address a change gave up, an API key grant, the cancel link.                                            |
 | `hooks`    | The `onAccountDeleted` hooks, where each plugin deletes what it keeps (below).                                                                                                                       |
 | `user`     | The user row, deleted, or kept as a tombstone. Only when every step before it succeeded.                                                                                                             |
 
@@ -70,6 +70,7 @@ What an erasure keeps:
 
 - **The revocation epoch.** A number per user id, moved and never deleted: a deleted epoch reads as zero, and a sign-in that read zero before the erasure would then pass the fence.
 - **Rate limit and lockout counters.** They are keyed by a SHA-256 of the address, by the user id or by the client IP, and expire with their window. The exception is the opt-in permanent lock (`throttle.lockout.permanent`): its marker stays until `auth.lockout.clear` removes it, and the address's marker also goes when the address signs up again.
+- **An OAuth flow in progress.** Its state lives 10 minutes and is filed under an id no account has (in the plugin's `stateStore` when you give it one), so the erasure cannot find it; a link flow's state names the account. Finishing that flow after the erasure links nothing: a link must finish in the session that started it, and the erasure ended every session.
 - **Your audit rows.** The library writes them to your sink and never reads them back; what to keep is yours (see [The audit trail](#the-audit-trail)).
 - **Your own tables.** The library erases what its stores hold. Delete your app's data for the user after the call returns, or from an `onAccountDeleted` hook of your own (see [Plugins of your own](#plugins-of-your-own)).
 
