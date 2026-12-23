@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { AccountStepError } from '../../src';
 import { AuthConfigError } from '../../src';
-import { MemoryInvitationStore, MemoryMembershipStore } from '../../src/testing';
+import { MemoryInvitationStore, MemoryMembershipStore, memoryStores } from '../../src/testing';
 import { apiKeyApp } from '../api-keys/setup';
 import { deviceApp } from '../device-code/setup';
 import { invitationApp, SCOPE as INVITE_SCOPE } from '../invitations/setup';
@@ -143,6 +143,33 @@ describe('accounts.delete and the OAuth plugin', () => {
 
     expect(await t.store.listByUser(user.userId)).toEqual([]);
     expect(await t.store.find('acme', 'sub-1')).toBeNull();
+  });
+
+  it('a link started before the erasure links nothing after it, with the states in their own store', async () => {
+    const t = await oauthApp({ plugin: { stateStore: memoryStores().tokens } });
+    const user = await t.passwordUser();
+
+    t.idp.user('s', { email: 'ada@example.com', emailVerified: true });
+
+    const started = await t.auth.oauth.authorizeLink({
+      session: user.session,
+      provider: 'acme',
+      meta: meta(),
+    });
+
+    if (!started.ok) throw new Error(started.reason);
+
+    await t.auth.accounts.delete({ userId: user.userId, actor: ACTOR });
+
+    const finished = await t.finish(
+      t.idp.approve(started.value.url, 's'),
+      t.cookieHeader(started.value),
+      { session: user.session },
+    );
+
+    expect(finished.ok).toBe(false);
+    expect(await t.store.find('acme', 's')).toBeNull();
+    expect(await t.store.listByUser(user.userId)).toEqual([]);
   });
 });
 
