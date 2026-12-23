@@ -10,20 +10,37 @@
  * build or the tests noticed, because both only read the source.
  *
  * So for each package that is not private, this packs it with `bun pm pack` and
- * runs two independent checkers on the result:
+ * checks the result three ways:
  *
+ * - the tarball carries a `LICENSE` with the same text as the root one;
  * - publint: the manifest fields, `exports` ordering and the files they name;
  * - @arethetypeswrong/cli: which declarations each module resolution mode
  *   actually resolves, compared with the JavaScript it loads.
  *
- * Run it after `bun run build`; it exits non-zero if either checker complains
- * about any package.
+ * Run it after `bun run build`; it exits non-zero if any check fails for any
+ * package.
  */
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { packPackage, publishedPackages } from './package-tarballs.js';
+
+// Line endings are normalised so a Windows checkout compares equal.
+const normalise = (text: string): string => text.replaceAll('\r\n', '\n');
+
+const rootLicense = normalise(readFileSync(new URL('../LICENSE', import.meta.url), 'utf8'));
+
+function hasLicense(tarball: string, scratchDir: string): boolean {
+  // A bare file name with `cwd`, because GNU tar reads `C:\...` as a remote host.
+  const result = spawnSync('tar', ['-xzOf', basename(tarball), 'package/LICENSE'], {
+    cwd: scratchDir,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+
+  return result.status === 0 && normalise(result.stdout) === rootLicense;
+}
 
 function run(command: string, args: readonly string[], cwd: string): boolean {
   // process.execPath is the running bun, so `bun x <bin>` resolves the pinned
@@ -49,6 +66,10 @@ try {
     if (tarball === undefined) {
       failed.push(`${manifest.name} (bun pm pack failed)`);
       continue;
+    }
+
+    if (!hasLicense(tarball, scratch)) {
+      failed.push(`${manifest.name} (LICENSE missing from the tarball, or not the root text)`);
     }
 
     const lintOk = run('publint', ['--strict'], dir);
