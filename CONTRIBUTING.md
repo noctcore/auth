@@ -77,7 +77,9 @@ file in `dist/` already exists at install time. Run `bun install` once more afte
 
 - `bun run check:package` checks the packed tarballs twice. `scripts/check-package-shape.ts` runs
   publint and attw on each, and fails a package whose tarball has no `LICENSE` matching the root
-  one, so a new package needs its own copy. `scripts/check-consumer.ts` (also `bun run check:consumer`, after a
+  one, so a new package needs its own copy. It also fails a package whose `dist` bundles other
+  packages unless its `THIRD_PARTY_NOTICES` is packed and current; after a build,
+  `bun run notices:update` rewrites that file (a bumped bundled dependency needs it). `scripts/check-consumer.ts` (also `bun run check:consumer`, after a
   build, needs network for the install) installs all seven tarballs plus their peers into a scratch
   project outside the workspace, imports every entry point from an ES module file and (under
   `node16` and `nodenext`) a CommonJS file with `skipLibCheck: false` under `node16`, `nodenext` and

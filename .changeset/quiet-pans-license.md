@@ -8,4 +8,6 @@
 '@noctcore/auth-trpc': patch
 ---
 
-Every published `@noctcore/auth*` package now ships the MIT `LICENSE` file in its npm tarball.
+Every published `@noctcore/auth*` package now ships its `LICENSE` file, and `@noctcore/auth` ships the notices of the code it bundles.
+
+`@noctcore/auth` bundles `arctic` and several `@oslojs` packages into its built files. Their names, versions and MIT licence texts are now in `THIRD_PARTY_NOTICES` in the package.
