@@ -10,9 +10,11 @@
  * build or the tests noticed, because both only read the source.
  *
  * So for each package that is not private, this packs it with `bun pm pack` and
- * checks the result three ways:
+ * checks the result four ways:
  *
  * - the tarball carries a `LICENSE` with the same text as the root one;
+ * - a package whose build bundles others carries their notices, up to date
+ *   (`third-party-notices.ts`);
  * - publint: the manifest fields, `exports` ordering and the files they name;
  * - @arethetypeswrong/cli: which declarations each module resolution mode
  *   actually resolves, compared with the JavaScript it loads.
@@ -22,24 +24,28 @@
  */
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { packPackage, publishedPackages } from './package-tarballs.js';
+import { NOTICES_FILE, renderNotices } from './third-party-notices.js';
 
 // Line endings are normalised so a Windows checkout compares equal.
 const normalise = (text: string): string => text.replaceAll('\r\n', '\n');
 
 const rootLicense = normalise(readFileSync(new URL('../LICENSE', import.meta.url), 'utf8'));
 
-function hasLicense(tarball: string, scratchDir: string): boolean {
+if (rootLicense.trim() === '') throw new Error('the root LICENSE is empty');
+
+/** The text of one file in the tarball, or undefined when it is not there. */
+function packed(tarball: string, file: string): string | undefined {
   // A bare file name with `cwd`, because GNU tar reads `C:\...` as a remote host.
-  const result = spawnSync('tar', ['-xzOf', basename(tarball), 'package/LICENSE'], {
-    cwd: scratchDir,
+  const result = spawnSync('tar', ['-xzOf', basename(tarball), `package/${file}`], {
+    cwd: dirname(tarball),
     encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'inherit'],
+    stdio: ['ignore', 'pipe', 'ignore'],
   });
 
-  return result.status === 0 && normalise(result.stdout) === rootLicense;
+  return result.status === 0 ? normalise(result.stdout) : undefined;
 }
 
 function run(command: string, args: readonly string[], cwd: string): boolean {
@@ -68,8 +74,15 @@ try {
       continue;
     }
 
-    if (!hasLicense(tarball, scratch)) {
+    if (packed(tarball, 'LICENSE') !== rootLicense) {
       failed.push(`${manifest.name} (LICENSE missing from the tarball, or not the root text)`);
+    }
+
+    if (packed(tarball, NOTICES_FILE) !== renderNotices(dir)) {
+      failed.push(
+        `${manifest.name} (${NOTICES_FILE} does not match the bundled packages: run ` +
+          '`bun run notices:update`, and list it in `files`)',
+      );
     }
 
     const lintOk = run('publint', ['--strict'], dir);

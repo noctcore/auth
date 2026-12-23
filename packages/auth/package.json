@@ -152,7 +152,8 @@
   },
   "files": [
     "dist",
-    "README.md"
+    "README.md",
+    "THIRD_PARTY_NOTICES"
   ],
   "sideEffects": false,
   "keywords": [
