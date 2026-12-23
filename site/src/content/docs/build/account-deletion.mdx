@@ -13,14 +13,14 @@ import auditTs from '../../../../snippets/build/account-deletion/audit.ts?raw';
 
 ## The calls
 
-| Call                                                                  | Who                                                                                                       | Answers                                                                                                                                                                                                                                                                                               |
-| --------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `accounts.delete({ userId, actor, scopes?, meta? })`                  | Support, or your own erasure job. An admin call: it trusts its caller, so run your own admin check first. | `{ result: 'deleted' }`; `'missing'` when there is no such live user (a repeat after a deletion included); `{ result: 'last_admin', scopes }` when the account is the last admin of a scope you passed no decision for. Throws `AccountStepError` when a step failed: call it again.                  |
-| `accounts.requestDeletion({ session, secondFactor?, scopes?, meta })` | The owner, from their session.                                                                            | `{ ok: true, value: { deleteAt } }`: `deleteAt` is null when the account was erased at once, or when it is due with a grace period. Refusals: `fresh_auth_required`, `session_expired`, `second_factor_required`, `invalid_second_factor`, `last_admin`, or your `beforeSensitiveAction` hook's code. |
-| `accounts.inspectDeletionCancel({ token, meta })`                     | The page the cancel link opens (GET).                                                                     | `{ ok: true, value: { deleteAt } }`, or `invalid_token`. Spends nothing.                                                                                                                                                                                                                              |
-| `accounts.cancelDeletion({ token, meta })`                            | The button on that page (POST).                                                                           | `{ ok: true }`: the account is open again. `invalid_token` for an unknown, spent or expired link, and for an account whose deletion is no longer pending.                                                                                                                                             |
-| `jobs.processAccountDeletion(job)`                                    | Your queue, at `job.deleteAt`.                                                                            | What `accounts.delete` answers, or `{ result: 'not_due', deleteAt }` before the period ends, or `{ result: 'not_pending' }` when the owner kept the account or support opened or deleted it.                                                                                                          |
-| `accounts.auditPseudonym(userId)`                                     | Your audit store.                                                                                         | The keyed hash of the id that `account.deleted` carries (see [The audit trail](#the-audit-trail)).                                                                                                                                                                                                    |
+| Call | Who | Answers |
+| --- | --- | --- |
+| `accounts.delete({ userId, actor, scopes?, meta? })` | Support, or your own erasure job. An admin call: it trusts its caller, so run your own admin check first. | `{ result: 'deleted' }`; `'missing'` when there is no such live user (a repeat after a deletion included); `{ result: 'last_admin', scopes }` when the account is the last admin of a scope you passed no decision for. Throws `AccountStepError` when a step failed: call it again. |
+| `accounts.requestDeletion({ session, secondFactor?, scopes?, meta })` | The owner, from their session. | `{ ok: true, value: { deleteAt } }`: `deleteAt` is null when the account was erased at once, or when it is due with a grace period. Refusals: `fresh_auth_required`, `session_expired`, `second_factor_required`, `invalid_second_factor`, `last_admin`, or your `beforeSensitiveAction` hook's code. |
+| `accounts.inspectDeletionCancel({ token, meta })` | The page the cancel link opens (GET). | `{ ok: true, value: { deleteAt } }`, or `invalid_token`. Spends nothing. |
+| `accounts.cancelDeletion({ token, meta })` | The button on that page (POST). | `{ ok: true }`: the account is open again. `invalid_token` for an unknown, spent or expired link, and for an account whose deletion is no longer pending. |
+| `jobs.processAccountDeletion(job)` | Your queue, at `job.deleteAt`. | What `accounts.delete` answers, or `{ result: 'not_due', deleteAt }` before the period ends, or `{ result: 'not_pending' }` when the owner kept the account or support opened or deleted it. |
+| `accounts.auditPseudonym(userId)` | Your audit store. | The keyed hash of the id that `account.deleted` carries (see [The audit trail](#the-audit-trail)). |
 
 `userId` and `actor` take up to 255 characters without control characters; anything else throws `AuthConfigError`. `actor` is who deletes (your support user's id, or a name such as `erasure-job`); a deletion the owner asks for is written with actor `self`.
 
@@ -34,37 +34,37 @@ Deletion needs a user store with the disabled state (see [Closing accounts](/aut
 
 <Code code={authTs} lang="ts" title="src/auth.ts" />
 
-| Key                                         | Default       | Does                                                                                                                                                        |
-| ------------------------------------------- | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `accounts.deletion.gracePeriod`             | none          | A deletion the owner asks for closes the account at once and is erased when the period ends; at least one hour. Left out, `requestDeletion` erases at once. |
-| `accounts.deletion.schedule`                | none          | Required with a grace period: put `{ userId, deleteAt, scopes? }` on your queue. A throw refuses the request before anything is written.                    |
-| `urls.cancelAccountDeletion`                | none          | Required with a grace period: the link in the mail.                                                                                                         |
-| `accounts.deletion.tombstone`               | `false`       | Keep the user row as a tombstone instead of deleting it (below).                                                                                            |
-| `throttle.doors['account-deletion-cancel']` | 10 per minute | Per IP: opening or using a cancel link.                                                                                                                     |
+| Key | Default | Does |
+| --- | --- | --- |
+| `accounts.deletion.gracePeriod` | none | A deletion the owner asks for closes the account at once and is erased when the period ends; at least one hour. Left out, `requestDeletion` erases at once. |
+| `accounts.deletion.schedule` | none | Required with a grace period: put `{ userId, deleteAt, scopes? }` on your queue. A throw refuses the request before anything is written. |
+| `urls.cancelAccountDeletion` | none | Required with a grace period: the link in the mail. |
+| `accounts.deletion.tombstone` | `false` | Keep the user row as a tombstone instead of deleting it (below). |
+| `throttle.doors['account-deletion-cancel']` | 10 per minute | Per IP: opening or using a cancel link. |
 
 ## What an erasure deletes, in order
 
 Each step starts after the one before it:
 
-| Step       | What happens                                                                                                                                                                                         |
-| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Plan       | The `beforeAccountDeletion` hooks name every scope the account is the last admin of. A scope without a decision refuses the deletion with `last_admin`, before anything is written.                  |
-| `state`    | The disabled state, reason `deletion` (an account that was closed keeps its reason). From here every flow refuses the account, and a sign-in that read it before is ended when it mints its session. |
-| `sessions` | Every session, through the [epoch fence](/auth/learn/revocation-races/) (reason `account-deleted`).                                                                                                  |
-| `tokens`   | Every link, code and marker filed under the account, of every purpose: reset, verification, email change and revert, the hold on the address a change gave up, an API key grant, the cancel link.                                            |
-| `hooks`    | The `onAccountDeleted` hooks, where each plugin deletes what it keeps (below).                                                                                                                       |
-| `user`     | The user row, deleted, or kept as a tombstone. Only when every step before it succeeded.                                                                                                             |
+| Step | What happens |
+| --- | --- |
+| Plan | The `beforeAccountDeletion` hooks name every scope the account is the last admin of. A scope without a decision refuses the deletion with `last_admin`, before anything is written. |
+| `state` | The disabled state, reason `deletion` (an account that was closed keeps its reason). From here every flow refuses the account, and a sign-in that read it before is ended when it mints its session. |
+| `sessions` | Every session, through the [epoch fence](/auth/learn/revocation-races/) (reason `account-deleted`). |
+| `tokens` | Every link, code and marker filed under the account, of every purpose: reset, verification, email change and revert, the hold on the address a change gave up, an API key grant, the cancel link. |
+| `hooks` | The `onAccountDeleted` hooks, where each plugin deletes what it keeps (below). |
+| `user` | The user row, deleted, or kept as a tombstone. Only when every step before it succeeded. |
 
 What the plugins delete in the `hooks` step:
 
-| Plugin      | Deletes                                                                                                                                                                                                              |
-| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Membership  | Every membership of the account. For a scope it is the last admin of, your decision: `transfer` gives its role to another member first, `delete-scope` removes every member (your app deletes the scope's own data). |
-| Invitations | The invitations the account sent, and those sent to its address.                                                                                                                                                     |
-| API keys    | Every key of the account.                                                                                                                                                                                            |
-| OAuth       | Every provider link, with its stored tokens.                                                                                                                                                                         |
-| Two-factor  | The factor, the recovery codes and the trusted devices.                                                                                                                                                              |
-| Device code | Nothing is stored per user: a login the owner approved before the erasure mints nothing after it.                                                                                                                    |
+| Plugin | Deletes |
+| --- | --- |
+| Membership | Every membership of the account. For a scope it is the last admin of, your decision: `transfer` gives its role to another member first, `delete-scope` removes every member (your app deletes the scope's own data). |
+| Invitations | The invitations the account sent, and those sent to its address. |
+| API keys | Every key of the account. |
+| OAuth | Every provider link, with its stored tokens. |
+| Two-factor | The factor, the recovery codes and the trusted devices. |
+| Device code | Nothing is stored per user: a login the owner approved before the erasure mints nothing after it. |
 
 What an erasure keeps:
 
@@ -131,23 +131,23 @@ With `accounts.deletion.tombstone: true`, the user row is kept soft-deleted inst
 
 ## The audit trail
 
-| Event                            | Written                                                                                                                                     | Carries                                                 |
-| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
-| `account.deletion_requested`     | The owner asked, with a grace period.                                                                                                       | `userId`, `data.deleteAt`                               |
-| `account.deletion_refused`       | A deletion refused: the last admin (reason `sole_admin_of_scope`, `data.scopes`), or a refused request of the owner (the refusal's reason). | `userId` when known, `data.actor`                       |
-| `account.deletion_cancelled`     | The cancel link opened the account again.                                                                                                   | `userId`                                                |
-| `account.deletion_cancel_failed` | A cancel link refused.                                                                                                                      | Reason `cancel_link_<status>` or `deletion_not_pending` |
-| `account.deletion_started`       | An erasure closed the account; written before any later step can fail.                                                                      | `userId`, `data.actor`                                  |
-| `sessions.revoked`               | Every erasure.                                                                                                                              | Reason `account-deleted`                                |
-| `account.deleted`                | The erasure finished: the user row is deleted, or kept as a tombstone.                                                                      | `userId`, `data.actor`, `data.pseudonym`                |
+| Event | Written | Carries |
+| --- | --- | --- |
+| `account.deletion_requested` | The owner asked, with a grace period. | `userId`, `data.deleteAt` |
+| `account.deletion_refused` | A deletion refused: the last admin (reason `sole_admin_of_scope`, `data.scopes`), or a refused request of the owner (the refusal's reason). | `userId` when known, `data.actor` |
+| `account.deletion_cancelled` | The cancel link opened the account again. | `userId` |
+| `account.deletion_cancel_failed` | A cancel link refused. | Reason `cancel_link_<status>` or `deletion_not_pending` |
+| `account.deletion_started` | An erasure closed the account; written before any later step can fail. | `userId`, `data.actor` |
+| `sessions.revoked` | Every erasure. | Reason `account-deleted` |
+| `account.deleted` | The erasure finished: the user row is deleted, or kept as a tombstone. | `userId`, `data.actor`, `data.pseudonym` |
 
 Your audit rows hold the deleted user's id. What to do with it is your decision, and depends on what the rows are for and what your privacy policy promises:
 
-| Choice                 | How                                                                         | Gives                                                                                                                                                                     |
-| ---------------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Keep                   | Nothing to do.                                                              | Full rows for investigations; the id points at nothing once the user row is gone (or at the tombstone).                                                                   |
-| Pseudonymise           | On `account.deleted`, rewrite the user id on every row to `data.pseudonym`. | Rows still line up per account. Turning a pseudonym back into the id needs the server secret; support finds a deleted user's rows with `accounts.auditPseudonym(userId)`. |
-| Delete after retention | A daily job drops rows older than your retention period.                    | Nothing outlives the period, the deleted users' rows included.                                                                                                            |
+| Choice | How | Gives |
+| --- | --- | --- |
+| Keep | Nothing to do. | Full rows for investigations; the id points at nothing once the user row is gone (or at the tombstone). |
+| Pseudonymise | On `account.deleted`, rewrite the user id on every row to `data.pseudonym`. | Rows still line up per account. Turning a pseudonym back into the id needs the server secret; support finds a deleted user's rows with `accounts.auditPseudonym(userId)`. |
+| Delete after retention | A daily job drops rows older than your retention period. | Nothing outlives the period, the deleted users' rows included. |
 
 <Code code={auditTs} lang="ts" title="src/audit.ts" />
 

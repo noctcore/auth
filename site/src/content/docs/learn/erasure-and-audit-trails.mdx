@@ -62,11 +62,11 @@ A deletion the owner asks for needs a session that is live, signed in recently, 
 
 An audit trail exists to answer what happened to an account. An erasure exists so that the person is gone. The two pull in opposite directions, and the right balance depends on what the rows are for and what your privacy policy promises, so the package leaves the choice to the app and gives it the means for each:
 
-| Choice                 | The rows                                                                     | Fits                                                               |
-| ---------------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| Keep                   | Unchanged; the user id points at nothing once the row is gone.               | Fraud and security investigations that need the full history.      |
-| Pseudonymise           | The user id replaced by a keyed hash of it, which `account.deleted` carries. | Investigations that need rows grouped per account, without the id. |
-| Delete after retention | Dropped when they reach your retention period, like every other row.         | A policy that promises deletion within a fixed time.               |
+| Choice | The rows | Fits |
+| --- | --- | --- |
+| Keep | Unchanged; the user id points at nothing once the row is gone. | Fraud and security investigations that need the full history. |
+| Pseudonymise | The user id replaced by a keyed hash of it, which `account.deleted` carries. | Investigations that need rows grouped per account, without the id. |
+| Delete after retention | Dropped when they reach your retention period, like every other row. | A policy that promises deletion within a fixed time. |
 
 The pseudonym is a keyed hash, not a plain one: a plain hash of a user id can be recomputed by anyone who has the id, and so links the rows back to the person. Under a key derived from the server secret, only the app can compute it, for the one user a support ticket names.
 
@@ -84,15 +84,15 @@ Pilcrow's auth guide has no page on deleting an account, so there is nothing her
 
 <div class="nc-attacks">
 
-| Test                                                                                                                                           | Attack                                                                                           | Stopped by                                                                     |
-| ---------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------ |
-| [A222](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A222-deleting-an-account-without-fresh-proof.test.ts)            | Deleting an account from a stolen or forgotten session, without fresh proof or the second factor | `flows/account-deletion.ts`, `plugins/two-factor/hooks.ts`                     |
-| [A223](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A223-a-sign-in-racing-an-account-deletion.test.ts)               | A sign-in racing an account deletion, by support or by the owner                                 | `flows/account-deletion.ts`, `core/auth-core.ts`, `session/session-manager.ts` |
-| [A224](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A224-replaying-a-deletion-cancel-link.test.ts)                   | Replaying or stretching a deletion cancel link                                                   | `flows/account-deletion.ts`, `flows/accounts.ts`, `tokens/one-time-tokens.ts`  |
-| [A225](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A225-taking-the-address-of-an-account-pending-deletion.test.ts)  | Signing up with the address of an account pending deletion                                       | `flows/account-deletion.ts`, `flows/register.ts`                               |
-| [A226](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A226-deleting-the-last-admin-of-a-scope.test.ts)                 | Deleting the last admin of a scope, alone, two at once, or during a grace period                 | `plugins/membership/deletion.ts`, `flows/account-deletion.ts`                  |
-| [A227](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A227-a-session-surviving-a-deletion-that-failed-halfway.test.ts) | A session, link or sign-in surviving a deletion that failed halfway                              | `flows/account-deletion.ts`, `flows/session-validation.ts`                     |
-| [A228](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A228-accepting-the-invitation-of-a-deleted-inviter.test.ts)      | Accepting the invitation of a deleted inviter                                                    | `plugins/invitations/index.ts`, `plugins/invitations/accept.ts`                |
+| Test | Attack | Stopped by |
+| --- | --- | --- |
+| [A222](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A222-deleting-an-account-without-fresh-proof.test.ts) | Deleting an account from a stolen or forgotten session, without fresh proof or the second factor | `flows/account-deletion.ts`, `plugins/two-factor/hooks.ts` |
+| [A223](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A223-a-sign-in-racing-an-account-deletion.test.ts) | A sign-in racing an account deletion, by support or by the owner | `flows/account-deletion.ts`, `core/auth-core.ts`, `session/session-manager.ts` |
+| [A224](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A224-replaying-a-deletion-cancel-link.test.ts) | Replaying or stretching a deletion cancel link | `flows/account-deletion.ts`, `flows/accounts.ts`, `tokens/one-time-tokens.ts` |
+| [A225](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A225-taking-the-address-of-an-account-pending-deletion.test.ts) | Signing up with the address of an account pending deletion | `flows/account-deletion.ts`, `flows/register.ts` |
+| [A226](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A226-deleting-the-last-admin-of-a-scope.test.ts) | Deleting the last admin of a scope, alone, two at once, or during a grace period | `plugins/membership/deletion.ts`, `flows/account-deletion.ts` |
+| [A227](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A227-a-session-surviving-a-deletion-that-failed-halfway.test.ts) | A session, link or sign-in surviving a deletion that failed halfway | `flows/account-deletion.ts`, `flows/session-validation.ts` |
+| [A228](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A228-accepting-the-invitation-of-a-deleted-inviter.test.ts) | Accepting the invitation of a deleted inviter | `plugins/invitations/index.ts`, `plugins/invitations/accept.ts` |
 
 </div>
 
