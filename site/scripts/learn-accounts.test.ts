@@ -135,18 +135,11 @@ const keyPerIp = ruleDefault(KEY_OPTIONS, 'perIp');
 const keyPerKey = ruleDefault(KEY_OPTIONS, 'perKey');
 const keyPerUser = ruleDefault(KEY_OPTIONS, 'perUser');
 const keyMaxPerUser = num(KEY_OPTIONS, /options\.maxPerUser \?\? (\d+)/u);
-const keyRevokeWith = [
-  ...read(KEY_OPTIONS, /export const DEFAULT_REVOKE_WITH_SESSIONS[^=]*= \[([^\]]+)\]/u).matchAll(
-    /'([\w-]+)'/gu,
-  ),
-].map((m) => m[1] ?? '');
-const keyPrefix = /const PREFIX = \/\^\[a-z\]\[a-z0-9\]\{(\d+),(\d+)\}\$\/u;/u.exec(
-  source(KEY_OPTIONS),
+const keyRevokeWith = [...read(KEY_OPTIONS, /export const DEFAULT_REVOKE_WITH_SESSIONS[^=]*= \[([^\]]+)\]/u).matchAll(/'([\w-]+)'/gu)].map(
+  (m) => m[1] ?? '',
 );
-const keyIdBytes = num(
-  'auth/src/plugins/api-keys/format.ts',
-  /export const KEY_ID_BYTES = (\d+);/u,
-);
+const keyPrefix = /const PREFIX = \/\^\[a-z\]\[a-z0-9\]\{(\d+),(\d+)\}\$\/u;/u.exec(source(KEY_OPTIONS));
+const keyIdBytes = num('auth/src/plugins/api-keys/format.ts', /export const KEY_ID_BYTES = (\d+);/u);
 
 const DEVICE_OPTIONS = 'auth/src/plugins/device-code/options.ts';
 const DEVICE_CODES = 'auth/src/plugins/device-code/codes.ts';
@@ -155,9 +148,7 @@ const deviceInterval = read(DEVICE_OPTIONS, /options\.interval, '(\w+)'\)/u);
 const deviceMaxTtlMs = lifetime(DEVICE_OPTIONS, 'MAX_TTL_MS');
 const deviceSlowStepMs = lifetime(DEVICE_OPTIONS, 'SLOW_DOWN_STEP_MS');
 const deviceMaxSlowDowns = num(DEVICE_OPTIONS, /export const MAX_SLOW_DOWNS = (\d+);/u);
-const deviceIntervalBounds = /intervalMs < ([\d_]+) \|\| intervalMs > ([\d_]+)/u.exec(
-  source(DEVICE_OPTIONS),
-);
+const deviceIntervalBounds = /intervalMs < ([\d_]+) \|\| intervalMs > ([\d_]+)/u.exec(source(DEVICE_OPTIONS));
 const deviceStarts = ruleDefault(DEVICE_OPTIONS, 'startsPerIp');
 const deviceApprovalsUser = ruleDefault(DEVICE_OPTIONS, 'approvalsPerUser');
 const deviceApprovalsIp = ruleDefault(DEVICE_OPTIONS, 'approvalsPerIp');
@@ -169,21 +160,17 @@ const userCodeBits = userCodeLength * Math.log2(userCodeAlphabet.length);
 // anyone compare (every one a guess, at worst), against 1000 logins live at
 // every moment.
 const deviceSitePerDay = deviceApprovalsSite.limit * (DAY / ms(deviceApprovalsSite.window));
-const deviceDayOdds =
-  Math.round(userCodeAlphabet.length ** userCodeLength / (deviceSitePerDay * 1000) / 1000) * 1000;
-const deviceYearOdds =
-  Math.round(userCodeAlphabet.length ** userCodeLength / (deviceSitePerDay * 365 * 1000) / 10) * 10;
+const deviceDayOdds = Math.round(userCodeAlphabet.length ** userCodeLength / (deviceSitePerDay * 1000) / 1000) * 1000;
+const deviceYearOdds = Math.round(userCodeAlphabet.length ** userCodeLength / (deviceSitePerDay * 365 * 1000) / 10) * 10;
 
 const ARGON2 = 'auth/src/password/argon2.ts';
-const argon2 =
-  /export const DEFAULT_ARGON2ID = \{ memoryCost: ([\d_]+), timeCost: (\d+), parallelism: (\d+) \}/u.exec(
-    source(ARGON2),
-  );
+const argon2 = /export const DEFAULT_ARGON2ID = \{ memoryCost: ([\d_]+), timeCost: (\d+), parallelism: (\d+) \}/u.exec(
+  source(ARGON2),
+);
 const argon2Mib = Number(argon2?.[1]?.replaceAll('_', '')) / 1024;
-const policy =
-  /DEFAULT_PASSWORD_POLICY: PasswordPolicy = \{ minLength: (\d+), maxLength: (\d+) \}/u.exec(
-    source('auth/src/password/policy.ts'),
-  );
+const policy = /DEFAULT_PASSWORD_POLICY: PasswordPolicy = \{ minLength: (\d+), maxLength: (\d+) \}/u.exec(
+  source('auth/src/password/policy.ts'),
+);
 
 const SESSION = 'auth/src/session/session-manager.ts';
 const touchInterval = read(SESSION, /options\.touchInterval,\s*'(\w+)'/u);
@@ -343,9 +330,7 @@ describe('Learn account code samples and diagrams', () => {
   });
 
   it('writes out the email change defaults resolve-settings.ts uses', () => {
-    expect<string>(emailChange.kind).toBe(
-      read(SETTINGS, /config\.emailChange\?\.kind \?\? '(\w+)'/u),
-    );
+    expect<string>(emailChange.kind).toBe(read(SETTINGS, /config\.emailChange\?\.kind \?\? '(\w+)'/u));
     expect(ms(emailChange.ttl)).toBe(ms(changeTtl));
     expect(emailChange.digits).toBe(changeDigits);
     expect(emailChange.maxAttempts).toBe(changeAttempts);
