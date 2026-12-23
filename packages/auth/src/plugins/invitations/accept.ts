@@ -309,13 +309,15 @@ async function spend(
 
   // A deleted inviter neither, whatever `recheckInviter` says: the erasure
   // deletes its invitations, and this covers one sent while it ran.
-  if (!(await r.core.users.findById(invitation.inviterId))) {
+  const inviter = await r.core.users.findById(invitation.inviterId);
+
+  if (!inviter) {
     await r.store.revoke(invitation.scope, invitation.id);
 
     return refused(r, 'invalid_token', 'inviter_deleted', userId, meta);
   }
 
-  if (r.settings.recheckInviter && !(await inviterStillAllowed(r, invitation))) {
+  if (r.settings.recheckInviter && !(await inviterStillAllowed(r, invitation, inviter))) {
     await r.store.revoke(invitation.scope, invitation.id);
 
     return refused(r, 'invalid_token', 'inviter_not_allowed', userId, meta);
@@ -329,11 +331,11 @@ async function spend(
   return ok(consumed);
 }
 
-async function inviterStillAllowed(r: Runtime, invitation: StoredInvitation): Promise<boolean> {
-  const inviter = await r.core.users.findById(invitation.inviterId);
-
-  if (!inviter) return false;
-
+async function inviterStillAllowed(
+  r: Runtime,
+  invitation: StoredInvitation,
+  inviter: AuthUser,
+): Promise<boolean> {
   return allowed(r, {
     user: inviter,
     scope: invitation.scope,
