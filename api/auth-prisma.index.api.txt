@@ -78,6 +78,7 @@ PrismaInvitationStore [class]
     (new) (delegates: PrismaInvitationDelegates): PrismaInvitationStore
     consume(hash: string): Promise<StoredInvitation | null>
     create(invitation: StoredInvitation, now: number): Promise<boolean>
+    deleteByEmail(email: string): Promise<void>
     deleteByInviter(inviterId: string, scope?: string): Promise<void>
     findByHash(hash: string): Promise<StoredInvitation | null>
     listByScope(scope: string, now: number): Promise<StoredInvitation[]>
@@ -92,6 +93,7 @@ PrismaMembershipStore [class]
     addMember(member: StoredMember): Promise<boolean>
     changeRole(input: { readonly scope: string; readonly userId: string; readonly from: string; readonly to: string; readonly adminRoles: readonly string[]; }): Promise<MemberWrite>
     findMember(scope: string, userId: string): Promise<StoredMember | null>
+    listByUser(userId: string): Promise<StoredMember[]>
     listMembers(scope: string): Promise<StoredMember[]>
     private commit
     private guarded
@@ -174,22 +176,26 @@ PrismaTwoFactorStore [class]
 PrismaUserDelegate [interface]
     create(args: any): PromiseLike<any>
     createManyAndReturn?(args: any): PromiseLike<any[]>
+    deleteMany?(args: any): PromiseLike<{ count: number; }>
     findFirst(args: any): PromiseLike<any>
     updateMany(args: any): PromiseLike<{ count: number; }>
 PrismaUserStore [class]<U extends AuthUser = AuthUser>
     (new) <U extends AuthUser = AuthUser>(options: PrismaUserStoreOptions<U>): PrismaUserStore<U>
     changeEmail(id: string, change: { readonly from: NormalizedEmail; readonly to: NormalizedEmail; readonly clearPassword?: boolean; }): Promise<EmailChangeResult>
     create(input: { email: NormalizedEmail; passwordHash: string | null; }): Promise<U | null>
+    deleteUser(id: string, options?: DeleteUserOptions): Promise<DeleteUserResult>
     findById(id: string): Promise<U | null>
     findCredentialByEmail(email: NormalizedEmail): Promise<WithPasswordHash<U> | null>
     findCredentialById(id: string): Promise<WithPasswordHash<U> | null>
     markEmailVerified(id: string, email: NormalizedEmail): Promise<boolean>
     private bulkInsert
     private clearDisabled
+    private clearedDisabled
     private exists
     private guardedUpdate
     private live
     private readDisabled
+    private readonly disabledColumns
     private readonly f
     private readonly options
     private readonly selectUser

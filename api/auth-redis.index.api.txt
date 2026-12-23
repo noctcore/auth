@@ -39,6 +39,7 @@ RedisInvitationStore [class]
     (new) (redis: Redis, options?: Pick<RedisStoreOptions, "prefix">): RedisInvitationStore
     consume(hash: string): Promise<StoredInvitation | null>
     create(invitation: StoredInvitation, now: number): Promise<boolean>
+    deleteByEmail(email: string): Promise<void>
     deleteByInviter(inviterId: string, scope?: string): Promise<void>
     findByHash(hash: string): Promise<StoredInvitation | null>
     listByScope(scope: string, now: number): Promise<StoredInvitation[]>
@@ -52,6 +53,7 @@ RedisMembershipStore [class]
     addMember(member: StoredMember): Promise<boolean>
     changeRole(input: { readonly scope: string; readonly userId: string; readonly from: string; readonly to: string; readonly adminRoles: readonly string[]; }): Promise<MemberWrite>
     findMember(scope: string, userId: string): Promise<StoredMember | null>
+    listByUser(userId: string): Promise<StoredMember[]>
     listMembers(scope: string): Promise<StoredMember[]>
     private key
     private readonly prefix
