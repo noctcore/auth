@@ -1,0 +1,526 @@
+// The answers an account deletion meets less often: malformed scope
+// decisions, a store that answers `missing` or refuses a write midway, a
+// request racing another tab or support, the job of an app that has since
+// turned the grace period off, the cancel door's rate limit, and the
+// membership plugin's decisions when the scope changes during the erasure.
+import { describe, expect, it } from 'vitest';
+
+import { AccountStepError, AuthConfigError, type AccountDeletionJob } from '../../src';
+import { DISABLED_REASON } from '../../src/core/hooks';
+import { TOKEN_PURPOSE } from '../../src/crypto/purposes';
+import { membership } from '../../src/plugins/membership';
+import { MAX_VIEW_DEPTH } from '../../src/shared/frozen';
+import { MemoryMembershipStore } from '../../src/testing';
+import { membershipApp, SCOPE } from '../membership/setup';
+import { cancelToken, graceApp, graceConfig } from './deletion-setup';
+import { meta, setup } from './setup';
+
+const ACTOR = 'support-7';
+
+/** Plain data nested one level deeper than a frozen view copies. */
+function tooDeep(): Record<string, unknown> {
+  const root: Record<string, unknown> = {};
+  let level = root;
+
+  for (let depth = 0; depth <= MAX_VIEW_DEPTH; depth++) {
+    const next: Record<string, unknown> = {};
+
+    level['next'] = next;
+    level = next;
+  }
+
+  return root;
+}
+
+describe('scope decisions an app passes', () => {
+  it('refuses scopes that are not an object of decisions, or too many of them', async () => {
+    const t = setup();
+    const { session } = await t.signedInUser();
+
+    const many = Object.fromEntries(
+      Array.from({ length: 1001 }, (_, i) => [`org_${i}`, { action: 'delete-scope' }]),
+    );
+
+    for (const scopes of ['org_1', ['org_1'], null, many, { org_1: 'delete-scope' }])
+      await expect(
+        t.auth.accounts.delete({ userId: session.userId, actor: ACTOR, scopes: scopes as never }),
+      ).rejects.toThrow(AuthConfigError);
+
+    expect((await t.auth.accounts.status(session.userId)).disabled).toBe(false);
+  });
+
+  it('the job of a grace period carries the decisions as plain data, and carries them out', async () => {
+    const jobs: AccountDeletionJob[] = [];
+    const t = membershipApp({}, graceConfig(jobs));
+    const owner = await t.member('owner');
+    const heir = await t.member('member');
+    const scopes = { [SCOPE]: { action: 'transfer' as const, to: heir.userId } };
+
+    expect(
+      (await t.auth.accounts.requestDeletion({ session: owner.session, scopes, meta: meta() })).ok,
+    ).toBe(true);
+
+    expect(jobs).toEqual([
+      { userId: owner.userId, deleteAt: expect.any(Number) as number, scopes },
+    ]);
+
+    t.clock.advance(7 * 24 * 3_600_000);
+
+    expect(await t.auth.jobs.processAccountDeletion(jobs[0] as AccountDeletionJob)).toEqual({
+      result: 'deleted',
+    });
+
+    expect(await t.store.findMember(SCOPE, heir.userId)).toMatchObject({ role: 'owner' });
+  });
+
+  it('a request with a grace period refuses the last admin before anything is written', async () => {
+    const jobs: AccountDeletionJob[] = [];
+    const t = membershipApp({}, graceConfig(jobs));
+    const owner = await t.member('owner');
+
+    expect(
+      await t.auth.accounts.requestDeletion({ session: owner.session, meta: meta() }),
+    ).toMatchObject({ ok: false, code: 'last_admin', reason: 'sole_admin_of_scope' });
+
+    expect(jobs).toEqual([]);
+    expect((await t.auth.accounts.status(owner.userId)).disabled).toBe(false);
+    expect(await t.sessionOf(owner.token)).not.toBeNull();
+  });
+});
+
+describe('a store that answers missing midway', () => {
+  it('a user gone between the read and the state write answers missing, writing nothing else', async () => {
+    const t = setup();
+    const { token, session } = await t.signedInUser();
+
+    t.stores.users.disableAccount = async () => 'missing';
+
+    expect(await t.auth.accounts.delete({ userId: session.userId, actor: ACTOR })).toEqual({
+      result: 'missing',
+    });
+
+    expect(await t.sessionOf(token)).not.toBeNull();
+    expect(t.audit.types()).not.toContain('account.deletion_started');
+  });
+
+  it('a row another erasure deleted first answers missing, with no second end row', async () => {
+    const t = setup();
+    const { session } = await t.signedInUser();
+
+    t.stores.users.deleteUser = async () => 'missing';
+
+    expect(await t.auth.accounts.delete({ userId: session.userId, actor: ACTOR })).toEqual({
+      result: 'missing',
+    });
+
+    expect(t.audit.types()).toContain('account.deletion_started');
+    expect(t.audit.types()).not.toContain('account.deleted');
+  });
+});
+
+describe('requestDeletion with a user or session it cannot hand to the hooks', () => {
+  it('refuses a user nested too deep, with its audit row, and writes nothing', async () => {
+    const t = setup();
+    const { token, session } = await t.signedInUser();
+    const findById = t.stores.users.findById.bind(t.stores.users);
+
+    t.stores.users.findById = async (id) => {
+      const user = await findById(id);
+
+      return user && { ...user, profile: tooDeep() };
+    };
+
+    expect(await t.auth.accounts.requestDeletion({ session, meta: meta() })).toMatchObject({
+      ok: false,
+      code: 'forbidden',
+    });
+
+    expect(t.audit.events.find((e) => e.type === 'account.deletion_refused')).toMatchObject({
+      userId: session.userId,
+    });
+
+    expect(await t.sessionOf(token)).not.toBeNull();
+  });
+
+  it('refuses a session nested too deep, with its audit row, and writes nothing', async () => {
+    const t = setup();
+    const { token, session } = await t.signedInUser();
+    const get = t.stores.sessions.get.bind(t.stores.sessions);
+
+    t.stores.sessions.get = async (id) => {
+      const stored = await get(id);
+
+      return stored && { ...stored, extra: tooDeep() };
+    };
+
+    expect(await t.auth.accounts.requestDeletion({ session, meta: meta() })).toMatchObject({
+      ok: false,
+      code: 'forbidden',
+      reason: expect.stringMatching(/^session_/u) as string,
+    });
+
+    t.stores.sessions.get = get;
+    expect(await t.sessionOf(token)).not.toBeNull();
+    expect((await t.auth.accounts.status(session.userId)).disabled).toBe(false);
+  });
+});
+
+describe('requestDeletion with a grace period racing another write', () => {
+  it('a state write that fails throws step state, and the link it issued opens nothing', async () => {
+    const t = graceApp();
+    const { token, session } = await t.signedInUser();
+
+    t.stores.users.disableAccount = async () => {
+      throw new Error('users down');
+    };
+
+    const failed = await t.auth.accounts
+      .requestDeletion({ session, meta: meta() })
+      .catch((error: unknown) => error);
+
+    expect(failed).toBeInstanceOf(AccountStepError);
+    expect((failed as AccountStepError).step).toBe('state');
+    expect(await t.sessionOf(token)).not.toBeNull();
+    expect(t.mailer.last('account-deletion-requested')).toBeUndefined();
+  });
+
+  it('a request of another tab that closed it first: this mail goes out', async () => {
+    const t = graceApp();
+    const { session } = await t.signedInUser();
+    const disableAccount = t.stores.users.disableAccount.bind(t.stores.users);
+
+    // The other tab's request lands between this one's link and its state write.
+    t.stores.users.disableAccount = async (userId, state) => {
+      await disableAccount(userId, state);
+
+      return 'already';
+    };
+
+    const requested = await t.auth.accounts.requestDeletion({ session, meta: meta() });
+
+    expect(requested).toMatchObject({
+      ok: true,
+      value: { deleteAt: expect.any(Number) as number },
+    });
+
+    expect(cancelToken(t)).not.toBe('');
+
+    expect(
+      await t.auth.accounts.inspectDeletionCancel({ token: cancelToken(t), meta: meta() }),
+    ).toMatchObject({ ok: true });
+  });
+
+  it('support closed it first: the link is voided and the request answers session_expired', async () => {
+    const t = graceApp();
+    const { session } = await t.signedInUser();
+    const disableAccount = t.stores.users.disableAccount.bind(t.stores.users);
+
+    t.stores.users.disableAccount = async (userId) => {
+      await disableAccount(userId, { disabledAt: t.clock.now(), reason: 'fraud', actor: ACTOR });
+
+      return 'already';
+    };
+
+    expect(await t.auth.accounts.requestDeletion({ session, meta: meta() })).toMatchObject({
+      ok: false,
+      code: 'session_expired',
+      reason: DISABLED_REASON,
+    });
+
+    expect(
+      await t.stores.tokens.findByUser(TOKEN_PURPOSE.accountDeletionCancel, session.userId),
+    ).toBeNull();
+
+    expect(t.mailer.last('account-deletion-requested')).toBeUndefined();
+    expect((await t.stores.users.findDisabled(session.userId))?.reason).toBe('fraud');
+  });
+
+  it('a user deleted meanwhile: the link is voided and the request answers a deletion', async () => {
+    const t = graceApp();
+    const { session } = await t.signedInUser();
+
+    t.stores.users.disableAccount = async () => 'missing';
+
+    expect(await t.auth.accounts.requestDeletion({ session, meta: meta() })).toEqual({
+      ok: true,
+      value: { deleteAt: null },
+    });
+
+    expect(
+      await t.stores.tokens.findByUser(TOKEN_PURPOSE.accountDeletionCancel, session.userId),
+    ).toBeNull();
+
+    expect(t.mailer.last('account-deletion-requested')).toBeUndefined();
+  });
+});
+
+describe('the cancel link and the job at their edges', () => {
+  it('the job of an app that turned the grace period off erases a pending deletion at once', async () => {
+    const t = setup();
+    const { session } = await t.signedInUser();
+
+    await t.stores.users.disableAccount(session.userId, {
+      disabledAt: t.clock.now(),
+      reason: 'deletion_requested',
+      actor: 'self',
+    });
+
+    expect(
+      await t.auth.jobs.processAccountDeletion({
+        userId: session.userId,
+        deleteAt: t.clock.now(),
+      }),
+    ).toEqual({ result: 'deleted' });
+  });
+
+  it('opening and spending the link are rate limited per IP', async () => {
+    const t = graceApp();
+
+    const answers = [];
+
+    for (let i = 0; i < 11; i++)
+      answers.push(await t.auth.accounts.inspectDeletionCancel({ token: 'x', meta: meta() }));
+
+    expect(answers.at(-1)).toMatchObject({ ok: false, code: 'rate_limited' });
+
+    expect(await t.auth.accounts.cancelDeletion({ token: 'x', meta: meta() })).toMatchObject({
+      ok: false,
+      code: 'rate_limited',
+    });
+  });
+
+  it('an erasure that began between the redeem and the open leaves nothing to open', async () => {
+    const t = graceApp();
+    const { session } = await t.signedInUser();
+
+    await t.auth.accounts.requestDeletion({ session, meta: meta() });
+
+    t.stores.users.enableAccount = async () => 'missing';
+
+    expect(
+      await t.auth.accounts.cancelDeletion({ token: cancelToken(t), meta: meta() }),
+    ).toMatchObject({ ok: false, code: 'invalid_token', reason: 'deletion_not_pending' });
+
+    expect(t.audit.types()).not.toContain('account.deletion_cancelled');
+  });
+});
+
+describe('the membership plugin when the scope changes during the erasure', () => {
+  it('a transfer to someone who already holds an admin role changes no role', async () => {
+    const t = membershipApp();
+    const owner = await t.member('owner');
+    const admin = await t.member('admin');
+
+    expect(
+      await t.auth.accounts.delete({
+        userId: owner.userId,
+        actor: ACTOR,
+        scopes: { [SCOPE]: { action: 'transfer', to: admin.userId } },
+      }),
+    ).toEqual({ result: 'deleted' });
+
+    expect(await t.store.findMember(SCOPE, admin.userId)).toMatchObject({ role: 'admin' });
+    expect(t.audit.types()).not.toContain('membership.role_changed');
+  });
+
+  it('an heir who left after the plan stops the erasure before the user row', async () => {
+    const t = membershipApp();
+    const owner = await t.member('owner');
+    const heir = await t.member('member');
+    const listByUser = t.store.listByUser.bind(t.store);
+    let reads = 0;
+
+    // The plan reads the memberships first; the heir leaves before the removal reads them.
+    t.store.listByUser = async (userId) => {
+      if (++reads === 2)
+        await t.store.removeMember({
+          scope: SCOPE,
+          userId: heir.userId,
+          from: 'member',
+          adminRoles: [],
+        });
+
+      return listByUser(userId);
+    };
+
+    const failed = await t.auth.accounts
+      .delete({
+        userId: owner.userId,
+        actor: ACTOR,
+        scopes: { [SCOPE]: { action: 'transfer', to: heir.userId } },
+      })
+      .catch((error: unknown) => error);
+
+    expect((failed as AccountStepError).failedSteps).toEqual(['hooks']);
+    expect(await t.stores.users.findById(owner.userId)).not.toBeNull();
+    expect(await t.store.findMember(SCOPE, owner.userId)).toMatchObject({ role: 'owner' });
+  });
+
+  it('a role change the store refuses during a transfer stops the erasure', async () => {
+    const t = membershipApp();
+    const owner = await t.member('owner');
+    const heir = await t.member('member');
+
+    t.store.changeRole = async () => 'stale';
+
+    const failed = await t.auth.accounts
+      .delete({
+        userId: owner.userId,
+        actor: ACTOR,
+        scopes: { [SCOPE]: { action: 'transfer', to: heir.userId } },
+      })
+      .catch((error: unknown) => error);
+
+    expect((failed as AccountStepError).failedSteps).toEqual(['hooks']);
+
+    expect(((failed as AccountStepError).cause as Error).message).toMatch(
+      /transfer.*refused \(stale\)/u,
+    );
+
+    expect(await t.store.findMember(SCOPE, owner.userId)).toMatchObject({ role: 'owner' });
+  });
+
+  it('a membership removed meanwhile is skipped, and a role changed meanwhile is read again', async () => {
+    const t = membershipApp();
+
+    await t.member('owner');
+    await t.member('owner', 'org_2');
+    const member = await t.member('member');
+
+    await t.store.addMember({ scope: 'org_2', userId: member.userId, role: 'viewer' });
+
+    const removeMember = t.store.removeMember.bind(t.store);
+    const answers: string[] = ['missing', 'stale'];
+
+    t.store.removeMember = async (input) => {
+      const scripted = answers.shift();
+
+      if (scripted === 'missing') {
+        await removeMember(input);
+
+        return 'missing';
+      }
+
+      if (scripted === 'stale') return 'stale';
+
+      return removeMember(input);
+    };
+
+    expect(await t.auth.accounts.delete({ userId: member.userId, actor: ACTOR })).toEqual({
+      result: 'deleted',
+    });
+
+    expect(await t.store.listByUser(member.userId)).toEqual([]);
+
+    // Only the removal this erasure made writes its row.
+    expect(
+      t.audit.events.filter((e) => e.type === 'membership.removed').map((e) => e.data?.['scope']),
+    ).toEqual(['org_2']);
+  });
+
+  it('a role that keeps changing stops the erasure after three reads', async () => {
+    const t = membershipApp();
+
+    await t.member('owner');
+    const member = await t.member('member');
+    let tries = 0;
+
+    t.store.removeMember = async () => {
+      tries++;
+
+      return 'stale';
+    };
+
+    const failed = await t.auth.accounts
+      .delete({ userId: member.userId, actor: ACTOR })
+      .catch((error: unknown) => error);
+
+    expect((failed as AccountStepError).failedSteps).toEqual(['hooks']);
+    expect(tries).toBe(3);
+  });
+
+  it('delete-scope skips a member who left meanwhile and stops on a role that changed', async () => {
+    const t = membershipApp();
+    const owner = await t.member('owner');
+    const left = await t.member('member');
+    const removeMember = t.store.removeMember.bind(t.store);
+
+    t.store.removeMember = async (input) => {
+      if (input.userId === left.userId) {
+        await removeMember(input);
+
+        return 'missing';
+      }
+
+      return removeMember(input);
+    };
+
+    expect(
+      await t.auth.accounts.delete({
+        userId: owner.userId,
+        actor: ACTOR,
+        scopes: { [SCOPE]: { action: 'delete-scope' } },
+      }),
+    ).toEqual({ result: 'deleted' });
+
+    expect(
+      t.audit.events.filter((e) => e.type === 'membership.removed').map((e) => e.data?.['target']),
+    ).toEqual([owner.userId]);
+
+    const u = membershipApp();
+    const second = await u.member('owner');
+
+    await u.member('member');
+    u.store.removeMember = async () => 'stale';
+
+    const failed = await u.auth.accounts
+      .delete({
+        userId: second.userId,
+        actor: ACTOR,
+        scopes: { [SCOPE]: { action: 'delete-scope' } },
+      })
+      .catch((error: unknown) => error);
+
+    expect((failed as AccountStepError).failedSteps).toEqual(['hooks']);
+    expect(await u.stores.users.findById(second.userId)).not.toBeNull();
+  });
+
+  it('a plugin whose hooks run before createAuth bound it refuses as a config error', async () => {
+    const plugin = membership({ store: new MemoryMembershipStore(), adminRoles: ['owner'] });
+
+    // The membership plugin registers one hook here, not a list.
+    const hook = plugin.hooks?.beforeAccountDeletion as (context: {
+      userId: string;
+      scopes: ReadonlyMap<string, never>;
+    }) => unknown;
+
+    const plan = async () => {
+      await hook({ userId: 'u', scopes: new Map<string, never>() });
+    };
+
+    await expect(plan()).rejects.toThrow(AuthConfigError);
+  });
+});
+
+describe('the membership plugin when a membership goes during its removal', () => {
+  it('a removal that met a changed role and then finds the membership gone is done', async () => {
+    const t = membershipApp();
+
+    await t.member('owner');
+    const member = await t.member('member');
+    const removeMember = t.store.removeMember.bind(t.store);
+
+    // Removed by someone else right as this erasure met a stale role.
+    t.store.removeMember = async (input) => {
+      await removeMember(input);
+
+      return 'stale';
+    };
+
+    expect(await t.auth.accounts.delete({ userId: member.userId, actor: ACTOR })).toEqual({
+      result: 'deleted',
+    });
+
+    expect(await t.store.findMember(SCOPE, member.userId)).toBeNull();
+  });
+});
