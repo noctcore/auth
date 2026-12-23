@@ -1,12 +1,15 @@
 // auth.accounts.delete, requestDeletion, the cancel link and the deletion
 // job: what each erases, answers and audits, the order of the steps and a
 // repeat after a failed one, the grace period, and the config checks.
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { AccountStepError, AuthConfigError, type AccountDeletionJob } from '../../src';
+import { DISABLED_REASON } from '../../src/core/hooks';
 import { KEYED_HASH_PURPOSE, TOKEN_PURPOSE } from '../../src/crypto/purposes';
+import type { Logger } from '../../src/ports/logger';
 import { cancelToken, graceApp } from './deletion-setup';
-import { meta, PASSWORD, setup } from './setup';
+import { changed } from './email-change-support';
+import { meta, PASSWORD, settled, setup } from './setup';
 
 const ACTOR = 'support-7';
 
@@ -599,4 +602,163 @@ describe('the deletion config', () => {
     expect(grace({}, { cancelAccountDeletion: 'url' })).toThrow(AuthConfigError);
     expect(grace({ ...ok, gracePeriod: '1h' }, url)).not.toThrow();
   });
+});
+
+describe('accounts.delete and what an email change or a resend leaves', () => {
+  it('deletes a revert link and the hold on the old address', async () => {
+    const t = setup();
+    const { session } = await t.signedInUser();
+    const userId = session.userId;
+    const after = await changed(t, session, 'ada@new.example');
+
+    expect(after.revert).not.toBe('');
+    expect(await t.auth.isAddressHeld('ada@example.com')).toBe(true);
+
+    await t.auth.accounts.delete({ userId, actor: ACTOR });
+
+    expect(await t.stores.tokens.findByUser(TOKEN_PURPOSE.emailRevert, userId)).toBeNull();
+    expect(await t.stores.tokens.findByUser(TOKEN_PURPOSE.emailReserved, userId)).toBeNull();
+    expect(await t.auth.isAddressHeld('ada@example.com')).toBe(false);
+
+    expect(await t.auth.revertEmailChange({ token: after.revert, meta: meta() })).toMatchObject({
+      ok: false,
+      code: 'invalid_token',
+    });
+
+    expect(
+      (await t.auth.register({ email: 'ada@example.com', password: PASSWORD, meta: meta() })).ok,
+    ).toBe(true);
+  });
+
+  it('a resend asked for without a session mails nothing to an account pending deletion', async () => {
+    const t = graceApp();
+    const { session } = await t.signedInUser();
+
+    const verifyMails = () => t.mailer.sent.filter((mail) => mail.type === 'verify-email').length;
+
+    expect((await t.auth.accounts.requestDeletion({ session, meta: meta() })).ok).toBe(true);
+    await settled();
+
+    const before = verifyMails();
+
+    await t.auth.resendEmailVerification({ email: 'ada@example.com', meta: meta() });
+    await settled();
+
+    expect(verifyMails()).toBe(before);
+
+    expect(
+      t.audit.events.find((e) => e.type === 'email.verification_request_ignored'),
+    ).toMatchObject({ userId: session.userId, reason: DISABLED_REASON });
+  });
+});
+
+describe('accounts.delete with a logger that fails', () => {
+  const unhandled = vi.fn();
+
+  afterEach(() => {
+    process.off('unhandledRejection', unhandled);
+    unhandled.mockClear();
+  });
+
+  const failures: [string, () => void][] = [
+    [
+      'throws',
+      () => {
+        throw new Error('logger down');
+      },
+    ],
+    ['rejects', (() => Promise.reject(new Error('logger down'))) as () => void],
+  ];
+
+  /** A logger that keeps the messages it was told, then fails. */
+  function failingLogger(fail: () => void) {
+    const lines: string[] = [];
+
+    const log: Logger['error'] = (message) => {
+      lines.push(message);
+
+      return fail();
+    };
+
+    return { logger: { warn: log, error: log }, lines };
+  }
+
+  it.each(failures)(
+    'a failed step still throws AccountStepError and a repeat finishes (the logger %s)',
+    async (_how, fail) => {
+      process.on('unhandledRejection', unhandled);
+
+      const { logger, lines } = failingLogger(fail);
+      let down = true;
+
+      const t = setup({
+        logger,
+        audit: {
+          emit: async () => {
+            if (down) throw new Error('audit down');
+          },
+        },
+        hooks: {
+          onAccountDeleted: () => {
+            if (down) throw new Error('app store down');
+          },
+        },
+      });
+
+      const { session } = await t.signedInUser();
+      const userId = session.userId;
+
+      const failed = await t.auth.accounts
+        .delete({ userId, actor: ACTOR })
+        .catch((error: unknown) => error);
+
+      await settled();
+      expect(unhandled).not.toHaveBeenCalled();
+      expect(failed).toBeInstanceOf(AccountStepError);
+      expect((failed as AccountStepError).failedSteps).toEqual(['hooks']);
+      expect(lines).toContain('An account step failed; call again to finish');
+      expect(lines).toContain('Audit sink failed');
+
+      down = false;
+
+      expect(await t.auth.accounts.delete({ userId, actor: ACTOR })).toEqual({
+        result: 'deleted',
+      });
+    },
+  );
+
+  it.each(failures)(
+    'a cancel URL builder that throws fails the request without the token (the logger %s)',
+    async (_how, fail) => {
+      process.on('unhandledRejection', unhandled);
+
+      const { logger } = failingLogger(fail);
+
+      const t = graceApp({
+        logger,
+        urls: {
+          resetPassword: (token) => `https://app.example/reset#${token}`,
+          verifyEmail: (token) => `https://app.example/verify#${token}`,
+          confirmEmailChange: (token) => `https://app.example/email/confirm#${token}`,
+          revertEmailChange: (token) => `https://app.example/email/revert#${token}`,
+          cancelAccountDeletion: (token) => {
+            throw new Error(`cannot build ${token}`);
+          },
+        },
+      });
+
+      const { session } = await t.signedInUser();
+
+      const thrown = await t.auth.accounts
+        .requestDeletion({ session, meta: meta() })
+        .catch((error: unknown) => error as Error);
+
+      await settled();
+      expect(unhandled).not.toHaveBeenCalled();
+
+      expect((thrown as Error).message).toBe(
+        'urls.cancelAccountDeletion threw; the deletion was not requested',
+      );
+    },
+  );
 });
