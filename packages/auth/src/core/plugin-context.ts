@@ -238,7 +238,11 @@ export interface PluginContext<U extends AuthUser, A> {
    * live (unexpired, not idle, current epoch) and still the same user's, and
    * `disabled_account` when `auth.accounts.disable` closed the account (a
    * session its revocation missed, or a request that read the session before
-   * it). With `fresh: true` it then refuses as `requireFreshAuth` does.
+   * it), and `deleted_account` when the user is no longer live (deleted, a
+   * tombstone, or a row removed outside the flows); both only on a user store
+   * with the disabled state, which it reads in one call (`findAccountState`)
+   * or two in parallel. With `fresh: true` it then refuses as
+   * `requireFreshAuth` does.
    * Writes nothing, and no audit row: the refusal is yours to record. A
    * request that read the account as open before the disabled state was
    * written can still write after it; a write a disable must not survive

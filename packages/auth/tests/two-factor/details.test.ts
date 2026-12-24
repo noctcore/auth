@@ -222,7 +222,7 @@ describe('audit rows', () => {
     expect(secret).toBeTruthy();
   });
 
-  it('answers user_missing for a session whose user is gone, in every flow that looks the user up', async () => {
+  it('refuses a session whose user is gone in every flow: user_missing, or deleted_account at the acting session', async () => {
     const t = twoFactorApp();
     const { session, userId } = await t.enrolled();
     const grace = await t.signedIn('grace@example.com');
@@ -234,6 +234,20 @@ describe('audit rows', () => {
       code: 'session_expired',
       reason: 'user_missing',
     });
+
+    // Status reads the acting session, which refuses a user that is gone.
+    expect(await t.auth.twoFactor.status(session)).toMatchObject({
+      code: 'session_expired',
+      reason: 'deleted_account',
+    });
+
+    expect(await t.auth.twoFactor.enroll({ session: grace.session, meta: meta() })).toMatchObject({
+      code: 'session_expired',
+      reason: 'deleted_account',
+    });
+
+    // A user gone between the acting session's read and the flow's own: user_missing.
+    t.stores.users.findAccountState = async () => ({ disabled: null });
 
     expect(await t.auth.twoFactor.status(session)).toMatchObject({
       code: 'session_expired',

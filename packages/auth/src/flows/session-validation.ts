@@ -7,6 +7,7 @@
 import type { FlowSettings } from './settings';
 import type { AuthCore } from '../core/auth-core';
 import {
+  DELETED_REASON,
   DISABLED_REASON,
   firstRefusal,
   refuse,
@@ -33,14 +34,18 @@ export async function validateRequest<U extends AuthUser, A>(
       result.reason === 'expired' ? 'session_past_expiry' : `session_${result.reason}`,
     );
 
-  // `auth.accounts.disable` ends the sessions through the epoch; this read
-  // ends one a failed revocation left behind. Only with the disabled state
-  // in the user store.
-  if (await core.isAccountDisabled(result.session.userId))
+  // `auth.accounts.disable` and an erasure end the sessions through the
+  // epoch; this read ends one a failed revocation left behind, and one whose
+  // user is gone (a sign-in that raced the erasure, or an epoch row deleted
+  // with the user row). Only with the disabled state in the user store: one
+  // read per request (`findAccountState`), or two in parallel without it.
+  const closed = await core.accountRefusal(result.session.userId);
+
+  if (closed !== null)
     return revokeRefused(
       core,
       result.session,
-      refuse(DISABLED_REASON, 'session_expired'),
+      refuse(closed === 'deleted' ? DELETED_REASON : DISABLED_REASON, 'session_expired'),
       input.meta,
     );
 

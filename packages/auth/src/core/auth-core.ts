@@ -5,6 +5,7 @@
 import type { Door } from './config';
 import type { CoreDependencies } from './dependencies';
 import {
+  DELETED_REASON,
   DISABLED_REASON,
   firstRefusal,
   isSecuringReason,
@@ -203,6 +204,36 @@ export class AuthCore<U extends AuthUser, A> implements PluginContext<U, A> {
     return (await this.users.findDisabled(userId)) !== null;
   }
 
+  /**
+   * Why a session of `userId` may not act: `disabled` for a closed account,
+   * `deleted` for a user that is no longer live (deleted, a tombstone,
+   * soft-deleted), null for an open one. The audit reasons are
+   * `DISABLED_REASON` and `DELETED_REASON`. Only with the disabled
+   * state in the user store: the deletion flows need it, so without it no
+   * user was erased through them, and nothing is read. With it, one read per
+   * call (`findAccountState`), or `findById` and `findDisabled` side by side
+   * on a store without that method. A session can outlive its user when a
+   * sign-in raced the erasure or the epoch row went with the user row.
+   */
+  async accountRefusal(userId: string): Promise<'disabled' | 'deleted' | null> {
+    const users = this.users;
+
+    if (!users.findDisabled) return null;
+
+    if (users.findAccountState) {
+      const state = await users.findAccountState(userId);
+
+      return state === null ? 'deleted' : state.disabled ? 'disabled' : null;
+    }
+
+    const [user, disabled] = await Promise.all([
+      users.findById(userId),
+      users.findDisabled(userId),
+    ]);
+
+    return user === null ? 'deleted' : disabled ? 'disabled' : null;
+  }
+
   /** Whether a sign-in of a disabled account, once every factor proved, answers `account_disabled`. */
   get revealDisabled(): boolean {
     return this.#deps.revealDisabled;
@@ -272,8 +303,10 @@ export class AuthCore<U extends AuthUser, A> implements PluginContext<U, A> {
 
     if (!live.ok) return live;
 
-    if (await this.isAccountDisabled(live.value.userId))
-      return fail('session_expired', DISABLED_REASON);
+    const closed = await this.accountRefusal(live.value.userId);
+
+    if (closed !== null)
+      return fail('session_expired', closed === 'deleted' ? DELETED_REASON : DISABLED_REASON);
 
     if (options?.fresh !== true) return live;
 

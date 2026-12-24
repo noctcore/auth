@@ -342,11 +342,12 @@ describe('A113: a stamp the plugin did not make', () => {
       3600_000,
     );
 
-    // Read live: no user holds the presented id, so the narrowest standing.
+    // No user holds the presented id: the session is refused as one whose
+    // user is gone, before any stamp or standing is read.
     expect(await t.validate(token)).toEqual({
-      ok: true,
-      standing: { state: 'enrollment-only' },
-      reads: { factor: 1, user: 1, policy: 0 },
+      ok: false,
+      standing: null,
+      reads: { factor: 0, user: 0, policy: 0 },
     });
   });
 
