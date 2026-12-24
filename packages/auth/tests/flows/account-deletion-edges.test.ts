@@ -20,6 +20,15 @@ const ACTOR = 'support-7';
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 
+/** The id of the erasure a failed call left, which a repeat names. */
+function erasureId(failed: unknown): string {
+  const id = (failed as AccountStepError).requestId;
+
+  if (id === undefined) throw new Error('the call took no account over');
+
+  return id;
+}
+
 /** Plain data nested one level deeper than a frozen view copies. */
 function tooDeep(): Record<string, unknown> {
   const root: Record<string, unknown> = {};
@@ -184,8 +193,14 @@ describe('scope decisions an app passes', () => {
     expect(await t.auth.jobs.processAccountDeletion(jobA)).toEqual({ result: 'not_pending' });
     expect(await t.store.findMember(SCOPE, heir.userId)).toMatchObject({ role: 'member' });
 
+    // Support repeats its own erasure, naming it, with the same decisions.
     expect(
-      await t.auth.accounts.delete({ userId: owner.userId, actor: ACTOR, scopes: transfer }),
+      await t.auth.accounts.delete({
+        userId: owner.userId,
+        actor: ACTOR,
+        scopes: transfer,
+        requestId: erasureId(failed),
+      }),
     ).toEqual({ result: 'deleted' });
 
     expect(await t.store.findMember(SCOPE, heir.userId)).toMatchObject({ role: 'owner' });
@@ -426,6 +441,7 @@ describe('scope decisions an app passes', () => {
         userId: owner.userId,
         actor: ACTOR,
         scopes: { [SCOPE]: { action: 'transfer', to: heir.userId } },
+        requestId: erasureId(failed),
       }),
     ).toEqual({ result: 'deleted' });
 
@@ -1052,5 +1068,218 @@ describe('the membership plugin when a membership goes during its removal', () =
     });
 
     expect(await t.store.findMember(SCOPE, member.userId)).toBeNull();
+  });
+});
+
+describe('support meeting an erasure already under way', () => {
+  /** An owner whose request's erasure stopped at a failed step, and the heir the request named. */
+  async function stoppedErasure(failing: 'changeRole' | 'deleteUser') {
+    const jobs: AccountDeletionJob[] = [];
+    const t = membershipApp({}, graceConfig(jobs));
+    const owner = await t.member('owner');
+    const heir = await t.member('member');
+
+    await t.auth.accounts.requestDeletion({
+      session: owner.session,
+      scopes: { [SCOPE]: { action: 'transfer', to: heir.userId } },
+      meta: meta(),
+    });
+
+    const job = jobs[0] as AccountDeletionJob;
+    const changeRole = t.store.changeRole.bind(t.store);
+    const deleteUser = t.stores.users.deleteUser?.bind(t.stores.users);
+
+    if (failing === 'changeRole')
+      t.store.changeRole = async () => {
+        throw new Error('store down');
+      };
+    else
+      t.stores.users.deleteUser = async () => {
+        throw new Error('store down');
+      };
+
+    t.clock.advance(7 * DAY);
+
+    const failed: unknown = await t.auth.jobs
+      .processAccountDeletion(job)
+      .catch((error: unknown) => error);
+
+    t.store.changeRole = changeRole;
+    t.stores.users.deleteUser = deleteUser;
+
+    return { t, job, owner, heir, failed: failed as AccountStepError };
+  }
+
+  it('refuses scope decisions for an erasure another run began, and writes nothing', async () => {
+    const { t, job, owner, heir, failed } = await stoppedErasure('changeRole');
+
+    expect(failed.failedSteps).toEqual(['hooks']);
+
+    const rows = t.audit.events.length;
+
+    // The decisions would wipe the scope the request handed to the heir.
+    expect(
+      await t.auth.accounts.delete({
+        userId: owner.userId,
+        actor: ACTOR,
+        scopes: { [SCOPE]: { action: 'delete-scope' } },
+      }),
+    ).toEqual({ result: 'erasure_in_progress' });
+
+    // Decisions that leave the scope uncovered are refused the same way,
+    // before the plan, so no refusal row either.
+    expect(
+      await t.auth.accounts.delete({
+        userId: owner.userId,
+        actor: ACTOR,
+        scopes: { org_other: { action: 'delete-scope' } },
+      }),
+    ).toEqual({ result: 'erasure_in_progress' });
+
+    // Another erasure's id is refused too.
+    expect(
+      await t.auth.accounts.delete({
+        userId: owner.userId,
+        actor: ACTOR,
+        scopes: { [SCOPE]: { action: 'delete-scope' } },
+        requestId: 'another-erasure',
+      }),
+    ).toEqual({ result: 'erasure_in_progress' });
+
+    expect(t.audit.events.length).toBe(rows);
+    expect(await t.store.findMember(SCOPE, heir.userId)).toMatchObject({ role: 'member' });
+
+    expect(await t.stores.users.findDisabled(owner.userId)).toMatchObject({
+      reason: 'deletion',
+      ref: job.requestId,
+    });
+
+    // The request's own job finishes it with its decisions.
+    expect(await t.auth.jobs.processAccountDeletion(job)).toEqual({ result: 'deleted' });
+    expect(await t.store.findMember(SCOPE, heir.userId)).toMatchObject({ role: 'owner' });
+  });
+
+  it('refuses decisions when an erasure starts between its check and its takeover', async () => {
+    const jobs: AccountDeletionJob[] = [];
+    const t = membershipApp({}, graceConfig(jobs));
+    const owner = await t.member('owner');
+    const heir = await t.member('member');
+
+    await t.auth.accounts.requestDeletion({
+      session: owner.session,
+      scopes: { [SCOPE]: { action: 'transfer', to: heir.userId } },
+      meta: meta(),
+    });
+
+    const job = jobs[0] as AccountDeletionJob;
+    const users = t.stores.users;
+    const findDisabled = users.findDisabled?.bind(users);
+    const transition = users.transitionDisabled?.bind(users);
+    let reads = 0;
+
+    // The second read is the takeover's: the request's erasure took the
+    // account over just before it.
+    users.findDisabled = async (id) => {
+      reads++;
+
+      if (reads === 2) {
+        const pending = await findDisabled?.(id);
+
+        await transition?.(id, expectedState(pending ?? null), {
+          disabledAt: t.clock.now(),
+          reason: 'deletion',
+          actor: 'self',
+          ref: job.requestId,
+        });
+      }
+
+      return (await findDisabled?.(id)) ?? null;
+    };
+
+    expect(
+      await t.auth.accounts.delete({
+        userId: owner.userId,
+        actor: ACTOR,
+        scopes: { [SCOPE]: { action: 'delete-scope' } },
+      }),
+    ).toEqual({ result: 'erasure_in_progress' });
+
+    users.findDisabled = findDisabled;
+
+    expect(await t.store.findMember(SCOPE, heir.userId)).toMatchObject({ role: 'member' });
+    expect(t.audit.types()).not.toContain('account.deletion_started');
+  });
+
+  it('finishes an erasure under way without decisions, with the decisions already in force', async () => {
+    // The request's job handed the scope over, then the user row failed.
+    const { t, owner, heir, failed } = await stoppedErasure('deleteUser');
+
+    expect(failed.failedSteps).toEqual(['user']);
+    expect(await t.store.findMember(SCOPE, heir.userId)).toMatchObject({ role: 'owner' });
+
+    expect(await t.auth.accounts.delete({ userId: owner.userId, actor: ACTOR })).toEqual({
+      result: 'deleted',
+    });
+
+    expect(await t.stores.users.findById(owner.userId)).toBeNull();
+    expect(await t.store.findMember(SCOPE, heir.userId)).toMatchObject({ role: 'owner' });
+  });
+
+  it('without decisions, answers last_admin while a scope still needs the decision only the job carries', async () => {
+    const { t, job, owner, heir } = await stoppedErasure('changeRole');
+
+    expect(await t.auth.accounts.delete({ userId: owner.userId, actor: ACTOR })).toEqual({
+      result: 'last_admin',
+      scopes: [SCOPE],
+    });
+
+    expect(await t.auth.jobs.processAccountDeletion(job)).toEqual({ result: 'deleted' });
+    expect(await t.store.findMember(SCOPE, heir.userId)).toMatchObject({ role: 'owner' });
+  });
+
+  it("repeats support's own erasure with its decisions when the call names it", async () => {
+    const t = membershipApp();
+    const owner = await t.member('owner');
+    const heir = await t.member('member');
+    const scopes = { [SCOPE]: { action: 'transfer' as const, to: heir.userId } };
+    const changeRole = t.store.changeRole.bind(t.store);
+
+    t.store.changeRole = async () => {
+      throw new Error('store down');
+    };
+
+    const failed: unknown = await t.auth.accounts
+      .delete({ userId: owner.userId, actor: ACTOR, scopes })
+      .catch((error: unknown) => error);
+
+    t.store.changeRole = changeRole;
+
+    const requestId = erasureId(failed);
+
+    expect(requestId).toMatch(/^[\w-]{22}$/u);
+
+    expect(await t.auth.accounts.delete({ userId: owner.userId, actor: ACTOR, scopes })).toEqual({
+      result: 'erasure_in_progress',
+    });
+
+    expect(
+      await t.auth.accounts.delete({ userId: owner.userId, actor: ACTOR, scopes, requestId }),
+    ).toEqual({ result: 'deleted' });
+
+    expect(await t.store.findMember(SCOPE, heir.userId)).toMatchObject({ role: 'owner' });
+  });
+
+  it('checks the id it is given', async () => {
+    const t = setup();
+    const { session } = await t.signedInUser();
+
+    for (const requestId of ['', 'a\nb', 'x'.repeat(256), 1])
+      await expect(
+        t.auth.accounts.delete({
+          userId: session.userId,
+          actor: ACTOR,
+          requestId: requestId as never,
+        }),
+      ).rejects.toThrow(AuthConfigError);
   });
 });

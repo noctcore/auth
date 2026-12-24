@@ -538,11 +538,14 @@ describe('accounts.delete and the membership plugin', () => {
 
     t.store.listMembers = listMembers;
 
+    // The repeat brings the decision the scope now needs, naming the
+    // erasure it repeats.
     expect(
       await t.auth.accounts.delete({
         userId: owner.userId,
         actor: ACTOR,
         scopes: { [SCOPE]: { action: 'transfer', to: admin.userId } },
+        requestId: (failed as AccountStepError).requestId ?? 'no erasure',
       }),
     ).toEqual({ result: 'deleted' });
   });

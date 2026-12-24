@@ -306,6 +306,7 @@ export type {
 } from './flows/accounts';
 export type {
   DeleteAccountInput,
+  DeleteAccountResult,
   DeletionRequested,
   EraseResult,
   ProcessDeletionResult,
