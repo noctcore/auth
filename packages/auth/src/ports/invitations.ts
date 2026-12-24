@@ -58,7 +58,14 @@ export interface InvitationStore {
   deleteByInviter(inviterId: string, scope?: string): Promise<void>;
   /**
    * Deletes every invitation to this normalised address, in every scope,
-   * expired or not: the invitations a deleted account received. Optional, so
+   * expired or not: the invitations a deleted account received. An exact
+   * match is right: `create` stores the address through the core's
+   * normalisation, and the account's address went through the same one at
+   * sign-up or email change (an app that changes its normalisation migrates
+   * both). The walk may miss an invitation created while it runs, as Redis
+   * SCAN does; an invitation to the address of a deleted account names no
+   * user and is accepted only by whoever signs up with the address next,
+   * which a new sign-up may do anyway. Optional, so
    * stores written before it still compile; deleting an account with the
    * invitations plugin needs it and throws `AuthConfigError` before
    * anything is written without it.

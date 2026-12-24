@@ -29,7 +29,7 @@
  * still finish its write.
  */
 import type { MemberAction, MembershipSettings } from './options';
-import { DISABLED_REASON } from '../../core/hooks';
+import { DELETION_REASON, DELETION_REQUESTED_REASON, DISABLED_REASON } from '../../core/hooks';
 import type { PluginContext } from '../../core/plugin-context';
 import type { MembershipStore, MemberWrite, StoredMember } from '../../ports/membership';
 import type { AuthUser, StoredSession } from '../../ports/stores';
@@ -214,6 +214,9 @@ async function authorize<A>(
       return await refused(r, input, 'forbidden', reason, action);
     }
 
+    if (action === 'add' && !(await joinable(r, input.userId)))
+      return await refused(r, input, 'forbidden', 'target_not_joinable', action);
+
     const from = target?.role;
 
     if (!(await r.settings.canManage({ actor, action, userId: input.userId, from, to })))
@@ -229,6 +232,25 @@ async function authorize<A>(
 
     return refused(r, input, 'forbidden', 'check_failed', action);
   }
+}
+
+/**
+ * Whether a user can be added: a live user whose account no deletion is
+ * pending or under way on. The erasure lists the account's memberships once
+ * (on Redis a SCAN, which can miss a key written during the walk), so a
+ * membership added after the request or the takeover would outlive the
+ * account. An add that passed this read just before the state was written
+ * can still land after the walk: that narrow window is named in the Build
+ * guide, "Account deletion".
+ */
+async function joinable(r: Runtime, userId: string): Promise<boolean> {
+  const users = r.core.users;
+
+  if ((await users.findById(userId)) === null) return false;
+
+  const reason = (await users.findDisabled?.(userId))?.reason;
+
+  return reason !== DELETION_REASON && reason !== DELETION_REQUESTED_REASON;
 }
 
 /** Revokes every session of the member, when the app turned revocation on. */

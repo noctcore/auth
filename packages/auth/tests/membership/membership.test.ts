@@ -48,6 +48,59 @@ describe('membership options', () => {
 });
 
 describe('membership add', () => {
+  it('refuses a user who is gone or whose account is being deleted', async () => {
+    const t = membershipApp();
+    const admin = await t.member('admin');
+    const pending = await t.member(null);
+    const erasing = await t.member(null);
+    const gone = await t.member(null);
+
+    await t.stores.users.disableAccount(pending.userId, {
+      disabledAt: t.clock.now(),
+      reason: 'deletion_requested',
+      actor: 'self',
+    });
+
+    await t.stores.users.disableAccount(erasing.userId, {
+      disabledAt: t.clock.now(),
+      reason: 'deletion',
+      actor: 'support-7',
+    });
+
+    await t.stores.users.deleteUser(gone.userId);
+
+    for (const target of [pending, erasing, gone])
+      expect(
+        await t.auth.membership.add({ ...acting(admin, target), role: 'member' }),
+      ).toMatchObject({ ok: false, code: 'forbidden', reason: 'target_not_joinable' });
+
+    expect(await t.store.listMembers(SCOPE)).toHaveLength(1);
+
+    // A disabled account the app closed for its own reasons can still be added.
+    const banned = await t.member(null);
+
+    await t.auth.accounts.disable({ userId: banned.userId, reason: 'banned' });
+
+    expect((await t.auth.membership.add({ ...acting(admin, banned), role: 'member' })).ok).toBe(
+      true,
+    );
+  });
+
+  it('on a user store without the disabled state, refuses only a user who is gone', async () => {
+    const t = membershipApp();
+    const users = t.stores.users as unknown as Record<string, unknown>;
+
+    for (const name of ['findDisabled', 'disableAccount', 'enableAccount', 'transitionDisabled'])
+      users[name] = undefined;
+
+    const admin = await t.member('admin');
+    const target = await t.member(null);
+
+    expect((await t.auth.membership.add({ ...acting(admin, target), role: 'member' })).ok).toBe(
+      true,
+    );
+  });
+
   it('adds a member and audits it without revoking anything', async () => {
     const t = membershipApp();
     const admin = await t.member('admin');

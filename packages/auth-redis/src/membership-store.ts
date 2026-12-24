@@ -47,6 +47,13 @@ export class RedisMembershipStore implements MembershipStore {
     return Object.entries(members).map(([userId, role]) => ({ scope, userId, role }));
   }
 
+  /**
+   * A SCAN of every scope hash: a scope created or changed during the walk
+   * may be missed. The erasure reads it after the account is closed, and the
+   * membership plugin refuses to add a user whose deletion is pending or
+   * under way, so only an add that passed its check just before the close
+   * can land after the walk.
+   */
   async listByUser(userId: string): Promise<StoredMember[]> {
     const found: StoredMember[] = [];
 
