@@ -160,8 +160,10 @@ MemoryUserStore [class]
     clearPassword(id: string): Promise<void>
     create(input: { email: NormalizedEmail; passwordHash: string | null; }): Promise<AuthUser | null>
     deleteUser(id: string, options?: DeleteUserOptions): Promise<DeleteUserResult>
+    deleteUserProblem(): string | null
     disableAccount(id: string, state: DisabledAccount): Promise<DisableAccountResult>
     enableAccount(id: string): Promise<EnableAccountResult>
+    findAccountState(id: string): Promise<AccountState | null>
     findById(id: string): Promise<AuthUser | null>
     findCredentialByEmail(email: NormalizedEmail): Promise<WithPasswordHash<AuthUser> | null>
     findCredentialById(id: string): Promise<WithPasswordHash<AuthUser> | null>
@@ -176,6 +178,7 @@ MemoryUserStore [class]
     setEmail(id: string, email: NormalizedEmail): Promise<void>
     setPasswordHash(id: string, passwordHash: string, options?: { readonly expected?: string | null; readonly email?: NormalizedEmail; }): Promise<boolean>
     softDelete(id: string): Promise<void>
+    transitionDisabled(id: string, from: string | null, to: DisabledAccount | null): Promise<DisabledTransitionResult>
 plainHasher [function]: (version?: number) => RecognisingHasher
 providerAccountStoreConformance [function]: (store: ProviderAccountStore) => ConformanceCase[]
 recordingAudit [function]: () => RecordingAudit
@@ -208,6 +211,8 @@ UserStoreConformanceOptions [interface]
     readonly tombstone?: boolean
 
 ## types reached through the exports (not exported by name)
+AccountState [interface]
+    readonly disabled: DisabledAccount | null
 ApiKeyStore [interface]
     create(key: StoredApiKey): Promise<boolean>
     find(id: string): Promise<StoredApiKey | null>
@@ -240,13 +245,14 @@ CounterWindow [interface]
     readonly count: number
     readonly resetAt: number
 DeleteUserOptions [interface]
-    readonly tombstone?: { readonly email: string; }
+    readonly tombstone?: { readonly email: string; readonly deletedAt: number; }
 DeleteUserResult [type] = 'deleted' | 'missing'
 DisableAccountResult [type] = 'disabled' | 'already' | 'missing'
 DisabledAccount [interface]
     readonly actor: string | null
     readonly disabledAt: number
     readonly reason: string
+DisabledTransitionResult [type] = 'done' | 'stale' | 'missing'
 EmailChangeResult [type] = 'changed' | 'taken' | 'stale'
 EnableAccountResult [type] = 'enabled' | 'already' | 'missing'
 InvitationStore [interface]
@@ -410,14 +416,17 @@ UserStore [interface]<U extends AuthUser = AuthUser>
     changeEmail?(id: string, change: { readonly from: NormalizedEmail; readonly to: NormalizedEmail; readonly clearPassword?: boolean; }): Promise<EmailChangeResult>
     create(input: { email: NormalizedEmail; passwordHash: string | null; }): Promise<U | null>
     deleteUser?(id: string, options?: DeleteUserOptions): Promise<DeleteUserResult>
+    deleteUserProblem?(options: { readonly tombstone: boolean; }): string | null
     disableAccount?(id: string, state: DisabledAccount): Promise<DisableAccountResult>
     enableAccount?(id: string): Promise<EnableAccountResult>
+    findAccountState?(id: string): Promise<AccountState | null>
     findById(id: string): Promise<U | null>
     findCredentialByEmail(email: NormalizedEmail): Promise<WithPasswordHash<U> | null>
     findCredentialById(id: string): Promise<WithPasswordHash<U> | null>
     findDisabled?(id: string): Promise<DisabledAccount | null>
     markEmailVerified(id: string, email: NormalizedEmail): Promise<boolean>
     setPasswordHash(id: string, passwordHash: string, options?: { readonly expected?: string | null; readonly email?: NormalizedEmail; }): Promise<boolean>
+    transitionDisabled?(id: string, from: string | null, to: DisabledAccount | null): Promise<DisabledTransitionResult>
 VerifyAdmission [interface]
     cancel(): void
     verify(password: string): Promise<boolean>
