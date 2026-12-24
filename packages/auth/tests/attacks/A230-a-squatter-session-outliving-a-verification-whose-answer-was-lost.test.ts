@@ -10,8 +10,9 @@
 // Stopped by: flows/email-verification.ts (`markVerified`: a mark that throws
 //   is read back; when the account holds the address verified, the revocation
 //   and the event follow as after a mark that answered), flows/read-back.ts
-//   (when the read fails too, every session of the account is ended before
-//   the store's error is thrown).
+//   (when the mark is not seen, or the read fails too, every session of the
+//   account is ended before the store's error is thrown, as a mark still
+//   running may commit later).
 // Learn: Email verification and account pre-hijacking (/auth/learn/email-verification/)
 import { describe, expect, it, vi } from 'vitest';
 
@@ -66,6 +67,27 @@ describe("A230: a squatter's session outliving a verification whose answer was l
     ).rejects.toThrow('connection lost after commit');
 
     vi.restoreAllMocks();
+
+    expect(await app.sessionOf(squatter.token)).toBeNull();
+  });
+
+  it('signs the squatter out when the mark commits only after the read back', async () => {
+    const app = setup({ emailVerification: { kind: 'link', linkWithoutSession: true } });
+    const squatter = await app.signedInUser(VICTIM, '198.51.100.66');
+    const mark = app.stores.users.markEmailVerified.bind(app.stores.users);
+    let late: (() => Promise<unknown>) | undefined;
+
+    vi.spyOn(app.stores.users, 'markEmailVerified').mockImplementationOnce((...args) => {
+      late = () => mark(...args);
+
+      return Promise.reject(new Error('timed out'));
+    });
+
+    await expect(
+      app.auth.verifyEmailLink({ token: linkTo(app), session: null, meta: meta('203.0.113.9') }),
+    ).rejects.toThrow('timed out');
+
+    await late?.();
 
     expect(await app.sessionOf(squatter.token)).toBeNull();
   });

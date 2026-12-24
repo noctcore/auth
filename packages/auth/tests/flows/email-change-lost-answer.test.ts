@@ -66,6 +66,7 @@ describe('an email change whose address write throws', () => {
     const notice = t.mailer.last('email-changed');
 
     expect(notice).toMatchObject({ to: OLD, newEmail: NEW, userId: session.userId });
+    expect(notice).not.toHaveProperty('uncertain');
 
     // Every session from before the move is gone; only the re-issued one lives.
     expect(await t.sessionOf(other)).toBeNull();
@@ -80,7 +81,7 @@ describe('an email change whose address write throws', () => {
     expect((await t.stores.users.findById(session.userId))?.email).toBe(OLD);
   });
 
-  it('throws the original error and emits nothing when the write did not commit', async () => {
+  it('throws the original error, emits nothing and ends every session when the write did not commit', async () => {
     const t = setup();
     const { session, token, other, code } = await pendingChange(t);
 
@@ -95,9 +96,34 @@ describe('an email change whose address write throws', () => {
     expect((await t.stores.users.findById(session.userId))?.email).toBe(OLD);
     expect(t.audit.types()).not.toContain('email.changed');
     expect(t.mailer.last('email-changed')).toBeUndefined();
-    // Nothing moved, so nobody is signed out.
-    expect(await t.sessionOf(other)).not.toBeNull();
-    expect(await t.sessionOf(token)).not.toBeNull();
+    // The write may still land after the read: no session from before it stays.
+    expect(await t.sessionOf(other)).toBeNull();
+    expect(await t.sessionOf(token)).toBeNull();
+  });
+
+  it('leaves no session live when the write commits only after the read back', async () => {
+    const t = setup();
+    const { session, token, other, code } = await pendingChange(t);
+    const users = t.stores.users;
+    const write = users.changeEmail.bind(users);
+    let late: (() => Promise<unknown>) | undefined;
+
+    // The statement is still running when the call times out; it commits later.
+    vi.spyOn(users, 'changeEmail').mockImplementationOnce((...args) => {
+      late = () => write(...args);
+
+      return Promise.reject(new Error('timed out'));
+    });
+
+    await expect(t.auth.confirmEmailChangeCode({ session, code, meta: meta() })).rejects.toThrow(
+      'timed out',
+    );
+
+    await late?.();
+
+    expect((await users.findById(session.userId))?.email).toBe(NEW);
+    expect(await t.sessionOf(other)).toBeNull();
+    expect(await t.sessionOf(token)).toBeNull();
   });
 
   it('ends every session, mails the old address and throws when the read after the throw fails', async () => {
@@ -118,10 +144,20 @@ describe('an email change whose address write throws', () => {
     expect(await t.sessionOf(token)).toBeNull();
     expect(t.audit.types()).not.toContain('email.changed');
 
-    // The address may have moved: the old one gets its way back.
+    // The address may have moved: the old one gets its way back, flagged
+    // uncertain, and the confirm is audited as unconfirmed.
     const notice = t.mailer.last('email-changed');
 
-    expect(notice).toMatchObject({ to: OLD, newEmail: NEW, userId: session.userId });
+    expect(notice).toMatchObject({
+      to: OLD,
+      newEmail: NEW,
+      userId: session.userId,
+      uncertain: true,
+    });
+
+    expect(
+      t.audit.events.filter((e) => e.type === 'email.change_failed').map((e) => [e.reason, e.data]),
+    ).toEqual([['email_change_unconfirmed', { review: true }]]);
 
     expect(
       await t.auth.revertEmailChange({ token: tokenOf(notice?.revertUrl), meta: meta() }),

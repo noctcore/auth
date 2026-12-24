@@ -10,8 +10,9 @@
 // Stopped by: flows/email-change.ts (`moveAddress`: a write that throws is
 //   read back; when the account has the new address the confirm goes on with
 //   the mail to the old address, the event, the revocation and the new
-//   session; when the read fails too, every session is ended and the old
-//   address is mailed its revert link before the write's error is thrown).
+//   session; when it does not, every session is ended before the write's
+//   error is thrown, as a write still running may commit later; when the
+//   read fails too, the old address is also mailed its revert link).
 // Learn: Email change (/auth/learn/email-change/)
 import { describe, expect, it, vi } from 'vitest';
 
@@ -86,5 +87,25 @@ describe('A229: an email change whose write answer was lost', () => {
     expect(await t.sessionOf(laptop)).toBeNull();
     expect(await t.sessionOf(intruder.token)).toBeNull();
     expect(t.mailer.last('email-changed')).toMatchObject({ to: OLD, newEmail: NEW });
+  });
+
+  it('ends the owner session when the write commits only after the read back', async () => {
+    const { t, intruder, laptop, code } = await stolenSession();
+    const write = t.stores.users.changeEmail.bind(t.stores.users);
+    let late: (() => Promise<unknown>) | undefined;
+
+    vi.spyOn(t.stores.users, 'changeEmail').mockImplementationOnce((...args) => {
+      late = () => write(...args);
+
+      return Promise.reject(new Error('timed out'));
+    });
+
+    await expect(
+      t.auth.confirmEmailChangeCode({ session: intruder.session, code, meta: meta() }),
+    ).rejects.toThrow('timed out');
+
+    await late?.();
+
+    expect(await t.sessionOf(laptop)).toBeNull();
   });
 });

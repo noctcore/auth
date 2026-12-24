@@ -335,10 +335,12 @@ async function finish<U extends AuthUser, A>(
  * account is read again: when it holds `email`, verified, the mark is answered
  * as written and the flow goes on with the revocation and the event (an
  * address already verified before reads the same, and ends the same way as a
- * mark that answered). Otherwise the store's error is thrown; when that read
- * fails too, every session of the account is ended first, as a landed mark
- * would have done, so a squatter's session never outlives a verification
- * whose answer was lost.
+ * mark that answered). Otherwise, or when that read fails too, every session
+ * of the account is ended before the store's error is thrown, as a landed
+ * mark would have done (read-back.ts): a mark still running may commit after
+ * the read, so a squatter's session never outlives a verification whose
+ * answer was lost, whenever the mark lands. Such a late mark gets no
+ * `email.verified` row.
  */
 async function markVerified<U extends AuthUser, A>(
   core: AuthCore<U, A>,
