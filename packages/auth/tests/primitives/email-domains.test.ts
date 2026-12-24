@@ -14,6 +14,7 @@ import {
   type EmailNormalizer,
   type EmailPolicy,
 } from '../../src/shared/email';
+import { setup } from '../flows/setup';
 import { AuthConfigError } from '../../src/shared/errors';
 import { disposableDomainRules } from '../../src/disposable-domains';
 
@@ -575,5 +576,121 @@ describe('a large list', () => {
     expect(admits('a@d0.example')).toBe(false);
     expect(admits('a@d19999.example')).toBe(false);
     expect(admits('a@d20000.example')).toBe(true);
+  });
+});
+
+describe('a rule list is resolved once per list and normaliser', () => {
+  /** A normaliser that counts the entries it is asked to resolve. */
+  const counting = (name: EmailPolicy = 'standard') => vi.fn(resolveEmailNormalizer(name, quiet));
+
+  const resolve = (option: EmailDomainPolicy, emails: ReturnType<typeof counting>) =>
+    resolveEmailDomainPolicy(option, emails, quiet);
+
+  /** The decision for an address every policy here keeps as it is. */
+  const admits = (decide: ReturnType<typeof resolve>, address: string): boolean => {
+    const verdict = resolveEmailNormalizer('standard', quiet)(address);
+
+    if (!verdict.ok) throw new Error(`the test address ${address} is not valid`);
+
+    return decide(verdict.email);
+  };
+
+  it('reuses a frozen list for the same normaliser, as allow or as deny', () => {
+    const emails = counting();
+    const list = Object.freeze(['a.example', '*.b.example']);
+
+    resolve({ deny: list }, emails);
+
+    const asked = emails.mock.calls.length;
+
+    expect(asked).toBe(list.length);
+
+    const denying = resolve({ deny: list }, emails);
+    const allowing = resolve({ allow: list }, emails);
+
+    expect(emails.mock.calls.length).toBe(asked);
+    expect(admits(denying, 'a@x.b.example')).toBe(false);
+    expect(admits(allowing, 'a@x.b.example')).toBe(true);
+    expect(admits(allowing, 'a@c.example')).toBe(false);
+  });
+
+  it('resolves the same list again for another normaliser', () => {
+    const list = Object.freeze(['a.example']);
+    const standard = counting('standard');
+    const ascii = counting('ascii');
+
+    resolve({ deny: list }, standard);
+    resolve({ deny: list }, ascii);
+
+    expect(standard).toHaveBeenCalledTimes(1);
+    expect(ascii).toHaveBeenCalledTimes(1);
+  });
+
+  it('follows a list that changed between calls: added, replaced, removed', () => {
+    const emails = counting();
+    const list = ['a.example'];
+    const first = resolve({ deny: list }, emails);
+
+    list.push('b.example');
+
+    const added = resolve({ deny: list }, emails);
+
+    list[0] = 'c.example';
+
+    const replaced = resolve({ deny: list }, emails);
+
+    list.pop();
+
+    const removed = resolve({ deny: list }, emails);
+
+    const decisions = (decide: ReturnType<typeof resolve>) =>
+      ['a.example', 'b.example', 'c.example'].map((domain) => admits(decide, `a@${domain}`));
+
+    expect(decisions(first)).toEqual([false, true, true]);
+    expect(decisions(added)).toEqual([false, false, true]);
+    expect(decisions(replaced)).toEqual([true, false, false]);
+    expect(decisions(removed)).toEqual([true, true, false]);
+  });
+
+  it('keeps no result for a list it refused', () => {
+    const emails = counting();
+    const list = ['a.example', 'not a domain'];
+
+    expect(() => resolve({ deny: list }, emails)).toThrow(AuthConfigError);
+    expect(() => resolve({ deny: list }, emails)).toThrow(AuthConfigError);
+
+    list.pop();
+
+    expect(admits(resolve({ deny: list }, emails), 'a@a.example')).toBe(false);
+  });
+
+  it('spares a second createAuth the work on the same list', () => {
+    const list = Object.freeze(['w14-cache.example', '*.w14-cache.example']);
+    let parsed = 0;
+
+    vi.stubGlobal(
+      'URL',
+      class extends URL {
+        constructor(url: string | URL, base?: string | URL) {
+          super(url, base);
+
+          if (String(url).includes('w14-cache')) parsed += 1;
+        }
+      },
+    );
+
+    try {
+      setup({ email: { domainPolicy: { deny: list } } });
+
+      const first = parsed;
+
+      expect(first).toBeGreaterThanOrEqual(list.length);
+
+      setup({ email: { domainPolicy: { deny: list } } });
+
+      expect(parsed).toBe(first);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
