@@ -1374,6 +1374,12 @@ describe('support meeting an erasure already under way', () => {
 
     users.findById = findById;
 
+    expect(
+      t.audit.events.filter(
+        (e) => e.type === 'account.deletion_refused' && e.userId === owner.userId,
+      ),
+    ).toMatchObject([{ reason: 'disabled_account', data: { actor: 'self' } }]);
+
     expect((supportFailure as AccountStepError).failedSteps).toEqual(['hooks']);
 
     // Only support's erasure began: the owner's call took nothing over.
