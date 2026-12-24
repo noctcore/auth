@@ -11,12 +11,14 @@ import { describeError } from '../shared/describe-error';
 /**
  * Settles a write that threw `error`. Returns when the account, read again,
  * passes `landed`: the write committed and the flow goes on as if the store
- * had answered. Throws `error` when it does not.
+ * had answered.
  *
- * When the read fails too (or `landed` throws on what it read), nobody knows
- * whether the write committed: `unknown` runs, then `endSessions` ends every
- * session of the account, since keeping them after a write that did land
- * could keep an intruder in, and `error` is thrown. A failure to end the
+ * Otherwise `endSessions` ends every session of the account and `error` is
+ * thrown. A write that did not pass `landed` may still commit after the read
+ * (a statement still running when the call timed out), and keeping the
+ * sessions after a write that lands could keep an intruder in; ending them
+ * when it never lands costs a sign-in. When the read fails too (or `landed`
+ * throws on what it read), `unknown` runs first. A failure to end the
  * sessions is logged, not thrown: the write's error is the one the caller
  * sees.
  */
@@ -28,27 +30,29 @@ export async function settleThrownWrite<U extends AuthUser, A>(
     readonly landed: (user: U | null) => boolean;
     /** Revokes every session of the account (`core.revokeAllSessions` with the flow's reason). */
     readonly endSessions: () => Promise<void>;
-    readonly unknown?: () => void;
+    readonly unknown?: () => Promise<void>;
   },
 ): Promise<void> {
-  let landed: boolean;
+  let landed: boolean | null;
 
   try {
     landed = step.landed(await core.users.findById(userId));
   } catch {
-    step.unknown?.();
-
-    try {
-      await step.endSessions();
-    } catch (revocation) {
-      core.logger.error('Ending the sessions after a write that threw failed', {
-        userId,
-        error: describeError(revocation),
-      });
-    }
-
-    throw error;
+    landed = null;
   }
 
-  if (!landed) throw error;
+  if (landed === true) return;
+
+  if (landed === null) await step.unknown?.();
+
+  try {
+    await step.endSessions();
+  } catch (revocation) {
+    core.logger.error('Ending the sessions after a write that threw failed', {
+      userId,
+      error: describeError(revocation),
+    });
+  }
+
+  throw error;
 }

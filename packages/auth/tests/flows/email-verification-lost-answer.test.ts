@@ -53,7 +53,7 @@ describe('an email verification whose mark throws', () => {
     expect(await t.sessionOf(verified.value.session.token)).not.toBeNull();
   });
 
-  it('throws the original error and ends nothing when the mark did not commit', async () => {
+  it('throws the original error and ends every session when the mark did not commit', async () => {
     const { t, session, token, other, code } = await unverified();
 
     vi.spyOn(t.stores.users, 'markEmailVerified').mockRejectedValueOnce(new Error('store down'));
@@ -64,8 +64,32 @@ describe('an email verification whose mark throws', () => {
 
     expect((await t.stores.users.findById(session.userId))?.emailVerified).toBe(false);
     expect(t.audit.types()).not.toContain('email.verified');
-    expect(await t.sessionOf(other)).not.toBeNull();
-    expect(await t.sessionOf(token)).not.toBeNull();
+    // The mark may still land after the read: no session from before it stays.
+    expect(await t.sessionOf(other)).toBeNull();
+    expect(await t.sessionOf(token)).toBeNull();
+  });
+
+  it('leaves no session live when the mark commits only after the read back', async () => {
+    const { t, session, token, other, code } = await unverified();
+    const users = t.stores.users;
+    const mark = users.markEmailVerified.bind(users);
+    let late: (() => Promise<unknown>) | undefined;
+
+    vi.spyOn(users, 'markEmailVerified').mockImplementationOnce((...args) => {
+      late = () => mark(...args);
+
+      return Promise.reject(new Error('timed out'));
+    });
+
+    await expect(t.auth.verifyEmailCode({ session, code, meta: meta() })).rejects.toThrow(
+      'timed out',
+    );
+
+    await late?.();
+
+    expect((await users.findById(session.userId))?.emailVerified).toBe(true);
+    expect(await t.sessionOf(other)).toBeNull();
+    expect(await t.sessionOf(token)).toBeNull();
   });
 
   it('ends every session and throws when the read after the throw fails', async () => {

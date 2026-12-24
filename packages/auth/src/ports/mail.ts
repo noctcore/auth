@@ -165,7 +165,10 @@ export type AuthMailEvent =
     }
   /**
    * An email change was confirmed: sent to the address it replaced, when that
-   * was verified. `revertUrl` undoes it until `revertExpiresAt`.
+   * was verified. `revertUrl` undoes it until `revertExpiresAt`. `uncertain`
+   * is set when the store's answer to the move was lost and the account could
+   * not be read back: the address may have been changed, and the link undoes
+   * it if it was.
    */
   | {
       readonly type: 'email-changed';
@@ -175,6 +178,7 @@ export type AuthMailEvent =
       readonly at: Date;
       readonly revertUrl: string;
       readonly revertExpiresAt: Date;
+      readonly uncertain?: true;
       readonly meta?: MailRequestMeta;
       readonly dedupeKey: string;
     }

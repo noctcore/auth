@@ -177,10 +177,16 @@ describe('A221: an email change that leaves the verified old address no way back
 
     t.stores.users.changeEmail = move;
 
-    const next = await requestCode(t, t.session, NEW);
+    // The failed confirm ended every session (its write might still land): sign in again.
+    const login = await t.auth.login({ email: OLD, password: PASSWORD, meta: meta() });
+
+    if (!login.ok || login.value.kind !== 'session') throw new Error('login failed');
+
+    const session = login.value.session.session as typeof t.session;
+    const next = await requestCode(t, session, NEW);
 
     expect(
-      await t.auth.confirmEmailChangeCode({ session: t.session, code: next, meta: meta() }),
+      await t.auth.confirmEmailChangeCode({ session, code: next, meta: meta() }),
     ).toMatchObject({ ok: true });
   });
 

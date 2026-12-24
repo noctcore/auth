@@ -463,8 +463,21 @@ describe('confirmEmailChangeCode', () => {
     });
 
     // The address did not move, so that link does not count as a pending revert.
+    // The failed confirm ended every session (its write might still land): sign in again.
     users.changeEmail = real;
-    expect((await requestCode(t, session, 'other@example.com')).length).toBeGreaterThan(0);
+
+    const login = await t.auth.login({
+      email: 'ada@example.com',
+      password: PASSWORD,
+      meta: meta(),
+    });
+
+    if (!login.ok || login.value.kind !== 'session') throw new Error('login failed');
+
+    expect(
+      (await requestCode(t, login.value.session.session as typeof session, 'other@example.com'))
+        .length,
+    ).toBeGreaterThan(0);
   });
 
   it('refuses when the store loses the compare-and-set', async () => {

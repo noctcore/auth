@@ -6,7 +6,7 @@
  * text for your templates, not a renderer. A body names a field as `{field}`;
  * fill it in with your template engine, escape it if the mail is HTML, and
  * format dates and counts for the reader's language. Optional fields
- * (`code` and `url` of `verify-email`, `permanent`, `reset`) change what the
+ * (`code` and `url` of `verify-email`, `permanent`, `reset`, `uncertain`) change what the
  * mail should say: the `fields` list marks them with `?`, and the default
  * body covers the common case.
  *
@@ -103,7 +103,8 @@ export const MAIL_EVENTS = Object.freeze({
     body: 'Someone asked to change the email address of another account to this address, which already has an account. Nothing was changed. If it was you, you can ignore this mail.',
   },
   'email-changed': {
-    sentWhen: 'An email change was confirmed; sent to the address it replaced.',
+    sentWhen:
+      'An email change was confirmed; sent to the address it replaced. With `uncertain` the store did not confirm the move: say the address may have been changed to {newEmail}, and keep the link.',
     fields: [
       'to',
       'userId',
@@ -111,6 +112,7 @@ export const MAIL_EVENTS = Object.freeze({
       'at',
       'revertUrl',
       'revertExpiresAt',
+      'uncertain?',
       'meta?',
       'dedupeKey',
     ],
