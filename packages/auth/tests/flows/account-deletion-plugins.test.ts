@@ -173,6 +173,73 @@ describe('accounts.delete and the OAuth plugin', () => {
   });
 });
 
+describe('the sweep after the user row', () => {
+  it('removes a membership an admin added after the walk', async () => {
+    const t = membershipApp();
+    const admin = await t.member('admin');
+    const victim = await t.member('member');
+    const listByUser = t.store.listByUser.bind(t.store);
+    let slipped = false;
+
+    // An add that passed its check before the erasure closed the account
+    // lands just after the erasure listed the memberships.
+    t.store.listByUser = async (userId) => {
+      const found = await listByUser(userId);
+      // The walk of the hooks step: the plan before it read the list too.
+      const walking = (await t.stores.users.findDisabled(userId))?.reason === 'deletion';
+
+      if (walking && !slipped) {
+        slipped = true;
+        await t.store.addMember({ scope: 'org_2', userId, role: 'member' });
+      }
+
+      return found;
+    };
+
+    expect(await t.auth.accounts.delete({ userId: victim.userId, actor: ACTOR })).toEqual({
+      result: 'deleted',
+    });
+
+    expect(slipped).toBe(true);
+    expect(await t.store.findMember('org_2', victim.userId)).toBeNull();
+    expect(await t.store.findMember(SCOPE, admin.userId)).toMatchObject({ role: 'admin' });
+  });
+
+  it('a sweep that throws is logged; the account is deleted all the same', async () => {
+    const errors: unknown[][] = [];
+
+    const t = membershipApp(
+      {},
+      {
+        logger: {
+          warn: () => undefined,
+          error: (...args: unknown[]) => errors.push(args),
+        },
+        hooks: {
+          afterAccountDeleted: () => {
+            throw new Error('sweep down');
+          },
+        },
+      },
+    );
+
+    const victim = await t.member('member');
+
+    expect(await t.auth.accounts.delete({ userId: victim.userId, actor: ACTOR })).toEqual({
+      result: 'deleted',
+    });
+
+    expect(errors).toEqual([
+      [
+        'An afterAccountDeleted hook failed; the account is deleted',
+        { userId: victim.userId, error: 'Error' },
+      ],
+    ]);
+
+    expect(t.audit.types()).toContain('account.deleted');
+  });
+});
+
 describe('accounts.delete and the invitations plugin', () => {
   it('deletes the invitations the account sent and those to its address', async () => {
     const t = invitationApp({ authorize: () => true });
@@ -199,6 +266,31 @@ describe('accounts.delete and the invitations plugin', () => {
     await t.auth.accounts.delete({ userId: invitee.userId, actor: ACTOR });
 
     expect(await t.store.listByScope('org_2', t.clock.now())).toEqual([]);
+  });
+
+  it('sweeps an invitation to the address that landed after the walk, once the row is gone', async () => {
+    const t = invitationApp({ authorize: () => true });
+    const inviter = await t.user({ email: 'dan@example.com' });
+    const invitee = await t.user({ email: 'bob@example.com' });
+    const deleteByEmail = t.store.deleteByEmail.bind(t.store);
+    let slipped = false;
+
+    // An invitation to the address written just after the erasure's walk.
+    t.store.deleteByEmail = async (email) => {
+      await deleteByEmail(email);
+
+      if (slipped) return;
+
+      slipped = true;
+      await t.invite(inviter, invitee.email);
+    };
+
+    expect(await t.auth.accounts.delete({ userId: invitee.userId, actor: ACTOR })).toEqual({
+      result: 'deleted',
+    });
+
+    expect(slipped).toBe(true);
+    expect(await t.store.listByScope(INVITE_SCOPE, t.clock.now())).toEqual([]);
   });
 
   it('refuses before anything is written when the store cannot delete by address', async () => {

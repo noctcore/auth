@@ -49,10 +49,10 @@ export class RedisMembershipStore implements MembershipStore {
 
   /**
    * A SCAN of every scope hash: a scope created or changed during the walk
-   * may be missed. The erasure reads it after the account is closed, and the
+   * may be missed. The erasure reads it after the account is closed, the
    * membership plugin refuses to add a user whose deletion is pending or
-   * under way, so only an add that passed its check just before the close
-   * can land after the walk.
+   * under way, and an add that passed its check just before the close is
+   * removed by the sweep that runs once the user row is gone.
    */
   async listByUser(userId: string): Promise<StoredMember[]> {
     const found: StoredMember[] = [];

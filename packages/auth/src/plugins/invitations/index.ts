@@ -130,6 +130,12 @@ export function invitations<A = Record<string, never>>(options: InvitationsOptio
         await options.store.deleteByInviter(userId);
         await receivedDeleter(options.store)(email);
       },
+      // Once more after the user row went: an invitation to the address that
+      // landed after the walk above (Redis SCAN can miss one written meanwhile).
+      afterAccountDeleted: async ({ userId, email }: { userId: string; email: string }) => {
+        await options.store.deleteByInviter(userId);
+        await receivedDeleter(options.store)(email);
+      },
     },
     flows: (context) => {
       if (runtime) throw new AuthConfigError('invitations: one plugin instance per createAuth');

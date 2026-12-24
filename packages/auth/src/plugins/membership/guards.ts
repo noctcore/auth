@@ -214,13 +214,15 @@ async function authorize<A>(
       return await refused(r, input, 'forbidden', reason, action);
     }
 
-    if (action === 'add' && !(await joinable(r, input.userId)))
-      return await refused(r, input, 'forbidden', 'target_not_joinable', action);
-
     const from = target?.role;
 
     if (!(await r.settings.canManage({ actor, action, userId: input.userId, from, to })))
       return await refused(r, input, 'forbidden', 'not_allowed', action);
+
+    // After `canManage`, so the answer tells only an actor allowed to add
+    // this user anything about the account.
+    if (action === 'add' && (await beingDeleted(r, input.userId)))
+      return await refused(r, input, 'forbidden', 'target_being_deleted', action);
 
     return ok(target);
   } catch (error) {
@@ -235,22 +237,17 @@ async function authorize<A>(
 }
 
 /**
- * Whether a user can be added: a live user whose account no deletion is
- * pending or under way on. The erasure lists the account's memberships once
- * (on Redis a SCAN, which can miss a key written during the walk), so a
- * membership added after the request or the takeover would outlive the
- * account. An add that passed this read just before the state was written
- * can still land after the walk: that narrow window is named in the Build
- * guide, "Account deletion".
+ * Whether a deletion is pending or under way on the user's account. Such a
+ * user is not added: the erasure lists the account's memberships once (on
+ * Redis a SCAN, which can miss a key written during the walk). An add that
+ * passed this read just before the state was written can still land after
+ * the walk; the erasure's `afterAccountDeleted` sweep removes it. A user id
+ * the store does not hold is not refused here: the app decides who it adds.
  */
-async function joinable(r: Runtime, userId: string): Promise<boolean> {
-  const users = r.core.users;
+async function beingDeleted(r: Runtime, userId: string): Promise<boolean> {
+  const reason = (await r.core.users.findDisabled?.(userId))?.reason;
 
-  if ((await users.findById(userId)) === null) return false;
-
-  const reason = (await users.findDisabled?.(userId))?.reason;
-
-  return reason !== DELETION_REASON && reason !== DELETION_REQUESTED_REASON;
+  return reason === DELETION_REASON || reason === DELETION_REQUESTED_REASON;
 }
 
 /** Revokes every session of the member, when the app turned revocation on. */

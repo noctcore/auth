@@ -428,6 +428,20 @@ export interface AuthHooks<U extends AuthUser, A> {
     readonly scopes: ScopeDecisions;
   }) => MaybePromise<void>;
   /**
+   * The user row of an erased account is gone (or kept as a tombstone): a
+   * last sweep for rows a request wrote after the `hooks` step listed them,
+   * such as a membership an admin added while the erasure ran (the
+   * membership plugin) or an invitation to the address (the invitations
+   * plugin). Runs once, only for the erasure that deleted the row. Must be
+   * idempotent. Awaited; every hook runs even after one throws, and a throw
+   * is logged, not rethrown: the row is gone, so no repeat could run it
+   * again, and the erasure still answers `deleted`.
+   */
+  afterAccountDeleted: (context: {
+    readonly userId: string;
+    readonly email: string;
+  }) => MaybePromise<void>;
+  /**
    * Sessions ended: close their sockets, drop caches. Errors are logged, never
    * thrown into the flow. Reason `evicted`: a new session pushed these past
    * `session.maxPerUser`; it fires once per issued session that evicted any,
@@ -486,6 +500,7 @@ const HOOK_NAMES: readonly HookName[] = [
   'onAccountDisabled',
   'beforeAccountDeletion',
   'onAccountDeleted',
+  'afterAccountDeleted',
   'onSessionsRevoked',
 ];
 
