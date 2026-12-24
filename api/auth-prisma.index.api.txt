@@ -192,7 +192,9 @@ PrismaUserStore [class]<U extends AuthUser = AuthUser>
     private bulkInsert
     private clearDisabled
     private clearedDisabled
+    private disabledData
     private disabledGuard
+    private disabledSelect
     private exists
     private guardedUpdate
     private live
@@ -229,6 +231,7 @@ UserFields [interface]
     readonly disabledAt?: string | null
     readonly disabledBy?: string
     readonly disabledReason?: string
+    readonly disabledRef?: string
     readonly email?: string
     readonly emailVerified?: string
     readonly id?: string

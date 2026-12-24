@@ -253,9 +253,10 @@ DisabledAccount [interface]
     readonly actor: string | null
     readonly disabledAt: number
     readonly reason: string
+    readonly ref?: string
 DisabledFrom [interface]
-    readonly disabledAt: number
     readonly reason: string
+    readonly ref: string | null
 DisabledTransitionResult [type] = 'done' | 'stale' | 'missing'
 EmailChangeResult [type] = 'changed' | 'taken' | 'stale'
 EnableAccountResult [type] = 'enabled' | 'already' | 'missing'
