@@ -154,9 +154,11 @@ describe('accounts.disable', () => {
     const t = await signedIn();
 
     for (const reason of ['deletion', 'deletion_requested'])
-      await expect(t.auth.accounts.disable({ userId: t.userId, reason })).rejects.toThrow(
-        AuthConfigError,
-      );
+      expect(await t.auth.accounts.disable({ userId: t.userId, reason })).toEqual({
+        result: 'reason_reserved',
+      });
+
+    expect(t.audit.types()).not.toContain('account.disabled');
 
     expect(await t.auth.accounts.status(t.userId)).toEqual({ disabled: false });
     expect(await t.sessionOf(t.token)).not.toBeNull();

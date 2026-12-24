@@ -227,27 +227,33 @@ async function repeatData<U extends AuthUser>(
 }
 
 /**
+ * What `auth.accounts.disable` did: the store's answer, or `reason_reserved`
+ * for a reason the deletion flows own (`deletion`, `deletion_requested`):
+ * nothing was read or written.
+ */
+export type DisableResult = DisableAccountResult | 'reason_reserved';
+
+/**
  * Closes the account and ends every credential it holds. Answers
  * `{ result: 'disabled' }` when this call closed it, `'already'` when it was
  * closed before (every step runs again, the first reason is kept, and the
- * audit row is marked `repeat`) and
- * `'missing'` when there is no such live user (nothing runs). Throws
- * `AccountStepError` when a step failed: call it again.
+ * audit row is marked `repeat`),
+ * `'missing'` when there is no such live user (nothing runs), and
+ * `'reason_reserved'` for `deletion` or `deletion_requested`, which only the
+ * deletion flows write (nothing runs). Throws `AccountStepError` when a step
+ * failed: call it again.
  */
 export async function disableAccount<U extends AuthUser, A>(
   core: AuthCore<U, A>,
   input: DisableAccountInput,
-): Promise<{ readonly result: DisableAccountResult }> {
+): Promise<{ readonly result: DisableResult }> {
   const store = disablingStore(core, 'disable');
 
   assertText('userId', input.userId, true);
   assertText('reason', input.reason, true, MAX_REASON_LENGTH);
   assertText('actor', input.actor, false);
 
-  if (RESERVED_REASONS.has(input.reason))
-    throw new AuthConfigError(
-      `accounts.disable: the reason ${input.reason} belongs to the deletion flows; use another`,
-    );
+  if (RESERVED_REASONS.has(input.reason)) return { result: 'reason_reserved' };
 
   const { userId } = input;
   const actor = input.actor ?? null;

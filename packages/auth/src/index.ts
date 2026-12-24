@@ -299,6 +299,7 @@ export type { LockTarget } from './flows/lockout-admin';
 export type {
   AccountStatus,
   DisableAccountInput,
+  DisableResult,
   EnableAccountInput,
   EnableResult,
 } from './flows/accounts';
