@@ -984,10 +984,13 @@ export type ProcessDeletionResult =
  * Finishes a deletion the user asked for once its grace period ended (at the
  * job's `deleteAt`, the date the mail named), or the erasure of the job's
  * request (or of its `AccountStepError.requestId`) that a failed step
- * left, whenever it runs. A job that runs early answers `not_due`; one whose
- * request was cancelled or replaced, by a later request or by support's
- * delete, answers `not_pending`: the account carries another id than the
- * job's `requestId`. Throws `AuthConfigError` for a job without a
+ * left, whenever it runs. A job carries only the owner's own ids: its
+ * request's, or the `AccountStepError.requestId` of the owner's own failed
+ * immediate erasure; an erasure support began is not the job's, and a job
+ * with support's id answers `not_pending`. A job that runs early answers
+ * `not_due`; one whose request was cancelled or replaced, by a later request
+ * or by support's delete, answers `not_pending`: the account carries another
+ * id than the job's `requestId`, or support's actor. Throws `AuthConfigError` for a job without a
  * `requestId`, and `AccountStepError` when a step failed: run it again.
  */
 export async function processAccountDeletion<U extends AuthUser, A>(
@@ -1013,9 +1016,11 @@ export async function processAccountDeletion<U extends AuthUser, A>(
   // Only the job of the request on the account goes on: a job of a request
   // that was cancelled, of an earlier one, or of another erasure finds
   // another id there, pending or under way. A pending one only when due.
+  // An erasure support began is never the job's, even with support's id.
   if (
     !state ||
     state.ref !== job.requestId ||
+    state.actor !== SELF_ACTOR ||
     (state.reason !== DELETION_REASON && state.reason !== DELETION_REQUESTED_REASON)
   )
     return { result: 'not_pending' };

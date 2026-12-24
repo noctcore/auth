@@ -181,9 +181,9 @@ describe('A224: replaying or stretching a deletion cancel link', () => {
       code: 'invalid_token',
     });
 
-    // The erasure has a time of its own: the request's job, with the
-    // request's decisions, never finishes it. A job carrying the erasure's
-    // time does, at once, whenever it runs.
+    // Support's erasure has an id of its own: the request's job, with the
+    // request's decisions, never finishes it, nor does a job carrying
+    // support's id. Support's repeat does.
     down = false;
 
     expect(await t.auth.jobs.processAccountDeletion(t.jobs[0] as AccountDeletionJob)).toEqual({
@@ -196,6 +196,8 @@ describe('A224: replaying or stretching a deletion cancel link', () => {
         deleteAt: 0,
         requestId: (failed as AccountStepError).requestId as string,
       }),
-    ).toEqual({ result: 'deleted' });
+    ).toEqual({ result: 'not_pending' });
+
+    expect(await t.auth.accounts.delete({ userId, actor: ACTOR })).toEqual({ result: 'deleted' });
   });
 });
