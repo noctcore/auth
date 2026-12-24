@@ -98,7 +98,7 @@ A step that fails does not stop the ones after it. Once all four ran, `disable` 
 
 ## Opening it again
 
-`enable` voids the links and codes once more (a request racing the disable may have minted one), then clears the state. On a store with `transitionDisabled` the clear is a compare-and-set on the reason it read, so an erasure that took the state over meanwhile is never undone. It restores nothing: sessions, links, trusted devices and keys stay ended, and the user signs in again with the password they had.
+`enable` voids the links and codes once more (a request racing the disable may have minted one), then clears the state. On a store with `transitionDisabled` the clear is a compare-and-set on the state it read (reason and time), so an erasure that took the state over meanwhile is never undone. It restores nothing: sessions, links, trusted devices and keys stay ended, and the user signs in again with the password they had.
 
 ## Dormant accounts
 
