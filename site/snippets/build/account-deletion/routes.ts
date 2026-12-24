@@ -1,4 +1,9 @@
-import { AccountStepError, type RequestMeta, type StoredSession } from '@noctcore/auth';
+import {
+  AccountStepError,
+  type AccountDeletionJob,
+  type RequestMeta,
+  type StoredSession,
+} from '@noctcore/auth';
 import type { AppAuth, DelayedQueue } from './auth';
 
 type Session = StoredSession<Record<string, never>>;
@@ -9,9 +14,11 @@ interface Reply {
 }
 
 /**
- * POST /account/delete { secondFactor? }, from the user's own session. A
- * session older than `session.freshAuthAge` answers `fresh_auth_required`:
- * ask for the password (`auth.reauthenticate`) and try again.
+ * POST /account/delete { secondFactor?, scopes? }, from the user's own
+ * session. A session older than `session.freshAuthAge` answers
+ * `fresh_auth_required`: ask for the password (`auth.reauthenticate`) and
+ * try again. `scopes` carries the owner's decision for each scope they are
+ * the last admin of.
  *
  * `retry` is your queue when the app runs without a grace period, and null
  * with one: a request with a grace period queues its job before it writes
@@ -21,6 +28,7 @@ export async function requestDeletion(
   auth: AppAuth,
   session: Session,
   secondFactor: string | undefined,
+  scopes: AccountDeletionJob['scopes'],
   meta: RequestMeta,
   retry: DelayedQueue | null,
 ): Promise<Reply> {
@@ -28,6 +36,7 @@ export async function requestDeletion(
     const result = await auth.accounts.requestDeletion({
       session,
       ...(secondFactor ? { secondFactor } : {}),
+      ...(scopes ? { scopes } : {}),
       meta,
     });
 
@@ -40,10 +49,14 @@ export async function requestDeletion(
 
     // Without a grace period the erasure ran in this request and a step
     // failed. Nobody can repeat it now: the user is signed out. Queue the
-    // job, due now: it finishes an erasure that began, and answers
-    // `not_pending` for an account that was never closed.
+    // job, due now, with the same decisions: it finishes an erasure that
+    // began, and answers `not_pending` for an account that was never closed.
     if (retry) {
-      const job = { userId: error.userId, deleteAt: Date.now() };
+      const job: AccountDeletionJob = {
+        userId: error.userId,
+        deleteAt: Date.now(),
+        ...(scopes ? { scopes } : {}),
+      };
 
       await retry.add('account-deletion', job, { at: new Date(job.deleteAt) });
     }
