@@ -37,7 +37,7 @@ drizzleStores
 
 ## declarations
 authCounters [const]: drizzle_orm_pg_core.PgTableWithColumns<{ name: "auth_counter"; schema: undefined; columns: { key: drizzle_orm_pg_core.PgColumn<{ name: "key"; tableName: "auth_counter"; dataType: "string"; columnType: "PgText"; data: string; driverParam: string; notNull: true; hasDefault: false; isPrimaryKey: true; isAutoincrement: false; hasRuntimeDefault: false; enumValues: [string, ...string[]]; baseColumn: never; identity: undefined; generated: undefined; }, {}, {}>; count: drizzle_orm_pg_core.PgColumn<{ name: "count"; tableName: "auth_counter"; dataType: "number"; columnType: "PgInteger"; data: number; driverParam: string | number; notNull: true; hasDefault: false; isPrimaryKey: false; isAutoincrement: false; hasRuntimeDefault: false; enumValues: undefined; baseColumn: never; identity: undefined; generated: undefined; }, {}, {}>; validUntil: drizzle_orm_pg_core.PgColumn<{ name: "valid_until"; tableName: "auth_counter"; dataType: "date"; columnType: "PgTimestamp"; data: Date; driverParam: string; notNull: true; hasDefault: false; isPrimaryKey: false; isAutoincrement: false; hasRuntimeDefault: false; enumValues: undefined; baseColumn: never; identity: undefined; generated: undefined; }, {}, {}>; }; dialect: "pg"; }>
-authDisabledColumns [function]: () => { disabledAt: drizzle_orm_pg_core.PgTimestampBuilderInitial<"disabled_at">; disabledReason: drizzle_orm_pg_core.PgTextBuilderInitial<"disabled_reason", [string, ...string[]]>; disabledBy: drizzle_orm_pg_core.PgTextBuilderInitial<"disabled_by", [string, ...string[]]>; }
+authDisabledColumns [function]: () => { disabledAt: drizzle_orm_pg_core.PgTimestampBuilderInitial<"disabled_at">; disabledReason: drizzle_orm_pg_core.PgTextBuilderInitial<"disabled_reason", [string, ...string[]]>; disabledBy: drizzle_orm_pg_core.PgTextBuilderInitial<"disabled_by", [string, ...string[]]>; disabledRef: drizzle_orm_pg_core.PgTextBuilderInitial<"disabled_ref", [string, ...string[]]>; }
 AuthDrizzleDatabase [interface]
     delete: PgDatabase<PgQueryResultHKT>
     execute: PgDatabase<PgQueryResultHKT>
@@ -123,6 +123,7 @@ DrizzleUserColumns [interface]
     readonly disabledAt?: PgColumn
     readonly disabledBy?: PgColumn
     readonly disabledReason?: PgColumn
+    readonly disabledRef?: PgColumn
     readonly email: PgColumn
     readonly emailVerified: PgColumn
     readonly id: PgColumn
@@ -138,6 +139,8 @@ DrizzleUserStore [class]<U extends AuthUser = AuthUser>
     findCredentialById(id: string): Promise<WithPasswordHash<U> | null>
     markEmailVerified(id: string, email: NormalizedEmail): Promise<boolean>
     private clearDisabled
+    private disabledFields
+    private disabledValues
     private exists
     private findOne
     private live
