@@ -548,23 +548,25 @@ type IssuedRevert = Awaited<ReturnType<typeof issueRevert>>;
  *
  * Otherwise every session of the account is ended and the write's error is
  * thrown (read-back.ts): a write still running may commit after the read,
- * and its sessions must not outlive it. Such a late move gets no mail and no
- * `email.changed` row; its revert link stays stored, unmailed, and blocks the
- * next change until it expires.
+ * and its sessions must not outlive it. Before that, when a revert link was
+ * written, the old address is mailed it, flagged `uncertain` (the address may
+ * have been changed). The mail is what keeps the stored link from being
+ * stranded: had the address moved (before the read, or after it), the link
+ * would block the next change until it expires while nobody holds it, and
+ * the owner of the old address would not know. Clearing the link instead
+ * would take the owner's way back away from a move that may have happened.
+ * Had the address not moved, the mailed link is refused
+ * (`email_revert_address_moved`), and the link blocks nothing, since it names
+ * an address the account does not have.
  *
- * When the read fails too, nobody knows where the address is. When a revert
- * link was written, the old address is mailed it, flagged `uncertain` (the
- * address may have been changed), and an `email.change_failed` row with the
- * reason `email_change_unconfirmed` is written for review, before the
- * sessions end and the error is thrown. The mail is what keeps the stored
- * link from being stranded: had the address moved, the link would block the
- * next change until it expires while nobody holds it, and the owner of the
- * old address would not know. Clearing the link instead would take the
- * owner's way back away from a move that may have happened. Had the address
- * not moved, the mailed link is refused (`email_revert_address_moved`), and
- * the link blocks nothing, since it names an address the account does not
- * have. A move that did land gets no `email.changed` row: nothing confirmed
- * it, so the row written says it is unconfirmed.
+ * When the read fails too, an `email.change_failed` row with the reason
+ * `email_change_unconfirmed` and `review: true` (and `revertible: false` when
+ * the old address was not verified) is written as well. It is started before
+ * the sessions end and awaited after, as on the success path: an audit sink
+ * that hangs must not keep the sessions alive. A move that did land gets no
+ * `email.changed` row: nothing confirmed it, so the row written says it is
+ * unconfirmed, and a move that commits after a read that saw the old address
+ * gets no row at all.
  */
 async function moveAddress<U extends AuthUser, A>(
   core: AuthCore<U, A>,
@@ -580,18 +582,21 @@ async function moveAddress<U extends AuthUser, A>(
     await settleThrownWrite(core, userId, error, {
       landed: (user) => user?.email === change.to,
       endSessions: () => core.revokeAllSessions(userId, 'email-changed'),
-      unknown: async () => {
+      notSeen: (readFailed) => {
         if (revert) mailRevert(core, userId, change, revert, meta, { uncertain: true });
 
-        await core.emit(
-          {
-            type: 'email.change_failed',
-            userId,
-            reason: 'email_change_unconfirmed',
-            data: { review: true, ...(revert ? {} : { revertible: false }) },
-          },
-          meta,
-        );
+        // `emit` never rejects (ports/guarded-logger.ts).
+        return readFailed
+          ? core.emit(
+              {
+                type: 'email.change_failed',
+                userId,
+                reason: 'email_change_unconfirmed',
+                data: { review: true, ...(revert ? {} : { revertible: false }) },
+              },
+              meta,
+            )
+          : undefined;
       },
     });
 
