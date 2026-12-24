@@ -340,7 +340,7 @@ export async function enableAccount<U extends AuthUser, A>(
 
 /**
  * Clears the state. With `transitionDisabled`, a compare-and-set on the
- * reason read just before, so an erasure that took the state over meanwhile
+ * state (reason and time) read just before, so an erasure that took the state over meanwhile
  * is never undone; without it (a store with no deletion support, so no
  * erasure), the plain clear.
  */
@@ -351,15 +351,15 @@ async function clearState<U extends AuthUser>(
   if (!store.transitionDisabled) return store.enableAccount(userId);
 
   for (let attempt = 0; attempt < ENABLE_TRIES; attempt++) {
-    const reason = (await store.findDisabled(userId))?.reason ?? null;
+    const state = await store.findDisabled(userId);
 
-    if (reason === DELETION_REASON) return 'deletion_in_progress';
+    if (state?.reason === DELETION_REASON) return 'deletion_in_progress';
 
     // From open, the write changes nothing and tells open from missing.
-    const write = await store.transitionDisabled(userId, reason, null);
+    const write = await store.transitionDisabled(userId, state, null);
 
     if (write === 'missing') return 'missing';
-    if (write === 'done') return reason === null ? 'already' : 'enabled';
+    if (write === 'done') return state === null ? 'already' : 'enabled';
   }
 
   throw new Error("the account's disabled state kept changing during enable");

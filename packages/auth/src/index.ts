@@ -170,6 +170,7 @@ export type {
   DeleteUserResult,
   DisableAccountResult,
   DisabledAccount,
+  DisabledFrom,
   DisabledTransitionResult,
   EmailChangeResult,
   EnableAccountResult,

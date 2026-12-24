@@ -139,6 +139,67 @@ describe('scope decisions an app passes', () => {
     expect(await t.store.findMember(SCOPE, heir.userId)).toMatchObject({ role: 'owner' });
   });
 
+  it("a cancel and a new request between the job's read and its write leave the new request alone", async () => {
+    const jobs: AccountDeletionJob[] = [];
+    const t = membershipApp({}, graceConfig(jobs));
+    const owner = await t.member('owner');
+    const heir = await t.member('member');
+
+    // Request A wipes the scope.
+    await t.auth.accounts.requestDeletion({
+      session: owner.session,
+      scopes: { [SCOPE]: { action: 'delete-scope' } },
+      meta: meta(),
+    });
+
+    const [jobA] = jobs as [AccountDeletionJob];
+    const transition = t.stores.users.transitionDisabled.bind(t.stores.users);
+    const raced: unknown[] = [];
+
+    // A's job read the pending request; before its takeover writes, support
+    // opens the account (the cancel link has expired by the job's date) and
+    // the owner asks again, handing the scope to the heir.
+    t.stores.users.transitionDisabled = async (id, from, to) => {
+      if (raced.length === 0 && to?.reason === 'deletion') {
+        raced.push((await t.auth.accounts.enable({ userId: owner.userId, actor: ACTOR })).result);
+        t.clock.advance(1);
+
+        const again = await t.signedInUser(owner.email);
+
+        raced.push(
+          (
+            await t.auth.accounts.requestDeletion({
+              session: again.session,
+              scopes: { [SCOPE]: { action: 'transfer', to: heir.userId } },
+              meta: meta(),
+            })
+          ).ok,
+        );
+      }
+
+      return transition(id, from, to);
+    };
+
+    t.clock.advance(7 * DAY);
+
+    expect(await t.auth.jobs.processAccountDeletion(jobA)).toEqual({ result: 'not_pending' });
+    expect(raced).toEqual(['enabled', true]);
+
+    // B's request stands, untouched: pending, at its own time, with its own job.
+    const jobB = jobs[1] as AccountDeletionJob;
+
+    expect(await t.stores.users.findDisabled(owner.userId)).toMatchObject({
+      reason: 'deletion_requested',
+      disabledAt: jobB.requestedAt,
+    });
+
+    expect(await t.store.findMember(SCOPE, heir.userId)).toMatchObject({ role: 'member' });
+
+    t.clock.advance(7 * DAY);
+    expect(await t.auth.jobs.processAccountDeletion(jobB)).toEqual({ result: 'deleted' });
+    expect(await t.store.findMember(SCOPE, heir.userId)).toMatchObject({ role: 'owner' });
+  });
+
   it('support erasing a pending request gets a time of its own, which the request job never matches', async () => {
     const jobs: AccountDeletionJob[] = [];
     const t = membershipApp({}, graceConfig(jobs));
@@ -528,11 +589,15 @@ describe('the cancel link and the job at their edges', () => {
 
     await t.auth.accounts.requestDeletion({ session, meta: meta() });
 
-    await t.stores.users.transitionDisabled(session.userId, 'deletion_requested', {
-      disabledAt: t.clock.now(),
-      reason: 'deletion',
-      actor: ACTOR,
-    });
+    await t.stores.users.transitionDisabled(
+      session.userId,
+      await t.stores.users.findDisabled(session.userId),
+      {
+        disabledAt: t.clock.now(),
+        reason: 'deletion',
+        actor: ACTOR,
+      },
+    );
 
     expect(
       await t.auth.accounts.inspectDeletionCancel({ token: cancelToken(t), meta: meta() }),
@@ -550,7 +615,7 @@ describe('the cancel link and the job at their edges', () => {
     const findById = t.stores.users.findById.bind(t.stores.users);
 
     t.stores.users.findById = async (id) => {
-      await t.stores.users.transitionDisabled(id, 'deletion_requested', {
+      await t.stores.users.transitionDisabled(id, await t.stores.users.findDisabled(id), {
         disabledAt: t.clock.now(),
         reason: 'fraud',
         actor: ACTOR,
@@ -590,7 +655,7 @@ describe('the cancel link and the job at their edges', () => {
     const transition = t.stores.users.transitionDisabled.bind(t.stores.users);
 
     t.stores.users.transitionDisabled = async (userId, from, to) => {
-      await transition(userId, 'deletion_requested', {
+      await transition(userId, await t.stores.users.findDisabled(userId), {
         disabledAt: t.clock.now(),
         reason: 'deletion',
         actor: 'self',

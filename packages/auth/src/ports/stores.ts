@@ -86,6 +86,16 @@ export interface DeleteUserOptions {
  */
 export type DisabledTransitionResult = 'done' | 'stale' | 'missing';
 
+/**
+ * The disabled state `UserStore.transitionDisabled` expects to find: the
+ * reason and the time as `findDisabled` read them (a `DisabledAccount` fits).
+ */
+export interface DisabledFrom {
+  readonly reason: string;
+  /** Ms since the epoch: matches the stored time within that millisecond. */
+  readonly disabledAt: number;
+}
+
 /** A live user's account state, as `UserStore.findAccountState` reads it. */
 export interface AccountState {
   /** The disabled state, or null when the account is open. */
@@ -177,10 +187,13 @@ export interface UserStore<U extends AuthUser = AuthUser> {
   enableAccount?(id: string): Promise<EnableAccountResult>;
   /**
    * Moves the disabled state in one statement, a compare-and-set on the
-   * stored reason: the write happens only while the account is in `from`
-   * (null: open; a string: disabled with that reason). `to` is the state to
-   * write, or null to open the account. Of concurrent calls from one state
-   * exactly one gets `done`. Never on a missing or soft-deleted user.
+   * stored reason and time: the write happens only while the account is in
+   * `from` (null: open; otherwise disabled with that reason, and a stored
+   * time within the millisecond of `from.disabledAt`, so a state closed
+   * again for another reason or at another time is not moved). A NULL
+   * reason column matches reason `''`. `to` is the state to write, or null
+   * to open the account. Of concurrent calls from one state exactly one gets
+   * `done`. Never on a missing or soft-deleted user.
    * Account deletion needs it: an erasure takes the state over with a reason
    * of its own, so neither the cancel link nor `accounts.enable` can open an
    * account an erasure is under way on. Optional, with the other disabled
@@ -188,7 +201,7 @@ export interface UserStore<U extends AuthUser = AuthUser> {
    */
   transitionDisabled?(
     id: string,
-    from: string | null,
+    from: DisabledFrom | null,
     to: DisabledAccount | null,
   ): Promise<DisabledTransitionResult>;
   /**
