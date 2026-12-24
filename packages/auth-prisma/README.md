@@ -41,7 +41,7 @@ await deleteExpiredAuthRows(prisma);
 
 - PostgreSQL only. The stores write with tagged-template raw SQL (bound parameters only) and name the tables unqualified, so keep them in `public` or on the connection's `search_path`.
 - Only the SHA-256 of a session token is stored. A row's life is `validUntil` on the database clock, compared with `now()` on every read, touch and cleanup.
-- READ COMMITTED (set explicitly on the one transaction). `create` locks the user's epoch row, writes only a session on the current epoch (the epoch fence) and evicts the oldest live sessions beyond `session.maxPerUser` in the same transaction, returning them so the core reports each eviction once. `touch` is a guarded `UPDATE` on a live row of the current epoch, so nothing expired, deleted or revoked comes back. Epoch rows are kept, so an epoch never lapses.
+- READ COMMITTED (set explicitly on the one transaction). `create` locks the user's epoch row, writes only a session on the current epoch (the epoch fence) and evicts the oldest live sessions beyond `session.maxPerUser` in the same transaction, returning them so the core reports each eviction once. `touch` is a guarded `UPDATE` on a live row of the current epoch, so nothing expired, deleted or revoked comes back. Epoch rows are kept, so an epoch never lapses, also when the user is deleted: do not delete them with the user.
 - A counter increment is one `INSERT ... ON CONFLICT DO UPDATE` that arms the window with the first hit; a row past its end reads as missing. A failed statement rejects, and the core fails closed.
 - `deleteExpiredAuthRows` deletes in batches, on the `validUntil` index, only rows past `validUntil` by more than a grace (a minute by default).
 

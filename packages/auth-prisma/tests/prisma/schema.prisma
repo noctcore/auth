@@ -133,8 +133,9 @@ model AuthInvitation {
 // Expired rows are never read as live, but stay on disk until the cleanup the
 // app schedules (`deleteExpiredAuthRows`) deletes them, on the indexed
 // `validUntil`. Epoch rows are kept for good, so an epoch never lapses: one
-// small row per user, deleted with the user (or add a relation with
-// onDelete: Cascade).
+// small row per user, kept when the user is deleted too (no relation with
+// onDelete: Cascade). A deleted epoch reads as 0 again, so a sign-in that
+// read 0 before the erasure would pass the fence.
 
 model AuthSession {
   id               String   @id
