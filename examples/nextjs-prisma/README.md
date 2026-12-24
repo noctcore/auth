@@ -30,7 +30,7 @@ Before you go live, read [Going to production](https://noctcore.github.io/auth/s
 | @noctcore/auth-prisma | ^0.19.0 |
 | @noctcore/auth-redis | ^0.19.0 |
 | @node-rs/argon2 | 2.2.2 |
-| @playwright/test | 1.65.2 |
+| @playwright/test | 1.66.0 |
 | @prisma/adapter-pg | 7.10.1 |
 | @prisma/client | 7.10.1 |
 | ioredis | 6.1.0 |
@@ -39,7 +39,7 @@ Before you go live, read [Going to production](https://noctcore.github.io/auth/s
 | prisma | 7.10.1 |
 | react | 19.3.1 |
 | react-dom | 19.3.1 |
-| tsx | 4.23.15 |
+| tsx | 4.23.16 |
 | typescript | 5.9.3 |
 | uqr | 0.1.3 |
 | vitest | 5.1.2 |

@@ -29,13 +29,13 @@ Before you go live, read [Going to production](https://noctcore.github.io/auth/s
 | @noctcore/auth-drizzle | ^0.19.0 |
 | @noctcore/auth-nextjs | ^0.19.0 |
 | @node-rs/argon2 | 2.2.2 |
-| @playwright/test | 1.65.2 |
+| @playwright/test | 1.66.0 |
 | drizzle-orm | 0.45.4 |
 | next | 16.5.0 |
 | pg | 8.23.1 |
 | react | 19.3.1 |
 | react-dom | 19.3.1 |
-| tsx | 4.23.15 |
+| tsx | 4.23.16 |
 | typescript | 5.9.3 |
 | vitest | 5.1.2 |
 <!-- kit-stack:end -->

@@ -29,17 +29,17 @@ Before you go live, read [Going to production](https://noctcore.github.io/auth/s
 | @noctcore/auth-prisma | ^0.19.0 |
 | @noctcore/auth-trpc | ^0.19.0 |
 | @node-rs/argon2 | 2.2.2 |
-| @playwright/test | 1.65.2 |
+| @playwright/test | 1.66.0 |
 | @prisma/adapter-pg | 7.10.1 |
 | @prisma/client | 7.10.1 |
 | @trpc/client | 11.35.1 |
 | @trpc/server | 11.35.1 |
 | pg | 8.23.1 |
 | prisma | 7.10.1 |
-| tsx | 4.23.15 |
+| tsx | 4.23.16 |
 | typescript | 5.9.3 |
 | uqr | 0.1.3 |
-| vite | 8.4.1 |
+| vite | 8.4.4 |
 | vitest | 5.1.2 |
 | zod | 4.6.7 |
 <!-- kit-stack:end -->
