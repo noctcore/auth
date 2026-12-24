@@ -71,6 +71,12 @@ describe.skipIf(!url)('prisma stores on postgres', () => {
           await prisma.user.update({ where: { id }, data: { deletedAt: new Date() } });
         },
         tombstone: true,
+        disableWithoutReason: async (id) => {
+          await prisma.user.update({
+            where: { id },
+            data: { disabledAt: new Date(), disabledReason: null, disabledBy: null },
+          });
+        },
       },
     ),
     api,

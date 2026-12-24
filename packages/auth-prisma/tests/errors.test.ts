@@ -432,6 +432,14 @@ describe('PrismaUserStore account deletion state', () => {
     expect(await store.transitionDisabled?.('u1', null, null)).toBe('done');
     expect(wheres[1]).toMatchObject({ id: 'u1', disabledAt: null });
 
+    // A reason read as '' may be a NULL column (a row closed outside the library).
+    expect(await store.transitionDisabled?.('u1', '', null)).toBe('done');
+
+    expect(wheres[2]).toMatchObject({
+      disabledAt: { not: null },
+      OR: [{ disabledReason: '' }, { disabledReason: null }],
+    });
+
     count = 0;
     expect(await store.transitionDisabled?.('u1', null, to)).toBe('stale');
     found = null;

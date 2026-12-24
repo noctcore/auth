@@ -224,7 +224,12 @@ export class PrismaUserStore<U extends AuthUser = AuthUser> implements UserStore
     from: string | null,
     to: DisabledAccount | null,
   ): Promise<DisabledTransitionResult> {
-    const guard = from === null ? { [c.at]: null } : { [c.at]: { not: null }, [c.reason]: from };
+    // A row disabled outside the library may hold no reason: it reads as ''
+    // (`toDisabled`), so '' matches a NULL reason too.
+    const reason =
+      from === '' ? { OR: [{ [c.reason]: '' }, { [c.reason]: null }] } : { [c.reason]: from };
+
+    const guard = from === null ? { [c.at]: null } : { [c.at]: { not: null }, ...reason };
 
     const data = to
       ? { [c.at]: new Date(to.disabledAt), [c.reason]: to.reason, [c.by]: to.actor }
