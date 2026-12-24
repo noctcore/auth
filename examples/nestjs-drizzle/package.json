@@ -17,9 +17,9 @@
     "test:integration": "tsx --env-file-if-exists=.env src/cli.ts migrate && vitest run --config vitest.integration.config.ts"
   },
   "dependencies": {
-    "@nestjs/common": "12.6.3",
-    "@nestjs/core": "12.6.3",
-    "@nestjs/platform-express": "12.6.3",
+    "@nestjs/common": "12.7.2",
+    "@nestjs/core": "12.7.2",
+    "@nestjs/platform-express": "12.7.2",
     "@noctcore/auth": "^0.19.0",
     "@noctcore/auth-drizzle": "^0.19.0",
     "@noctcore/auth-nestjs": "^0.19.0",

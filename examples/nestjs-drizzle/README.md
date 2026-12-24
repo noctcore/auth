@@ -23,9 +23,9 @@ Before you go live, read [Going to production](https://noctcore.github.io/auth/s
 | Package | Version |
 | --- | --- |
 | Node.js | >=22.12 |
-| @nestjs/common | 12.6.3 |
-| @nestjs/core | 12.6.3 |
-| @nestjs/platform-express | 12.6.3 |
+| @nestjs/common | 12.7.2 |
+| @nestjs/core | 12.7.2 |
+| @nestjs/platform-express | 12.7.2 |
 | @nestjs/testing | 12.7.2 |
 | @noctcore/auth | ^0.19.0 |
 | @noctcore/auth-drizzle | ^0.19.0 |
