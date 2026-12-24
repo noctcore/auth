@@ -9,10 +9,14 @@
  *   `last_admin`. A `transfer` decision is usable when `to` is another
  *   member of the scope; `delete-scope` always is.
  * - `onAccountDeleted`, after the account's sessions and links are gone:
- *   a `transfer` gives the deleted member's role to `to` (a guarded role
- *   change, skipped when `to` already holds an admin role), `delete-scope`
- *   removes every member of the scope with the guard off, and every other
- *   membership is removed through the guarded `removeMember`. A removal the
+ *   a decision is carried out only for a scope the account is still the
+ *   last admin of, read again at that moment; for any other scope it is
+ *   ignored, so a member who is not an admin, or an admin beside another,
+ *   cannot remove a scope or hand out a role by deleting their own account.
+ *   There a `transfer` gives the deleted member's role to `to` (a guarded
+ *   role change), `delete-scope` removes every member of the scope with the
+ *   guard off; every other membership is removed through the guarded
+ *   `removeMember`. A removal the
  *   store refuses (an admin demoted meanwhile left this account the last)
  *   throws, so the erasure stops before the user row and a repeat, given a
  *   decision, finishes it.
@@ -58,6 +62,17 @@ async function usable(
   return (await r.store.findMember(member.scope, decision.to)) !== null;
 }
 
+/** Whether `member` is the only admin of its scope, read now. */
+async function soleAdmin(r: Runtime, member: StoredMember): Promise<boolean> {
+  if (!isAdmin(r, member.role)) return false;
+
+  const others = (await r.store.listMembers(member.scope)).filter(
+    (m) => m.userId !== member.userId && isAdmin(r, m.role),
+  );
+
+  return others.length === 0;
+}
+
 /** The scopes the deletion of `userId` would leave without an admin, given `scopes`. */
 export async function lastAdminScopes(
   r: Runtime,
@@ -68,13 +83,7 @@ export async function lastAdminScopes(
   const blocked: string[] = [];
 
   for (const member of await store.listByUser(userId)) {
-    if (!isAdmin(r, member.role)) continue;
-
-    const others = (await store.listMembers(member.scope)).filter(
-      (m) => m.userId !== userId && isAdmin(r, m.role),
-    );
-
-    if (others.length > 0) continue;
+    if (!(await soleAdmin(r, member))) continue;
 
     if (!(await usable(r, member, scopes.get(member.scope)))) blocked.push(member.scope);
   }
@@ -91,25 +100,31 @@ export async function removeMemberships(
   const store = listing(r.store);
 
   for (const member of await store.listByUser(userId)) {
-    const decision = scopes.get(member.scope);
+    // A decision counts only where the account is the last admin now: a
+    // member, or an admin beside another (one who joined during a grace
+    // period included), gets the plain guarded removal.
+    const decision = (await soleAdmin(r, member)) ? scopes.get(member.scope) : undefined;
 
     if (decision?.action === 'delete-scope') {
       await deleteScope(r, userId, member.scope);
       continue;
     }
 
-    if (decision?.action === 'transfer' && isAdmin(r, member.role))
-      await transfer(r, userId, member, decision.to);
+    if (decision?.action === 'transfer') await transfer(r, userId, member, decision.to);
 
     await removeGuarded(r, userId, member);
   }
 }
 
-/** Gives the deleted admin's role to `to`, unless `to` already holds an admin role. */
+/**
+ * Gives the deleted admin's role to `to`. Only reached for a sole admin, so
+ * `to` holds no admin role; an heir who left meanwhile gets nothing, and the
+ * guarded removal after it then refuses the last admin.
+ */
 async function transfer(r: Runtime, userId: string, member: StoredMember, to: string) {
   const heir = await r.store.findMember(member.scope, to);
 
-  if (!heir || isAdmin(r, heir.role)) return;
+  if (!heir) return;
 
   const write = await r.store.changeRole({
     scope: member.scope,
