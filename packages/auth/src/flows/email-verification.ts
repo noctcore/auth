@@ -338,9 +338,10 @@ async function finish<U extends AuthUser, A>(
  * mark that answered). Otherwise, or when that read fails too, every session
  * of the account is ended before the store's error is thrown, as a landed
  * mark would have done (read-back.ts): a mark still running may commit after
- * the read, so a squatter's session never outlives a verification whose
- * answer was lost, whenever the mark lands. Such a late mark gets no
- * `email.verified` row.
+ * the read, so a squatter's session does not outlive a verification whose
+ * answer was lost, whenever the mark lands, as long as the session store
+ * answers: a revocation that fails is only logged, and the store's error is
+ * the one thrown. Such a late mark gets no `email.verified` row.
  */
 async function markVerified<U extends AuthUser, A>(
   core: AuthCore<U, A>,
