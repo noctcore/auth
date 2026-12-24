@@ -296,6 +296,13 @@ export type EraseResult =
   | { readonly result: 'deleted' | 'missing' }
   | { readonly result: 'last_admin'; readonly scopes: readonly string[] };
 
+/**
+ * What `auth.accounts.delete` did: what an erasure did, or
+ * `'erasure_in_progress'` when scope decisions were passed for an account
+ * another erasure is already under way on (nothing written).
+ */
+export type DeleteAccountResult = EraseResult | { readonly result: 'erasure_in_progress' };
+
 interface EraseInput {
   readonly userId: string;
   readonly actor: string;
@@ -313,12 +320,29 @@ interface EraseInput {
    * the pending request.
    */
   readonly requestId?: string;
+  /**
+   * Support's call with scope decisions: an erasure already under way is
+   * joined only when its id is this one (a retry of the call that began it,
+   * `AccountStepError.requestId`), and refused otherwise, so two runs'
+   * decisions never mix. Null for a retry that names no erasure.
+   */
+  readonly joinOnly?: string | null;
 }
 
 /** What the takeover of the state found. */
 type Takeover =
   | { readonly result: 'taken'; readonly previous: string | null; readonly requestId: string }
-  | { readonly result: 'missing' | 'not_pending' };
+  | { readonly result: 'missing' | 'not_pending' | 'erasure_in_progress' };
+
+/** Whether `joinOnly` refuses the erasure under way that `state` shows. */
+function joinRefused(state: DisabledAccount | null, joinOnly: string | null | undefined): boolean {
+  return (
+    joinOnly !== undefined &&
+    state?.reason === DELETION_REASON &&
+    state.ref !== undefined &&
+    state.ref !== joinOnly
+  );
+}
 
 /**
  * Writes the erasure's state over the one read just before, a compare-and-set
@@ -332,15 +356,16 @@ type Takeover =
 async function takeOver<U extends AuthUser, A>(
   core: AuthCore<U, A>,
   store: DeletingUserStore<U>,
-  input: Pick<EraseInput, 'userId' | 'actor' | 'from' | 'requestId'>,
+  input: Pick<EraseInput, 'userId' | 'actor' | 'from' | 'requestId' | 'joinOnly'>,
 ): Promise<Takeover> {
-  const { userId, actor, from, requestId } = input;
+  const { userId, actor, from, requestId, joinOnly } = input;
 
   for (let attempt = 0; attempt < TAKEOVER_TRIES; attempt++) {
     const state = await store.findDisabled(userId);
     const reason = state?.reason ?? null;
 
     if (requestId !== undefined && state?.ref !== requestId) return { result: 'not_pending' };
+    if (joinRefused(state, joinOnly)) return { result: 'erasure_in_progress' };
     if (reason === DELETION_REASON && state?.ref !== undefined)
       return { result: 'taken', previous: null, requestId: state.ref };
     if (from !== 'any' && reason !== from) return { result: 'not_pending' };
@@ -370,17 +395,38 @@ async function takeOver<U extends AuthUser, A>(
   throw new Error("the account's disabled state kept changing during the takeover");
 }
 
-/** The erasure itself: plan, state, sessions, tokens, hooks, then the user row. */
+/**
+ * The erasure itself: plan, state, sessions, tokens, hooks, then the user
+ * row. Only a call with `joinOnly` can answer `erasure_in_progress`.
+ */
+async function erase<U extends AuthUser, A>(
+  core: AuthCore<U, A>,
+  settings: FlowSettings,
+  store: DeletingUserStore<U>,
+  input: EraseInput & { readonly joinOnly?: undefined },
+): Promise<EraseResult | { readonly result: 'not_pending' }>;
 async function erase<U extends AuthUser, A>(
   core: AuthCore<U, A>,
   settings: FlowSettings,
   store: DeletingUserStore<U>,
   input: EraseInput,
-): Promise<EraseResult | { readonly result: 'not_pending' }> {
+): Promise<DeleteAccountResult | { readonly result: 'not_pending' }>;
+
+async function erase<U extends AuthUser, A>(
+  core: AuthCore<U, A>,
+  settings: FlowSettings,
+  store: DeletingUserStore<U>,
+  input: EraseInput,
+): Promise<DeleteAccountResult | { readonly result: 'not_pending' }> {
   const { userId, actor, scopes, meta } = input;
   const user = await store.findById(userId);
 
   if (!user) return { result: 'missing' };
+
+  // Before the plan, so a refused call writes no audit row either; the
+  // takeover checks again on the state it reads.
+  if (input.joinOnly !== undefined && joinRefused(await store.findDisabled(userId), input.joinOnly))
+    return { result: 'erasure_in_progress' };
 
   const lastAdminOf = await blockedScopes(core, userId, scopes);
 
@@ -488,26 +534,44 @@ export interface DeleteAccountInput {
    * the user's role to another member, or `delete-scope` (every member of
    * the scope is removed; your app deletes the scope). Without a decision
    * such a scope refuses the deletion.
+   *
+   * On an account an erasure is already under way on (a pending request's
+   * job, or an earlier call, stopped by a failed step), decisions are
+   * refused with `erasure_in_progress` unless `requestId` names that
+   * erasure: call without them to finish it with the decisions already in
+   * force.
    */
   readonly scopes?: Readonly<Record<string, ScopeDecision>>;
+  /**
+   * The erasure this call repeats with its `scopes`: `AccountStepError.requestId`
+   * of the call that began it. Only read when an erasure is under way.
+   */
+  readonly requestId?: string;
   readonly meta?: RequestMeta;
 }
 
 /**
  * Erases the account now. Answers `{ result: 'deleted' }`, `'missing'` when
- * there is no such live user (never created, or deleted before), or
+ * there is no such live user (never created, or deleted before),
  * `'last_admin'` with the scopes it would leave without an admin (nothing
- * written). Throws `AccountStepError` when a step failed: call it again.
+ * written), or `'erasure_in_progress'` for scope decisions on an account
+ * another erasure is under way on (nothing written). Without decisions it
+ * finishes an erasure under way. Throws `AccountStepError` when a step
+ * failed: call it again, with `requestId: error.requestId` when you pass
+ * `scopes`.
  */
 export async function deleteAccount<U extends AuthUser, A>(
   core: AuthCore<U, A>,
   settings: FlowSettings,
   input: DeleteAccountInput,
-): Promise<EraseResult> {
+): Promise<DeleteAccountResult> {
   const store = deletingStore(core, 'delete', settings);
 
   assertAdminText('accounts.delete', 'userId', input.userId, true);
   assertAdminText('accounts.delete', 'actor', input.actor, true);
+
+  if (input.requestId !== undefined)
+    assertAdminText('accounts.delete', 'requestId', input.requestId, true);
 
   const scopes = scopeDecisions('accounts.delete', input.scopes);
 
@@ -518,7 +582,8 @@ export async function deleteAccount<U extends AuthUser, A>(
     scopes,
     meta: input.meta,
     from: 'any',
-  }) as Promise<EraseResult>;
+    ...(scopes.size > 0 ? { joinOnly: input.requestId ?? null } : {}),
+  }) as Promise<DeleteAccountResult>;
 }
 
 export interface RequestDeletionInput<A> {
