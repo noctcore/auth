@@ -14,11 +14,11 @@ The three calls are admin calls. They trust their caller, so run your own admin 
 
 | Call | Answers |
 | --- | --- |
-| `accounts.disable({ userId, reason, actor?, meta? })` | `{ result: 'disabled' }` when this call closed it, `'already'` when it was closed before (the first reason is kept), `'missing'` when there is no such live user. Throws `AccountStepError` when a step failed: call it again. |
+| `accounts.disable({ userId, reason, actor?, meta? })` | `{ result: 'disabled' }` when this call closed it, `'already'` when it was closed before (the first reason is kept), `'missing'` when there is no such live user, `'reason_reserved'` for `deletion` or `deletion_requested` (nothing runs). Throws `AccountStepError` when a step failed: call it again. |
 | `accounts.enable({ userId, actor?, meta? })` | `{ result: 'enabled' }`, `'already'` when it was open, `'missing'`, or `'deletion_in_progress'` when an [account deletion](/auth/build/account-deletion/) is erasing it (nothing written: finish the erasure). |
 | `accounts.status(userId)` | `{ disabled: false }`, or `{ disabled: true, disabledAt, reason, actor }`. For a support page, never for the user. |
 
-`reason` is your own code (`banned`, `fraud_hold`, `dormant`): 1 to 100 characters without control characters, and not `deletion` or `deletion_requested`, which the deletion flows own. It is stored with the state and written to the audit row, and never reaches the user. `actor` (who did it) and `userId` take up to 255 characters. Anything else throws `AuthConfigError`.
+`reason` is your own code (`banned`, `fraud_hold`, `dormant`): 1 to 100 characters without control characters, and not `deletion` or `deletion_requested`, which the deletion flows own (`disable` answers `reason_reserved` for them and writes nothing). It is stored with the state and written to the audit row, and never reaches the user. `actor` (who did it) and `userId` take up to 255 characters. Anything else throws `AuthConfigError`.
 
 ## What `disable` ends
 
