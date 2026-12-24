@@ -51,6 +51,22 @@ describe.skipIf(!databaseUrl)('drizzle user store on postgres', () => {
     expect(await store.findCredentialById(id)).toMatchObject({ email: back, passwordHash: null });
   });
 
+  it('stamps a tombstone with the time it is given and keeps the other columns', async () => {
+    const store = new DrizzleUserStore({ db, table: users });
+    const user = await store.create({ email: email(), passwordHash: 'h1' });
+    const id = user?.id ?? '';
+    const at = Date.UTC(2001, 0, 2);
+
+    expect(await store.deleteUser(id, { tombstone: { email: `t${id}`, deletedAt: at } })).toBe(
+      'deleted',
+    );
+
+    const [row] = await db.select().from(users).where(eq(users.id, id));
+
+    expect(row?.deletedAt?.getTime()).toBe(at);
+    expect(row).toMatchObject({ email: `t${id}`, passwordHash: null, emailVerified: false });
+  });
+
   it('creates an account with no password, as the port allows (an OAuth sign-up)', async () => {
     const store = new DrizzleUserStore({ db, table: users });
     const address = email();

@@ -18,18 +18,19 @@ import {
 } from 'drizzle-orm';
 import { getTableConfig, type PgColumn, type PgTable } from 'drizzle-orm/pg-core';
 import type {
+  AccountState,
   AuthUser,
   DeleteUserOptions,
   DeleteUserResult,
   DisableAccountResult,
   DisabledAccount,
+  DisabledTransitionResult,
   EmailChangeResult,
   EnableAccountResult,
   NormalizedEmail,
   UserStore,
   WithPasswordHash,
 } from '@noctcore/auth';
-import { systemClock } from '@noctcore/auth';
 import type { AuthDrizzleDatabase } from './database';
 import { guarded, sqlState, UNIQUE_VIOLATION, withoutStatement } from './errors';
 
@@ -120,6 +121,19 @@ export interface DrizzleUserStoreOptions<U extends AuthUser> {
 
 type Row = Record<string, unknown>;
 
+/** The disabled columns of a row (`at`, `reason`, `by`) as the port's state, or null when clear. */
+function toDisabled(row: Row): DisabledAccount | null {
+  const { at, reason, by } = row;
+
+  if (!(at instanceof Date)) return null;
+
+  return {
+    disabledAt: at.getTime(),
+    reason: typeof reason === 'string' ? reason : '',
+    actor: typeof by === 'string' ? by : null,
+  };
+}
+
 /** The `UserStore` on your Drizzle user table. */
 export class DrizzleUserStore<U extends AuthUser = AuthUser> implements UserStore<U> {
   private readonly db: AuthDrizzleDatabase;
@@ -135,6 +149,12 @@ export class DrizzleUserStore<U extends AuthUser = AuthUser> implements UserStor
   readonly findDisabled?: (id: string) => Promise<DisabledAccount | null>;
   readonly disableAccount?: (id: string, state: DisabledAccount) => Promise<DisableAccountResult>;
   readonly enableAccount?: (id: string) => Promise<EnableAccountResult>;
+  readonly transitionDisabled?: (
+    id: string,
+    from: string | null,
+    to: DisabledAccount | null,
+  ) => Promise<DisabledTransitionResult>;
+  readonly findAccountState?: (id: string) => Promise<AccountState | null>;
 
   constructor(private readonly options: DrizzleUserStoreOptions<U>) {
     this.db = options.db;
@@ -206,6 +226,8 @@ export class DrizzleUserStore<U extends AuthUser = AuthUser> implements UserStor
     this.findDisabled = (id) => this.readDisabled(columns, id);
     this.disableAccount = (id, state) => this.writeDisabled(columns, id, state);
     this.enableAccount = (id) => this.clearDisabled(columns, id);
+    this.transitionDisabled = (id, from, to) => this.moveDisabled(columns, id, from, to);
+    this.findAccountState = (id) => this.readAccountState(columns, id);
   }
 
   private async readDisabled(c: DisabledColumns, id: string): Promise<DisabledAccount | null> {
@@ -214,15 +236,45 @@ export class DrizzleUserStore<U extends AuthUser = AuthUser> implements UserStor
       this.live(eq(this.c.id, id), isNotNull(c.at)),
     );
 
-    if (!row) return null;
+    return row ? toDisabled(row) : null;
+  }
 
-    const { at, reason, by } = row;
+  /** One read: null when there is no live user, else its disabled state. */
+  private async readAccountState(c: DisabledColumns, id: string): Promise<AccountState | null> {
+    const row = await this.findOne(
+      { id: this.c.id, at: c.at, reason: c.reason, by: c.by },
+      this.live(eq(this.c.id, id)),
+    );
 
-    return {
-      disabledAt: (at as Date).getTime(),
-      reason: typeof reason === 'string' ? reason : '',
-      actor: typeof by === 'string' ? by : null,
-    };
+    return row ? { disabled: toDisabled(row) } : null;
+  }
+
+  /**
+   * A compare-and-set on the stored reason: `from` null matches an open
+   * account, a string matches a disabled one with that reason. On no write,
+   * whether the user is there at all.
+   */
+  private async moveDisabled(
+    c: DisabledColumns,
+    id: string,
+    from: string | null,
+    to: DisabledAccount | null,
+  ): Promise<DisabledTransitionResult> {
+    const guard = from === null ? isNull(c.at) : and(isNotNull(c.at), eq(c.reason, from));
+
+    const written = await this.update(
+      'disabled state',
+      {
+        [this.key(c.at)]: to ? new Date(to.disabledAt) : null,
+        [this.key(c.reason)]: to ? to.reason : null,
+        [this.key(c.by)]: to ? to.actor : null,
+      },
+      this.live(eq(this.c.id, id), guard),
+    );
+
+    if (written) return 'done';
+
+    return (await this.exists(id)) ? 'stale' : 'missing';
   }
 
   /** A compare-and-set on the state being clear; on no write, whether the user is there at all. */
@@ -409,10 +461,21 @@ export class DrizzleUserStore<U extends AuthUser = AuthUser> implements UserStor
   }
 
   /**
+   * Why `deleteUser` would throw for this setup, or null: a tombstone needs
+   * the `deletedAt` column. The deletion flows ask before writing anything.
+   */
+  deleteUserProblem(options: { readonly tombstone: boolean }): string | null {
+    return options.tombstone && !this.c.deletedAt
+      ? 'DrizzleUserStore: a tombstone needs the deletedAt column'
+      : null;
+  }
+
+  /**
    * Deletes the live row in one guarded DELETE, or with `tombstone`
-   * soft-deletes it in one guarded UPDATE: `deletedAt` set, the address
-   * replaced, the password hash and the disabled state cleared. A tombstone
-   * needs the `deletedAt` column (`columns.deletedAt` not null).
+   * soft-deletes it in one guarded UPDATE: `deletedAt` set (to the time the
+   * core passes, from its clock), the address replaced, the password hash and
+   * the disabled state cleared; every other column stays. A tombstone needs
+   * the `deletedAt` column (`columns.deletedAt` not null).
    */
   async deleteUser(id: string, options: DeleteUserOptions = {}): Promise<DeleteUserResult> {
     const where = this.live(eq(this.c.id, id));
@@ -420,8 +483,7 @@ export class DrizzleUserStore<U extends AuthUser = AuthUser> implements UserStor
     if (options.tombstone) {
       const { deletedAt, disabledAt, disabledReason, disabledBy } = this.c;
 
-      if (!deletedAt)
-        throw new TypeError('DrizzleUserStore: a tombstone needs the deletedAt column');
+      if (!deletedAt) throw new TypeError(this.deleteUserProblem({ tombstone: true }) as string);
 
       const cleared = [disabledAt, disabledReason, disabledBy].filter(
         (column): column is PgColumn => column !== undefined,
@@ -430,7 +492,7 @@ export class DrizzleUserStore<U extends AuthUser = AuthUser> implements UserStor
       const written = await this.update(
         'tombstone',
         {
-          [this.key(deletedAt)]: new Date(systemClock.now()),
+          [this.key(deletedAt)]: new Date(options.tombstone.deletedAt),
           [this.key(this.c.email)]: options.tombstone.email,
           [this.key(this.c.passwordHash)]: null,
           ...Object.fromEntries(cleared.map((column) => [this.key(column), null])),
