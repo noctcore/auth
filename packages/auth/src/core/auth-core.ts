@@ -85,6 +85,8 @@ export class AuthCore<U extends AuthUser, A> implements PluginContext<U, A> {
   readonly hasher: PasswordHasher;
   readonly policy: PasswordPolicy;
   readonly hooks: HookLists<U, A>;
+  /** Who added each `afterAccountDeleted` hook, in the same order: a plugin id, or `app`. */
+  readonly sweepOwners: readonly string[];
   readonly clock: Clock;
   readonly random: RandomSource;
   readonly logger: Logger;
@@ -107,6 +109,7 @@ export class AuthCore<U extends AuthUser, A> implements PluginContext<U, A> {
     this.hasher = deps.hasher;
     this.policy = deps.policy;
     this.hooks = deps.hooks;
+    this.sweepOwners = deps.sweepOwners;
     this.clock = deps.clock;
     this.random = deps.random;
     this.logger = deps.logger;
