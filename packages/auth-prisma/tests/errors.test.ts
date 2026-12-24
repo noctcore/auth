@@ -323,16 +323,39 @@ describe('PrismaUserStore errors', () => {
   });
 
   it('deletes a user: needs deleteMany, a tombstone needs deletedAt, and a refusal keeps the Prisma message out', async () => {
-    await expect(new PrismaUserStore({ delegate: delegate({}) }).deleteUser('u1')).rejects.toThrow(
+    const noDelete = new PrismaUserStore({ delegate: delegate({}) });
+
+    expect(noDelete.deleteUserProblem({ tombstone: false })).toMatch(
       /deleteUser needs a delegate with deleteMany/u,
     );
 
+    expect(noDelete.deleteUserProblem({ tombstone: true })).toBeNull();
+
+    await expect(noDelete.deleteUser('u1')).rejects.toThrow(
+      /deleteUser needs a delegate with deleteMany/u,
+    );
+
+    let writes = 0;
+
+    const noColumn = new PrismaUserStore({
+      delegate: delegate({
+        updateMany: async () => ({ count: ++writes }),
+        deleteMany: async () => ({ count: 1 }),
+      }),
+      fields: { deletedAt: null },
+    });
+
+    expect(noColumn.deleteUserProblem({ tombstone: true })).toMatch(
+      /a tombstone needs the deletedAt column/u,
+    );
+
+    expect(noColumn.deleteUserProblem({ tombstone: false })).toBeNull();
+
     await expect(
-      new PrismaUserStore({
-        delegate: delegate({ updateMany: async () => ({ count: 1 }) }),
-        fields: { deletedAt: null },
-      }).deleteUser('u1', { tombstone: { email: 'x' } }),
+      noColumn.deleteUser('u1', { tombstone: { email: 'x', deletedAt: 1 } }),
     ).rejects.toThrow(/a tombstone needs the deletedAt column/u);
+
+    expect(writes).toBe(0);
 
     const refused = new PrismaUserStore({
       delegate: delegate({
@@ -350,6 +373,90 @@ describe('PrismaUserStore errors', () => {
     expect(error).toMatchObject({ name: 'PrismaUserStoreError', code: 'P2003' });
     expect((error as Error).message).toContain('user delete');
     expect((error as Error).message).not.toContain(email);
+  });
+});
+
+describe('PrismaUserStore account deletion state', () => {
+  const columns = { disabledAt: 'disabledAt' } as const;
+
+  it('stamps a tombstone with the time the core passes, not its own clock', async () => {
+    const calls: { data: Record<string, unknown> }[] = [];
+
+    const store = new PrismaUserStore({
+      delegate: delegate({
+        updateMany: async (args: unknown) => {
+          calls.push(args as { data: Record<string, unknown> });
+
+          return { count: 1 };
+        },
+      }),
+      fields: columns,
+    });
+
+    expect(await store.deleteUser('u1', { tombstone: { email: 'x', deletedAt: 1234 } })).toBe(
+      'deleted',
+    );
+
+    expect(calls[0]?.data['deletedAt']).toEqual(new Date(1234));
+    expect(calls[0]?.data).toMatchObject({ disabledAt: null, disabledReason: null });
+  });
+
+  it('moves the disabled state as a compare-and-set on the reason', async () => {
+    const wheres: Record<string, unknown>[] = [];
+    let count = 1;
+    let found: unknown = { id: 'u1' };
+
+    const store = new PrismaUserStore({
+      delegate: delegate({
+        updateMany: async (args: unknown) => {
+          wheres.push((args as { where: Record<string, unknown> }).where);
+
+          return { count };
+        },
+        findFirst: async () => found,
+      }),
+      fields: columns,
+    });
+
+    const to = { disabledAt: 5, reason: 'deletion', actor: null };
+
+    expect(await store.transitionDisabled?.('u1', 'deletion_requested', to)).toBe('done');
+
+    expect(wheres[0]).toMatchObject({
+      id: 'u1',
+      disabledAt: { not: null },
+      disabledReason: 'deletion_requested',
+      deletedAt: null,
+    });
+
+    expect(await store.transitionDisabled?.('u1', null, null)).toBe('done');
+    expect(wheres[1]).toMatchObject({ id: 'u1', disabledAt: null });
+
+    count = 0;
+    expect(await store.transitionDisabled?.('u1', null, to)).toBe('stale');
+    found = null;
+    expect(await store.transitionDisabled?.('u1', null, to)).toBe('missing');
+  });
+
+  it('reads the account state in one read: null for no live user', async () => {
+    let row: unknown = { id: 'u1', disabledAt: null, disabledReason: null, disabledBy: null };
+
+    const store = new PrismaUserStore({
+      delegate: delegate({ findFirst: async () => row }),
+      fields: columns,
+    });
+
+    expect(await store.findAccountState?.('u1')).toEqual({ disabled: null });
+
+    row = { id: 'u1', disabledAt: new Date(7), disabledReason: null, disabledBy: 'admin' };
+
+    expect(await store.findAccountState?.('u1')).toEqual({
+      disabled: { disabledAt: 7, reason: '', actor: 'admin' },
+    });
+
+    row = null;
+    expect(await store.findAccountState?.('u1')).toBeNull();
+    expect(new PrismaUserStore({ delegate: delegate({}) }).findAccountState).toBeUndefined();
   });
 });
 
