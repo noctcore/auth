@@ -345,6 +345,23 @@ export function expectedState(state: DisabledAccount | null): DisabledFrom | nul
 }
 
 /**
+ * The disabled state as the deletion flows compare it: a request id that is
+ * not a string (a custom store answering `ref: null`) reads as no id, so it
+ * can never pass for an id a call names, nor for a call that names none.
+ */
+export async function readDisabled(
+  store: { readonly findDisabled: (id: string) => Promise<DisabledAccount | null> },
+  userId: string,
+): Promise<DisabledAccount | null> {
+  const state = await store.findDisabled(userId);
+  const ref: unknown = state?.ref;
+
+  if (!state || ref === undefined || typeof ref === 'string') return state;
+
+  return { disabledAt: state.disabledAt, reason: state.reason, actor: state.actor };
+}
+
+/**
  * Clears the state. With `transitionDisabled`, a compare-and-set on the
  * state (reason and request id) read just before, so an erasure that took the state over meanwhile
  * is never undone; without it (a store with no deletion support, so no
@@ -357,7 +374,7 @@ async function clearState<U extends AuthUser>(
   if (!store.transitionDisabled) return store.enableAccount(userId);
 
   for (let attempt = 0; attempt < ENABLE_TRIES; attempt++) {
-    const state = await store.findDisabled(userId);
+    const state = await readDisabled(store, userId);
 
     if (state?.reason === DELETION_REASON) return 'deletion_in_progress';
 

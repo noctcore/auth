@@ -1602,6 +1602,38 @@ describe('support meeting an erasure already under way', () => {
     expect(await t.store.findMember(SCOPE, owner.userId)).toMatchObject({ role: 'owner' });
   });
 
+  it('reads a ref of null from a custom store as no id, so it never matches a call that names none', async () => {
+    const t = membershipApp();
+    const owner = await t.member('owner');
+    const heir = await t.member('admin');
+    const users = t.stores.users;
+    const findDisabled = users.findDisabled?.bind(users);
+
+    await users.disableAccount?.(owner.userId, {
+      disabledAt: t.clock.now(),
+      reason: 'deletion',
+      actor: ACTOR,
+    });
+
+    // A store of the app's own that writes NULL for "no id" and reads it back.
+    users.findDisabled = async (id) => {
+      const state = (await findDisabled?.(id)) ?? null;
+
+      return state && ({ ...state, ref: null } as unknown as typeof state);
+    };
+
+    expect(
+      await t.auth.accounts.delete({
+        userId: owner.userId,
+        actor: ACTOR,
+        scopes: { [SCOPE]: { action: 'delete-scope' } },
+      }),
+    ).toEqual({ result: 'erasure_in_progress' });
+
+    expect(await t.store.findMember(SCOPE, heir.userId)).toMatchObject({ role: 'admin' });
+    expect(await t.stores.users.findById(owner.userId)).not.toBeNull();
+  });
+
   it('checks the id it is given', async () => {
     const t = setup();
     const { session } = await t.signedInUser();
