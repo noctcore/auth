@@ -59,8 +59,10 @@ export interface GuardedWrite {
  * only send the user round again for a race they cannot see.
  *
  * A write that throws may still have committed (the connection dropped after
- * the commit), so the account is read again. When it holds this hash (a
- * salted hash this call made, so no other write left it), the write landed
+ * the commit), so the account is read again. When it holds this hash, the
+ * write landed (the `PasswordHasher` contract salts every hash, so no other
+ * write left the same one; the unsalted test-only `plainHasher`, which
+ * `checkProduction` flags, does not keep that promise)
  * and the answer is true: the flow goes on as after any write, closing,
  * auditing and mailing the owner. Otherwise, or when that read fails too, the
  * sessions are ended as after any write (`closeAfterWrite`, which never
