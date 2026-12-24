@@ -692,13 +692,19 @@ export async function requestDeletion<U extends AuthUser, A>(
   if (refusal) return requestRefused(core, live.userId, fail(refusal.code, refusal.reason), meta);
 
   if (settings.deletion.graceMs === null) {
+    // Never joins an erasure under way (support's, which raced this call
+    // past the session check): its decisions are the ones that apply.
     const erased = await erase(core, settings, store, {
       userId: user.value.id,
       actor: SELF_ACTOR,
       scopes,
       meta,
       from: 'any',
+      joinOnly: null,
     });
+
+    if (erased.result === 'erasure_in_progress')
+      return requestRefused(core, live.userId, fail('session_expired', DISABLED_REASON), meta);
 
     return erased.result === 'last_admin'
       ? fail('last_admin', SOLE_ADMIN_REASON)
