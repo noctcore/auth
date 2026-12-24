@@ -18,7 +18,7 @@ The three calls are admin calls. They trust their caller, so run your own admin 
 | `accounts.enable({ userId, actor?, meta? })` | `{ result: 'enabled' }`, `'already'` when it was open, `'missing'`, or `'deletion_in_progress'` when an [account deletion](/auth/build/account-deletion/) is erasing it (nothing written: finish the erasure). |
 | `accounts.status(userId)` | `{ disabled: false }`, or `{ disabled: true, disabledAt, reason, actor }`. For a support page, never for the user. |
 
-`reason` is your own code (`banned`, `fraud_hold`, `dormant`): 1 to 100 characters without control characters, and not `deletion` or `deletion_requested`, which the deletion flows own (`disable` answers `reason_reserved` for them and writes nothing). An app that used either as its own reason before upgrading renames it; an account it closed with reason `deletion` then reads as an erasure under way: `enable` answers `deletion_in_progress`, and `accounts.delete` finishes it. It is stored with the state and written to the audit row, and never reaches the user. `actor` (who did it) and `userId` take up to 255 characters. Anything else throws `AuthConfigError`.
+`reason` is your own code (`banned`, `fraud_hold`, `dormant`): 1 to 100 characters without control characters, and not `deletion` or `deletion_requested`, which the deletion flows own (`disable` answers `reason_reserved` for them and writes nothing). An app that used either as its own reason before upgrading renames it. An account it closed with reason `deletion` then reads as an erasure under way, with or without the request id column: `enable` answers `deletion_in_progress` and writes nothing. With the column mapped, `accounts.delete` finishes the erasure. Without it, `accounts.delete` throws `AuthConfigError` naming the setting, so the account stays closed until you either map the column and delete it, or change its reason in your database and call `enable`. It is stored with the state and written to the audit row, and never reaches the user. `actor` (who did it) and `userId` take up to 255 characters. Anything else throws `AuthConfigError`.
 
 ## What `disable` ends
 
@@ -40,7 +40,7 @@ What it keeps:
 
 ## Turning on the disabled state
 
-The state lives in the user store, in three nullable columns: when (`disabledAt`), your reason (`disabledReason`) and who (`disabledBy`). [Account deletion](/auth/build/account-deletion/) needs a fourth, `disabledRef`: the request id that binds each deletion job to its request. It is off until you map the columns, so nothing changes for an app that does not migrate.
+The state lives in the user store, in three nullable columns: when (`disabledAt`), your reason (`disabledReason`) and who (`disabledBy`). [Account deletion](/auth/build/account-deletion/) needs a fourth, `disabledRef`: the request id that binds each deletion job to its request. Each is off until you map it, so nothing changes for an app that does not migrate: without `disabledRef` the store never reads or writes it.
 
 **Prisma.** Add the columns to your user model, migrate, and name `fields.disabledAt`; `disabledReason` and `disabledBy` are the defaults of the two others. For account deletion add `disabledRef` too and name it in `fields.disabledRef` (it is off unless named):
 
@@ -56,7 +56,7 @@ model User {
 
 <Code code={authTs} lang="ts" title="src/auth.ts" />
 
-**Drizzle.** Spread `authDisabledColumns()` into your user table, generate the migration, and map `columns.disabledAt` (the others, `disabled_ref` for account deletion included, are picked from the table). The reason and the actor are admin data: select them only for a support page. See [Drizzle stores](/auth/build/drizzle/).
+**Drizzle.** Spread `authDisabledColumns()` into your user table, generate the migration, and map `columns.disabledAt` (the reason and the actor are picked from the table). For account deletion also spread `authDeletionColumns()` (the `disabled_ref` column) and map `columns.disabledRef`; it is off unless mapped. The reason and the actor are admin data: select them only for a support page. See [Drizzle stores](/auth/build/drizzle/).
 
 **Your own store.** Implement `findDisabled`, `disableAccount` and `enableAccount`, all three or none (`createAuth` refuses a store with some of them), and run the user store conformance suite from `@noctcore/auth/testing`: it proves the round trip, ten concurrent disables with exactly one winner, a missing or soft-deleted user, and the mint fence. See [Writing a store adapter](/auth/build/store-adapter/).
 
