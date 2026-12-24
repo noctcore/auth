@@ -317,10 +317,11 @@ export async function resetPassword<U extends AuthUser, A>(
       email: user.email as NormalizedEmail,
     });
   } catch (error) {
-    // The sweep or the write threw: the link is spent, and the password may
-    // or may not have changed (a write can commit and still throw; the
-    // sessions were ended in case it did). The failure is on the audit trail
-    // before it is thrown.
+    // The sweep or the write threw and the account was not seen holding the
+    // new hash (a write that committed and then threw is read back and goes
+    // on below): the link is spent, and the password may or may not have
+    // changed (the sessions were ended in case it did). The failure is on the
+    // audit trail before it is thrown.
     await failed(core, user.id, 'write_failed', meta);
 
     throw error;

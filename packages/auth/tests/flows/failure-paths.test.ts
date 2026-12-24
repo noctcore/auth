@@ -839,13 +839,11 @@ describe('a store that fails after a reset wrote the password', () => {
     const { logger, lines } = recordingLogger();
     const app = setup({ logger });
     const laptop = await app.signedInUser(EMAIL);
-    const write = app.stores.users.setPasswordHash.bind(app.stores.users);
 
-    vi.spyOn(app.stores.users, 'setPasswordHash').mockImplementationOnce(async (...args) => {
-      await write(...args);
-
-      throw new Error('connection reset');
-    });
+    // The write does not commit, so the read back finds the old hash.
+    vi.spyOn(app.stores.users, 'setPasswordHash').mockRejectedValueOnce(
+      new Error('connection reset'),
+    );
 
     vi.spyOn(app.stores.sessions, 'bumpEpoch').mockRejectedValueOnce(new Error('redis down'));
 
@@ -867,46 +865,89 @@ describe('a store that fails after a reset wrote the password', () => {
     });
   });
 
-  it('ends every session when the write commits and still throws, in a reset and in a change', async () => {
+  /** The password flows, each run once with the write it is handed in place of the store's. */
+  async function passwordWrite(
+    flow: 'reset' | 'change',
+    replace: (
+      app: ReturnType<typeof setup>,
+      write: ReturnType<typeof setup>['stores']['users']['setPasswordHash'],
+    ) => ReturnType<typeof setup>['stores']['users']['setPasswordHash'],
+  ) {
+    const app = setup();
+    const laptop = await app.signedInUser(EMAIL);
+    const phone = await app.signedInUser(EMAIL, '198.51.100.2');
+    const before = await hashOf(app);
+    const write = app.stores.users.setPasswordHash.bind(app.stores.users);
+    const token = flow === 'reset' ? await resetLink(app) : '';
+
+    vi.spyOn(app.stores.users, 'setPasswordHash').mockImplementationOnce(replace(app, write));
+
+    const run = () =>
+      flow === 'reset'
+        ? app.auth.resetPassword({ token, password: NEW_PASSWORD, meta: meta() })
+        : app.auth.changePassword({
+            session: laptop.session,
+            currentPassword: PASSWORD,
+            newPassword: NEW_PASSWORD,
+            meta: meta(),
+          });
+
+    return { app, laptop, phone, before, run };
+  }
+
+  it('finishes a write that commits and still throws, in a reset and in a change', async () => {
     for (const flow of ['reset', 'change'] as const) {
-      const app = setup();
-      const laptop = await app.signedInUser(EMAIL);
-      const phone = await app.signedInUser(EMAIL, '198.51.100.2');
-      const before = await hashOf(app);
-      const write = app.stores.users.setPasswordHash.bind(app.stores.users);
-
       // The connection drops after the commit: the hash is saved, the call throws.
-      const commitThenThrow = async (...args: Parameters<typeof write>) => {
-        await write(...args);
+      const { app, laptop, phone, before, run } = await passwordWrite(
+        flow,
+        (_app, write) =>
+          async (...args) => {
+            await write(...args);
 
-        throw new Error('connection reset');
-      };
+            throw new Error('connection reset');
+          },
+      );
 
-      const run =
-        flow === 'reset'
-          ? async () => {
-              const token = await resetLink(app);
+      const result = await run();
 
-              vi.spyOn(app.stores.users, 'setPasswordHash').mockImplementationOnce(commitThenThrow);
+      vi.restoreAllMocks();
+      await settled();
 
-              return app.auth.resetPassword({ token, password: NEW_PASSWORD, meta: meta() });
-            }
-          : () => {
-              vi.spyOn(app.stores.users, 'setPasswordHash').mockImplementationOnce(commitThenThrow);
+      expect(result.ok).toBe(true);
+      expect(await hashOf(app)).not.toBe(before);
 
-              return app.auth.changePassword({
-                session: laptop.session,
-                currentPassword: PASSWORD,
-                newPassword: NEW_PASSWORD,
-                meta: meta(),
-              });
-            };
+      // The password did change: no session from before it lives on, and the owner is told.
+      expect(await app.sessionOf(laptop.token)).toBeNull();
+      expect(await app.sessionOf(phone.token)).toBeNull();
+      expect(app.audit.types()).toContain(flow === 'reset' ? 'password.reset' : 'password.changed');
+
+      expect(app.audit.types()).not.toContain(
+        flow === 'reset' ? 'password.reset_failed' : 'password.change_failed',
+      );
+
+      expect(app.mailer.sent.some((m) => m.type === 'password-changed')).toBe(true);
+    }
+  });
+
+  it('ends every session and throws when the write throws and the read back fails, in a reset and in a change', async () => {
+    for (const flow of ['reset', 'change'] as const) {
+      const { app, laptop, phone, run } = await passwordWrite(
+        flow,
+        (app, write) =>
+          async (...args) => {
+            await write(...args);
+
+            vi.spyOn(app.stores.users, 'findCredentialById').mockRejectedValueOnce(
+              new Error('read failed'),
+            );
+
+            throw new Error('connection reset');
+          },
+      );
 
       await expect(run()).rejects.toThrow('connection reset');
       vi.restoreAllMocks();
 
-      // The password did change, so no session from before it may live on.
-      expect(await hashOf(app)).not.toBe(before);
       expect(await app.sessionOf(laptop.token)).toBeNull();
       expect(await app.sessionOf(phone.token)).toBeNull();
 
