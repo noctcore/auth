@@ -97,6 +97,16 @@ const MAX_SCOPE_DECISIONS = 1000;
 const TAKEOVER_TRIES = 3;
 
 /**
+ * How long the erasure waits for each `afterAccountDeleted` hook: 10
+ * seconds. A hook still running then is not cancelled; it counts as failed
+ * on the `account.deleted` row (`data.sweepFailed`).
+ */
+export const SWEEP_HOOK_TIMEOUT_MS = 10_000;
+
+/** What a sweep hook that did not settle in time answers. */
+const SWEEP_TIMED_OUT = Symbol('sweep timed out');
+
+/**
  * The time an erasure or a request writes, in whole milliseconds: a job
  * matches it exactly, and a store may keep no fraction of a millisecond.
  */
@@ -231,24 +241,61 @@ async function runDeleteHooks<U extends AuthUser, A>(
   if (failure) throw failure.error;
 }
 
+/** One sweep hook, given at most `SWEEP_HOOK_TIMEOUT_MS`. */
+async function sweepInTime(run: () => unknown): Promise<unknown> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const expired = new Promise<typeof SWEEP_TIMED_OUT>((resolve) => {
+    timer = setTimeout(() => resolve(SWEEP_TIMED_OUT), SWEEP_HOOK_TIMEOUT_MS);
+    // A timer must not keep a finished process alive on its own; a runtime
+    // whose setTimeout returns a number has no unref.
+    (timer as { unref?: () => void }).unref?.();
+  });
+
+  try {
+    return await Promise.race([Promise.resolve().then(run), expired]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
- * Every `afterAccountDeleted` hook, each even after one throws. A failure is
- * logged and never rethrown: the user row is gone, so nothing could repeat it.
+ * Every `afterAccountDeleted` hook, each even after one fails, each given at
+ * most `SWEEP_HOOK_TIMEOUT_MS`. A failure is logged and never rethrown: the
+ * user row is gone, so nothing could repeat it. Answers who failed (the
+ * plugin id, or `app`), for the `account.deleted` row.
  */
 async function runSweepHooks<U extends AuthUser, A>(
   core: AuthCore<U, A>,
   user: AuthUser,
-): Promise<void> {
-  for (const hook of core.hooks.afterAccountDeleted) {
+): Promise<string[]> {
+  const failed: string[] = [];
+
+  for (const [index, hook] of core.hooks.afterAccountDeleted.entries()) {
+    const owner = core.sweepOwners[index] ?? 'app';
+    let error: string | null = null;
+
     try {
-      await hook({ userId: user.id, email: user.email });
-    } catch (error) {
-      core.logger.error('An afterAccountDeleted hook failed; the account is deleted', {
-        userId: user.id,
-        error: errorClassName(error),
-      });
+      if (
+        (await sweepInTime(() => hook({ userId: user.id, email: user.email }))) === SWEEP_TIMED_OUT
+      )
+        error = 'timeout';
+    } catch (thrown) {
+      error = errorClassName(thrown);
     }
+
+    if (error === null) continue;
+
+    core.logger.error('An afterAccountDeleted hook failed; the account is deleted', {
+      userId: user.id,
+      owner,
+      error,
+    });
+
+    if (!failed.includes(owner)) failed.push(owner);
   }
+
+  return failed;
 }
 
 /** What an erasure did. */
@@ -403,13 +450,17 @@ async function erase<U extends AuthUser, A>(
   // Another erasure of the same account deleted the row first and wrote the row below.
   if (removed === 'missing') return { result: 'missing' };
 
-  await runSweepHooks(core, user);
+  const sweepFailed = await runSweepHooks(core, user);
 
   await core.emit(
     {
       type: 'account.deleted',
       userId,
-      data: { actor, pseudonym: core.keyedHash(KEYED_HASH_PURPOSE.auditPseudonym, userId) },
+      data: {
+        actor,
+        pseudonym: core.keyedHash(KEYED_HASH_PURPOSE.auditPseudonym, userId),
+        ...(sweepFailed.length === 0 ? {} : { sweepFailed: sweepFailed.join(' ') }),
+      },
     },
     meta,
   );

@@ -529,6 +529,29 @@ export function mergeHooks<U extends AuthUser, A>(
   return lists as unknown as HookLists<U, A>;
 }
 
+/**
+ * Who added each hook of one seam, in the order `mergeHooks` lists them
+ * (give it the same inputs in the same order): one name per hook.
+ */
+export function hookOwners(
+  name: HookName,
+  sources: ReadonlyArray<readonly [owner: string, input: object | undefined]>,
+): string[] {
+  const owners: string[] = [];
+
+  for (const [owner, input] of sources) {
+    const value = (input as Record<string, unknown> | undefined)?.[name];
+
+    if (value === undefined) continue;
+
+    const count = Array.isArray(value) ? value.length : 1;
+
+    for (let index = 0; index < count; index++) owners.push(owner);
+  }
+
+  return owners;
+}
+
 /** Runs refusal hooks in order and returns the first refusal. */
 export async function firstRefusal<C>(
   hooks: ReadonlyArray<(context: C) => MaybePromise<HookResult>>,

@@ -15,7 +15,7 @@ import {
   type AuthPlugin,
   type PasswordResetJob,
 } from './core/config';
-import { mergeHooks } from './core/hooks';
+import { hookOwners, mergeHooks } from './core/hooks';
 import {
   auditPseudonym,
   cancelDeletion,
@@ -359,6 +359,11 @@ export function createAuth<
     mailer: config.mailer,
     audit: config.audit,
     hooks: mergeHooks<U, A>([...coreHooks, ...plugins.map((p) => p.hooks), config.hooks]),
+    sweepOwners: hookOwners('afterAccountDeleted', [
+      ...coreHooks.map((hooks) => ['core', hooks] as const),
+      ...plugins.map((p) => [p.id, p.hooks] as const),
+      ['app', config.hooks] as const,
+    ]),
     doors: new DoorRules({
       defaults: DEFAULT_DOOR_LIMITS,
       doors: config.throttle?.doors ?? {},

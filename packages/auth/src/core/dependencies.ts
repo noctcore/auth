@@ -41,6 +41,8 @@ export interface CoreDependencies<U extends AuthUser, A> {
   readonly mailer: Mailer;
   readonly audit: AuditSink | undefined;
   readonly hooks: HookLists<U, A>;
+  /** Who added each `afterAccountDeleted` hook, in the same order: a plugin id, or `app`. */
+  readonly sweepOwners: readonly string[];
   readonly doors: DoorRules<Door>;
   readonly cookie: SessionCookieConfig;
   readonly attributeSchema: AttributeSchema<A> | undefined;

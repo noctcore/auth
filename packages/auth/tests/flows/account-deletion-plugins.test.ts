@@ -2,10 +2,11 @@
 // account (onAccountDeleted), the membership plugin's last-admin plan
 // (beforeAccountDeletion) and its decisions, and the config errors raised
 // before anything is written for a plugin store that cannot erase.
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { AccountStepError } from '../../src';
 import { AuthConfigError } from '../../src';
+import { SWEEP_HOOK_TIMEOUT_MS } from '../../src/flows/account-deletion';
 import { MemoryInvitationStore, MemoryMembershipStore, memoryStores } from '../../src/testing';
 import { apiKeyApp } from '../api-keys/setup';
 import { deviceApp } from '../device-code/setup';
@@ -205,7 +206,11 @@ describe('the sweep after the user row', () => {
     expect(await t.store.findMember(SCOPE, admin.userId)).toMatchObject({ role: 'admin' });
   });
 
-  it('a sweep that throws is logged; the account is deleted all the same', async () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('a sweep that throws is logged and named on the audit row; the account is deleted all the same', async () => {
     const errors: unknown[][] = [];
 
     const t = membershipApp(
@@ -232,11 +237,58 @@ describe('the sweep after the user row', () => {
     expect(errors).toEqual([
       [
         'An afterAccountDeleted hook failed; the account is deleted',
-        { userId: victim.userId, error: 'Error' },
+        { userId: victim.userId, owner: 'app', error: 'Error' },
       ],
     ]);
 
-    expect(t.audit.types()).toContain('account.deleted');
+    // The membership plugin's own sweep ran and is not named; no address or error text.
+    expect(t.audit.events.find((e) => e.type === 'account.deleted')?.data).toMatchObject({
+      sweepFailed: 'app',
+    });
+  });
+
+  it('a sweep that hangs is given up after the timeout, logged and named on the audit row', async () => {
+    const errors: unknown[][] = [];
+
+    const t = membershipApp(
+      {},
+      {
+        logger: {
+          warn: () => undefined,
+          error: (...args: unknown[]) => errors.push(args),
+        },
+      },
+    );
+
+    const victim = await t.member('member');
+    const listByUser = t.store.listByUser.bind(t.store);
+
+    // The membership store hangs once the user row is gone: the sweep's read.
+    t.store.listByUser = async (userId) =>
+      (await t.stores.users.findById(userId))
+        ? listByUser(userId)
+        : new Promise<never>(() => undefined);
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+
+    const deleting = t.auth.accounts.delete({ userId: victim.userId, actor: ACTOR });
+
+    await vi.advanceTimersByTimeAsync(SWEEP_HOOK_TIMEOUT_MS - 1);
+    expect(t.audit.types()).not.toContain('account.deleted');
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await deleting).toEqual({ result: 'deleted' });
+
+    expect(errors).toEqual([
+      [
+        'An afterAccountDeleted hook failed; the account is deleted',
+        { userId: victim.userId, owner: 'membership', error: 'timeout' },
+      ],
+    ]);
+
+    expect(t.audit.events.find((e) => e.type === 'account.deleted')?.data).toMatchObject({
+      sweepFailed: 'membership',
+    });
   });
 });
 
