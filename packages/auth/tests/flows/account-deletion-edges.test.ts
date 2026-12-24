@@ -63,7 +63,12 @@ describe('scope decisions an app passes', () => {
     ).toBe(true);
 
     expect(jobs).toEqual([
-      { userId: owner.userId, deleteAt: expect.any(Number) as number, scopes },
+      {
+        userId: owner.userId,
+        deleteAt: expect.any(Number) as number,
+        requestedAt: expect.any(Number) as number,
+        scopes,
+      },
     ]);
 
     t.clock.advance(7 * 24 * 3_600_000);
@@ -288,7 +293,7 @@ describe('the cancel link and the job at their edges', () => {
       actor: 'self',
     });
 
-    const job = { userId: session.userId, deleteAt: t.clock.now() };
+    const job = { userId: session.userId, deleteAt: t.clock.now(), requestedAt: t.clock.now() };
 
     expect(await t.auth.jobs.processAccountDeletion(job)).toEqual({
       result: 'not_due',
@@ -299,6 +304,61 @@ describe('the cancel link and the job at their edges', () => {
     expect(await t.auth.jobs.processAccountDeletion(job)).toEqual({ result: 'deleted' });
   });
 
+  it('a stale job of a cancelled request does not erase the account its owner asked to delete again', async () => {
+    const t = graceApp();
+    const { session } = await t.signedInUser();
+    const scopes = { org_1: { action: 'delete-scope' as const } };
+
+    // Request 1 (due T1), cancelled; request 2 a day later (due T2 > T1).
+    await t.auth.accounts.requestDeletion({ session, scopes, meta: meta() });
+
+    expect((await t.auth.accounts.cancelDeletion({ token: cancelToken(t), meta: meta() })).ok).toBe(
+      true,
+    );
+
+    t.clock.advance(DAY);
+
+    const again = await t.signedInUser();
+
+    expect(
+      (await t.auth.accounts.requestDeletion({ session: again.session, meta: meta() })).ok,
+    ).toBe(true);
+
+    const [first, second] = t.jobs as [AccountDeletionJob, AccountDeletionJob];
+
+    expect(second.deleteAt).toBeGreaterThan(first.deleteAt);
+
+    // Job 1 runs at T1: the account is pending deletion again, but not by its request.
+    t.clock.advance(6 * DAY);
+    expect(await t.auth.jobs.processAccountDeletion(first)).toEqual({ result: 'not_pending' });
+    expect(await t.stores.users.findById(session.userId)).not.toBeNull();
+
+    // The second mail's link still keeps the account, and names its own date.
+    expect(
+      await t.auth.accounts.inspectDeletionCancel({ token: cancelToken(t), meta: meta() }),
+    ).toEqual({ ok: true, value: { deleteAt: second.deleteAt } });
+
+    // Job 2 erases at T2, with its own (empty) decisions.
+    t.clock.advance(DAY);
+    expect(await t.auth.jobs.processAccountDeletion(second)).toEqual({ result: 'deleted' });
+  });
+
+  it('a job without its request finishes only an erasure under way', async () => {
+    const t = graceApp();
+    const { session } = await t.signedInUser();
+
+    await t.auth.accounts.requestDeletion({ session, meta: meta() });
+    t.clock.advance(7 * DAY);
+
+    const unbound = { userId: session.userId, deleteAt: 0 };
+
+    expect(await t.auth.jobs.processAccountDeletion(unbound)).toEqual({ result: 'not_pending' });
+
+    expect(await t.auth.jobs.processAccountDeletion(t.jobs[0] as AccountDeletionJob)).toEqual({
+      result: 'deleted',
+    });
+  });
+
   it('the job refuses a deleteAt that is not a number of ms', async () => {
     const t = setup();
 
@@ -306,6 +366,10 @@ describe('the cancel link and the job at their edges', () => {
       await expect(t.auth.jobs.processAccountDeletion({ userId: 'u1', deleteAt })).rejects.toThrow(
         AuthConfigError,
       );
+
+    await expect(
+      t.auth.jobs.processAccountDeletion({ userId: 'u1', deleteAt: 0, requestedAt: Number.NaN }),
+    ).rejects.toThrow(AuthConfigError);
   });
 
   it('opening and spending the link are rate limited per IP', async () => {
