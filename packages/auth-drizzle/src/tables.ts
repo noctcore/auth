@@ -50,15 +50,17 @@ export function authUserColumns() {
  * The disabled state's columns (`auth.accounts.disable`), to spread into your
  * user table beside `authUserColumns()` and hand to the user store as
  * `columns: { disabledAt: users.disabledAt }`. Nullable, so adding them to a
- * table with rows needs no backfill: `ALTER TABLE ... ADD COLUMN` three
- * times, which drizzle-kit generates. The reason and the actor are admin
- * data: select them only for a support page.
+ * table with rows needs no backfill: `ALTER TABLE ... ADD COLUMN` once per
+ * column, which drizzle-kit generates. The reason and the actor are admin
+ * data: select them only for a support page. `disabledRef` holds the id of a
+ * deletion request: account deletion needs it.
  */
 export function authDisabledColumns() {
   return {
     disabledAt: timestamp('disabled_at', { withTimezone: true, precision: 3 }),
     disabledReason: text('disabled_reason'),
     disabledBy: text('disabled_by'),
+    disabledRef: text('disabled_ref'),
   };
 }
 

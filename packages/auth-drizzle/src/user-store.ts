@@ -9,11 +9,9 @@ import {
   and,
   eq,
   getTableColumns,
-  gte,
   is,
   isNotNull,
   isNull,
-  lt,
   or,
   SQL,
   type AnyColumn,
@@ -58,6 +56,13 @@ export interface DrizzleUserColumns {
   readonly disabledReason?: PgColumn;
   /** The nullable text column of who disabled the account. Default: the table's `disabledBy`. */
   readonly disabledBy?: PgColumn;
+  /**
+   * The nullable text column of the id of a deletion request or erasure
+   * (account deletion). Default: the table's `disabledRef`, when it has one
+   * (`authDisabledColumns()` adds it). Without it the store has no
+   * `transitionDisabled`, which the deletion flows need.
+   */
+  readonly disabledRef?: PgColumn;
 }
 
 /** The columns of the disabled state, when the store has it. */
@@ -65,6 +70,8 @@ interface DisabledColumns {
   readonly at: PgColumn;
   readonly reason: PgColumn;
   readonly by: PgColumn;
+  /** The request id column; null on a table without one. */
+  readonly ref: PgColumn | null;
 }
 
 export interface DrizzleUserStoreOptions<U extends AuthUser> {
@@ -127,7 +134,7 @@ type Row = Record<string, unknown>;
 
 /** The disabled columns of a row (`at`, `reason`, `by`) as the port's state, or null when clear. */
 function toDisabled(row: Row): DisabledAccount | null {
-  const { at, reason, by } = row;
+  const { at, reason, by, ref } = row;
 
   if (!(at instanceof Date)) return null;
 
@@ -135,6 +142,7 @@ function toDisabled(row: Row): DisabledAccount | null {
     disabledAt: at.getTime(),
     reason: typeof reason === 'string' ? reason : '',
     actor: typeof by === 'string' ? by : null,
+    ...(typeof ref === 'string' ? { ref } : {}),
   };
 }
 
@@ -190,6 +198,9 @@ export class DrizzleUserStore<U extends AuthUser = AuthUser> implements UserStor
             disabledAt: map.disabledAt,
             disabledReason: pick('disabledReason'),
             disabledBy: pick('disabledBy'),
+            ...((map.disabledRef ?? own['disabledRef'])
+              ? { disabledRef: map.disabledRef ?? own['disabledRef'] }
+              : {}),
           }
         : {}),
     };
@@ -221,22 +232,50 @@ export class DrizzleUserStore<U extends AuthUser = AuthUser> implements UserStor
 
     this.selectWithHash = { ...this.selectUser, passwordHash: this.c.passwordHash };
 
-    const { disabledAt, disabledReason, disabledBy } = this.c;
+    const { disabledAt, disabledReason, disabledBy, disabledRef } = this.c;
 
     if (!disabledAt || !disabledReason || !disabledBy) return;
 
-    const columns: DisabledColumns = { at: disabledAt, reason: disabledReason, by: disabledBy };
+    const columns: DisabledColumns = {
+      at: disabledAt,
+      reason: disabledReason,
+      by: disabledBy,
+      ref: disabledRef ?? null,
+    };
 
     this.findDisabled = (id) => this.readDisabled(columns, id);
     this.disableAccount = (id, state) => this.writeDisabled(columns, id, state);
     this.enableAccount = (id) => this.clearDisabled(columns, id);
-    this.transitionDisabled = (id, from, to) => this.moveDisabled(columns, id, from, to);
     this.findAccountState = (id) => this.readAccountState(columns, id);
+
+    // The deletion flows bind every state they write to its request id.
+    const { ref } = columns;
+
+    if (ref)
+      this.transitionDisabled = (id, from, to) => this.moveDisabled(columns, ref, id, from, to);
+  }
+
+  /** The columns a disabled state is read from. */
+  private disabledFields(c: DisabledColumns): Record<string, PgColumn> {
+    return { at: c.at, reason: c.reason, by: c.by, ...(c.ref ? { ref: c.ref } : {}) };
+  }
+
+  /** The values a state writes (null clears them), its request id with the column. */
+  private disabledValues(
+    c: DisabledColumns,
+    state: DisabledAccount | null,
+  ): Record<string, unknown> {
+    return {
+      [this.key(c.at)]: state ? new Date(state.disabledAt) : null,
+      [this.key(c.reason)]: state ? state.reason : null,
+      [this.key(c.by)]: state ? state.actor : null,
+      ...(c.ref ? { [this.key(c.ref)]: state?.ref ?? null } : {}),
+    };
   }
 
   private async readDisabled(c: DisabledColumns, id: string): Promise<DisabledAccount | null> {
     const row = await this.findOne(
-      { at: c.at, reason: c.reason, by: c.by },
+      this.disabledFields(c),
       this.live(eq(this.c.id, id), isNotNull(c.at)),
     );
 
@@ -246,7 +285,7 @@ export class DrizzleUserStore<U extends AuthUser = AuthUser> implements UserStor
   /** One read: null when there is no live user, else its disabled state. */
   private async readAccountState(c: DisabledColumns, id: string): Promise<AccountState | null> {
     const row = await this.findOne(
-      { id: this.c.id, at: c.at, reason: c.reason, by: c.by },
+      { id: this.c.id, ...this.disabledFields(c) },
       this.live(eq(this.c.id, id)),
     );
 
@@ -254,37 +293,31 @@ export class DrizzleUserStore<U extends AuthUser = AuthUser> implements UserStor
   }
 
   /**
-   * A compare-and-set on the stored reason and time: `from` null matches an
-   * open account, a state matches a disabled one with that reason and a
-   * time within that millisecond. On no write, whether the user is there at
-   * all.
+   * A compare-and-set on the stored reason and request id: `from` null
+   * matches an open account, a state matches a disabled one with that reason
+   * and that id (null: no id). On no write, whether the user is there at all.
    */
   private async moveDisabled(
     c: DisabledColumns,
+    ref: PgColumn,
     id: string,
     from: DisabledFrom | null,
     to: DisabledAccount | null,
   ): Promise<DisabledTransitionResult> {
     // A row disabled outside the library may hold no reason: it reads as ''
-    // (`toDisabled`), so '' matches a NULL reason too. The time matches
-    // within its millisecond: a column may keep finer time than the ms
-    // `findDisabled` read.
+    // (`toDisabled`), so '' matches a NULL reason too.
     const guard =
       from === null
         ? isNull(c.at)
         : and(
-            gte(c.at, new Date(from.disabledAt)),
-            lt(c.at, new Date(from.disabledAt + 1)),
+            isNotNull(c.at),
             from.reason === '' ? or(eq(c.reason, ''), isNull(c.reason)) : eq(c.reason, from.reason),
+            from.ref === null ? isNull(ref) : eq(ref, from.ref),
           );
 
     const written = await this.update(
       'disabled state',
-      {
-        [this.key(c.at)]: to ? new Date(to.disabledAt) : null,
-        [this.key(c.reason)]: to ? to.reason : null,
-        [this.key(c.by)]: to ? to.actor : null,
-      },
+      this.disabledValues(c, to),
       this.live(eq(this.c.id, id), guard),
     );
 
@@ -301,11 +334,7 @@ export class DrizzleUserStore<U extends AuthUser = AuthUser> implements UserStor
   ): Promise<DisableAccountResult> {
     const written = await this.update(
       'disabled state',
-      {
-        [this.key(c.at)]: new Date(state.disabledAt),
-        [this.key(c.reason)]: state.reason,
-        [this.key(c.by)]: state.actor,
-      },
+      this.disabledValues(c, state),
       this.live(eq(this.c.id, id), isNull(c.at)),
     );
 
@@ -317,7 +346,7 @@ export class DrizzleUserStore<U extends AuthUser = AuthUser> implements UserStor
   private async clearDisabled(c: DisabledColumns, id: string): Promise<EnableAccountResult> {
     const cleared = await this.update(
       'disabled state',
-      { [this.key(c.at)]: null, [this.key(c.reason)]: null, [this.key(c.by)]: null },
+      this.disabledValues(c, null),
       this.live(eq(this.c.id, id), isNotNull(c.at)),
     );
 
@@ -497,11 +526,11 @@ export class DrizzleUserStore<U extends AuthUser = AuthUser> implements UserStor
     const where = this.live(eq(this.c.id, id));
 
     if (options.tombstone) {
-      const { deletedAt, disabledAt, disabledReason, disabledBy } = this.c;
+      const { deletedAt, disabledAt, disabledReason, disabledBy, disabledRef } = this.c;
 
       if (!deletedAt) throw new TypeError(this.deleteUserProblem({ tombstone: true }) as string);
 
-      const cleared = [disabledAt, disabledReason, disabledBy].filter(
+      const cleared = [disabledAt, disabledReason, disabledBy, disabledRef].filter(
         (column): column is PgColumn => column !== undefined,
       );
 
@@ -569,6 +598,7 @@ function refuseSelectedHash(
     ['disabledAt', columns.disabledAt ?? null],
     ['disabledReason', columns.disabledReason ?? null],
     ['disabledBy', columns.disabledBy ?? null],
+    ['disabledRef', columns.disabledRef ?? null],
     ...Object.entries(select).map(([key, column]) => [`select.${key}`, column] as const),
   ] as const;
 
