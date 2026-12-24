@@ -302,9 +302,11 @@ export type EraseResult =
 /**
  * What `auth.accounts.delete` did: what an erasure did, or
  * `'erasure_in_progress'` when scope decisions were passed for an account
- * another erasure is already under way on (nothing written).
+ * another erasure is already under way on, or `'actor_reserved'` for actor
+ * `self` (nothing written either way).
  */
-export type DeleteAccountResult = EraseResult | { readonly result: 'erasure_in_progress' };
+export type DeleteAccountResult =
+  EraseResult | { readonly result: 'erasure_in_progress' | 'actor_reserved' };
 
 interface EraseInput {
   readonly userId: string;
@@ -342,7 +344,8 @@ type Takeover =
 /**
  * Whether `joinOnly` refuses the erasure under way that `state` shows: any
  * erasure (one with no id included) unless the same support actor began it
- * with that id.
+ * with that id. The owner's call names no id, and support can never act as
+ * `self`, so an owner's run is never joined.
  */
 function joinRefused(
   state: DisabledAccount | null,
@@ -351,7 +354,7 @@ function joinRefused(
 ): boolean {
   if (joinOnly === undefined || state?.reason !== DELETION_REASON) return false;
 
-  const ownRun = actor !== SELF_ACTOR && state.ref === joinOnly && state.actor === actor;
+  const ownRun = state.ref === joinOnly && state.actor === actor;
 
   return !ownRun;
 }
@@ -542,7 +545,13 @@ function tombstoneEmail<U extends AuthUser, A>(core: AuthCore<U, A>, user: AuthU
 
 export interface DeleteAccountInput {
   readonly userId: string;
-  /** Who is deleting it (your support user's id, or a named system actor such as `erasure-job`), for the state and the audit rows. */
+  /**
+   * Who is deleting it, for the state and the audit rows: your support
+   * user's id, one per agent, since a repeat with `scopes` joins only the
+   * erasure its own actor began (a shared actor such as `erasure-job` lets
+   * anyone holding the id repeat another's run). Not `self`, which only the
+   * owner's request writes: that answers `actor_reserved`.
+   */
   readonly actor: string;
   /**
    * What to do with each scope where the user is the last admin: `transfer`
@@ -572,7 +581,9 @@ export interface DeleteAccountInput {
  * there is no such live user (never created, or deleted before),
  * `'last_admin'` with the scopes it would leave without an admin (nothing
  * written), or `'erasure_in_progress'` for scope decisions on an account
- * another erasure is under way on (nothing written). Without decisions it
+ * another erasure is under way on (nothing written), or `'actor_reserved'`
+ * for actor `self`, which only the owner's own request writes (nothing
+ * written). Without decisions it
  * finishes an erasure under way. Throws `AccountStepError` when a step
  * failed: call it again, with `requestId: error.requestId` and the same
  * `actor` when you pass `scopes`.
@@ -589,6 +600,9 @@ export async function deleteAccount<U extends AuthUser, A>(
 
   if (input.requestId !== undefined)
     assertAdminText('accounts.delete', 'requestId', input.requestId, true);
+
+  // `self` names the owner's own run; support writing it would pass for one.
+  if (input.actor === SELF_ACTOR) return { result: 'actor_reserved' };
 
   const scopes = scopeDecisions('accounts.delete', input.scopes);
 
