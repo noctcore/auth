@@ -200,7 +200,7 @@ describe('accounts.delete', () => {
       );
 
       await expect(
-        t.auth.jobs.processAccountDeletion({ userId: session.userId, deleteAt: 0 }),
+        t.auth.jobs.processAccountDeletion({ userId: session.userId, deleteAt: 0, requestedAt: 0 }),
       ).rejects.toThrow(AuthConfigError);
 
       expect(asked).toEqual([tombstone, tombstone, tombstone]);
@@ -319,6 +319,36 @@ describe('accounts.delete: the order of the steps and a repeat', () => {
 });
 
 describe('accounts.requestDeletion without a grace period', () => {
+  it('a failed step names the erasure time; a retry job carrying it finishes the erasure', async () => {
+    const t = setup();
+    const { session } = await t.signedInUser();
+    const userId = session.userId;
+    const deleteUser = t.stores.users.deleteUser.bind(t.stores.users);
+
+    t.stores.users.deleteUser = async () => {
+      throw new Error('users down');
+    };
+
+    const failed = await t.auth.accounts
+      .requestDeletion({ session, meta: meta() })
+      .catch((error: unknown) => error);
+
+    const requestedAt = (failed as AccountStepError).requestedAt as number;
+
+    expect((failed as AccountStepError).step).toBe('user');
+    expect(requestedAt).toBe((await t.stores.users.findDisabled(userId))?.disabledAt);
+
+    t.stores.users.deleteUser = deleteUser;
+
+    const retry = { userId, deleteAt: t.clock.now(), requestedAt };
+
+    expect(
+      await t.auth.jobs.processAccountDeletion({ ...retry, requestedAt: requestedAt - 1 }),
+    ).toEqual({ result: 'not_pending' });
+
+    expect(await t.auth.jobs.processAccountDeletion(retry)).toEqual({ result: 'deleted' });
+  });
+
   it('erases the account of a fresh session at once', async () => {
     const t = setup();
     const { token, session } = await t.signedInUser();

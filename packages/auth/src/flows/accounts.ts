@@ -148,6 +148,7 @@ export async function runSteps<U extends AuthUser, A>(
   core: AuthCore<U, A>,
   userId: string,
   steps: ReadonlyArray<readonly [AccountStep, () => Promise<void>]>,
+  options: { readonly requestedAt?: number } = {},
 ): Promise<void> {
   const failures: { step: AccountStep; error: unknown }[] = [];
 
@@ -165,7 +166,7 @@ export async function runSteps<U extends AuthUser, A>(
     }
   }
 
-  if (failures.length > 0) throw new AccountStepError(userId, failures);
+  if (failures.length > 0) throw new AccountStepError(userId, failures, options);
 }
 
 /** Every `onAccountDisabled` hook, each even after one throws; the first error is rethrown. */

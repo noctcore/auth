@@ -80,6 +80,140 @@ describe('scope decisions an app passes', () => {
     expect(await t.store.findMember(SCOPE, heir.userId)).toMatchObject({ role: 'owner' });
   });
 
+  it("a cancelled request's job never finishes a later request's erasure that a step left", async () => {
+    const jobs: AccountDeletionJob[] = [];
+    const t = membershipApp({}, graceConfig(jobs));
+    const owner = await t.member('owner');
+    const heir = await t.member('member');
+
+    // Request A wipes the scope; the owner cancels it.
+    await t.auth.accounts.requestDeletion({
+      session: owner.session,
+      scopes: { [SCOPE]: { action: 'delete-scope' } },
+      meta: meta(),
+    });
+
+    expect((await t.auth.accounts.cancelDeletion({ token: cancelToken(t), meta: meta() })).ok).toBe(
+      true,
+    );
+
+    // Request B, a day later, hands the scope to the heir.
+    t.clock.advance(DAY);
+
+    const again = await t.signedInUser(owner.email);
+
+    await t.auth.accounts.requestDeletion({
+      session: again.session,
+      scopes: { [SCOPE]: { action: 'transfer', to: heir.userId } },
+      meta: meta(),
+    });
+
+    const [jobA, jobB] = jobs as [AccountDeletionJob, AccountDeletionJob];
+
+    // B's job runs at its date and stops midway, in the hooks.
+    const changeRole = t.store.changeRole.bind(t.store);
+
+    t.store.changeRole = async () => {
+      throw new Error('store down');
+    };
+
+    t.clock.advance(7 * DAY);
+
+    const failed: unknown = await t.auth.jobs
+      .processAccountDeletion(jobB)
+      .catch((error: unknown) => error);
+
+    expect((failed as AccountStepError).failedSteps).toEqual(['hooks']);
+    expect((failed as AccountStepError).requestedAt).toBe(jobB.requestedAt);
+    expect((await t.stores.users.findDisabled(owner.userId))?.reason).toBe('deletion');
+
+    // A's job runs late: the erasure under way is B's, so A's decisions never apply.
+    t.store.changeRole = changeRole;
+
+    expect(await t.auth.jobs.processAccountDeletion(jobA)).toEqual({ result: 'not_pending' });
+    expect(await t.store.findMember(SCOPE, heir.userId)).toMatchObject({ role: 'member' });
+    expect(await t.stores.users.findById(owner.userId)).not.toBeNull();
+
+    // B's retry finishes it with B's decisions.
+    expect(await t.auth.jobs.processAccountDeletion(jobB)).toEqual({ result: 'deleted' });
+    expect(await t.store.findMember(SCOPE, heir.userId)).toMatchObject({ role: 'owner' });
+  });
+
+  it('support erasing a pending request gets a time of its own, which the request job never matches', async () => {
+    const jobs: AccountDeletionJob[] = [];
+    const t = membershipApp({}, graceConfig(jobs));
+    const owner = await t.member('owner');
+    const heir = await t.member('member');
+
+    await t.auth.accounts.requestDeletion({
+      session: owner.session,
+      scopes: { [SCOPE]: { action: 'delete-scope' } },
+      meta: meta(),
+    });
+
+    // Support erases in the same millisecond, handing the scope to the heir, and a step fails.
+    const changeRole = t.store.changeRole.bind(t.store);
+
+    t.store.changeRole = async () => {
+      throw new Error('store down');
+    };
+
+    const failed: unknown = await t.auth.accounts
+      .delete({
+        userId: owner.userId,
+        actor: ACTOR,
+        scopes: { [SCOPE]: { action: 'transfer', to: heir.userId } },
+      })
+      .catch((error: unknown) => error);
+
+    const [job] = jobs as [AccountDeletionJob];
+
+    expect((failed as AccountStepError).requestedAt).toBeGreaterThan(job.requestedAt);
+
+    t.store.changeRole = changeRole;
+    t.clock.advance(7 * DAY);
+
+    expect(await t.auth.jobs.processAccountDeletion(job)).toEqual({ result: 'not_pending' });
+    expect(await t.store.findMember(SCOPE, heir.userId)).toMatchObject({ role: 'member' });
+
+    expect(
+      await t.auth.accounts.delete({
+        userId: owner.userId,
+        actor: ACTOR,
+        scopes: { [SCOPE]: { action: 'transfer', to: heir.userId } },
+      }),
+    ).toEqual({ result: 'deleted' });
+
+    expect(await t.store.findMember(SCOPE, heir.userId)).toMatchObject({ role: 'owner' });
+  });
+
+  it('a clock with a fraction of a millisecond still binds the job to its request', async () => {
+    const jobs: AccountDeletionJob[] = [];
+    const t = setup({ ...graceConfig(jobs) });
+    const { session } = await t.signedInUser();
+    const now = t.clock.now.bind(t.clock);
+    const transition = t.stores.users.transitionDisabled.bind(t.stores.users);
+    const disable = t.stores.users.disableAccount.bind(t.stores.users);
+
+    // A clock with sub-millisecond time, and a store that keeps whole ms (as a database column does).
+    t.clock.now = () => now() + 0.75;
+
+    t.stores.users.disableAccount = async (id, state) =>
+      disable(id, { ...state, disabledAt: Math.floor(state.disabledAt) });
+
+    t.stores.users.transitionDisabled = async (id, from, to) =>
+      transition(id, from, to && { ...to, disabledAt: Math.floor(to.disabledAt) });
+
+    await t.auth.accounts.requestDeletion({ session, meta: meta() });
+
+    const [job] = jobs as [AccountDeletionJob];
+
+    expect(Number.isInteger(job.requestedAt)).toBe(true);
+
+    t.clock.advance(7 * DAY);
+    expect(await t.auth.jobs.processAccountDeletion(job)).toEqual({ result: 'deleted' });
+  });
+
   it('a request with a grace period refuses the last admin before anything is written', async () => {
     const jobs: AccountDeletionJob[] = [];
     const t = membershipApp({}, graceConfig(jobs));
@@ -343,33 +477,33 @@ describe('the cancel link and the job at their edges', () => {
     expect(await t.auth.jobs.processAccountDeletion(second)).toEqual({ result: 'deleted' });
   });
 
-  it('a job without its request finishes only an erasure under way', async () => {
+  it('a job without a whole requestedAt is a config error, not a silent not_pending', async () => {
     const t = graceApp();
     const { session } = await t.signedInUser();
 
     await t.auth.accounts.requestDeletion({ session, meta: meta() });
     t.clock.advance(7 * DAY);
 
-    const unbound = { userId: session.userId, deleteAt: 0 };
+    const job = t.jobs[0] as AccountDeletionJob;
 
-    expect(await t.auth.jobs.processAccountDeletion(unbound)).toEqual({ result: 'not_pending' });
+    for (const requestedAt of [undefined, Number.NaN, Infinity, job.requestedAt + 0.5, '1'])
+      await expect(
+        t.auth.jobs.processAccountDeletion({
+          ...job,
+          requestedAt,
+        } as unknown as AccountDeletionJob),
+      ).rejects.toThrow(AuthConfigError);
 
-    expect(await t.auth.jobs.processAccountDeletion(t.jobs[0] as AccountDeletionJob)).toEqual({
-      result: 'deleted',
-    });
+    expect(await t.auth.jobs.processAccountDeletion(job)).toEqual({ result: 'deleted' });
   });
 
   it('the job refuses a deleteAt that is not a number of ms', async () => {
     const t = setup();
 
     for (const deleteAt of [Number.NaN, Infinity, '1' as unknown as number])
-      await expect(t.auth.jobs.processAccountDeletion({ userId: 'u1', deleteAt })).rejects.toThrow(
-        AuthConfigError,
-      );
-
-    await expect(
-      t.auth.jobs.processAccountDeletion({ userId: 'u1', deleteAt: 0, requestedAt: Number.NaN }),
-    ).rejects.toThrow(AuthConfigError);
+      await expect(
+        t.auth.jobs.processAccountDeletion({ userId: 'u1', deleteAt, requestedAt: 0 }),
+      ).rejects.toThrow(AuthConfigError);
   });
 
   it('opening and spending the link are rate limited per IP', async () => {
