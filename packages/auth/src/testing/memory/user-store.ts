@@ -30,14 +30,19 @@ interface UserRecord {
   disabled: DisabledAccount | null;
 }
 
-/** Whether a held state is the one `from` names: its reason, and a time within its millisecond. */
+/** Whether a held state is the one `from` names: its reason and request id. */
 function sameState(held: DisabledAccount | null, from: DisabledFrom): boolean {
-  return (
-    held !== null &&
-    held.reason === from.reason &&
-    held.disabledAt >= from.disabledAt &&
-    held.disabledAt < from.disabledAt + 1
-  );
+  return held !== null && held.reason === from.reason && (held.ref ?? null) === from.ref;
+}
+
+/** A copy of a state to hold, its `ref` only when it has one. */
+function heldState(state: DisabledAccount): DisabledAccount {
+  return {
+    disabledAt: state.disabledAt,
+    reason: state.reason,
+    actor: state.actor,
+    ...(state.ref === undefined ? {} : { ref: state.ref }),
+  };
 }
 
 export class MemoryUserStore implements UserStore<AuthUser> {
@@ -160,7 +165,7 @@ export class MemoryUserStore implements UserStore<AuthUser> {
     if (!this.live(record)) return 'missing';
     if (record.disabled) return 'already';
 
-    record.disabled = { disabledAt: state.disabledAt, reason: state.reason, actor: state.actor };
+    record.disabled = heldState(state);
 
     return 'disabled';
   }
@@ -189,7 +194,7 @@ export class MemoryUserStore implements UserStore<AuthUser> {
 
     if (from === null ? held !== null : !sameState(held, from)) return 'stale';
 
-    record.disabled = to && { disabledAt: to.disabledAt, reason: to.reason, actor: to.actor };
+    record.disabled = to && heldState(to);
 
     return 'done';
   }

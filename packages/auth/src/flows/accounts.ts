@@ -50,6 +50,7 @@ import {
 import type {
   AuthUser,
   DisabledAccount,
+  DisabledFrom,
   DisableAccountResult,
   EnableAccountResult,
   UserStore,
@@ -148,7 +149,7 @@ export async function runSteps<U extends AuthUser, A>(
   core: AuthCore<U, A>,
   userId: string,
   steps: ReadonlyArray<readonly [AccountStep, () => Promise<void>]>,
-  options: { readonly requestedAt?: number } = {},
+  options: { readonly requestId?: string } = {},
 ): Promise<void> {
   const failures: { step: AccountStep; error: unknown }[] = [];
 
@@ -338,9 +339,14 @@ export async function enableAccount<U extends AuthUser, A>(
   return { result };
 }
 
+/** What a compare-and-set expects of a state just read: its reason and request id. */
+export function expectedState(state: DisabledAccount | null): DisabledFrom | null {
+  return state && { reason: state.reason, ref: state.ref ?? null };
+}
+
 /**
  * Clears the state. With `transitionDisabled`, a compare-and-set on the
- * state (reason and time) read just before, so an erasure that took the state over meanwhile
+ * state (reason and request id) read just before, so an erasure that took the state over meanwhile
  * is never undone; without it (a store with no deletion support, so no
  * erasure), the plain clear.
  */
@@ -356,7 +362,7 @@ async function clearState<U extends AuthUser>(
     if (state?.reason === DELETION_REASON) return 'deletion_in_progress';
 
     // From open, the write changes nothing and tells open from missing.
-    const write = await store.transitionDisabled(userId, state, null);
+    const write = await store.transitionDisabled(userId, expectedState(state), null);
 
     if (write === 'missing') return 'missing';
     if (write === 'done') return state === null ? 'already' : 'enabled';

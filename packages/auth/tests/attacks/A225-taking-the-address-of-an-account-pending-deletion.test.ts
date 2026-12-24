@@ -62,7 +62,7 @@ describe('A225: taking the address of an account pending deletion', () => {
 
     expect(
       await t.auth.jobs.processAccountDeletion(
-        t.jobs[0] ?? { userId: '', deleteAt: 0, requestedAt: 0 },
+        t.jobs[0] ?? { userId: '', deleteAt: 0, requestId: 'none' },
       ),
     ).toEqual({ result: 'deleted' });
 

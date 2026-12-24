@@ -41,6 +41,14 @@ export interface DisabledAccount {
   readonly reason: string;
   /** Who disabled it (an admin's id), or null when no one was named. */
   readonly actor: string | null;
+  /**
+   * The id of the deletion request or erasure that wrote a deletion state
+   * (random, base64url): what binds a deletion job, a retry and a
+   * compare-and-set to that one request. Absent for every other state, and
+   * on a store without the column. A store with `transitionDisabled` stores
+   * it and reads it back.
+   */
+  readonly ref?: string;
 }
 
 /**
@@ -88,12 +96,12 @@ export type DisabledTransitionResult = 'done' | 'stale' | 'missing';
 
 /**
  * The disabled state `UserStore.transitionDisabled` expects to find: the
- * reason and the time as `findDisabled` read them (a `DisabledAccount` fits).
+ * reason and the request id as `findDisabled` read them.
  */
 export interface DisabledFrom {
   readonly reason: string;
-  /** Ms since the epoch: matches the stored time within that millisecond. */
-  readonly disabledAt: number;
+  /** The state's `ref`, or null for a state without one (matches a NULL column). */
+  readonly ref: string | null;
 }
 
 /** A live user's account state, as `UserStore.findAccountState` reads it. */
@@ -187,12 +195,12 @@ export interface UserStore<U extends AuthUser = AuthUser> {
   enableAccount?(id: string): Promise<EnableAccountResult>;
   /**
    * Moves the disabled state in one statement, a compare-and-set on the
-   * stored reason and time: the write happens only while the account is in
-   * `from` (null: open; otherwise disabled with that reason, and a stored
-   * time within the millisecond of `from.disabledAt`, so a state closed
-   * again for another reason or at another time is not moved). A NULL
-   * reason column matches reason `''`. `to` is the state to write, or null
-   * to open the account. Of concurrent calls from one state exactly one gets
+   * stored reason and request id: the write happens only while the account
+   * is in `from` (null: open; otherwise disabled with that reason and that
+   * `ref`, null matching no ref, so a state closed again by another request
+   * is not moved, whatever its time). A NULL reason column matches reason
+   * `''`. `to` is the state to write, its `ref` included, or null to open
+   * the account and clear the ref. Of concurrent calls from one state exactly one gets
    * `done`. Never on a missing or soft-deleted user.
    * Account deletion needs it: an erasure takes the state over with a reason
    * of its own, so neither the cancel link nor `accounts.enable` can open an
