@@ -554,6 +554,7 @@ async function startGracePeriod<U extends AuthUser, A>(
   await (settings.deletion.schedule as (job: AccountDeletionJob) => Promise<void>)({
     userId,
     deleteAt,
+    requestedAt: disabledAt,
     ...(scopes.size === 0 ? {} : { scopes: plainDecisions(scopes) }),
   });
 
@@ -776,7 +777,7 @@ export async function cancelDeletion<U extends AuthUser, A>(
 /** What `auth.jobs.processAccountDeletion` did. */
 export type ProcessDeletionResult =
   | EraseResult
-  /** No deletion is pending: it was cancelled, support opened or deleted the account, or there is no such user. */
+  /** No deletion of this job's request is pending: it was cancelled (a later request has its own job), support opened or deleted the account, or there is no such user. */
   | { readonly result: 'not_pending' }
   /** The grace period has not ended: run the job again at `deleteAt`. */
   | { readonly result: 'not_due'; readonly deleteAt: number };
@@ -785,8 +786,9 @@ export type ProcessDeletionResult =
  * Finishes a deletion the user asked for once its grace period ended (at the
  * job's `deleteAt`, the date the mail named), or one an erasure began and a
  * failed step left (reason `deletion`), whenever it runs. A job that runs
- * early answers `not_due`; one whose deletion was cancelled answers
- * `not_pending`. Throws `AccountStepError` when a step failed: run it again.
+ * early answers `not_due`; one whose request was cancelled, or replaced by a
+ * later request, answers `not_pending` (the job carries its request's
+ * `requestedAt`). Throws `AccountStepError` when a step failed: run it again.
  */
 export async function processAccountDeletion<U extends AuthUser, A>(
   core: AuthCore<U, A>,
@@ -800,12 +802,21 @@ export async function processAccountDeletion<U extends AuthUser, A>(
   if (typeof job.deleteAt !== 'number' || !Number.isFinite(job.deleteAt))
     throw new AuthConfigError('jobs.processAccountDeletion: deleteAt must be a number of ms');
 
+  if (
+    job.requestedAt !== undefined &&
+    (typeof job.requestedAt !== 'number' || !Number.isFinite(job.requestedAt))
+  )
+    throw new AuthConfigError('jobs.processAccountDeletion: requestedAt must be a number of ms');
+
   const scopes = scopeDecisions('jobs.processAccountDeletion', job.scopes);
   const state = await store.findDisabled(job.userId);
 
-  // An erasure under way is finished at once; a pending request only when due.
+  // An erasure under way is finished at once; a pending request only by the
+  // job of that request (a job of a request that was cancelled, or of an
+  // earlier one, finds another time on the account), and only when due.
   if (state?.reason !== DELETION_REASON) {
-    if (state?.reason !== DELETION_REQUESTED_REASON) return { result: 'not_pending' };
+    if (state?.reason !== DELETION_REQUESTED_REASON || state.disabledAt !== job.requestedAt)
+      return { result: 'not_pending' };
 
     const deleteAt = dueAt(job, state.disabledAt);
 

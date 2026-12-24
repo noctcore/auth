@@ -122,10 +122,19 @@ export interface PasswordResetJob {
  */
 export interface AccountDeletionJob {
   readonly userId: string;
-  /** When the deletion may run, in ms since the epoch: delay the job until then. */
+  /** When the deletion may run, in ms since the epoch (the date the mail named): delay the job until then. */
   readonly deleteAt: number;
   /** The scope decisions the request passed (`requestDeletion`'s `scopes`), by scope id. */
   readonly scopes?: Readonly<Record<string, ScopeDecision>>;
+  /**
+   * When the request that scheduled the job closed the account, in ms since
+   * the epoch: it binds the job to that request. A job whose request was
+   * cancelled (or replaced by a later request) finds another time on the
+   * account and answers `not_pending`. Left out (a job your app queues to
+   * finish an erasure a failed step left), the job finishes only an erasure
+   * already under way.
+   */
+  readonly requestedAt?: number;
 }
 
 /** A plugin: adds hooks and flows, never endpoints. `Id` becomes the namespace on the auth object. */

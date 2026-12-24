@@ -426,7 +426,7 @@ describe('accounts.requestDeletion with a grace period', () => {
     const deleteAt = now + 7 * 86_400_000;
 
     expect(requested).toEqual({ ok: true, value: { deleteAt } });
-    expect(t.jobs).toEqual([{ userId, deleteAt }]);
+    expect(t.jobs).toEqual([{ userId, deleteAt, requestedAt: now }]);
 
     await t.auth.flush();
 
