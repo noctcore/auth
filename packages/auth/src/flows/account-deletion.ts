@@ -45,7 +45,13 @@
  *
  * Guide: Build, "Account deletion"; Learn, "Erasure and audit trails".
  */
-import { expectedState, runDisableHooks, runSteps, VOIDED_ON_DISABLE } from './accounts';
+import {
+  expectedState,
+  readDisabled,
+  runDisableHooks,
+  runSteps,
+  VOIDED_ON_DISABLE,
+} from './accounts';
 import { PURPOSE, type FlowSettings } from './settings';
 import type { AuthCore } from '../core/auth-core';
 import type { AccountDeletionJob } from '../core/config';
@@ -376,7 +382,7 @@ async function takeOver<U extends AuthUser, A>(
   const { userId, actor, from, requestId, joinOnly } = input;
 
   for (let attempt = 0; attempt < TAKEOVER_TRIES; attempt++) {
-    const state = await store.findDisabled(userId);
+    const state = await readDisabled(store, userId);
     const reason = state?.reason ?? null;
 
     if (requestId !== undefined && state?.ref !== requestId) return { result: 'not_pending' };
@@ -442,7 +448,7 @@ async function erase<U extends AuthUser, A>(
   // takeover checks again on the state it reads.
   if (
     input.joinOnly !== undefined &&
-    joinRefused(await store.findDisabled(userId), input.joinOnly, actor)
+    joinRefused(await readDisabled(store, userId), input.joinOnly, actor)
   )
     return { result: 'erasure_in_progress' };
 
@@ -868,7 +874,7 @@ async function pendingDeletion<U extends AuthUser>(
   store: DeletingUserStore<U>,
   userId: string,
 ): Promise<DisabledAccount | null> {
-  const state = await store.findDisabled(userId);
+  const state = await readDisabled(store, userId);
 
   return state?.reason === DELETION_REQUESTED_REASON ? state : null;
 }
@@ -1025,7 +1031,7 @@ export async function processAccountDeletion<U extends AuthUser, A>(
     );
 
   const scopes = scopeDecisions('jobs.processAccountDeletion', job.scopes);
-  const state = await store.findDisabled(job.userId);
+  const state = await readDisabled(store, job.userId);
 
   // Only the job of the request on the account goes on: a job of a request
   // that was cancelled, of an earlier one, or of another erasure finds
