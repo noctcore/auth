@@ -127,16 +127,15 @@ export interface AccountDeletionJob {
   /** The scope decisions the request passed (`requestDeletion`'s `scopes`), by scope id. */
   readonly scopes?: Readonly<Record<string, ScopeDecision>>;
   /**
-   * The time of the request or erasure the job belongs to, in whole ms since
-   * the epoch (the account's `disabledAt`): it binds the job to it. A job
-   * whose request was cancelled (or replaced by a later request, or by
-   * support's `accounts.delete`) finds another time on the account and
-   * answers `not_pending`, also once a later erasure is under way. A job your
-   * app queues to finish an erasure a failed step left carries
-   * `AccountStepError.requestedAt`. Not a whole number: the job throws
-   * `AuthConfigError`.
+   * The id of the request or erasure the job belongs to (random, base64url):
+   * it binds the job to it. A job whose request was cancelled (or replaced
+   * by a later request, or by support's `accounts.delete`) finds another id
+   * on the account and answers `not_pending`, also once a later erasure is
+   * under way, whatever the clocks say. A job your app queues to finish an
+   * erasure a failed step left carries `AccountStepError.requestId`.
+   * Missing or not a non-empty string: the job throws `AuthConfigError`.
    */
-  readonly requestedAt: number;
+  readonly requestId: string;
 }
 
 /** A plugin: adds hooks and flows, never endpoints. `Id` becomes the namespace on the auth object. */

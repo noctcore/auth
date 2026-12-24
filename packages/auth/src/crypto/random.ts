@@ -5,7 +5,7 @@
  *
  * Guide: Learn, "Sessions and expiry".
  */
-import { encodeHexLowerCase } from '@oslojs/encoding';
+import { encodeBase64urlNoPadding, encodeHexLowerCase } from '@oslojs/encoding';
 
 /** Fills the array with cryptographically secure random bytes. */
 export type RandomSource = (bytes: Uint8Array) => void;
@@ -30,6 +30,18 @@ export function randomBytes(length: number, random: RandomSource = cryptoRandom)
 /** A bearer secret: `TOKEN_BYTES` random bytes as lowercase hex (64 characters). */
 export function generateToken(random: RandomSource = cryptoRandom): string {
   return encodeHexLowerCase(randomBytes(TOKEN_BYTES, random));
+}
+
+/** Bytes of entropy in a request id (128 bits). */
+export const REQUEST_ID_BYTES = 16;
+
+/**
+ * An id that names one request among others (a deletion request or
+ * erasure): `REQUEST_ID_BYTES` random bytes as unpadded base64url (22
+ * characters). Not a secret: it binds a job to its request, nothing more.
+ */
+export function generateRequestId(random: RandomSource = cryptoRandom): string {
+  return encodeBase64urlNoPadding(randomBytes(REQUEST_ID_BYTES, random));
 }
 
 /**

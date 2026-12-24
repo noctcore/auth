@@ -426,9 +426,13 @@ function transitionCases(
 
   if (!transition) return [];
 
+  // A deletion state with its request id, and the state a compare-and-set expects.
+  const held = (reason: string, ref: string): DisabledAccount => ({ ...state(reason), ref });
+  const from = (reason: string, ref: string | null) => ({ reason, ref });
+
   const cases: ConformanceCase[] = [
     {
-      name: 'moves the disabled state only from the state it names, a compare-and-set on the reason and time',
+      name: 'moves the disabled state only from the state it names, a compare-and-set on the reason and request id',
       async run() {
         const user = await store.create({ email: email(), passwordHash: 'h' });
 
@@ -436,51 +440,75 @@ function transitionCases(
 
         // From open: only `null` matches.
         assert.equal(
-          await transition(user.id, state('deletion_requested'), state('deletion')),
+          await transition(user.id, from('deletion_requested', 'r1'), held('deletion', 'r1')),
           'stale',
         );
 
         assert.equal(await store.findDisabled(user.id), null);
-        assert.equal(await transition(user.id, null, state('deletion_requested')), 'done');
-        assert.deepEqual(await store.findDisabled(user.id), state('deletion_requested'));
-        // From a reason: only that reason matches.
-        assert.equal(await transition(user.id, null, state('deletion')), 'stale');
-        assert.equal(await transition(user.id, state('banned'), null), 'stale');
+        assert.equal(await transition(user.id, null, held('deletion_requested', 'r1')), 'done');
+        // The request id is stored and read back.
+        assert.deepEqual(await store.findDisabled(user.id), held('deletion_requested', 'r1'));
+        // From a state: only that reason with that id matches.
+        assert.equal(await transition(user.id, null, held('deletion', 'r1')), 'stale');
+        assert.equal(await transition(user.id, from('banned', null), null), 'stale');
+        assert.equal(await transition(user.id, from('deletion_requested', null), null), 'stale');
 
         assert.equal(
-          await transition(user.id, state('deletion_requested'), state('deletion')),
+          await transition(user.id, from('deletion_requested', 'r1'), held('deletion', 'r1')),
           'done',
         );
 
-        assert.deepEqual(await store.findDisabled(user.id), state('deletion'));
+        assert.deepEqual(await store.findDisabled(user.id), held('deletion', 'r1'));
         // The old reason no longer matches, so a late cancel opens nothing.
-        assert.equal(await transition(user.id, state('deletion_requested'), null), 'stale');
+        assert.equal(await transition(user.id, from('deletion_requested', 'r1'), null), 'stale');
         assert.equal((await store.findDisabled(user.id))?.reason, 'deletion');
         // To null: the account opens.
-        assert.equal(await transition(user.id, state('deletion'), null), 'done');
+        assert.equal(await transition(user.id, from('deletion', 'r1'), null), 'done');
         assert.equal(await store.findDisabled(user.id), null);
         assert.equal(await transition(uniqueId('missing'), null, state('x')), 'missing');
       },
     },
     {
-      name: 'a state with the right reason but another time is stale, and stays',
+      name: 'a state of the right reason with another request id is stale, for a move and a clear',
       async run() {
         const user = await store.create({ email: email(), passwordHash: 'h' });
-        const held = state('deletion_requested');
+        const newer = held('deletion_requested', 'r-new');
 
         assert.ok(user);
-        assert.equal(await transition(user.id, null, held), 'done');
+        assert.equal(await transition(user.id, null, newer), 'done');
 
-        // The same reason, closed a millisecond earlier or later: another
-        // request, so nothing moves.
-        for (const disabledAt of [held.disabledAt - 1, held.disabledAt + 1])
-          assert.equal(
-            await transition(user.id, { reason: held.reason, disabledAt }, state('deletion')),
-            'stale',
+        // The old request's takeover and its cancel: neither touches the newer one.
+        for (const to of [held('deletion', 'r-old'), null])
+          assert.equal(await transition(user.id, from('deletion_requested', 'r-old'), to), 'stale');
+
+        assert.deepEqual(await store.findDisabled(user.id), newer);
+        assert.equal(await transition(user.id, from('deletion_requested', 'r-new'), null), 'done');
+        assert.equal(await store.findDisabled(user.id), null);
+      },
+    },
+    {
+      name: 'disableAccount stores the request id; a clear drops it with the state',
+      async run() {
+        const user = await store.create({ email: email(), passwordHash: 'h' });
+
+        assert.ok(user);
+
+        assert.equal(
+          await store.disableAccount(user.id, held('deletion_requested', 'r9')),
+          'disabled',
+        );
+
+        assert.deepEqual(await store.findDisabled(user.id), held('deletion_requested', 'r9'));
+
+        if (store.findAccountState)
+          assert.deepEqual(
+            (await store.findAccountState(user.id))?.disabled,
+            held('deletion_requested', 'r9'),
           );
 
-        assert.deepEqual(await store.findDisabled(user.id), held);
-        assert.equal(await transition(user.id, held, state('deletion')), 'done');
+        assert.equal(await transition(user.id, from('deletion_requested', 'r9'), null), 'done');
+        assert.equal(await store.disableAccount(user.id, state('banned')), 'disabled');
+        assert.deepEqual(await store.findDisabled(user.id), state('banned'));
       },
     },
     {
@@ -489,11 +517,15 @@ function transitionCases(
         const user = await store.create({ email: email(), passwordHash: 'h' });
 
         assert.ok(user);
-        assert.equal(await transition(user.id, null, state('deletion_requested')), 'done');
+        assert.equal(await transition(user.id, null, held('deletion_requested', 'r1')), 'done');
 
         // Half take the state over, half clear it: one wins, the rest are stale.
         const results = await times(10, (i) =>
-          transition(user.id, state('deletion_requested'), i % 2 === 0 ? state('deletion') : null),
+          transition(
+            user.id,
+            from('deletion_requested', 'r1'),
+            i % 2 === 0 ? held('deletion', 'r1') : null,
+          ),
         );
 
         assert.equal(results.filter((r) => r === 'done').length, 1, 'exactly one may move it');
@@ -527,7 +559,7 @@ function transitionCases(
 
   if (disableWithoutReason)
     cases.push({
-      name: 'a state written with no reason reads as reason empty, and moves from it',
+      name: 'a state written with no reason and no request id reads as reason empty, and moves from it',
       async run() {
         const user = await store.create({ email: email(), passwordHash: 'h' });
 
@@ -538,17 +570,18 @@ function transitionCases(
 
         assert.ok(read);
         assert.equal(read.reason, '');
+        assert.equal(read.ref, undefined);
         assert.equal((await store.findAccountState?.(user.id))?.disabled?.reason ?? '', '');
-        assert.equal(await transition(user.id, { ...read, reason: 'deletion' }, null), 'stale');
-        // The time as read (whole ms) matches a column that keeps finer time.
-        assert.equal(await transition(user.id, read, state('deletion')), 'done');
-        assert.equal((await store.findDisabled(user.id))?.reason, 'deletion');
+        assert.equal(await transition(user.id, from('deletion', null), null), 'stale');
+        assert.equal(await transition(user.id, from('', 'r1'), null), 'stale');
+        assert.equal(await transition(user.id, from('', null), held('deletion', 'r1')), 'done');
+        assert.deepEqual(await store.findDisabled(user.id), held('deletion', 'r1'));
 
         const other = await store.create({ email: email(), passwordHash: 'h' });
 
         assert.ok(other);
         await disableWithoutReason(other.id);
-        assert.equal(await transition(other.id, await store.findDisabled(other.id), null), 'done');
+        assert.equal(await transition(other.id, from('', null), null), 'done');
         assert.equal(await store.findDisabled(other.id), null);
       },
     });

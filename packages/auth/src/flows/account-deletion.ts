@@ -45,7 +45,7 @@
  *
  * Guide: Build, "Account deletion"; Learn, "Erasure and audit trails".
  */
-import { runDisableHooks, runSteps, VOIDED_ON_DISABLE } from './accounts';
+import { expectedState, runDisableHooks, runSteps, VOIDED_ON_DISABLE } from './accounts';
 import { PURPOSE, type FlowSettings } from './settings';
 import type { AuthCore } from '../core/auth-core';
 import type { AccountDeletionJob } from '../core/config';
@@ -61,6 +61,7 @@ import {
   type ScopeDecisions,
 } from '../core/hooks';
 import { KEYED_HASH_PURPOSE } from '../crypto/purposes';
+import { generateRequestId } from '../crypto/random';
 import { mailMeta } from '../ports/mail';
 import type {
   AuthUser,
@@ -105,14 +106,6 @@ export const SWEEP_HOOK_TIMEOUT_MS = 10_000;
 
 /** What a sweep hook that did not settle in time answers. */
 const SWEEP_TIMED_OUT = Symbol('sweep timed out');
-
-/**
- * The time an erasure or a request writes, in whole milliseconds: a job
- * matches it exactly, and a store may keep no fraction of a millisecond.
- */
-function wholeMs<U extends AuthUser, A>(core: AuthCore<U, A>): number {
-  return Math.floor(core.clock.now());
-}
 
 /** A user store that can disable, take the state over and delete. */
 type DeletingUserStore<U extends AuthUser> = UserStore<U> &
@@ -315,56 +308,62 @@ interface EraseInput {
    */
   readonly from: 'any' | typeof DELETION_REQUESTED_REASON;
   /**
-   * The job's request time: the erasure takes over only the account whose
+   * The job's request id: the erasure takes over only the account whose
    * state carries it (that request, pending or under way). Only with `from`
    * the pending request.
    */
-  readonly requestedAt?: number;
+  readonly requestId?: string;
 }
 
 /** What the takeover of the state found. */
 type Takeover =
-  | { readonly result: 'taken'; readonly previous: string | null; readonly disabledAt: number }
+  | { readonly result: 'taken'; readonly previous: string | null; readonly requestId: string }
   | { readonly result: 'missing' | 'not_pending' };
 
 /**
  * Writes the erasure's state over the one read just before, a compare-and-set
- * on its reason, reading again when another write moved it first. An erasure
- * already under way (reason `deletion`) is taken as it is. The job takes over
- * only its own request (`requestedAt`) and keeps the request's time, so a job
- * of any other request finds another time on the account, also once this
- * erasure is under way; every other erasure writes a time of its own.
+ * on its reason and request id, reading again when another write moved it
+ * first. An erasure already under way (reason `deletion`, with its id) is
+ * taken as it is. The job takes over only its own request (`requestId`) and
+ * keeps the request's id, so a job of any other request finds another id on
+ * the account, also once this erasure is under way; every other erasure
+ * writes a fresh id of its own.
  */
 async function takeOver<U extends AuthUser, A>(
   core: AuthCore<U, A>,
   store: DeletingUserStore<U>,
-  input: Pick<EraseInput, 'userId' | 'actor' | 'from' | 'requestedAt'>,
+  input: Pick<EraseInput, 'userId' | 'actor' | 'from' | 'requestId'>,
 ): Promise<Takeover> {
-  const { userId, actor, from, requestedAt } = input;
+  const { userId, actor, from, requestId } = input;
 
   for (let attempt = 0; attempt < TAKEOVER_TRIES; attempt++) {
     const state = await store.findDisabled(userId);
     const reason = state?.reason ?? null;
 
-    if (requestedAt !== undefined && state?.disabledAt !== requestedAt)
-      return { result: 'not_pending' };
-    if (state && reason === DELETION_REASON)
-      return { result: 'taken', previous: null, disabledAt: state.disabledAt };
+    if (requestId !== undefined && state?.ref !== requestId) return { result: 'not_pending' };
+    if (reason === DELETION_REASON && state?.ref !== undefined)
+      return { result: 'taken', previous: null, requestId: state.ref };
     if (from !== 'any' && reason !== from) return { result: 'not_pending' };
 
-    // Never the time of the state it replaces: a job of that request must
-    // not match this erasure, even one in the same millisecond.
-    const disabledAt = requestedAt ?? Math.max(wholeMs(core), (state?.disabledAt ?? -1) + 1);
+    // A state with no id closed for deletion (written before the store kept
+    // ids) is taken over too, so the erasure has an id for its retry.
+    const ref = requestId ?? generateRequestId(core.random);
 
-    // On the state just read, reason and time: a state that moved since (a
+    // On the state just read, reason and id: a state that moved since (a
     // cancel and a new request) is stale, and read again.
-    const write = await store.transitionDisabled(userId, state, {
-      disabledAt,
+    const write = await store.transitionDisabled(userId, expectedState(state), {
+      disabledAt: core.clock.now(),
       reason: DELETION_REASON,
       actor,
+      ref,
     });
 
-    if (write === 'done') return { result: 'taken', previous: reason, disabledAt };
+    if (write === 'done')
+      return {
+        result: 'taken',
+        previous: reason === DELETION_REASON ? null : reason,
+        requestId: ref,
+      };
     if (write === 'missing') return { result: 'missing' };
   }
 
@@ -422,8 +421,8 @@ async function erase<U extends AuthUser, A>(
 
   // Each runs even after one fails; when any failed this throws, and the
   // user row below stays for the repeat. The error carries the erasure's
-  // time, for a retry job's `requestedAt`.
-  const requestedAt = state.disabledAt;
+  // id, for a retry job's `requestId`.
+  const { requestId } = state;
 
   await runSteps(
     core,
@@ -433,7 +432,7 @@ async function erase<U extends AuthUser, A>(
       ['tokens', () => core.tokens.revokeEvery(userId)],
       ['hooks', () => runDeleteHooks(core, user, scopes)],
     ],
-    { requestedAt },
+    { requestId },
   );
 
   let removed: 'deleted' | 'missing';
@@ -446,7 +445,7 @@ async function erase<U extends AuthUser, A>(
         : undefined,
     );
   } catch (error) {
-    throw new AccountStepError(userId, [{ step: 'user', error }], { cause: error, requestedAt });
+    throw new AccountStepError(userId, [{ step: 'user', error }], { cause: error, requestId });
   }
 
   // Another erasure of the same account deleted the row first and wrote the row below.
@@ -656,13 +655,14 @@ async function startGracePeriod<U extends AuthUser, A>(
   if (lastAdminOf.length > 0)
     return requestRefused(core, userId, fail('last_admin', SOLE_ADMIN_REASON), meta);
 
-  const disabledAt = wholeMs(core);
+  const disabledAt = core.clock.now();
   const deleteAt = disabledAt + input.graceMs;
+  const requestId = generateRequestId(core.random);
 
   await (settings.deletion.schedule as (job: AccountDeletionJob) => Promise<void>)({
     userId,
     deleteAt,
-    requestedAt: disabledAt,
+    requestId,
     ...(scopes.size === 0 ? {} : { scopes: plainDecisions(scopes) }),
   });
 
@@ -689,6 +689,7 @@ async function startGracePeriod<U extends AuthUser, A>(
       disabledAt,
       reason: DELETION_REQUESTED_REASON,
       actor: SELF_ACTOR,
+      ref: requestId,
     });
   } catch (error) {
     throw new AccountStepError(userId, [{ step: 'state', error }], { cause: error });
@@ -875,7 +876,7 @@ export async function cancelDeletion<U extends AuthUser, A>(
   // Only the owner's pending request is cleared, by a compare-and-set on its
   // state: an erasure that took the state over meanwhile (the job at the
   // end of the period, or support's `accounts.delete`) leaves nothing to open.
-  if ((await store.transitionDisabled(userId, pending, null)) !== 'done')
+  if ((await store.transitionDisabled(userId, expectedState(pending), null)) !== 'done')
     return cancelRefused(core, userId, 'deletion_not_pending', meta);
 
   await core.emit({ type: 'account.deletion_cancelled', userId }, meta);
@@ -894,12 +895,12 @@ export type ProcessDeletionResult =
 /**
  * Finishes a deletion the user asked for once its grace period ended (at the
  * job's `deleteAt`, the date the mail named), or the erasure of the job's
- * request (or of its `AccountStepError.requestedAt`) that a failed step
+ * request (or of its `AccountStepError.requestId`) that a failed step
  * left, whenever it runs. A job that runs early answers `not_due`; one whose
  * request was cancelled or replaced, by a later request or by support's
- * delete, answers `not_pending`: the account carries another time than the
- * job's `requestedAt`. Throws `AuthConfigError` for a job without a whole
- * `requestedAt`, and `AccountStepError` when a step failed: run it again.
+ * delete, answers `not_pending`: the account carries another id than the
+ * job's `requestId`. Throws `AuthConfigError` for a job without a
+ * `requestId`, and `AccountStepError` when a step failed: run it again.
  */
 export async function processAccountDeletion<U extends AuthUser, A>(
   core: AuthCore<U, A>,
@@ -913,9 +914,9 @@ export async function processAccountDeletion<U extends AuthUser, A>(
   if (typeof job.deleteAt !== 'number' || !Number.isFinite(job.deleteAt))
     throw new AuthConfigError('jobs.processAccountDeletion: deleteAt must be a number of ms');
 
-  if (!Number.isSafeInteger(job.requestedAt))
+  if (typeof job.requestId !== 'string' || job.requestId === '')
     throw new AuthConfigError(
-      'jobs.processAccountDeletion: requestedAt must be the whole ms of the request the job belongs to',
+      'jobs.processAccountDeletion: requestId must be the id of the request the job belongs to',
     );
 
   const scopes = scopeDecisions('jobs.processAccountDeletion', job.scopes);
@@ -923,10 +924,10 @@ export async function processAccountDeletion<U extends AuthUser, A>(
 
   // Only the job of the request on the account goes on: a job of a request
   // that was cancelled, of an earlier one, or of another erasure finds
-  // another time there, pending or under way. A pending one only when due.
+  // another id there, pending or under way. A pending one only when due.
   if (
     !state ||
-    state.disabledAt !== job.requestedAt ||
+    state.ref !== job.requestId ||
     (state.reason !== DELETION_REASON && state.reason !== DELETION_REQUESTED_REASON)
   )
     return { result: 'not_pending' };
@@ -943,7 +944,7 @@ export async function processAccountDeletion<U extends AuthUser, A>(
     scopes,
     meta: undefined,
     from: DELETION_REQUESTED_REASON,
-    requestedAt: job.requestedAt,
+    requestId: job.requestId,
   });
 }
 

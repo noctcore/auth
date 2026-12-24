@@ -105,7 +105,7 @@ describe('A226: deleting the last admin of a scope', () => {
 
     expect(
       await t.auth.jobs.processAccountDeletion(
-        t.jobs[0] ?? { userId: '', deleteAt: 0, requestedAt: 0 },
+        t.jobs[0] ?? { userId: '', deleteAt: 0, requestId: 'none' },
       ),
     ).toEqual({ result: 'last_admin', scopes: [SCOPE] });
 
@@ -177,7 +177,7 @@ describe('A226: deleting the last admin of a scope', () => {
 
     expect(
       await t.auth.jobs.processAccountDeletion(
-        t.jobs[0] ?? { userId: '', deleteAt: 0, requestedAt: 0 },
+        t.jobs[0] ?? { userId: '', deleteAt: 0, requestId: 'none' },
       ),
     ).toEqual({ result: 'deleted' });
 

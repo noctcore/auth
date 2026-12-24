@@ -102,16 +102,16 @@ export class AccountStepError extends Error {
   readonly userId: string;
   /**
    * Set by a deletion that took the account over before a step failed: the
-   * time of its erasure (the account's `disabledAt`, whole ms). A retry job
-   * for it carries this as `requestedAt`. Undefined when nothing was taken
-   * over, and on `disable` and `enable`.
+   * id of its erasure (the state's `ref`). A retry job for it carries this
+   * as `requestId`. Undefined when nothing was taken over, and on `disable`
+   * and `enable`.
    */
-  readonly requestedAt: number | undefined;
+  readonly requestId: string | undefined;
 
   constructor(
     userId: string,
     failures: readonly { readonly step: AccountStep; readonly error: unknown }[],
-    options: { readonly cause?: unknown; readonly requestedAt?: number } = {},
+    options: { readonly cause?: unknown; readonly requestId?: string } = {},
   ) {
     const [first] = failures;
     const steps = failures.map((failure) => failure.step);
@@ -123,6 +123,6 @@ export class AccountStepError extends Error {
     this.userId = userId;
     this.step = first?.step ?? 'state';
     this.failedSteps = Object.freeze(steps);
-    this.requestedAt = options.requestedAt;
+    this.requestId = options.requestId;
   }
 }

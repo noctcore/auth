@@ -200,7 +200,11 @@ describe('accounts.delete', () => {
       );
 
       await expect(
-        t.auth.jobs.processAccountDeletion({ userId: session.userId, deleteAt: 0, requestedAt: 0 }),
+        t.auth.jobs.processAccountDeletion({
+          userId: session.userId,
+          deleteAt: 0,
+          requestId: 'none',
+        }),
       ).rejects.toThrow(AuthConfigError);
 
       expect(asked).toEqual([tombstone, tombstone, tombstone]);
@@ -319,7 +323,7 @@ describe('accounts.delete: the order of the steps and a repeat', () => {
 });
 
 describe('accounts.requestDeletion without a grace period', () => {
-  it('a failed step names the erasure time; a retry job carrying it finishes the erasure', async () => {
+  it('a failed step names the erasure id; a retry job carrying it finishes the erasure', async () => {
     const t = setup();
     const { session } = await t.signedInUser();
     const userId = session.userId;
@@ -333,17 +337,18 @@ describe('accounts.requestDeletion without a grace period', () => {
       .requestDeletion({ session, meta: meta() })
       .catch((error: unknown) => error);
 
-    const requestedAt = (failed as AccountStepError).requestedAt as number;
+    const requestId = (failed as AccountStepError).requestId as string;
 
     expect((failed as AccountStepError).step).toBe('user');
-    expect(requestedAt).toBe((await t.stores.users.findDisabled(userId))?.disabledAt);
+    expect(requestId).toMatch(/^[\w-]{22}$/u);
+    expect(requestId).toBe((await t.stores.users.findDisabled(userId))?.ref);
 
     t.stores.users.deleteUser = deleteUser;
 
-    const retry = { userId, deleteAt: t.clock.now(), requestedAt };
+    const retry = { userId, deleteAt: t.clock.now(), requestId };
 
     expect(
-      await t.auth.jobs.processAccountDeletion({ ...retry, requestedAt: requestedAt - 1 }),
+      await t.auth.jobs.processAccountDeletion({ ...retry, requestId: `${requestId}x` }),
     ).toEqual({ result: 'not_pending' });
 
     expect(await t.auth.jobs.processAccountDeletion(retry)).toEqual({ result: 'deleted' });
@@ -456,7 +461,8 @@ describe('accounts.requestDeletion with a grace period', () => {
     const deleteAt = now + 7 * 86_400_000;
 
     expect(requested).toEqual({ ok: true, value: { deleteAt } });
-    expect(t.jobs).toEqual([{ userId, deleteAt, requestedAt: now }]);
+    expect(t.jobs).toEqual([{ userId, deleteAt, requestId: expect.any(String) as string }]);
+    expect((await t.stores.users.findDisabled(userId))?.ref).toBe(t.jobs[0]?.requestId);
 
     await t.auth.flush();
 

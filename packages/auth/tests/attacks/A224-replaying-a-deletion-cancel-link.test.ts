@@ -88,7 +88,7 @@ describe('A224: replaying or stretching a deletion cancel link', () => {
 
     expect(
       await t.auth.jobs.processAccountDeletion(
-        t.jobs[0] ?? { userId, deleteAt: 0, requestedAt: 0 },
+        t.jobs[0] ?? { userId, deleteAt: 0, requestId: 'none' },
       ),
     ).toEqual({
       result: 'deleted',
@@ -194,7 +194,7 @@ describe('A224: replaying or stretching a deletion cancel link', () => {
       await t.auth.jobs.processAccountDeletion({
         userId,
         deleteAt: 0,
-        requestedAt: (failed as AccountStepError).requestedAt as number,
+        requestId: (failed as AccountStepError).requestId as string,
       }),
     ).toEqual({ result: 'deleted' });
   });
