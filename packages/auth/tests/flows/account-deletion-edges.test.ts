@@ -1539,6 +1539,48 @@ describe('support meeting an erasure already under way', () => {
     expect(t.audit.types().filter((type) => type === 'account.deleted')).toHaveLength(1);
   });
 
+  it("never lets a job finish an erasure support began, even with support's id", async () => {
+    const t = membershipApp();
+    const owner = await t.member('owner');
+    const heir = await t.member('member');
+    const transfer = { [SCOPE]: { action: 'transfer' as const, to: heir.userId } };
+    const changeRole = t.store.changeRole.bind(t.store);
+
+    t.store.changeRole = async () => {
+      throw new Error('store down');
+    };
+
+    const failed: unknown = await t.auth.accounts
+      .delete({ userId: owner.userId, actor: ACTOR, scopes: transfer })
+      .catch((error: unknown) => error);
+
+    t.store.changeRole = changeRole;
+
+    // A job built from support's error, with the opposite decision.
+    expect(
+      await t.auth.jobs.processAccountDeletion({
+        userId: owner.userId,
+        deleteAt: t.clock.now(),
+        requestId: erasureId(failed),
+        scopes: { [SCOPE]: { action: 'delete-scope' } },
+      }),
+    ).toEqual({ result: 'not_pending' });
+
+    expect(await t.store.findMember(SCOPE, heir.userId)).toMatchObject({ role: 'member' });
+    expect(t.audit.types()).not.toContain('account.deleted');
+
+    expect(
+      await t.auth.accounts.delete({
+        userId: owner.userId,
+        actor: ACTOR,
+        scopes: transfer,
+        requestId: erasureId(failed),
+      }),
+    ).toEqual({ result: 'deleted' });
+
+    expect(await t.store.findMember(SCOPE, heir.userId)).toMatchObject({ role: 'owner' });
+  });
+
   it('checks the id it is given', async () => {
     const t = setup();
     const { session } = await t.signedInUser();
