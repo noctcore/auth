@@ -324,10 +324,12 @@ interface EraseInput {
    */
   readonly requestId?: string;
   /**
-   * Support's call with scope decisions: an erasure already under way is
-   * joined only when its id is this one (a retry of the call that began it,
-   * `AccountStepError.requestId`), and refused otherwise, so two runs'
-   * decisions never mix. Null for a retry that names no erasure.
+   * A call that must not join another run's erasure: support's call with
+   * scope decisions, and the owner's erasure without a grace period. An
+   * erasure already under way is joined only by the run that began it: its
+   * id is this one (`AccountStepError.requestId`) and its recorded actor is
+   * this call's support actor, never the owner. Refused otherwise, so two
+   * runs' decisions never mix. Null for a call that names no erasure.
    */
   readonly joinOnly?: string | null;
 }
@@ -337,14 +339,21 @@ type Takeover =
   | { readonly result: 'taken'; readonly previous: string | null; readonly requestId: string }
   | { readonly result: 'missing' | 'not_pending' | 'erasure_in_progress' };
 
-/** Whether `joinOnly` refuses the erasure under way that `state` shows. */
-function joinRefused(state: DisabledAccount | null, joinOnly: string | null | undefined): boolean {
-  return (
-    joinOnly !== undefined &&
-    state?.reason === DELETION_REASON &&
-    state.ref !== undefined &&
-    state.ref !== joinOnly
-  );
+/**
+ * Whether `joinOnly` refuses the erasure under way that `state` shows: any
+ * erasure (one with no id included) unless the same support actor began it
+ * with that id.
+ */
+function joinRefused(
+  state: DisabledAccount | null,
+  joinOnly: string | null | undefined,
+  actor: string,
+): boolean {
+  if (joinOnly === undefined || state?.reason !== DELETION_REASON) return false;
+
+  const ownRun = actor !== SELF_ACTOR && state.ref === joinOnly && state.actor === actor;
+
+  return !ownRun;
 }
 
 /**
@@ -368,7 +377,7 @@ async function takeOver<U extends AuthUser, A>(
     const reason = state?.reason ?? null;
 
     if (requestId !== undefined && state?.ref !== requestId) return { result: 'not_pending' };
-    if (joinRefused(state, joinOnly)) return { result: 'erasure_in_progress' };
+    if (joinRefused(state, joinOnly, actor)) return { result: 'erasure_in_progress' };
     if (reason === DELETION_REASON && state?.ref !== undefined)
       return { result: 'taken', previous: null, requestId: state.ref };
     if (from !== 'any' && reason !== from) return { result: 'not_pending' };
@@ -428,7 +437,10 @@ async function erase<U extends AuthUser, A>(
 
   // Before the plan, so a refused call writes no audit row either; the
   // takeover checks again on the state it reads.
-  if (input.joinOnly !== undefined && joinRefused(await store.findDisabled(userId), input.joinOnly))
+  if (
+    input.joinOnly !== undefined &&
+    joinRefused(await store.findDisabled(userId), input.joinOnly, actor)
+  )
     return { result: 'erasure_in_progress' };
 
   const lastAdminOf = await blockedScopes(core, userId, scopes);
@@ -540,14 +552,16 @@ export interface DeleteAccountInput {
    *
    * On an account an erasure is already under way on (a pending request's
    * job, or an earlier call, stopped by a failed step), decisions are
-   * refused with `erasure_in_progress` unless `requestId` names that
-   * erasure: call without them to finish it with the decisions already in
-   * force.
+   * refused with `erasure_in_progress` unless this call repeats the run
+   * that began it (`requestId`, same `actor`): call without them to finish
+   * it with the decisions already in force.
    */
   readonly scopes?: Readonly<Record<string, ScopeDecision>>;
   /**
    * The erasure this call repeats with its `scopes`: `AccountStepError.requestId`
-   * of the call that began it. Only read when an erasure is under way.
+   * of your own call that began it, with the same `actor`. The id of another
+   * run (an owner's request or its job, another actor) is refused. Only read
+   * when an erasure is under way.
    */
   readonly requestId?: string;
   readonly meta?: RequestMeta;
@@ -560,8 +574,8 @@ export interface DeleteAccountInput {
  * written), or `'erasure_in_progress'` for scope decisions on an account
  * another erasure is under way on (nothing written). Without decisions it
  * finishes an erasure under way. Throws `AccountStepError` when a step
- * failed: call it again, with `requestId: error.requestId` when you pass
- * `scopes`.
+ * failed: call it again, with `requestId: error.requestId` and the same
+ * `actor` when you pass `scopes`.
  */
 export async function deleteAccount<U extends AuthUser, A>(
   core: AuthCore<U, A>,
