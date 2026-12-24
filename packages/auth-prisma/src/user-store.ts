@@ -11,6 +11,7 @@ import type {
   DeleteUserResult,
   DisableAccountResult,
   DisabledAccount,
+  DisabledFrom,
   DisabledTransitionResult,
   EmailChangeResult,
   EnableAccountResult,
@@ -134,7 +135,7 @@ export class PrismaUserStore<U extends AuthUser = AuthUser> implements UserStore
   readonly enableAccount?: (id: string) => Promise<EnableAccountResult>;
   readonly transitionDisabled?: (
     id: string,
-    from: string | null,
+    from: DisabledFrom | null,
     to: DisabledAccount | null,
   ) => Promise<DisabledTransitionResult>;
   readonly findAccountState?: (id: string) => Promise<AccountState | null>;
@@ -214,22 +215,18 @@ export class PrismaUserStore<U extends AuthUser = AuthUser> implements UserStore
   }
 
   /**
-   * A compare-and-set on the stored reason: `from` null matches an open
-   * account, a string matches a disabled one with that reason. On no write,
-   * whether the user is there at all.
+   * A compare-and-set on the stored reason and time: `from` null matches an
+   * open account, a state matches a disabled one with that reason and a
+   * time within that millisecond. On no write, whether the user is there at
+   * all.
    */
   private async moveDisabled(
     c: DisabledColumns,
     id: string,
-    from: string | null,
+    from: DisabledFrom | null,
     to: DisabledAccount | null,
   ): Promise<DisabledTransitionResult> {
-    // A row disabled outside the library may hold no reason: it reads as ''
-    // (`toDisabled`), so '' matches a NULL reason too.
-    const reason =
-      from === '' ? { OR: [{ [c.reason]: '' }, { [c.reason]: null }] } : { [c.reason]: from };
-
-    const guard = from === null ? { [c.at]: null } : { [c.at]: { not: null }, ...reason };
+    const guard = from === null ? { [c.at]: null } : this.disabledGuard(c, from);
 
     const data = to
       ? { [c.at]: new Date(to.disabledAt), [c.reason]: to.reason, [c.by]: to.actor }
@@ -243,6 +240,24 @@ export class PrismaUserStore<U extends AuthUser = AuthUser> implements UserStore
     if (written) return 'done';
 
     return (await this.exists(id)) ? 'stale' : 'missing';
+  }
+
+  /**
+   * The stored state `from` names: its reason, and a time within its
+   * millisecond (a column may keep finer time than the ms `findDisabled`
+   * read). A row disabled outside the library may hold no reason: it reads
+   * as '' (`toDisabled`), so '' matches a NULL reason too.
+   */
+  private disabledGuard(c: DisabledColumns, from: DisabledFrom): Record<string, unknown> {
+    const reason =
+      from.reason === ''
+        ? { OR: [{ [c.reason]: '' }, { [c.reason]: null }] }
+        : { [c.reason]: from.reason };
+
+    return {
+      [c.at]: { gte: new Date(from.disabledAt), lt: new Date(from.disabledAt + 1) },
+      ...reason,
+    };
   }
 
   /** A compare-and-set on the state being clear; on no write, whether the user is there at all. */
