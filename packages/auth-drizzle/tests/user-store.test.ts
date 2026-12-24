@@ -50,11 +50,13 @@ describe('the user store column map', () => {
   it('has the disabled state only with disabledAt mapped, and needs its reason and actor columns', () => {
     const off = new DrizzleUserStore({ db, table: users });
 
-    expect([off.findDisabled, off.disableAccount, off.enableAccount]).toEqual([
-      undefined,
-      undefined,
-      undefined,
-    ]);
+    expect([
+      off.findDisabled,
+      off.disableAccount,
+      off.enableAccount,
+      off.transitionDisabled,
+      off.findAccountState,
+    ]).toEqual([undefined, undefined, undefined, undefined, undefined]);
 
     expect(
       () => new DrizzleUserStore({ db, table: users, columns: { disabledAt: users.disabledAt } }),
@@ -210,8 +212,18 @@ describe('the user store column map', () => {
       columns: { ...accountColumns, deletedAt: null },
     });
 
-    await expect(store.deleteUser('u1', { tombstone: { email: 'x' } })).rejects.toThrow(
+    expect(store.deleteUserProblem({ tombstone: true })).toMatch(
       /a tombstone needs the deletedAt column/u,
     );
+
+    expect(store.deleteUserProblem({ tombstone: false })).toBeNull();
+
+    expect(
+      new DrizzleUserStore({ db, table: users }).deleteUserProblem({ tombstone: true }),
+    ).toBeNull();
+
+    await expect(
+      store.deleteUser('u1', { tombstone: { email: 'x', deletedAt: 1 } }),
+    ).rejects.toThrow(/a tombstone needs the deletedAt column/u);
   });
 });
