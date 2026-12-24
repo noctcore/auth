@@ -48,7 +48,7 @@ A code lives 15 minutes, is stored as an HMAC under a server secret, allows 5 wr
 
 ### Verifying ends every other session
 
-When the address is verified, every session of the account is revoked and the caller's own session is re-issued. A squatter who registered first is signed out the moment the real owner proves the mailbox ([A012](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A012-account-pre-hijacking.test.ts)).
+When the address is verified, every session of the account is revoked and the caller's own session is re-issued. A squatter who registered first is signed out the moment the real owner proves the mailbox ([A012](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A012-account-pre-hijacking.test.ts)). That holds when the store marks the address verified and then loses the connection before it answers: the account is read again, and when it holds the address verified the sessions are revoked as usual; when that read fails too, every session of the account is ended before the error is thrown ([A230](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A230-a-squatter-session-outliving-a-verification-whose-answer-was-lost.test.ts)).
 
 A completed password reset does the same, and also marks the address verified, since the reset link reached it.
 
@@ -138,6 +138,7 @@ The defaults written out, a link route that verifies only on a click, and a rout
 | [A133](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A133-pre-hijacking-an-account-through-a-provider.test.ts) | Pre-hijacking an account through a provider | `plugins/oauth/linking.ts`, `plugins/oauth/authorize.ts` |
 | [A205](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A205-spending-a-verification-through-its-code-and-its-link.test.ts) | Spending one verification twice through its code and its link (`kind: 'both'`) | `tokens/one-time-tokens.ts`, `flows/email-verification.ts` |
 | [A207](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A207-guessing-a-link-verification-through-the-code-path.test.ts) | Burning a mailed link by sending wrong codes in `kind: 'link'` mode | `flows/email-verification.ts` |
+| [A230](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A230-a-squatter-session-outliving-a-verification-whose-answer-was-lost.test.ts) | A squatter's session outliving a verification whose answer was lost | `flows/email-verification.ts`, `flows/read-back.ts` |
 
 </div>
 
