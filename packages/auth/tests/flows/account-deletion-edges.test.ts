@@ -1337,6 +1337,68 @@ describe('support meeting an erasure already under way', () => {
     expect(await t.store.findMember(SCOPE, heir.userId)).toMatchObject({ role: 'owner' });
   });
 
+  it("refuses the owner's immediate erasure when support's erasure landed after its session check", async () => {
+    const t = membershipApp();
+    const owner = await t.member('owner');
+    const heir = await t.member('member');
+    const transfer = { [SCOPE]: { action: 'transfer' as const, to: heir.userId } };
+    const users = t.stores.users;
+    const findById = users.findById.bind(users);
+    const changeRole = t.store.changeRole.bind(t.store);
+    let raced = false;
+    let supportFailure: unknown;
+
+    // Right after the owner's session check, support erases with a transfer
+    // and a step fails after its takeover.
+    users.findById = async (id) => {
+      if (!raced) {
+        raced = true;
+
+        t.store.changeRole = async () => {
+          throw new Error('store down');
+        };
+
+        supportFailure = await t.auth.accounts
+          .delete({ userId: owner.userId, actor: ACTOR, scopes: transfer })
+          .catch((error: unknown) => error);
+
+        t.store.changeRole = changeRole;
+      }
+
+      return findById(id);
+    };
+
+    expect(
+      await t.auth.accounts.requestDeletion({
+        session: owner.session,
+        scopes: { [SCOPE]: { action: 'delete-scope' } },
+        meta: meta(),
+      }),
+    ).toMatchObject({ ok: false, code: 'session_expired', reason: 'disabled_account' });
+
+    users.findById = findById;
+
+    expect((supportFailure as AccountStepError).failedSteps).toEqual(['hooks']);
+
+    // Only support's erasure began: the owner's call took nothing over.
+    expect(
+      t.audit.events.filter((e) => e.type === 'account.deletion_started').map((e) => e.data),
+    ).toEqual([{ actor: ACTOR }]);
+
+    expect(await t.store.findMember(SCOPE, heir.userId)).toMatchObject({ role: 'member' });
+
+    expect(
+      await t.auth.accounts.delete({
+        userId: owner.userId,
+        actor: ACTOR,
+        scopes: transfer,
+        requestId: erasureId(supportFailure),
+      }),
+    ).toEqual({ result: 'deleted' });
+
+    expect(await t.store.findMember(SCOPE, heir.userId)).toMatchObject({ role: 'owner' });
+  });
+
   it('refuses decisions for an account closed for deletion with no id, and finishes it without them', async () => {
     // Closed with reason `deletion` before the upgrade: no request id.
     const t = membershipApp();
