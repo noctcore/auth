@@ -1,5 +1,5 @@
 import { AccountStepError, type RequestMeta, type StoredSession } from '@noctcore/auth';
-import type { AppAuth } from './auth';
+import type { AppAuth, DelayedQueue } from './auth';
 
 type Session = StoredSession<Record<string, never>>;
 
@@ -12,23 +12,44 @@ interface Reply {
  * POST /account/delete { secondFactor? }, from the user's own session. A
  * session older than `session.freshAuthAge` answers `fresh_auth_required`:
  * ask for the password (`auth.reauthenticate`) and try again.
+ *
+ * `retry` is your queue when the app runs without a grace period, and null
+ * with one: a request with a grace period queues its job before it writes
+ * anything, and that job finishes whatever a failed step left.
  */
 export async function requestDeletion(
   auth: AppAuth,
   session: Session,
   secondFactor: string | undefined,
   meta: RequestMeta,
+  retry: DelayedQueue | null,
 ): Promise<Reply> {
-  const result = await auth.accounts.requestDeletion({
-    session,
-    ...(secondFactor ? { secondFactor } : {}),
-    meta,
-  });
+  try {
+    const result = await auth.accounts.requestDeletion({
+      session,
+      ...(secondFactor ? { secondFactor } : {}),
+      meta,
+    });
 
-  if (!result.ok) return { status: 403, body: { code: result.code } };
+    if (!result.ok) return { status: 403, body: { code: result.code } };
 
-  // Signed out everywhere. `deleteAt` is null when there is no grace period.
-  return { status: 200, body: { deleteAt: result.value.deleteAt } };
+    // Signed out everywhere. `deleteAt` is null when there is no grace period.
+    return { status: 200, body: { deleteAt: result.value.deleteAt } };
+  } catch (error) {
+    if (!(error instanceof AccountStepError)) throw error;
+
+    // Without a grace period the erasure ran in this request and a step
+    // failed. Nobody can repeat it now: the user is signed out. Queue the
+    // job, due now: it finishes an erasure that began, and answers
+    // `not_pending` for an account that was never closed.
+    if (retry) {
+      const job = { userId: error.userId, deleteAt: Date.now() };
+
+      await retry.add('account-deletion', job, { at: new Date(job.deleteAt) });
+    }
+
+    return { status: 503, body: { retry: true } };
+  }
 }
 
 /** GET /account/keep: the page reads the token from the fragment and asks. Spends nothing. */

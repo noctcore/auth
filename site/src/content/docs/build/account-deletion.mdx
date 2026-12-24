@@ -18,19 +18,19 @@ import auditTs from '../../../../snippets/build/account-deletion/audit.ts?raw';
 | `accounts.delete({ userId, actor, scopes?, meta? })` | Support, or your own erasure job. An admin call: it trusts its caller, so run your own admin check first. | `{ result: 'deleted' }`; `'missing'` when there is no such live user (a repeat after a deletion included); `{ result: 'last_admin', scopes }` when the account is the last admin of a scope you passed no decision for. Throws `AccountStepError` when a step failed: call it again. |
 | `accounts.requestDeletion({ session, secondFactor?, scopes?, meta })` | The owner, from their session. | `{ ok: true, value: { deleteAt } }`: `deleteAt` is null when the account was erased at once, or when it is due with a grace period. Refusals: `fresh_auth_required`, `session_expired`, `second_factor_required`, `invalid_second_factor`, `last_admin`, or your `beforeSensitiveAction` hook's code. |
 | `accounts.inspectDeletionCancel({ token, meta })` | The page the cancel link opens (GET). | `{ ok: true, value: { deleteAt } }`, or `invalid_token`. Spends nothing. |
-| `accounts.cancelDeletion({ token, meta })` | The button on that page (POST). | `{ ok: true }`: the account is open again. `invalid_token` for an unknown, spent or expired link, and for an account whose deletion is no longer pending. |
-| `jobs.processAccountDeletion(job)` | Your queue, at `job.deleteAt`. | What `accounts.delete` answers, or `{ result: 'not_due', deleteAt }` before the period ends, or `{ result: 'not_pending' }` when the owner kept the account or support opened or deleted it. |
+| `accounts.cancelDeletion({ token, meta })` | The button on that page (POST). | `{ ok: true }`: the account is open again. `invalid_token` for an unknown, spent or expired link, and for an account whose deletion is no longer pending (an erasure under way included). |
+| `jobs.processAccountDeletion(job)` | Your queue, at `job.deleteAt`. | What `accounts.delete` answers, or `{ result: 'not_due', deleteAt }` before the period ends, or `{ result: 'not_pending' }` when the owner kept the account or support opened or deleted it. An erasure a failed step left is finished at once, whatever `deleteAt` says. |
 | `accounts.auditPseudonym(userId)` | Your audit store. | The keyed hash of the id that `account.deleted` carries (see [The audit trail](#the-audit-trail)). |
 
 `userId` and `actor` take up to 255 characters without control characters; anything else throws `AuthConfigError`. `actor` is who deletes (your support user's id, or a name such as `erasure-job`); a deletion the owner asks for is written with actor `self`.
 
 ## Turning it on
 
-Deletion needs a user store with the disabled state (see [Closing accounts](/auth/build/closing-accounts/#turning-on-the-disabled-state)) and `deleteUser`. Without them the calls throw `AuthConfigError` and write nothing.
+Deletion needs a user store with the disabled state (see [Closing accounts](/auth/build/closing-accounts/#turning-on-the-disabled-state)), `transitionDisabled` and `deleteUser`. Without them the calls throw `AuthConfigError` and write nothing. A store that can tell it cannot delete the way you asked (a tombstone without a `deletedAt` column, a Prisma delegate without `deleteMany`) says so in `deleteUserProblem`, and the calls throw `AuthConfigError` before anything is written, not after the account was half erased.
 
-**The shipped stores.** The Prisma, Drizzle and in-memory user stores implement `deleteUser`; the Prisma user delegate needs `deleteMany`, which every Prisma model has. The membership stores implement `listByUser` and the invitation stores `deleteByEmail` (Prisma, Redis and in-memory), which their plugins need to erase an account. No new column or table is needed, so there is no migration. The Redis membership and invitation stores walk their keys with `SCAN` for these two calls, which is linear in the scopes and the live invitations: fine for a call that runs once per deleted account.
+**The shipped stores.** The Prisma, Drizzle and in-memory user stores implement `deleteUser`, `transitionDisabled`, `findAccountState` and `deleteUserProblem` (the Prisma and Drizzle ones with the disabled state mapped); the Prisma user delegate needs `deleteMany`, which every Prisma model has. The membership stores implement `listByUser` and the invitation stores `deleteByEmail` (Prisma, Redis and in-memory), which their plugins need to erase an account. No new column or table is needed, so there is no migration. The Redis membership and invitation stores walk their keys with `SCAN` for these two calls, which is linear in the scopes and the live invitations: fine for a call that runs once per deleted account. A `SCAN` can miss a key written while it runs. The membership plugin refuses to add a user whose deletion is pending or under way, and an account under erasure can send no invitation, so only an add that passed that check just before the account closed can land after the walk. An invitation to the address that lands after it names no user: only whoever signs up with the address next can accept it. `deleteByEmail` matches the address exactly: the invitation and the account's address both went through the core's normalisation, so an app that changes its `normalizeEmail` migrates both.
 
-**Your own store.** Implement `deleteUser(id, options?)` on the user store (answer `'deleted'`, or `'missing'` for no live row), and on the plugin stores `listByUser` (membership) and `deleteByEmail` (invitations) when you use those plugins. The conformance suites from `@noctcore/auth/testing` run their delete cases when the method is there: a hard delete, ten concurrent deletes with exactly one winner, the erasure order with a crash and a resume, and with `tombstone: true` the tombstone. See [Writing a store adapter](/auth/build/store-adapter/).
+**Your own store.** Implement `deleteUser(id, options?)` on the user store (answer `'deleted'`, or `'missing'` for no live row) and `transitionDisabled(id, from, to)`: one compare-and-set on the stored reason (`from` null for an open account), answering `'done'`, `'stale'` when the account was not in `from`, or `'missing'`. Two are optional: `findAccountState(id)` (see [When a step fails](#when-a-step-fails)) and `deleteUserProblem({ tombstone })`. A tombstone carries `deletedAt`, the time from the auth clock: store that, not your own clock. On the plugin stores implement `listByUser` (membership) and `deleteByEmail` (invitations) when you use those plugins. The conformance suites from `@noctcore/auth/testing` run their delete cases when the method is there: a hard delete, the compare-and-set of `transitionDisabled` (ten concurrent moves with exactly one winner), ten concurrent deletes with exactly one winner, the erasure order with a crash and a resume, and with `tombstone: true` the tombstone. See [Writing a store adapter](/auth/build/store-adapter/).
 
 <Code code={authTs} lang="ts" title="src/auth.ts" />
 
@@ -49,7 +49,7 @@ Each step starts after the one before it:
 | Step | What happens |
 | --- | --- |
 | Plan | The `beforeAccountDeletion` hooks name every scope the account is the last admin of. A scope without a decision refuses the deletion with `last_admin`, before anything is written. |
-| `state` | The disabled state, reason `deletion` (an account that was closed keeps its reason). From here every flow refuses the account, and a sign-in that read it before is ended when it mints its session. |
+| `state` | The erasure takes the disabled state over with reason `deletion`, one compare-and-set on the reason it read: a pending request (`deletion_requested`) or a closure of your own (`banned`) is replaced, and the old reason goes in the audit row (`data.previousReason`). From here every flow refuses the account, a sign-in that read it before is ended when it mints its session, and neither the cancel link nor `accounts.enable` can open it. |
 | `sessions` | Every session, through the [epoch fence](/auth/learn/revocation-races/) (reason `account-deleted`). |
 | `tokens` | Every link, code and marker filed under the account, of every purpose: reset, verification, email change and revert, the hold on the address a change gave up, an API key grant, the cancel link. |
 | `hooks` | The `onAccountDeleted` hooks, where each plugin deletes what it keeps (below). |
@@ -68,7 +68,7 @@ What the plugins delete in the `hooks` step:
 
 What an erasure keeps:
 
-- **The revocation epoch.** A number per user id, moved and never deleted: a deleted epoch reads as zero, and a sign-in that read zero before the erasure would then pass the fence.
+- **The revocation epoch.** A number per user id, moved and never deleted: a deleted epoch reads as zero, and a sign-in that read zero before the erasure would then pass the fence. Keep the epoch row when the user goes (no `onDelete: Cascade` or `ON DELETE CASCADE` on it). Such a session is refused anyway, since validation reads the user (below), but the fence is the first line.
 - **Rate limit and lockout counters.** They are keyed by a SHA-256 of the address, by the user id or by the client IP, and expire with their window. The exception is the opt-in permanent lock (`throttle.lockout.permanent`): its marker stays until `auth.lockout.clear` removes it, and the address's marker also goes when the address signs up again.
 - **An OAuth flow in progress.** Its state lives 10 minutes and is filed under an id no account has (in the plugin's `stateStore` when you give it one), so the erasure cannot find it; a link flow's state names the account. Finishing that flow after the erasure links nothing: a link must finish in the session that started it, and the erasure ended every session.
 - **Your audit rows.** The library writes them to your sink and never reads them back; what to keep is yours (see [The audit trail](#the-audit-trail)).
@@ -98,7 +98,7 @@ A cancelled deletion opens the account as `enable` does: sessions, links and dev
 
 ### The job
 
-Run `jobs.processAccountDeletion` with the job `schedule` received. It reads the account again: if the owner kept it, or support opened or deleted it, it answers `not_pending`; before `deleteAt` it answers `not_due`. Otherwise it erases the account, asking the last admin plan again, since a scope may have lost its other admin during the period.
+Run `jobs.processAccountDeletion` with the job `schedule` received. It reads the account again: if the owner kept it, or support opened or deleted it, it answers `not_pending`; before `deleteAt` it answers `not_due`. Otherwise it erases the account, asking the last admin plan again, since a scope may have lost its other admin during the period. `deleteAt` is the date the mail named, kept in the job: a grace period you change later does not move a deletion already requested. A job is never due sooner than an hour (the shortest grace period) after the request, whatever its `deleteAt`.
 
 <Code code={jobTs} lang="ts" title="src/jobs/account-deletion.ts" />
 
@@ -117,7 +117,7 @@ await auth.accounts.delete({
 });
 ```
 
-A transfer to someone who is not a member of the scope, or to the account itself, is not a decision: the scope still refuses. Two admins deleted at the same moment cannot leave a scope empty: each membership is removed with the guarded write, so one erasure stops with `AccountStepError` (step `hooks`) and keeps its user row ([attack A226](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A226-deleting-the-last-admin-of-a-scope.test.ts)).
+A transfer to someone who is not a member of the scope, or to the account itself, is not a decision: the scope still refuses. A decision is carried out only for a scope the account is still the last admin of when its membership is removed, and ignored for any other: a plain member's `delete-scope`, or one of two admins', removes only their own membership, and so does a last admin's after another admin joined during the grace period. Two admins deleted at the same moment cannot leave a scope empty: each membership is removed with the guarded write, so one erasure stops with `AccountStepError` (step `hooks`) and keeps its user row ([attack A226](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A226-deleting-the-last-admin-of-a-scope.test.ts)).
 
 ## When a step fails
 
@@ -125,9 +125,15 @@ The `sessions`, `tokens` and `hooks` steps each run even after one fails. When a
 
 A sign-in that checked the password before the erasure and mints its session after it gets no live session ([attack A223](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A223-a-sign-in-racing-an-account-deletion.test.ts)).
 
+On a user store with the disabled state, `validateRequest` and the plugins' `requireActingSession` read the account on every request: a session of a user that is no longer live (deleted, a tombstone, soft-deleted, or a row your app removed by hand) is refused with `session_expired` and revoked, audit reason `deleted_account`, whatever its epoch. That is one indexed read of the user row per request with `findAccountState` (the shipped stores), or two in parallel (`findById` and `findDisabled`) on a store without it; the disabled state already cost one, so the shipped stores add nothing. A store without the disabled state reads nothing more.
+
+**An erasure under way.** Once the erasure took the state over, the cancel link answers `invalid_token` (reason `deletion_not_pending`) and `accounts.enable` answers `{ result: 'deletion_in_progress' }`, writing nothing: the only way on is to finish it, with `accounts.delete` or the job ([attack A224](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A224-replaying-a-deletion-cancel-link.test.ts)).
+
+**Nobody left to repeat it.** Support and the job can call again; an owner whose request erased the account at once cannot, since the request signed them out. Without a grace period, catch `AccountStepError` from `requestDeletion` and put a job due now on your queue (`{ userId: error.userId, deleteAt: Date.now() }`): `processAccountDeletion` finishes an erasure under way at once, and answers `not_pending` for an account the failed call never closed. With a grace period the request queued its job before writing anything, and that job finishes it. The route above does this.
+
 ## Keeping a tombstone
 
-With `accounts.deletion.tombstone: true`, the user row is kept soft-deleted instead of deleted: `deletedAt` set, the password hash cleared, the disabled state cleared, and the address replaced by a keyed hash of the user id and the address (64 hex characters, no `@`). No read finds the row and the address is free for a new sign-up, but your foreign keys to the user id still resolve. The store must soft-delete (`deletedAt` mapped); otherwise the erasure stops with step `user`.
+With `accounts.deletion.tombstone: true`, the user row is kept soft-deleted instead of deleted: `deletedAt` set, the password hash cleared, the disabled state cleared, and the address replaced by a keyed hash of the user id and the address (64 hex characters, no `@`). No read finds the row and the address is free for a new sign-up, but your foreign keys to the user id still resolve. Every other column of the row stays as it was (a display name, an avatar, your own columns): clear them in an `onAccountDeleted` hook of your own if they hold personal data. The `deletedAt` time comes from the auth clock. The store must soft-delete (`deletedAt` mapped); otherwise the calls throw `AuthConfigError` before anything is written.
 
 ## The audit trail
 
@@ -137,7 +143,7 @@ With `accounts.deletion.tombstone: true`, the user row is kept soft-deleted inst
 | `account.deletion_refused` | A deletion refused: the last admin (reason `sole_admin_of_scope`, `data.scopes`), or a refused request of the owner (the refusal's reason). | `userId` when known, `data.actor` |
 | `account.deletion_cancelled` | The cancel link opened the account again. | `userId` |
 | `account.deletion_cancel_failed` | A cancel link refused. | Reason `cancel_link_<status>` or `deletion_not_pending` |
-| `account.deletion_started` | An erasure closed the account; written before any later step can fail. | `userId`, `data.actor` |
+| `account.deletion_started` | An erasure took the account's state over; written before any later step can fail. | `userId`, `data.actor`, `data.previousReason` when the account was closed before (`deletion_requested`, or your own reason) |
 | `sessions.revoked` | Every erasure. | Reason `account-deleted` |
 | `account.deleted` | The erasure finished: the user row is deleted, or kept as a tombstone. | `userId`, `data.actor`, `data.pseudonym` |
 
