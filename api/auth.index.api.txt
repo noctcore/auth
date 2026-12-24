@@ -243,7 +243,7 @@ verifyRequestOrigin
 ## declarations
 AccountDeletionJob [interface]
     readonly deleteAt: number
-    readonly requestedAt?: number
+    readonly requestedAt: number
     readonly scopes?: Readonly<Record<string, ScopeDecision>>
     readonly userId: string
 accountKey [function]: (normalizedEmail: string) => string
@@ -252,11 +252,12 @@ AccountState [interface]
 AccountStatus [type] = { readonly disabled: false; } | ({ readonly disabled: true; } & DisabledAccount)
 AccountStep [type] = 'state' | 'sessions' | 'tokens' | 'hooks' | 'user'
 AccountStepError [class]
-    (new) (userId: string, failures: readonly { readonly step: AccountStep; readonly error: unknown; }[], options?: { readonly cause?: unknown; }): AccountStepError
+    (new) (userId: string, failures: readonly { readonly step: AccountStep; readonly error: unknown; }[], options?: { readonly cause?: unknown; readonly requestedAt?: number; }): AccountStepError
     cause?: unknown
     message: string
     readonly failedSteps: readonly AccountStep[]
     readonly name = "AccountStepError"
+    readonly requestedAt: number | undefined
     readonly step: AccountStep
     readonly userId: string
     stack?: string
