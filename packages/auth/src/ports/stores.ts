@@ -101,6 +101,13 @@ export interface UserStore<U extends AuthUser = AuthUser> {
    */
   findCredentialByEmail(email: NormalizedEmail): Promise<WithPasswordHash<U> | null>;
   findCredentialById(id: string): Promise<WithPasswordHash<U> | null>;
+  /**
+   * The live user, or null. Read from the primary, never from a lagging
+   * replica or a cache: on a store with the disabled state, session
+   * validation reads it (when `findAccountState` is absent) and a null
+   * revokes the session, so a replica that has not seen a new user yet would
+   * sign that user out.
+   */
   findById(id: string): Promise<U | null>;
   /**
    * Null when the email is already taken. A unique violation is never thrown.
@@ -190,6 +197,9 @@ export interface UserStore<U extends AuthUser = AuthUser> {
    * session validation reads it once per request on a store with the
    * disabled state, so a session of a deleted user is refused; without it
    * the core reads `findById` and `findDisabled` side by side instead.
+   * Read from the primary, never from a lagging replica or a cache: a null
+   * revokes the session that asked, and a stale open state keeps a closed
+   * account's session.
    */
   findAccountState?(id: string): Promise<AccountState | null>;
   /**
