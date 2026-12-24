@@ -12,6 +12,7 @@ import {
   resolveSameSite,
   sha256Hex,
   type LegacySession,
+  type NormalizedEmail,
   type SessionCookieConfig,
   type SessionStore,
 } from '@noctcore/auth';
@@ -732,9 +733,15 @@ describe('trusted proxies by address and the client IP header', () => {
  * processes would be, with a session store whose writes land 300 ms later
  * (a slow database), longer than the wrapper's wait for a racing request.
  */
-function racingInstances() {
+async function racingInstances() {
   const clock = manualClock();
   const stores = memoryStores(clock);
+  // A user the store holds: validation refuses a session of a user that is not there.
+  const user = await stores.users.create({
+    email: 'legacy@example.com' as NormalizedEmail,
+    passwordHash: null,
+  });
+  const userId = user?.id ?? '';
   const rows = new Map<string, LegacySession>();
 
   const take = async (id: string) => {
@@ -774,7 +781,7 @@ function racingInstances() {
     const now = clock.now();
 
     rows.set(sha256Hex(token), {
-      userId: 'user-1',
+      userId,
       createdAt: now - 60_000,
       authenticatedAt: now - 60_000,
       lastActiveAt: now - 60_000,
@@ -789,7 +796,7 @@ function racingInstances() {
   return { first: instance(), second: instance(), legacyToken };
 }
 
-type RacingAuth = ReturnType<typeof racingInstances>['first'];
+type RacingAuth = Awaited<ReturnType<typeof racingInstances>>['first'];
 
 describe('a session another instance is still adopting', () => {
   async function get(auth: RacingAuth, token: string) {
@@ -810,7 +817,7 @@ describe('a session another instance is still adopting', () => {
   }
 
   it('keeps the cookie of the request that lost the race, and clears a dead one', async () => {
-    const { first, second, legacyToken } = racingInstances();
+    const { first, second, legacyToken } = await racingInstances();
     const token = legacyToken();
     const validate = vi.spyOn(second, 'validateRequest');
 
