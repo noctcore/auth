@@ -10,9 +10,11 @@
 // Stopped by: flows/email-change.ts (`moveAddress`: a write that throws is
 //   read back; when the account has the new address the confirm goes on with
 //   the mail to the old address, the event, the revocation and the new
-//   session; when it does not, every session is ended before the write's
-//   error is thrown, as a write still running may commit later; when the
-//   read fails too, the old address is also mailed its revert link).
+//   session; when it does not, the old address is mailed its revert link
+//   and every session is ended before the write's error is thrown, as a
+//   write still running may commit later; when the read fails too, the
+//   unconfirmed audit row is started before the sessions end and awaited
+//   after).
 // Learn: Email change (/auth/learn/email-change/)
 import { describe, expect, it, vi } from 'vitest';
 
@@ -107,5 +109,52 @@ describe('A229: an email change whose write answer was lost', () => {
     await late?.();
 
     expect(await t.sessionOf(laptop)).toBeNull();
+  });
+
+  it('ends the sessions while the unconfirmed audit row hangs, when the account cannot be read back', async () => {
+    const { t, intruder, laptop, code } = await stolenSession();
+    const read = vi.spyOn(t.stores.users, 'findById');
+    const emit = t.audit.emit.bind(t.audit);
+
+    t.audit.emit = (event, about) =>
+      event.type === 'email.change_failed'
+        ? new Promise<never>(() => undefined)
+        : emit(event, about);
+
+    dropAfterCommit(t, () => read.mockRejectedValueOnce(new Error('read failed')));
+
+    void t.auth.confirmEmailChangeCode({ session: intruder.session, code, meta: meta() });
+    await settled();
+
+    expect(t.mailer.last('email-changed')).toMatchObject({ to: OLD, uncertain: true });
+    expect(await t.stores.sessions.listByUser(intruder.session.userId)).toEqual([]);
+    expect(await t.sessionOf(laptop)).toBeNull();
+  });
+
+  it('mails the old address its way back when the write commits only after the read back', async () => {
+    const { t, intruder, code } = await stolenSession();
+    const write = t.stores.users.changeEmail.bind(t.stores.users);
+    let late: (() => Promise<unknown>) | undefined;
+
+    vi.spyOn(t.stores.users, 'changeEmail').mockImplementationOnce((...args) => {
+      late = () => write(...args);
+
+      return Promise.reject(new Error('timed out'));
+    });
+
+    await expect(
+      t.auth.confirmEmailChangeCode({ session: intruder.session, code, meta: meta() }),
+    ).rejects.toThrow('timed out');
+
+    await late?.();
+    await settled();
+
+    const notice = t.mailer.last('email-changed');
+
+    expect(
+      await t.auth.revertEmailChange({ token: tokenOf(notice?.revertUrl), meta: meta() }),
+    ).toEqual({ ok: true, value: undefined });
+
+    expect((await t.stores.users.findById(intruder.session.userId))?.email).toBe(OLD);
   });
 });

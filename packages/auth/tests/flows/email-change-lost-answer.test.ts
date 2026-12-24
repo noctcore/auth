@@ -81,7 +81,7 @@ describe('an email change whose address write throws', () => {
     expect((await t.stores.users.findById(session.userId))?.email).toBe(OLD);
   });
 
-  it('throws the original error, emits nothing and ends every session when the write did not commit', async () => {
+  it('throws the original error, ends every session and mails a refused link when the write did not commit', async () => {
     const t = setup();
     const { session, token, other, code } = await pendingChange(t);
 
@@ -95,10 +95,20 @@ describe('an email change whose address write throws', () => {
 
     expect((await t.stores.users.findById(session.userId))?.email).toBe(OLD);
     expect(t.audit.types()).not.toContain('email.changed');
-    expect(t.mailer.last('email-changed')).toBeUndefined();
+    expect(t.audit.types()).not.toContain('email.change_failed');
     // The write may still land after the read: no session from before it stays.
     expect(await t.sessionOf(other)).toBeNull();
     expect(await t.sessionOf(token)).toBeNull();
+
+    // The old address gets its way back, flagged uncertain; for a move that
+    // never happened the link is refused.
+    const notice = t.mailer.last('email-changed');
+
+    expect(notice).toMatchObject({ to: OLD, newEmail: NEW, uncertain: true });
+
+    expect(
+      await t.auth.revertEmailChange({ token: tokenOf(notice?.revertUrl), meta: meta() }),
+    ).toMatchObject({ ok: false, reason: 'email_revert_address_moved' });
   });
 
   it('leaves no session live when the write commits only after the read back', async () => {
@@ -120,10 +130,45 @@ describe('an email change whose address write throws', () => {
     );
 
     await late?.();
+    await settled();
 
     expect((await users.findById(session.userId))?.email).toBe(NEW);
     expect(await t.sessionOf(other)).toBeNull();
     expect(await t.sessionOf(token)).toBeNull();
+
+    // The owner got the way back before the late move landed, and it works.
+    const notice = t.mailer.last('email-changed');
+
+    expect(notice).toMatchObject({ to: OLD, newEmail: NEW, uncertain: true });
+
+    expect(
+      await t.auth.revertEmailChange({ token: tokenOf(notice?.revertUrl), meta: meta() }),
+    ).toEqual({ ok: true, value: undefined });
+
+    expect((await users.findById(session.userId))?.email).toBe(OLD);
+  });
+
+  it('writes the unconfirmed row with revertible: false and mails nothing for an unverified old address', async () => {
+    const t = setup();
+    const { session, token } = await t.signedInUser();
+    const code = await requestCode(t, session, NEW, { verified: false });
+    const read = vi.spyOn(t.stores.users, 'findById');
+
+    commitThenThrow(t, () => read.mockRejectedValueOnce(new Error('read failed')));
+
+    await expect(t.auth.confirmEmailChangeCode({ session, code, meta: meta() })).rejects.toThrow(
+      'connection lost after commit',
+    );
+
+    read.mockRestore();
+    await settled();
+
+    expect(t.mailer.last('email-changed')).toBeUndefined();
+    expect(await t.sessionOf(token)).toBeNull();
+
+    expect(
+      t.audit.events.filter((e) => e.type === 'email.change_failed').map((e) => [e.reason, e.data]),
+    ).toEqual([['email_change_unconfirmed', { review: true, revertible: false }]]);
   });
 
   it('ends every session, mails the old address and throws when the read after the throw fails', async () => {
