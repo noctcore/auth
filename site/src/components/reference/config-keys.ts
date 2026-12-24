@@ -1199,7 +1199,7 @@ export const prismaStoresOptions: readonly ConfigRow[] = [
     key: 'fields',
     type: 'UserFields',
     default: '`id`, `email`, `emailVerified`, `passwordHash`, `deletedAt`',
-    does: 'Column names on your user model. `deletedAt: null` turns soft deletion off. `disabledAt` (off unless named) gives the store the disabled state, with `disabledReason` and `disabledBy` beside it: see [Closing accounts](/auth/build/closing-accounts/).',
+    does: 'Column names on your user model. `deletedAt: null` turns soft deletion off. `disabledAt` (off unless named) gives the store the disabled state, with `disabledReason` and `disabledBy` beside it; account deletion also needs `disabledRef` (off unless named): see [Closing accounts](/auth/build/closing-accounts/).',
   },
   {
     key: 'select',

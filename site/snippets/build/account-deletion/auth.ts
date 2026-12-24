@@ -19,8 +19,9 @@ export function buildAuth(mailer: Mailer, queue: DelayedQueue) {
         delegate: prisma.user,
         tokenDelegate: prisma.authToken,
         // Deletion needs the disabled state: a pending deletion is a closed
-        // account, and an erasure closes the account first.
-        fields: { disabledAt: 'disabledAt' },
+        // account, and an erasure closes the account first. `disabledRef`
+        // holds the request id that binds each deletion job to its request.
+        fields: { disabledAt: 'disabledAt', disabledRef: 'disabledRef' },
       }),
       ...redisStores(redis, { prefix: 'auth:' }),
     },
