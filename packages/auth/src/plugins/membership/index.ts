@@ -70,6 +70,9 @@ export function membership<A = Record<string, never>>(options: MembershipOptions
         lastAdminOf: await lastAdminScopes(bound(), userId, scopes),
       }),
       onAccountDeleted: ({ userId, scopes }) => removeMemberships(bound(), userId, scopes),
+      // A membership an admin added while the erasure ran, after the walk
+      // above: removed with the plain guarded write, no decision applied.
+      afterAccountDeleted: ({ userId }) => removeMemberships(bound(), userId, new Map()),
     },
     flows: (context) => {
       if (runtime) throw new AuthConfigError('membership: one plugin instance per createAuth');

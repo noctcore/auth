@@ -223,6 +223,26 @@ async function runDeleteHooks<U extends AuthUser, A>(
   if (failure) throw failure.error;
 }
 
+/**
+ * Every `afterAccountDeleted` hook, each even after one throws. A failure is
+ * logged and never rethrown: the user row is gone, so nothing could repeat it.
+ */
+async function runSweepHooks<U extends AuthUser, A>(
+  core: AuthCore<U, A>,
+  user: AuthUser,
+): Promise<void> {
+  for (const hook of core.hooks.afterAccountDeleted) {
+    try {
+      await hook({ userId: user.id, email: user.email });
+    } catch (error) {
+      core.logger.error('An afterAccountDeleted hook failed; the account is deleted', {
+        userId: user.id,
+        error: errorClassName(error),
+      });
+    }
+  }
+}
+
 /** What an erasure did. */
 export type EraseResult =
   | { readonly result: 'deleted' | 'missing' }
@@ -349,6 +369,8 @@ async function erase<U extends AuthUser, A>(
 
   // Another erasure of the same account deleted the row first and wrote the row below.
   if (removed === 'missing') return { result: 'missing' };
+
+  await runSweepHooks(core, user);
 
   await core.emit(
     {

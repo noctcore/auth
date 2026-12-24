@@ -48,9 +48,10 @@ describe('membership options', () => {
 });
 
 describe('membership add', () => {
-  it('refuses a user who is gone or whose account is being deleted', async () => {
+  it('refuses a user whose account is being deleted, and only after canManage allowed the add', async () => {
     const t = membershipApp();
     const admin = await t.member('admin');
+    const plain = await t.member('member');
     const pending = await t.member(null);
     const erasing = await t.member(null);
     const gone = await t.member(null);
@@ -67,16 +68,23 @@ describe('membership add', () => {
       actor: 'support-7',
     });
 
-    await t.stores.users.deleteUser(gone.userId);
+    // An actor canManage refuses learns nothing about the account.
+    expect(
+      await t.auth.membership.add({ ...acting(plain, pending), role: 'member' }),
+    ).toMatchObject({ ok: false, code: 'forbidden', reason: 'not_allowed' });
 
-    for (const target of [pending, erasing, gone])
+    for (const target of [pending, erasing])
       expect(
         await t.auth.membership.add({ ...acting(admin, target), role: 'member' }),
-      ).toMatchObject({ ok: false, code: 'forbidden', reason: 'target_not_joinable' });
+      ).toMatchObject({ ok: false, code: 'forbidden', reason: 'target_being_deleted' });
 
-    expect(await t.store.listMembers(SCOPE)).toHaveLength(1);
+    expect(await t.store.listMembers(SCOPE)).toHaveLength(2);
 
-    // A disabled account the app closed for its own reasons can still be added.
+    // A user id the store does not hold, and an account the app closed for
+    // its own reasons, are the app's call: both are added.
+    await t.stores.users.deleteUser(gone.userId);
+    expect((await t.auth.membership.add({ ...acting(admin, gone), role: 'member' })).ok).toBe(true);
+
     const banned = await t.member(null);
 
     await t.auth.accounts.disable({ userId: banned.userId, reason: 'banned' });
@@ -86,7 +94,7 @@ describe('membership add', () => {
     );
   });
 
-  it('on a user store without the disabled state, refuses only a user who is gone', async () => {
+  it('on a user store without the disabled state, adds anyone canManage allows', async () => {
     const t = membershipApp();
     const users = t.stores.users as unknown as Record<string, unknown>;
 
