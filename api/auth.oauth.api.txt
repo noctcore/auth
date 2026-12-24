@@ -248,6 +248,7 @@ AuthFailure [interface]
     readonly reason: string
     readonly retryAfterSeconds?: number
 AuthHooks [interface]<U extends AuthUser, A>
+    afterAccountDeleted: (context: { readonly userId: string; readonly email: string; }) => MaybePromise<void>
     afterRegister: (context: { user: U; meta: RequestMeta; }) => MaybePromise<void>
     beforeAccountDeletion: (context: { readonly userId: string; readonly scopes: ScopeDecisions; }) => MaybePromise<{ readonly lastAdminOf: readonly string[]; } | undefined | void>
     beforeEmailChange: (context: { user: U; readonly session: StoredSession<Readonly<A>>; newEmail: string; secondFactor: string | undefined; meta: RequestMeta; }) => MaybePromise<HookResult>

@@ -207,6 +207,7 @@ twoFactorStoreConformance [function]: (store: TwoFactorStore) => ConformanceCase
 uniqueId [function]: (prefix: string) => string
 userStoreConformance [function]: (store: UserStore, options?: UserStoreConformanceOptions) => ConformanceCase[]
 UserStoreConformanceOptions [interface]
+    readonly disableWithoutReason?: (id: string) => Promise<void>
     readonly softDelete?: (id: string) => Promise<void>
     readonly tombstone?: boolean
 
