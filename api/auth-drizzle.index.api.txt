@@ -161,7 +161,7 @@ DrizzleUserStore [class]<U extends AuthUser = AuthUser>
     readonly enableAccount?: (id: string) => Promise<EnableAccountResult>
     readonly findAccountState?: (id: string) => Promise<AccountState | null>
     readonly findDisabled?: (id: string) => Promise<DisabledAccount | null>
-    readonly transitionDisabled?: (id: string, from: string | null, to: DisabledAccount | null) => Promise<DisabledTransitionResult>
+    readonly transitionDisabled?: (id: string, from: DisabledFrom | null, to: DisabledAccount | null) => Promise<DisabledTransitionResult>
     setPasswordHash(id: string, passwordHash: string, options?: { readonly expected?: string | null; readonly email?: NormalizedEmail; }): Promise<boolean>
 DrizzleUserStoreOptions [interface]<U extends AuthUser>
     readonly columns?: Partial<DrizzleUserColumns>
