@@ -54,7 +54,7 @@ Each step starts after the one before it:
 | `tokens` | Every link, code and marker filed under the account, of every purpose: reset, verification, email change and revert, the hold on the address a change gave up, an API key grant, the cancel link. |
 | `hooks` | The `onAccountDeleted` hooks, where each plugin deletes what it keeps (below). |
 | `user` | The user row, deleted, or kept as a tombstone. Only when every step before it succeeded. |
-| sweep | The `afterAccountDeleted` hooks, once, for rows a request wrote after the `hooks` step listed them (a membership an admin added meanwhile, an invitation to the address). A failure is logged and the call still answers `deleted`. |
+| sweep | The `afterAccountDeleted` hooks, once, for rows a request wrote after the `hooks` step listed them (a membership an admin added meanwhile, an invitation to the address). Each hook gets at most 10 seconds; a hook that throws or runs longer is logged, named on `account.deleted` as `data.sweepFailed`, and the call still answers `deleted`. |
 
 What the plugins delete in the `hooks` step:
 
@@ -99,7 +99,7 @@ A cancelled deletion opens the account as `enable` does: sessions, links and dev
 
 ### The job
 
-Run `jobs.processAccountDeletion` with the job `schedule` received. It reads the account again: if the owner kept it, or support opened or deleted it, it answers `not_pending`; before `deleteAt` it answers `not_due`. The job carries its request's time (`requestedAt`, when the request closed the account), so a job whose request was cancelled answers `not_pending` even after the owner asked again: the new request's own job, at the new mail's date, does the erasure, with that request's decisions. Otherwise it erases the account, asking the last admin plan again, since a scope may have lost its other admin during the period. `deleteAt` is the date the mail named, kept in the job: a grace period you change later does not move a deletion already requested. A job is never due sooner than an hour (the shortest grace period) after the request, whatever its `deleteAt`.
+Run `jobs.processAccountDeletion` with the job `schedule` received. It reads the account again: if the owner kept it, or support opened or deleted it, it answers `not_pending`; before `deleteAt` it answers `not_due`. The job carries its request's time (`requestedAt`, required: when the request closed the account, in whole ms), and the erasure keeps that time on the account. So a job whose request was cancelled answers `not_pending` even after the owner asked again, and even once the new request's erasure is under way and a failed step left it: only the new request's own job finishes it, with that request's decisions. Support's `accounts.delete` writes a time of its own, so no request's job finishes an erasure support began. A job without a whole `requestedAt` throws `AuthConfigError`. The flows write every time in whole milliseconds, also with a clock that has fractions. Otherwise it erases the account, asking the last admin plan again, since a scope may have lost its other admin during the period. `deleteAt` is the date the mail named, kept in the job: a grace period you change later does not move a deletion already requested. A job is never due sooner than an hour (the shortest grace period) after the request, whatever its `deleteAt`.
 
 <Code code={jobTs} lang="ts" title="src/jobs/account-deletion.ts" />
 
@@ -128,9 +128,9 @@ A sign-in that checked the password before the erasure and mints its session aft
 
 On a user store with the disabled state, `validateRequest` and the plugins' `requireActingSession` read the account on every request: a session of a user that is no longer live (deleted, a tombstone, soft-deleted, or a row your app removed by hand) is refused with `session_expired` and revoked, audit reason `deleted_account`, whatever its epoch. That is one indexed read of the user row per request with `findAccountState` (the shipped stores), or two in parallel (`findById` and `findDisabled`) on a store without it; the disabled state already cost one, so the shipped stores add nothing. A store without the disabled state reads nothing more.
 
-**An erasure under way.** Once the erasure took the state over, the cancel link answers `invalid_token` (reason `deletion_not_pending`) and `accounts.enable` answers `{ result: 'deletion_in_progress' }`, writing nothing: the only way on is to finish it, with `accounts.delete` or the job ([attack A224](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A224-replaying-a-deletion-cancel-link.test.ts)).
+**An erasure under way.** Once the erasure took the state over, the cancel link answers `invalid_token` (reason `deletion_not_pending`) and `accounts.enable` answers `{ result: 'deletion_in_progress' }`, writing nothing: the only way on is to finish it, with `accounts.delete` or the job of that erasure ([attack A224](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A224-replaying-a-deletion-cancel-link.test.ts)).
 
-**Nobody left to repeat it.** Support and the job can call again; an owner whose request erased the account at once cannot, since the request signed them out. Without a grace period, catch `AccountStepError` from `requestDeletion` and put a job due now on your queue, with the request's decisions (`{ userId: error.userId, deleteAt: Date.now(), scopes }`, no `requestedAt`): `processAccountDeletion` finishes an erasure under way at once, and answers `not_pending` for an account the failed call never closed. With a grace period the request queued its job before writing anything, and that job finishes it. The route above does this.
+**Nobody left to repeat it.** Support and the job can call again; an owner whose request erased the account at once cannot, since the request signed them out. Without a grace period, catch `AccountStepError` from `requestDeletion` and put a job due now on your queue, with the request's decisions and the erasure's time (`{ userId: error.userId, deleteAt: Date.now(), requestedAt: error.requestedAt, scopes }`): `processAccountDeletion` finishes that erasure at once. `error.requestedAt` is undefined when the call failed before it took the account over: nothing began, and the owner, still signed in, can ask again. With a grace period the request queued its job before writing anything, and that job finishes it. The route above does this.
 
 ## Keeping a tombstone
 
@@ -146,7 +146,7 @@ With `accounts.deletion.tombstone: true`, the user row is kept soft-deleted inst
 | `account.deletion_cancel_failed` | A cancel link refused. | Reason `cancel_link_<status>` or `deletion_not_pending` |
 | `account.deletion_started` | An erasure took the account's state over; written before any later step can fail. | `userId`, `data.actor`, `data.previousReason` when the account was closed before (`deletion_requested`, or your own reason) |
 | `sessions.revoked` | Every erasure. | Reason `account-deleted` |
-| `account.deleted` | The erasure finished: the user row is deleted, or kept as a tombstone. | `userId`, `data.actor`, `data.pseudonym` |
+| `account.deleted` | The erasure finished: the user row is deleted, or kept as a tombstone. | `userId`, `data.actor`, `data.pseudonym`; `data.sweepFailed` (the plugin ids, or `app`, space separated) when an `afterAccountDeleted` hook failed or timed out |
 
 Your audit rows hold the deleted user's id. What to do with it is your decision, and depends on what the rows are for and what your privacy policy promises:
 
@@ -162,7 +162,7 @@ The pseudonym is an HMAC of the user id under a key derived from `secret`, so it
 
 ## Plugins of your own
 
-A plugin that keeps anything per user deletes it in `onAccountDeleted`. The hook gets `{ userId, email, scopes }`, is awaited, and runs again on a repeated deletion, so make it idempotent; a throw makes the deletion throw with step `hooks` and keeps the user row. A plugin that must refuse a deletion (as the membership plugin does for a last admin) answers `beforeAccountDeletion` with `{ lastAdminOf: [scope] }`, before anything is written. A plugin whose rows a request can still write while the erasure runs (as a membership an admin adds) deletes them again in `afterAccountDeleted` (`{ userId, email }`), which runs once after the user row: a throw there is logged, not rethrown. See [Hooks](/auth/reference/hooks/).
+A plugin that keeps anything per user deletes it in `onAccountDeleted`. The hook gets `{ userId, email, scopes }`, is awaited, and runs again on a repeated deletion, so make it idempotent; a throw makes the deletion throw with step `hooks` and keeps the user row. A plugin that must refuse a deletion (as the membership plugin does for a last admin) answers `beforeAccountDeletion` with `{ lastAdminOf: [scope] }`, before anything is written. A plugin whose rows a request can still write while the erasure runs (as a membership an admin adds) deletes them again in `afterAccountDeleted` (`{ userId, email }`), which runs once after the user row, for at most 10 seconds per hook: a throw or a timeout there is logged and named on `account.deleted` (`data.sweepFailed`), not rethrown. See [Hooks](/auth/reference/hooks/).
 
 ## Invitations from a deleted inviter
 

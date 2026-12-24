@@ -18,7 +18,7 @@ The three calls are admin calls. They trust their caller, so run your own admin 
 | `accounts.enable({ userId, actor?, meta? })` | `{ result: 'enabled' }`, `'already'` when it was open, `'missing'`, or `'deletion_in_progress'` when an [account deletion](/auth/build/account-deletion/) is erasing it (nothing written: finish the erasure). |
 | `accounts.status(userId)` | `{ disabled: false }`, or `{ disabled: true, disabledAt, reason, actor }`. For a support page, never for the user. |
 
-`reason` is your own code (`banned`, `fraud_hold`, `dormant`): 1 to 100 characters without control characters, and not `deletion` or `deletion_requested`, which the deletion flows own (`disable` answers `reason_reserved` for them and writes nothing). It is stored with the state and written to the audit row, and never reaches the user. `actor` (who did it) and `userId` take up to 255 characters. Anything else throws `AuthConfigError`.
+`reason` is your own code (`banned`, `fraud_hold`, `dormant`): 1 to 100 characters without control characters, and not `deletion` or `deletion_requested`, which the deletion flows own (`disable` answers `reason_reserved` for them and writes nothing). An app that used either as its own reason before upgrading renames it; an account it closed with reason `deletion` then reads as an erasure under way: `enable` answers `deletion_in_progress`, and `accounts.delete` finishes it. It is stored with the state and written to the audit row, and never reaches the user. `actor` (who did it) and `userId` take up to 255 characters. Anything else throws `AuthConfigError`.
 
 ## What `disable` ends
 
