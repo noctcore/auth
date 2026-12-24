@@ -75,7 +75,7 @@ The other doors follow the same rule:
 
 ### What sign-up does on the response path
 
-**Both paths hash, then wait on one insert.** A taken address and a new one both hash the password, and the answer then waits on one insert, which stores a row for a new address and fails (or, with the Prisma store, is skipped) for a taken one.
+**Both paths hash, then wait on one insert.** A taken address and a new one both hash the password, and the answer then waits on one insert, which stores a row for a new address and fails (or, with the Prisma store, is skipped) for a taken one. An insert that throws after it stored the row (the connection dropped before the answer) is read back: the account holding this sign-up's password hash goes on as a new address does. Only that error path makes the extra reads; a taken address's insert answers null and never throws, so the two paths an attacker compares do the same work as before.
 
 **The rest differs between the paths, so it runs off the response path**: a taken address looks its owner up and mails them `account-exists`, a new one writes its verification token and mails `verify-email`, and each writes its audit event. Sign-up therefore answers before its mail is handed over and before its audit event lands, and a failure there is logged, not answered.
 

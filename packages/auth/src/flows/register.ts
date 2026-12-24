@@ -31,13 +31,24 @@
  * through. Sign-up through an invitation applies the same rule
  * (`heldAccount`); paths of the app that create users must ask
  * `auth.isAddressHeld` themselves.
+ *
+ * An insert that throws may still have committed (the connection dropped
+ * after the commit). The address is read again, and the account this
+ * sign-up wrote (it holds this sign-up's password hash) goes on as a new
+ * address does: the hooks, the `register.created` event and the verification
+ * mail. Otherwise the store's error is thrown as before. Only that error path
+ * gains the reads; a taken address's insert answers null (the port never
+ * throws a unique violation), so the paths a caller can compare do the same
+ * work as before.
  */
 import { heldAccount } from './email-reservation';
 import { mailVerification } from './email-verification';
 import type { FlowSettings } from './settings';
 import type { AuthCore } from '../core/auth-core';
+import { createdWith } from '../core/created-with';
 import type { IssuedSession } from '../core/plugin-context';
 import type { AuthUser } from '../ports/stores';
+import type { NormalizedEmail } from '../shared/email';
 import { fail, ok, type AuthFailure, type AuthResult } from '../shared/errors';
 import { readableId } from '../shared/frozen';
 import { mailMeta } from '../ports/mail';
@@ -89,7 +100,7 @@ export async function register<U extends AuthUser, A>(
 
   // Read where a free or taken address does its insert (one round trip each).
   const held = await heldAccount(core, email);
-  const user = held ? null : await core.users.create({ email, passwordHash: hashed.value });
+  const user = held ? null : await createAccount(core, email, hashed.value);
 
   // A permanent lock the address took while it had no account does not pass
   // to its new owner. Run for a taken address too, so both do the same work.
@@ -193,4 +204,21 @@ async function refused<U extends AuthUser, A>(
   );
 
   return failure;
+}
+
+/** The insert; one that throws is read back (`createdWith`) and its error thrown unless it wrote the account. */
+async function createAccount<U extends AuthUser, A>(
+  core: AuthCore<U, A>,
+  email: NormalizedEmail,
+  passwordHash: string,
+): Promise<U | null> {
+  try {
+    return await core.users.create({ email, passwordHash });
+  } catch (error) {
+    const written = await createdWith(core, email, passwordHash);
+
+    if (!written) throw error;
+
+    return written;
+  }
 }
