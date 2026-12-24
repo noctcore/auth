@@ -579,6 +579,9 @@ describe('a large list', () => {
   });
 });
 
+/** Sealed, so its length is fixed, but its entries can still be written. */
+const sealedList = (first: string): string[] => Object.seal([first]);
+
 describe('a rule list is resolved once per list and normaliser', () => {
   /** A normaliser that counts the entries it is asked to resolve. */
   const counting = (name: EmailPolicy = 'standard') => vi.fn(resolveEmailNormalizer(name, quiet));
@@ -650,6 +653,85 @@ describe('a rule list is resolved once per list and normaliser', () => {
     expect(decisions(added)).toEqual([false, false, true]);
     expect(decisions(replaced)).toEqual([true, false, false]);
     expect(decisions(removed)).toEqual([true, true, false]);
+  });
+
+  /** How many indexed reads a second resolution makes of the list. */
+  const readsAgain = (entries: string[]): number => {
+    let reads = 0;
+
+    const list = new Proxy(entries, {
+      get(target, property, receiver): unknown {
+        if (typeof property === 'string' && /^\d+$/u.test(property)) reads += 1;
+
+        return Reflect.get(target, property, receiver);
+      },
+    });
+
+    const emails = counting();
+
+    resolve({ deny: list }, emails);
+    reads = 0;
+    resolve({ deny: list }, emails);
+
+    return reads;
+  };
+
+  it('neither copies nor compares a frozen list of plain entries again', () => {
+    expect(readsAgain(Object.freeze(['a.example', 'b.example']) as string[])).toBe(0);
+    expect(readsAgain(['a.example', 'b.example'])).toBeGreaterThan(0);
+  });
+
+  it.each<[string, (read: () => string) => readonly string[]]>([
+    [
+      'a getter',
+      (read) => Object.freeze(Object.defineProperty([''], 0, { get: read, enumerable: true })),
+    ],
+    [
+      'its own iterator',
+      (read) =>
+        Object.freeze(
+          Object.defineProperty(['a.example'], Symbol.iterator, {
+            value: () => [read()][Symbol.iterator](),
+          }),
+        ),
+    ],
+    ['only sealed entries', (read) => sealedList(read())],
+  ])('does not take a list with %s for one that cannot change', (_, build) => {
+    let current = 'a.example';
+    const list = build(() => current);
+    const emails = counting();
+
+    resolve({ deny: list }, emails);
+    current = 'b.example';
+
+    if (!Object.isFrozen(list)) (list as string[])[0] = current;
+
+    const decide = resolve({ deny: list }, emails);
+
+    expect(admits(decide, 'a@a.example')).toBe(true);
+    expect(admits(decide, 'a@b.example')).toBe(false);
+  });
+
+  it('stores nothing for a custom normaliser', () => {
+    const standard = resolveEmailNormalizer('standard', quiet);
+
+    const normalize = vi.fn((email: string) => {
+      const verdict = standard(email);
+
+      return verdict.ok ? verdict.email : null;
+    });
+
+    const emails = resolveEmailNormalizer(normalize, quiet);
+    const list = Object.freeze(['a.example']);
+
+    normalize.mockClear();
+    resolveEmailDomainPolicy({ deny: list }, emails, quiet);
+
+    const asked = normalize.mock.calls.length;
+
+    expect(asked).toBeGreaterThan(0);
+    resolveEmailDomainPolicy({ deny: list }, emails, quiet);
+    expect(normalize).toHaveBeenCalledTimes(asked * 2);
   });
 
   it('keeps no result for a list it refused', () => {

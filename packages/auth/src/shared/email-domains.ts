@@ -29,7 +29,12 @@
  *
  * Guide: Build, "Email domains".
  */
-import type { EmailVerdict, NormalizedEmail, ResolvedEmailNormalizer } from './email';
+import {
+  isCustomPolicy,
+  type EmailVerdict,
+  type NormalizedEmail,
+  type ResolvedEmailNormalizer,
+} from './email';
 import { errorClassName } from './describe-error';
 import { AuthConfigError } from './errors';
 import { decodePunycode } from './punycode';
@@ -233,42 +238,70 @@ function resolveRules(
   return { exact, below };
 }
 
-/** A resolved list and the entries it was resolved from. */
+/** A resolved list, with a copy of its entries when the list could still change. */
 interface CachedRules {
-  readonly entries: readonly unknown[];
+  readonly entries?: readonly unknown[];
   readonly rules: RuleSet;
 }
 
-// Per rule array, then per normaliser; weak on both, so neither is kept alive.
+// Per rule array, then per normaliser; weak on both.
 const cache = new WeakMap<readonly unknown[], WeakMap<ResolvedEmailNormalizer, CachedRules>>();
 
 /**
+ * A frozen array of own data properties, iterated by the array iterator:
+ * every later read gives the same entries. Frozen alone is not enough, since
+ * a getter or an own iterator can still answer differently.
+ */
+function cannotChange(list: readonly unknown[]): boolean {
+  if (!Object.isFrozen(list)) return false;
+  if (Reflect.get(list, Symbol.iterator) !== Reflect.get(Array.prototype, Symbol.iterator))
+    return false;
+
+  for (let index = 0; index < list.length; index += 1) {
+    const property = Object.getOwnPropertyDescriptor(list, index);
+
+    if (!property || !('value' in property)) return false;
+  }
+
+  return true;
+}
+
+function sameEntries(a: readonly unknown[], b: readonly unknown[]): boolean {
+  return a.length === b.length && a.every((entry, index) => entry === b[index]);
+}
+
+/**
  * The rule set of one list, resolved once for each pair of rule array and
- * normaliser: `disposableDomainRules` is over 20,000 entries. The array need
- * not be frozen: its entries are compared with the ones the cached set came
- * from, so a list changed since then is resolved again. The built-in
- * policies are one function each, so instances share; a custom
- * `email.normalize` is wrapped anew by every `createAuth`, so it is asked
- * again, and may answer differently. A list that is refused is not cached.
+ * built-in normaliser: `disposableDomainRules` is over 20,000 entries. The
+ * array need not be frozen: the entries of a list that could change are
+ * copied and compared, so a changed one is resolved again; one that cannot
+ * change (`cannotChange`) is neither. The rules of a long-lived list stay
+ * cached for the life of the process, at most one set for each built-in
+ * policy. A custom `email.normalize` is wrapped anew by every `createAuth`,
+ * so nothing is stored for it. A list that is refused is not cached.
  */
 function ruleSet(emails: ResolvedEmailNormalizer, key: string, list: unknown): RuleSet {
   if (!Array.isArray(list))
     throw new AuthConfigError(`email.domainPolicy.${key} must be an array of domains`);
 
-  const entries: readonly unknown[] = [...(list as readonly unknown[])];
-  const byNormalizer = cache.get(list) ?? new WeakMap<ResolvedEmailNormalizer, CachedRules>();
+  const rulesList = list as readonly unknown[];
+
+  if (isCustomPolicy(emails)) return resolveRules(emails, key, rulesList);
+
+  const byNormalizer = cache.get(rulesList) ?? new WeakMap<ResolvedEmailNormalizer, CachedRules>();
   const hit = byNormalizer.get(emails);
 
-  if (
-    hit &&
-    hit.entries.length === entries.length &&
-    hit.entries.every((entry, index) => entry === entries[index])
-  )
-    return hit.rules;
+  if (hit && !hit.entries) return hit.rules;
+
+  const fixed = cannotChange(rulesList);
+  const entries = fixed ? rulesList : [...rulesList];
+
+  if (hit?.entries && sameEntries(hit.entries, entries)) return hit.rules;
 
   const rules = resolveRules(emails, key, entries);
+  const cached = fixed ? { rules } : { entries, rules };
 
-  cache.set(list, byNormalizer.set(emails, { entries, rules }));
+  cache.set(rulesList, byNormalizer.set(emails, cached));
 
   return rules;
 }

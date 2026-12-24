@@ -504,6 +504,17 @@ export type EmailNormalizerErrorHandler = (
   details?: { readonly errorName: string },
 ) => void;
 
+// Every policy built around a function of the app's own.
+const customPolicies = new WeakSet<ResolvedEmailNormalizer>();
+
+/**
+ * True for the policy `resolveEmailNormalizer` built around a custom
+ * function: a new one every time, so nothing is worth remembering for it.
+ */
+export function isCustomPolicy(emails: ResolvedEmailNormalizer): boolean {
+  return customPolicies.has(emails);
+}
+
 function customPolicy(
   normalize: EmailNormalizer,
   onError: EmailNormalizerErrorHandler,
@@ -555,7 +566,11 @@ export function resolveEmailNormalizer(
   if (typeof option === 'function') {
     checkCustomNormalizer(option);
 
-    return customPolicy(option, onError);
+    const policy = customPolicy(option, onError);
+
+    customPolicies.add(policy);
+
+    return policy;
   }
 
   if (typeof option === 'string' && Object.hasOwn(POLICIES, option)) return POLICIES[option];
