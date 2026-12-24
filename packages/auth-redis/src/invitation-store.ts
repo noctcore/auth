@@ -126,6 +126,10 @@ export class RedisInvitationStore implements InvitationStore {
     );
   }
 
+  /**
+   * A SCAN of every invitation row, matching the normalised address exactly:
+   * an invitation created during the walk may be missed (see the port).
+   */
   async deleteByEmail(email: string): Promise<void> {
     const matching: StoredInvitation[] = [];
 
