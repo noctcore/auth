@@ -209,14 +209,15 @@ function resolveEntry(
   );
 }
 
-function ruleSet(emails: ResolvedEmailNormalizer, key: string, entries: unknown): RuleSet {
-  if (!Array.isArray(entries))
-    throw new AuthConfigError(`email.domainPolicy.${key} must be an array of domains`);
-
+function resolveRules(
+  emails: ResolvedEmailNormalizer,
+  key: string,
+  entries: readonly unknown[],
+): RuleSet {
   const exact = new Set<string>();
   const below = new Set<string>();
 
-  for (const entry of entries as readonly unknown[]) {
+  for (const entry of entries) {
     const rule = resolveEntry(emails, key, entry);
 
     const domain = canonicalDomain(rule.domain);
@@ -230,6 +231,46 @@ function ruleSet(emails: ResolvedEmailNormalizer, key: string, entries: unknown)
   }
 
   return { exact, below };
+}
+
+/** A resolved list and the entries it was resolved from. */
+interface CachedRules {
+  readonly entries: readonly unknown[];
+  readonly rules: RuleSet;
+}
+
+// Per rule array, then per normaliser; weak on both, so neither is kept alive.
+const cache = new WeakMap<readonly unknown[], WeakMap<ResolvedEmailNormalizer, CachedRules>>();
+
+/**
+ * The rule set of one list, resolved once for each pair of rule array and
+ * normaliser: `disposableDomainRules` is over 20,000 entries. The array need
+ * not be frozen: its entries are compared with the ones the cached set came
+ * from, so a list changed since then is resolved again. The built-in
+ * policies are one function each, so instances share; a custom
+ * `email.normalize` is wrapped anew by every `createAuth`, so it is asked
+ * again, and may answer differently. A list that is refused is not cached.
+ */
+function ruleSet(emails: ResolvedEmailNormalizer, key: string, list: unknown): RuleSet {
+  if (!Array.isArray(list))
+    throw new AuthConfigError(`email.domainPolicy.${key} must be an array of domains`);
+
+  const entries: readonly unknown[] = [...(list as readonly unknown[])];
+  const byNormalizer = cache.get(list) ?? new WeakMap<ResolvedEmailNormalizer, CachedRules>();
+  const hit = byNormalizer.get(emails);
+
+  if (
+    hit &&
+    hit.entries.length === entries.length &&
+    hit.entries.every((entry, index) => entry === entries[index])
+  )
+    return hit.rules;
+
+  const rules = resolveRules(emails, key, entries);
+
+  cache.set(list, byNormalizer.set(emails, { entries, rules }));
+
+  return rules;
 }
 
 function deciderPolicy(
