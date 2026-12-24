@@ -663,14 +663,26 @@ describe('invitations accept', () => {
       userId: bob.userId,
     });
 
-    // A live session whose account is gone from the user store.
+    // A live session whose account is gone from the user store: refused as
+    // a session that no longer acts.
     const gone = await t.user({ email: 'gone@example.com' });
 
     await t.stores.users.softDelete(gone.userId);
 
     expect(
       await t.auth.invitations.accept({ session: gone.session, token, meta: meta() }),
+    ).toMatchObject({ code: 'session_expired', reason: 'session_not_live' });
+
+    // Gone between the acting session's read and the accept's own read.
+    const findAccountState = t.stores.users.findAccountState.bind(t.stores.users);
+
+    t.stores.users.findAccountState = async () => ({ disabled: null });
+
+    expect(
+      await t.auth.invitations.accept({ session: gone.session, token, meta: meta() }),
     ).toMatchObject({ code: 'forbidden', reason: 'user_missing' });
+
+    t.stores.users.findAccountState = findAccountState;
 
     expect(await t.store.listByScope(SCOPE, t.clock.now())).toHaveLength(1);
     expect(t.onAccept).not.toHaveBeenCalled();
