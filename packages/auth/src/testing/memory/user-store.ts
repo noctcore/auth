@@ -10,6 +10,7 @@ import type {
   DeleteUserResult,
   DisableAccountResult,
   DisabledAccount,
+  DisabledFrom,
   DisabledTransitionResult,
   EmailChangeResult,
   EnableAccountResult,
@@ -27,6 +28,16 @@ interface UserRecord {
   passwordHash: string | null;
   deletedAt: number | null;
   disabled: DisabledAccount | null;
+}
+
+/** Whether a held state is the one `from` names: its reason, and a time within its millisecond. */
+function sameState(held: DisabledAccount | null, from: DisabledFrom): boolean {
+  return (
+    held !== null &&
+    held.reason === from.reason &&
+    held.disabledAt >= from.disabledAt &&
+    held.disabledAt < from.disabledAt + 1
+  );
 }
 
 export class MemoryUserStore implements UserStore<AuthUser> {
@@ -167,13 +178,16 @@ export class MemoryUserStore implements UserStore<AuthUser> {
 
   async transitionDisabled(
     id: string,
-    from: string | null,
+    from: DisabledFrom | null,
     to: DisabledAccount | null,
   ): Promise<DisabledTransitionResult> {
     const record = this.byId.get(id);
 
     if (!this.live(record)) return 'missing';
-    if ((record.disabled?.reason ?? null) !== from) return 'stale';
+
+    const held = record.disabled;
+
+    if (from === null ? held !== null : !sameState(held, from)) return 'stale';
 
     record.disabled = to && { disabledAt: to.disabledAt, reason: to.reason, actor: to.actor };
 

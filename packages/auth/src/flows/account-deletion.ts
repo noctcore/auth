@@ -356,7 +356,9 @@ async function takeOver<U extends AuthUser, A>(
     // not match this erasure, even one in the same millisecond.
     const disabledAt = requestedAt ?? Math.max(wholeMs(core), (state?.disabledAt ?? -1) + 1);
 
-    const write = await store.transitionDisabled(userId, reason, {
+    // On the state just read, reason and time: a state that moved since (a
+    // cancel and a new request) is stale, and read again.
+    const write = await store.transitionDisabled(userId, state, {
       disabledAt,
       reason: DELETION_REASON,
       actor,
@@ -862,17 +864,18 @@ export async function cancelDeletion<U extends AuthUser, A>(
 
   const { userId } = link;
 
-  if (!(await pendingDeletion(store, userId)))
-    return cancelRefused(core, userId, 'deletion_not_pending', meta);
+  const pending = await pendingDeletion(store, userId);
+
+  if (!pending) return cancelRefused(core, userId, 'deletion_not_pending', meta);
 
   // As `enable` does: a link minted by a request that raced the close dies
   // while the account still refuses it.
   await core.tokens.revokeAll(userId, VOIDED_ON_DISABLE);
 
   // Only the owner's pending request is cleared, by a compare-and-set on its
-  // reason: an erasure that took the state over meanwhile (the job at the
+  // state: an erasure that took the state over meanwhile (the job at the
   // end of the period, or support's `accounts.delete`) leaves nothing to open.
-  if ((await store.transitionDisabled(userId, DELETION_REQUESTED_REASON, null)) !== 'done')
+  if ((await store.transitionDisabled(userId, pending, null)) !== 'done')
     return cancelRefused(core, userId, 'deletion_not_pending', meta);
 
   await core.emit({ type: 'account.deletion_cancelled', userId }, meta);

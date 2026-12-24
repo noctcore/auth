@@ -428,28 +428,59 @@ function transitionCases(
 
   const cases: ConformanceCase[] = [
     {
-      name: 'moves the disabled state only from the state it names, a compare-and-set on the reason',
+      name: 'moves the disabled state only from the state it names, a compare-and-set on the reason and time',
       async run() {
         const user = await store.create({ email: email(), passwordHash: 'h' });
 
         assert.ok(user);
+
         // From open: only `null` matches.
-        assert.equal(await transition(user.id, 'deletion_requested', state('deletion')), 'stale');
+        assert.equal(
+          await transition(user.id, state('deletion_requested'), state('deletion')),
+          'stale',
+        );
+
         assert.equal(await store.findDisabled(user.id), null);
         assert.equal(await transition(user.id, null, state('deletion_requested')), 'done');
         assert.deepEqual(await store.findDisabled(user.id), state('deletion_requested'));
         // From a reason: only that reason matches.
         assert.equal(await transition(user.id, null, state('deletion')), 'stale');
-        assert.equal(await transition(user.id, 'banned', null), 'stale');
-        assert.equal(await transition(user.id, 'deletion_requested', state('deletion')), 'done');
+        assert.equal(await transition(user.id, state('banned'), null), 'stale');
+
+        assert.equal(
+          await transition(user.id, state('deletion_requested'), state('deletion')),
+          'done',
+        );
+
         assert.deepEqual(await store.findDisabled(user.id), state('deletion'));
         // The old reason no longer matches, so a late cancel opens nothing.
-        assert.equal(await transition(user.id, 'deletion_requested', null), 'stale');
+        assert.equal(await transition(user.id, state('deletion_requested'), null), 'stale');
         assert.equal((await store.findDisabled(user.id))?.reason, 'deletion');
         // To null: the account opens.
-        assert.equal(await transition(user.id, 'deletion', null), 'done');
+        assert.equal(await transition(user.id, state('deletion'), null), 'done');
         assert.equal(await store.findDisabled(user.id), null);
         assert.equal(await transition(uniqueId('missing'), null, state('x')), 'missing');
+      },
+    },
+    {
+      name: 'a state with the right reason but another time is stale, and stays',
+      async run() {
+        const user = await store.create({ email: email(), passwordHash: 'h' });
+        const held = state('deletion_requested');
+
+        assert.ok(user);
+        assert.equal(await transition(user.id, null, held), 'done');
+
+        // The same reason, closed a millisecond earlier or later: another
+        // request, so nothing moves.
+        for (const disabledAt of [held.disabledAt - 1, held.disabledAt + 1])
+          assert.equal(
+            await transition(user.id, { reason: held.reason, disabledAt }, state('deletion')),
+            'stale',
+          );
+
+        assert.deepEqual(await store.findDisabled(user.id), held);
+        assert.equal(await transition(user.id, held, state('deletion')), 'done');
       },
     },
     {
@@ -462,7 +493,7 @@ function transitionCases(
 
         // Half take the state over, half clear it: one wins, the rest are stale.
         const results = await times(10, (i) =>
-          transition(user.id, 'deletion_requested', i % 2 === 0 ? state('deletion') : null),
+          transition(user.id, state('deletion_requested'), i % 2 === 0 ? state('deletion') : null),
         );
 
         assert.equal(results.filter((r) => r === 'done').length, 1, 'exactly one may move it');
@@ -502,17 +533,22 @@ function transitionCases(
 
         assert.ok(user);
         await disableWithoutReason(user.id);
-        assert.equal((await store.findDisabled(user.id))?.reason, '');
+
+        const read = await store.findDisabled(user.id);
+
+        assert.ok(read);
+        assert.equal(read.reason, '');
         assert.equal((await store.findAccountState?.(user.id))?.disabled?.reason ?? '', '');
-        assert.equal(await transition(user.id, 'deletion', null), 'stale');
-        assert.equal(await transition(user.id, '', state('deletion')), 'done');
+        assert.equal(await transition(user.id, { ...read, reason: 'deletion' }, null), 'stale');
+        // The time as read (whole ms) matches a column that keeps finer time.
+        assert.equal(await transition(user.id, read, state('deletion')), 'done');
         assert.equal((await store.findDisabled(user.id))?.reason, 'deletion');
 
         const other = await store.create({ email: email(), passwordHash: 'h' });
 
         assert.ok(other);
         await disableWithoutReason(other.id);
-        assert.equal(await transition(other.id, '', null), 'done');
+        assert.equal(await transition(other.id, await store.findDisabled(other.id), null), 'done');
         assert.equal(await store.findDisabled(other.id), null);
       },
     });
