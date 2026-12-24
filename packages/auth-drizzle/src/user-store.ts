@@ -58,9 +58,10 @@ export interface DrizzleUserColumns {
   readonly disabledBy?: PgColumn;
   /**
    * The nullable text column of the id of a deletion request or erasure
-   * (account deletion). Default: the table's `disabledRef`, when it has one
-   * (`authDisabledColumns()` adds it). Without it the store has no
-   * `transitionDisabled`, which the deletion flows need.
+   * (account deletion; `authDeletionColumns()` adds it). Off unless mapped,
+   * with `disabledAt` mapped too: the store never reads or writes it
+   * otherwise, and then has no `transitionDisabled`, which the deletion flows
+   * need.
    */
   readonly disabledRef?: PgColumn;
 }
@@ -198,9 +199,7 @@ export class DrizzleUserStore<U extends AuthUser = AuthUser> implements UserStor
             disabledAt: map.disabledAt,
             disabledReason: pick('disabledReason'),
             disabledBy: pick('disabledBy'),
-            ...((map.disabledRef ?? own['disabledRef'])
-              ? { disabledRef: map.disabledRef ?? own['disabledRef'] }
-              : {}),
+            ...(map.disabledRef ? { disabledRef: map.disabledRef } : {}),
           }
         : {}),
     };
