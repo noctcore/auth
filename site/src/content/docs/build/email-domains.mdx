@@ -59,7 +59,7 @@ A refused address is answered `email_domain_not_allowed` (reason `email_domain_d
 
 The list is the [disposable-email-domains](https://github.com/disposable-email-domains/disposable-email-domains) project's blocklist, dedicated to the public domain under CC0 1.0. It changes only with a release of this package. It is always behind: new throwaway domains appear every day, and no list names a provider's custom domains, so it raises the cost of throwaway sign-ups without stopping them. Add your own entries next to it.
 
-It adds about 160 KB to each of the ESM and CommonJS builds of that entry (about 63 KB gzipped). Loading it into a policy resolves every entry once, when `createAuth` starts: tens of milliseconds, more under the `'unicode'` policy.
+It adds about 160 KB to each of the ESM and CommonJS builds of that entry (about 63 KB gzipped). Loading it into a policy resolves every entry when `createAuth` starts: tens of milliseconds, more under the `'unicode'` policy. A later `createAuth` reuses that work only when it gets the same array object under a built-in `email.normalize` policy. If you add your own entries, build the combined list once at module level, not for each request. That matters most where `createAuth` itself runs per request, as it can on Cloudflare Workers (workerd), whose bindings arrive with the request: a list spread together inside the handler is a new array every time.
 
 ## Go live and fix problems
 
