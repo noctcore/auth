@@ -54,9 +54,50 @@ describe('third party notices', () => {
     expect(renderNotices(dir)).toBeUndefined();
   });
 
-  test('refuses an output without a source map that bundles a dependency', () => {
-    const dir = fixture('unmapped', { 'dist/index.cjs': '// ../node_modules/a/index.js\n' });
+  test('refuses a minified output without a source map', () => {
+    const dir = fixture('unmapped', { 'dist/index.cjs': 'var a=1;module.exports=a;' });
 
-    expect(() => bundledPackages(dir)).toThrow('no source map');
+    expect(() => bundledPackages(dir)).toThrow('has no source map');
+  });
+
+  test('refuses a named unmapped output whose source imports a dependency', () => {
+    const dir = fixture('unmapped-named', {
+      ...installed('node_modules/a', 'a', '1.0.0'),
+      'node_modules/a/index.js': 'export const a = 1;\n',
+      'src/disposable-domains/index.ts': "export { a } from 'a';\n",
+      'dist/disposable-domains.js': 'const a=1;export{a};',
+    });
+
+    expect(() => bundledPackages(dir)).toThrow('bundles a dependency');
+  });
+
+  test('takes a named unmapped output whose source imports none', () => {
+    const dir = fixture('unmapped-data', {
+      'src/disposable-domains/index.ts': "export const list = 'a';\n",
+      'dist/disposable-domains.js': 'export const list="a";',
+    });
+
+    expect(bundledPackages(dir)).toEqual([]);
+  });
+
+  test('refuses a package with no built JavaScript', () => {
+    const unbuilt = fixture('unbuilt', { 'src/index.ts': '' });
+    const typesOnly = fixture('types-only', { 'dist/index.d.ts': '' });
+
+    expect(() => renderNotices(unbuilt)).toThrow('bun run build');
+    expect(() => renderNotices(typesOnly)).toThrow('bun run build');
+  });
+
+  test('takes every licence file of a package, and its NOTICE', () => {
+    const dir = fixture('several', {
+      ...installed('node_modules/a', 'a', '1.0.0'),
+      'node_modules/a/LICENSE-APACHE': 'apache text\n',
+      'node_modules/a/NOTICE.txt': 'notice text\n',
+      'node_modules/a/README.md': 'readme text\n',
+      'dist/index.js': '',
+      'dist/index.js.map': map('../node_modules/a/index.js'),
+    });
+
+    expect(bundledPackages(dir)[0]?.text).toBe('licence of a 1.0.0\n\napache text\n\nnotice text');
   });
 });
