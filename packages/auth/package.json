@@ -189,14 +189,14 @@
     "test:mutation": "stryker run"
   },
   "devDependencies": {
-    "@cloudflare/vitest-plugin": "1.10.3",
+    "@cloudflare/vitest-plugin": "1.12.1",
     "@node-rs/argon2": "^2.2.2",
     "@oslojs/crypto": "1.0.1",
     "@oslojs/encoding": "1.1.0",
     "@oslojs/otp": "1.1.0",
     "@stryker-mutator/core": "^10.1.1",
     "@stryker-mutator/vitest-runner": "^10.1.1",
-    "@types/node": "^22.20.7",
+    "@types/node": "^22.20.8",
     "@vitest/coverage-v8": "^5.1.2",
     "arctic": "3.7.0",
     "fast-check": "^4.11.0",

@@ -58,7 +58,7 @@
   },
   "devDependencies": {
     "@prisma/adapter-pg": "7.10.1",
-    "@types/node": "^22.20.7",
+    "@types/node": "^22.20.8",
     "@types/pg": "8.23.1",
     "@vitest/coverage-v8": "^5.1.2",
     "pg": "8.23.1",

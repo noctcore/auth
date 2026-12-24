@@ -62,8 +62,8 @@
   "devDependencies": {
     "@stryker-mutator/core": "^10.1.1",
     "@stryker-mutator/vitest-runner": "^10.1.1",
-    "@types/node": "^22.20.7",
-    "@types/react": "19.3.3",
+    "@types/node": "^22.20.8",
+    "@types/react": "19.3.4",
     "@vitest/coverage-v8": "^5.1.2",
     "next": "16.5.0",
     "react": "19.3.1",

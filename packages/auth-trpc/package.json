@@ -59,10 +59,10 @@
     "@nestjs/common": "12.6.3",
     "@nestjs/core": "12.6.3",
     "@nestjs/platform-express": "12.6.3",
-    "@nestjs/testing": "12.6.3",
+    "@nestjs/testing": "12.7.2",
     "@trpc/client": "11.35.1",
     "@trpc/server": "11.35.1",
-    "@types/node": "^22.20.7",
+    "@types/node": "^22.20.8",
     "@types/ws": "8.18.2",
     "@vitest/coverage-v8": "^5.1.2",
     "fast-check": "^4.11.0",
@@ -73,7 +73,7 @@
     "type-fest": "4.41.0",
     "typescript": "^5.9.3",
     "vitest": "^5.1.2",
-    "ws": "8.23.1",
+    "ws": "8.23.3",
     "zod": "4.6.7"
   },
   "peerDependencies": {
