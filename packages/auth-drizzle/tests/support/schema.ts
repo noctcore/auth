@@ -35,6 +35,7 @@ CREATE TABLE users (
   disabled_at timestamp (3) with time zone,
   disabled_reason text,
   disabled_by text,
+  disabled_ref text,
   display_name text,
   closed_at timestamp with time zone
 );

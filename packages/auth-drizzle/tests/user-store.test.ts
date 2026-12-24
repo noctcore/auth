@@ -14,7 +14,12 @@ import {
   uniqueIndex,
 } from 'drizzle-orm/pg-core';
 import { describe, expect, it } from 'vitest';
-import { authUserColumns, DrizzleUserStore, type AuthDrizzleDatabase } from '../src';
+import {
+  authDisabledColumns,
+  authUserColumns,
+  DrizzleUserStore,
+  type AuthDrizzleDatabase,
+} from '../src';
 import { accounts, users } from './support/schema';
 
 const db = {} as AuthDrizzleDatabase;
@@ -61,6 +66,32 @@ describe('the user store column map', () => {
     expect(
       () => new DrizzleUserStore({ db, table: users, columns: { disabledAt: users.disabledAt } }),
     ).not.toThrow();
+
+    // The deletion flows need the request id column: without it, no state moves.
+    const { disabledAt, disabledReason, disabledBy } = authDisabledColumns();
+
+    const noRef = pgTable('no_ref_users', {
+      ...authUserColumns(),
+      disabledAt,
+      disabledReason,
+      disabledBy,
+    });
+
+    const withRef = new DrizzleUserStore({
+      db,
+      table: users,
+      columns: { disabledAt: users.disabledAt },
+    });
+
+    const withoutRef = new DrizzleUserStore({
+      db,
+      table: noRef,
+      columns: { disabledAt: noRef.disabledAt },
+    });
+
+    expect(withRef.transitionDisabled).toBeTypeOf('function');
+    expect(withoutRef.findDisabled).toBeTypeOf('function');
+    expect(withoutRef.transitionDisabled).toBeUndefined();
 
     expect(
       () =>
