@@ -1275,16 +1275,14 @@ describe('support meeting an erasure already under way', () => {
 
     expect(failed.requestId).toBe(job.requestId);
 
-    // Not as support, and not as the owner the job runs as.
-    for (const actor of [ACTOR, 'self'])
-      expect(
-        await t.auth.accounts.delete({
-          userId: owner.userId,
-          actor,
-          scopes: { [SCOPE]: { action: 'delete-scope' } },
-          requestId: erasureId(failed),
-        }),
-      ).toEqual({ result: 'erasure_in_progress' });
+    expect(
+      await t.auth.accounts.delete({
+        userId: owner.userId,
+        actor: ACTOR,
+        scopes: { [SCOPE]: { action: 'delete-scope' } },
+        requestId: erasureId(failed),
+      }),
+    ).toEqual({ result: 'erasure_in_progress' });
 
     expect(await t.store.findMember(SCOPE, heir.userId)).toMatchObject({ role: 'member' });
     expect(await t.auth.jobs.processAccountDeletion(job)).toEqual({ result: 'deleted' });
@@ -1311,17 +1309,15 @@ describe('support meeting an erasure already under way', () => {
 
     t.store.changeRole = changeRole;
 
-    // Another support user, or one calling as the owner, holds the id but
-    // did not begin this erasure.
-    for (const actor of ['support-8', 'self'])
-      expect(
-        await t.auth.accounts.delete({
-          userId: owner.userId,
-          actor,
-          scopes: { [SCOPE]: { action: 'delete-scope' } },
-          requestId: erasureId(failed),
-        }),
-      ).toEqual({ result: 'erasure_in_progress' });
+    // Another support user holds the id but did not begin this erasure.
+    expect(
+      await t.auth.accounts.delete({
+        userId: owner.userId,
+        actor: 'support-8',
+        scopes: { [SCOPE]: { action: 'delete-scope' } },
+        requestId: erasureId(failed),
+      }),
+    ).toEqual({ result: 'erasure_in_progress' });
 
     expect(await t.store.findMember(SCOPE, heir.userId)).toMatchObject({ role: 'member' });
 
@@ -1579,6 +1575,25 @@ describe('support meeting an erasure already under way', () => {
     ).toEqual({ result: 'deleted' });
 
     expect(await t.store.findMember(SCOPE, heir.userId)).toMatchObject({ role: 'owner' });
+  });
+
+  it('reserves the actor self for the owner, and writes nothing', async () => {
+    const t = membershipApp();
+    const owner = await t.member('owner');
+    const rows = t.audit.events.length;
+
+    for (const scopes of [undefined, { [SCOPE]: { action: 'delete-scope' as const } }])
+      expect(
+        await t.auth.accounts.delete({
+          userId: owner.userId,
+          actor: 'self',
+          ...(scopes ? { scopes } : {}),
+        }),
+      ).toEqual({ result: 'actor_reserved' });
+
+    expect(t.audit.events.length).toBe(rows);
+    expect((await t.auth.accounts.status(owner.userId)).disabled).toBe(false);
+    expect(await t.store.findMember(SCOPE, owner.userId)).toMatchObject({ role: 'owner' });
   });
 
   it('checks the id it is given', async () => {
