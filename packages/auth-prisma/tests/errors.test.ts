@@ -377,7 +377,7 @@ describe('PrismaUserStore errors', () => {
 });
 
 describe('PrismaUserStore account deletion state', () => {
-  const columns = { disabledAt: 'disabledAt' } as const;
+  const columns = { disabledAt: 'disabledAt', disabledRef: 'disabledRef' } as const;
 
   it('stamps a tombstone with the time the core passes, not its own clock', async () => {
     const calls: { data: Record<string, unknown> }[] = [];
@@ -398,10 +398,15 @@ describe('PrismaUserStore account deletion state', () => {
     );
 
     expect(calls[0]?.data['deletedAt']).toEqual(new Date(1234));
-    expect(calls[0]?.data).toMatchObject({ disabledAt: null, disabledReason: null });
+
+    expect(calls[0]?.data).toMatchObject({
+      disabledAt: null,
+      disabledReason: null,
+      disabledRef: null,
+    });
   });
 
-  it('moves the disabled state as a compare-and-set on the reason and time', async () => {
+  it('moves the disabled state as a compare-and-set on the reason and request id', async () => {
     const wheres: Record<string, unknown>[] = [];
     let count = 1;
     let found: unknown = { id: 'u1' };
@@ -418,19 +423,18 @@ describe('PrismaUserStore account deletion state', () => {
       fields: columns,
     });
 
-    const to = { disabledAt: 5, reason: 'deletion', actor: null };
-
-    const at = Date.UTC(2026, 0, 1);
+    const to = { disabledAt: 5, reason: 'deletion', actor: null, ref: 'r1' };
 
     expect(
-      await store.transitionDisabled?.('u1', { reason: 'deletion_requested', disabledAt: at }, to),
+      await store.transitionDisabled?.('u1', { reason: 'deletion_requested', ref: 'r1' }, to),
     ).toBe('done');
 
-    // The reason, and a time within the millisecond read.
-    expect(wheres[0]).toMatchObject({
+    // The reason and the request id; the time is not compared.
+    expect(wheres[0]).toEqual({
       id: 'u1',
-      disabledAt: { gte: new Date(at), lt: new Date(at + 1) },
+      disabledAt: { not: null },
       disabledReason: 'deletion_requested',
+      disabledRef: 'r1',
       deletedAt: null,
     });
 
@@ -438,19 +442,27 @@ describe('PrismaUserStore account deletion state', () => {
     expect(wheres[1]).toMatchObject({ id: 'u1', disabledAt: null });
 
     // A reason read as '' may be a NULL column (a row closed outside the library).
-    expect(await store.transitionDisabled?.('u1', { reason: '', disabledAt: at }, null)).toBe(
-      'done',
-    );
+    expect(await store.transitionDisabled?.('u1', { reason: '', ref: null }, null)).toBe('done');
 
     expect(wheres[2]).toMatchObject({
-      disabledAt: { gte: new Date(at), lt: new Date(at + 1) },
       OR: [{ disabledReason: '' }, { disabledReason: null }],
+      disabledRef: null,
     });
 
     count = 0;
     expect(await store.transitionDisabled?.('u1', null, to)).toBe('stale');
     found = null;
     expect(await store.transitionDisabled?.('u1', null, to)).toBe('missing');
+  });
+
+  it('moves no state without fields.disabledRef: the deletion flows need the request id', () => {
+    const store = new PrismaUserStore({
+      delegate: delegate({}),
+      fields: { disabledAt: 'disabledAt' },
+    });
+
+    expect(store.findDisabled).toBeTypeOf('function');
+    expect(store.transitionDisabled).toBeUndefined();
   });
 
   it('reads the account state in one read: null for no live user', async () => {

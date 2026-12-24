@@ -65,7 +65,10 @@ describe.skipIf(!url)('prisma stores on postgres', () => {
   runConformance(
     'prisma user store with the disabled state',
     userStoreConformance(
-      new PrismaUserStore({ delegate: prisma.user, fields: { disabledAt: 'disabledAt' } }),
+      new PrismaUserStore({
+        delegate: prisma.user,
+        fields: { disabledAt: 'disabledAt', disabledRef: 'disabledRef' },
+      }),
       {
         softDelete: async (id) => {
           await prisma.user.update({ where: { id }, data: { deletedAt: new Date() } });
