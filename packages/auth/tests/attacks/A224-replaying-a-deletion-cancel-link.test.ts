@@ -23,6 +23,7 @@
 // Learn: Erasure and audit trails (/auth/learn/erasure-and-audit-trails/)
 import { describe, expect, it } from 'vitest';
 
+import { AccountStepError, type AccountDeletionJob } from '../../src';
 import { TOKEN_PURPOSE } from '../../src/crypto/purposes';
 import { cancelToken, graceApp } from '../flows/deletion-setup';
 import { meta, PASSWORD } from './support';
@@ -85,7 +86,11 @@ describe('A224: replaying or stretching a deletion cancel link', () => {
       code: 'invalid_token',
     });
 
-    expect(await t.auth.jobs.processAccountDeletion(t.jobs[0] ?? { userId, deleteAt: 0 })).toEqual({
+    expect(
+      await t.auth.jobs.processAccountDeletion(
+        t.jobs[0] ?? { userId, deleteAt: 0, requestedAt: 0 },
+      ),
+    ).toEqual({
       result: 'deleted',
     });
 
@@ -159,7 +164,11 @@ describe('A224: replaying or stretching a deletion cancel link', () => {
       return bumpEpoch(id);
     };
 
-    await expect(t.auth.accounts.delete({ userId, actor: ACTOR })).rejects.toThrow();
+    const failed: unknown = await t.auth.accounts
+      .delete({ userId, actor: ACTOR })
+      .catch((error: unknown) => error);
+
+    expect(failed).toBeInstanceOf(AccountStepError);
 
     expect((await t.stores.users.findDisabled(userId))?.reason).toBe('deletion');
 
@@ -172,11 +181,21 @@ describe('A224: replaying or stretching a deletion cancel link', () => {
       code: 'invalid_token',
     });
 
-    // The job finishes it at once, whenever it runs: no grace period is left.
+    // The erasure has a time of its own: the request's job, with the
+    // request's decisions, never finishes it. A job carrying the erasure's
+    // time does, at once, whenever it runs.
     down = false;
 
-    expect(await t.auth.jobs.processAccountDeletion({ userId, deleteAt: 0 })).toEqual({
-      result: 'deleted',
+    expect(await t.auth.jobs.processAccountDeletion(t.jobs[0] as AccountDeletionJob)).toEqual({
+      result: 'not_pending',
     });
+
+    expect(
+      await t.auth.jobs.processAccountDeletion({
+        userId,
+        deleteAt: 0,
+        requestedAt: (failed as AccountStepError).requestedAt as number,
+      }),
+    ).toEqual({ result: 'deleted' });
   });
 });

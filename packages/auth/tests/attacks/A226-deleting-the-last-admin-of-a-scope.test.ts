@@ -104,7 +104,9 @@ describe('A226: deleting the last admin of a scope', () => {
     t.clock.advance(7 * DAY);
 
     expect(
-      await t.auth.jobs.processAccountDeletion(t.jobs[0] ?? { userId: '', deleteAt: 0 }),
+      await t.auth.jobs.processAccountDeletion(
+        t.jobs[0] ?? { userId: '', deleteAt: 0, requestedAt: 0 },
+      ),
     ).toEqual({ result: 'last_admin', scopes: [SCOPE] });
 
     expect(await t.stores.users.findById(owner.session.userId)).not.toBeNull();
@@ -174,7 +176,9 @@ describe('A226: deleting the last admin of a scope', () => {
     t.clock.advance(7 * DAY);
 
     expect(
-      await t.auth.jobs.processAccountDeletion(t.jobs[0] ?? { userId: '', deleteAt: 0 }),
+      await t.auth.jobs.processAccountDeletion(
+        t.jobs[0] ?? { userId: '', deleteAt: 0, requestedAt: 0 },
+      ),
     ).toEqual({ result: 'deleted' });
 
     expect(await store.findMember(SCOPE, owner.session.userId)).toBeNull();

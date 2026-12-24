@@ -61,7 +61,9 @@ describe('A225: taking the address of an account pending deletion', () => {
     t.clock.advance(7 * DAY);
 
     expect(
-      await t.auth.jobs.processAccountDeletion(t.jobs[0] ?? { userId: '', deleteAt: 0 }),
+      await t.auth.jobs.processAccountDeletion(
+        t.jobs[0] ?? { userId: '', deleteAt: 0, requestedAt: 0 },
+      ),
     ).toEqual({ result: 'deleted' });
 
     expect((await t.auth.register({ email: EMAIL, password: NEW_PASSWORD, meta: meta() })).ok).toBe(
