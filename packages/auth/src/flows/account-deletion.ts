@@ -128,15 +128,18 @@ function deletingStore<U extends AuthUser, A>(
 ): DeletingUserStore<U> {
   const users = core.users;
 
-  if (
-    typeof users.findDisabled !== 'function' ||
-    typeof users.disableAccount !== 'function' ||
-    typeof users.enableAccount !== 'function' ||
-    typeof users.transitionDisabled !== 'function' ||
-    typeof users.deleteUser !== 'function'
-  )
+  const missing = (
+    ['findDisabled', 'disableAccount', 'enableAccount', 'transitionDisabled', 'deleteUser'] as const
+  ).filter((name) => typeof users[name] !== 'function');
+
+  if (missing.length === 1 && missing[0] === 'transitionDisabled')
     throw new AuthConfigError(
-      `accounts.${call} needs a user store with the disabled state (findDisabled, disableAccount, enableAccount, transitionDisabled) and deleteUser`,
+      `accounts.${call} needs the deletion request id column on the user store, for transitionDisabled: name fields.disabledRef on the Prisma store, map columns.disabledRef (authDeletionColumns()) on the Drizzle store, or implement transitionDisabled on your own store`,
+    );
+
+  if (missing.length > 0)
+    throw new AuthConfigError(
+      `accounts.${call} needs a user store with the disabled state (findDisabled, disableAccount, enableAccount, transitionDisabled) and deleteUser; missing: ${missing.join(', ')}`,
     );
 
   const problem = settings

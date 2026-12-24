@@ -1283,3 +1283,45 @@ describe('support meeting an erasure already under way', () => {
       ).rejects.toThrow(AuthConfigError);
   });
 });
+
+describe('a user store without the deletion request id', () => {
+  it('names the setting to add, and enable still keeps an account closed for deletion', async () => {
+    const t = setup();
+    const { session } = await t.signedInUser();
+    const users = t.stores.users;
+
+    await users.disableAccount?.(session.userId, {
+      disabledAt: t.clock.now(),
+      reason: 'deletion',
+      actor: null,
+    });
+
+    (users as { transitionDisabled?: unknown }).transitionDisabled = undefined;
+
+    const thrown: unknown = await t.auth.accounts
+      .delete({ userId: session.userId, actor: ACTOR })
+      .catch((error: unknown) => error);
+
+    expect(thrown).toBeInstanceOf(AuthConfigError);
+    expect((thrown as Error).message).toMatch(/fields\.disabledRef/u);
+    expect((thrown as Error).message).toMatch(/columns\.disabledRef/u);
+
+    expect(await t.auth.accounts.enable({ userId: session.userId, actor: ACTOR })).toEqual({
+      result: 'deletion_in_progress',
+    });
+
+    expect((await users.findDisabled?.(session.userId))?.reason).toBe('deletion');
+  });
+
+  it('names what else is missing', async () => {
+    const t = setup();
+    const { session } = await t.signedInUser();
+
+    (t.stores.users as { deleteUser?: unknown }).deleteUser = undefined;
+    (t.stores.users as { transitionDisabled?: unknown }).transitionDisabled = undefined;
+
+    await expect(t.auth.accounts.delete({ userId: session.userId, actor: ACTOR })).rejects.toThrow(
+      /missing: transitionDisabled, deleteUser/u,
+    );
+  });
+});
