@@ -623,6 +623,14 @@ export async function loginWithIdentity<A>(
   if (await core.isAddressHeld(email))
     return refused(r, 'oauth_link_required', 'address_held', meta, undefined, 'oauth.link_refused');
 
+  // A create that throws is not read back, unlike the password sign-ups
+  // (core/created-with.ts): an account without a password carries nothing of
+  // this sign-up's own. A passwordless account with no link at the address
+  // may as well be another provider's sign-up racing this one, an app's own
+  // passwordless account, or one an earlier sign-up's failed link left, and
+  // linking this identity to it would join an account this sign-up did not
+  // make. The throw stands: what may stay behind is an unverified account
+  // without a password or a link, recovered through a password reset.
   const created = await core.users.create({ email, passwordHash: null });
 
   // An account appeared for the address between the lookup and here.

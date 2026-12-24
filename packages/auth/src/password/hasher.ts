@@ -10,6 +10,13 @@
 import type { Logger } from '../ports/logger';
 
 export interface PasswordHasher {
+  /**
+   * Salted per call: two hashes of the same password differ. The flows rely
+   * on it to recognise a write of theirs whose answer was lost, by the hash
+   * it wrote (password-write.ts, core/created-with.ts). `plainHasher` in
+   * `@noctcore/auth/testing` is unsalted; it is for tests only, and
+   * `checkProduction` flags it.
+   */
   hash(password: string): Promise<string>;
   /** False for a wrong password AND for a stored hash it cannot parse; never throws for either. */
   verify(hash: string, password: string): Promise<boolean>;

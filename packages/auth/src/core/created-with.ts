@@ -16,9 +16,10 @@ interface AccountReader<T> {
 
 /**
  * After a sign-up's `create` threw: the account it wrote, if it did. The
- * address is read again, and an account holding `passwordHash` (a salted hash
- * this sign-up made, so no other write left it there) is the one the create
- * wrote; it is read again by id, so no hook sees the hash. Null when the
+ * address is read again, and an account holding `passwordHash` is the one
+ * the create wrote: the `PasswordHasher` contract salts every hash, so no
+ * other write left the same one there (the unsalted test-only `plainHasher`,
+ * which `checkProduction` flags, does not keep that promise); it is read again by id, so no hook sees the hash. Null when the
  * address holds no account, another account, or a read fails: the caller
  * throws the create's error then.
  */
