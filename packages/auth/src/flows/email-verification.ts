@@ -19,12 +19,14 @@
  * required of the epoch on the way in: there is no session to check it against.
  */
 import { permanentLockRefusal } from './permanent-lock';
+import { settleThrownWrite } from './read-back';
 import { PURPOSE, type FlowSettings } from './settings';
 import type { AuthCore } from '../core/auth-core';
 import { DISABLED_REASON } from '../core/hooks';
 import { mailLink } from '../core/mail-link';
 import type { IssuedSession } from '../core/plugin-context';
 import type { AuthUser, StoredSession } from '../ports/stores';
+import type { NormalizedEmail } from '../shared/email';
 import { fail, ok, type AuthResult } from '../shared/errors';
 import type { RequestMeta } from '../shared/meta';
 import type { TokenRedemption } from '../tokens/one-time-tokens';
@@ -302,7 +304,7 @@ async function finish<U extends AuthUser, A>(
     return fail('invalid_token', `verification_${DISABLED_REASON}`);
   }
 
-  const marked = await core.users.markEmailVerified(user.id, sentTo);
+  const marked = await markVerified(core, user.id, sentTo);
 
   if (!marked) return fail('invalid_token', 'verification_write_refused');
 
@@ -326,4 +328,31 @@ async function finish<U extends AuthUser, A>(
   );
 
   return issued.ok ? ok({ session: issued.value }) : issued;
+}
+
+/**
+ * The store's verified mark. A mark that throws may have committed, so the
+ * account is read again: when it holds `email`, verified, the mark is answered
+ * as written and the flow goes on with the revocation and the event (an
+ * address already verified before reads the same, and ends the same way as a
+ * mark that answered). Otherwise the store's error is thrown; when that read
+ * fails too, every session of the account is ended first, as a landed mark
+ * would have done, so a squatter's session never outlives a verification
+ * whose answer was lost.
+ */
+async function markVerified<U extends AuthUser, A>(
+  core: AuthCore<U, A>,
+  userId: string,
+  email: NormalizedEmail,
+): Promise<boolean> {
+  try {
+    return await core.users.markEmailVerified(userId, email);
+  } catch (error) {
+    await settleThrownWrite(core, userId, error, {
+      landed: (user) => user?.email === email && user.emailVerified,
+      endSessions: () => core.revokeAllSessions(userId, 'email-verified'),
+    });
+
+    return true;
+  }
 }
