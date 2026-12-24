@@ -9,9 +9,11 @@ import {
   and,
   eq,
   getTableColumns,
+  gte,
   is,
   isNotNull,
   isNull,
+  lt,
   or,
   SQL,
   type AnyColumn,
@@ -25,6 +27,7 @@ import type {
   DeleteUserResult,
   DisableAccountResult,
   DisabledAccount,
+  DisabledFrom,
   DisabledTransitionResult,
   EmailChangeResult,
   EnableAccountResult,
@@ -152,7 +155,7 @@ export class DrizzleUserStore<U extends AuthUser = AuthUser> implements UserStor
   readonly enableAccount?: (id: string) => Promise<EnableAccountResult>;
   readonly transitionDisabled?: (
     id: string,
-    from: string | null,
+    from: DisabledFrom | null,
     to: DisabledAccount | null,
   ) => Promise<DisabledTransitionResult>;
   readonly findAccountState?: (id: string) => Promise<AccountState | null>;
@@ -251,20 +254,29 @@ export class DrizzleUserStore<U extends AuthUser = AuthUser> implements UserStor
   }
 
   /**
-   * A compare-and-set on the stored reason: `from` null matches an open
-   * account, a string matches a disabled one with that reason. On no write,
-   * whether the user is there at all.
+   * A compare-and-set on the stored reason and time: `from` null matches an
+   * open account, a state matches a disabled one with that reason and a
+   * time within that millisecond. On no write, whether the user is there at
+   * all.
    */
   private async moveDisabled(
     c: DisabledColumns,
     id: string,
-    from: string | null,
+    from: DisabledFrom | null,
     to: DisabledAccount | null,
   ): Promise<DisabledTransitionResult> {
     // A row disabled outside the library may hold no reason: it reads as ''
-    // (`toDisabled`), so '' matches a NULL reason too.
-    const reason = from === '' ? or(eq(c.reason, ''), isNull(c.reason)) : eq(c.reason, from);
-    const guard = from === null ? isNull(c.at) : and(isNotNull(c.at), reason);
+    // (`toDisabled`), so '' matches a NULL reason too. The time matches
+    // within its millisecond: a column may keep finer time than the ms
+    // `findDisabled` read.
+    const guard =
+      from === null
+        ? isNull(c.at)
+        : and(
+            gte(c.at, new Date(from.disabledAt)),
+            lt(c.at, new Date(from.disabledAt + 1)),
+            from.reason === '' ? or(eq(c.reason, ''), isNull(c.reason)) : eq(c.reason, from.reason),
+          );
 
     const written = await this.update(
       'disabled state',
