@@ -470,7 +470,7 @@ DeleteAccountInput [interface]
     readonly requestId?: string
     readonly scopes?: Readonly<Record<string, ScopeDecision>>
     readonly userId: string
-DeleteAccountResult [type] = EraseResult | { readonly result: 'erasure_in_progress'; }
+DeleteAccountResult [type] = EraseResult | { readonly result: 'erasure_in_progress' | 'actor_reserved'; }
 DeleteUserOptions [interface]
     readonly tombstone?: { readonly email: string; readonly deletedAt: number; }
 DeleteUserResult [type] = 'deleted' | 'missing'
