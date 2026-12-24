@@ -162,6 +162,7 @@ export {
   type TrustProxyPreset,
 } from './http/ip-ranges';
 export type {
+  AccountState,
   AuthUser,
   CounterStore,
   CounterWindow,
@@ -169,6 +170,7 @@ export type {
   DeleteUserResult,
   DisableAccountResult,
   DisabledAccount,
+  DisabledTransitionResult,
   EmailChangeResult,
   EnableAccountResult,
   SessionCreateOptions,
@@ -294,7 +296,12 @@ export type {
 } from './core/plugin-context';
 export type { LoginInput, LoginOutcome } from './flows/login';
 export type { LockTarget } from './flows/lockout-admin';
-export type { AccountStatus, DisableAccountInput, EnableAccountInput } from './flows/accounts';
+export type {
+  AccountStatus,
+  DisableAccountInput,
+  EnableAccountInput,
+  EnableResult,
+} from './flows/accounts';
 export type {
   DeleteAccountInput,
   DeletionRequested,
