@@ -4,13 +4,23 @@
 // it after the package's migration.
 import { randomUUID } from 'node:crypto';
 import { boolean, pgTable, text, timestamp } from 'drizzle-orm/pg-core';
-import { authDisabledColumns, authUserColumns } from '../../src';
+import { authDeletionColumns, authDisabledColumns, authUserColumns } from '../../src';
 
 export const users = pgTable('users', {
   ...authUserColumns(),
   ...authDisabledColumns(),
+  ...authDeletionColumns(),
   displayName: text('display_name'),
   closedAt: timestamp('closed_at', { withTimezone: true }),
+});
+
+/**
+ * A table migrated before account deletion: the disabled state's three
+ * columns from `authDisabledColumns()`, and no `disabled_ref`.
+ */
+export const preDeletionUsers = pgTable('pre_deletion_users', {
+  ...authUserColumns(),
+  ...authDisabledColumns(),
 });
 
 /** An existing table with its own column names, reached through the column map. */
@@ -38,6 +48,16 @@ CREATE TABLE users (
   disabled_ref text,
   display_name text,
   closed_at timestamp with time zone
+);
+CREATE TABLE pre_deletion_users (
+  id text PRIMARY KEY NOT NULL,
+  email text NOT NULL UNIQUE,
+  email_verified boolean DEFAULT false NOT NULL,
+  password_hash text,
+  deleted_at timestamp (3) with time zone,
+  disabled_at timestamp (3) with time zone,
+  disabled_reason text,
+  disabled_by text
 );
 CREATE TABLE legacy_accounts (
   account_id text PRIMARY KEY NOT NULL,

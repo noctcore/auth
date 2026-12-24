@@ -37,6 +37,7 @@ export {
   authSessionEpochs,
   authSessions,
   authTables,
+  authDeletionColumns,
   authDisabledColumns,
   authTokens,
   authUserColumns,

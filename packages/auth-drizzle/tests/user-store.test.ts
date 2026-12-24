@@ -14,7 +14,9 @@ import {
   uniqueIndex,
 } from 'drizzle-orm/pg-core';
 import { describe, expect, it } from 'vitest';
+import { drizzle } from 'drizzle-orm/pg-proxy';
 import {
+  authDeletionColumns,
   authDisabledColumns,
   authUserColumns,
   DrizzleUserStore,
@@ -23,6 +25,19 @@ import {
 import { accounts, users } from './support/schema';
 
 const db = {} as AuthDrizzleDatabase;
+
+/** A database that answers no rows and keeps every statement it was sent. */
+function recordingDatabase() {
+  const sent: { sql: string; params: unknown[] }[] = [];
+
+  const recorder = drizzle(async (text, params) => {
+    sent.push({ sql: text, params });
+
+    return { rows: [] };
+  });
+
+  return { db: recorder, sent };
+}
 
 const accountColumns = {
   id: accounts.accountId,
@@ -89,9 +104,27 @@ describe('the user store column map', () => {
       columns: { disabledAt: noRef.disabledAt },
     });
 
-    expect(withRef.transitionDisabled).toBeTypeOf('function');
+    expect(withRef.transitionDisabled).toBeUndefined();
     expect(withoutRef.findDisabled).toBeTypeOf('function');
     expect(withoutRef.transitionDisabled).toBeUndefined();
+
+    // Only a mapped id column turns it on: a table that has one is not enough.
+    const mapped = new DrizzleUserStore({
+      db,
+      table: users,
+      columns: { disabledAt: users.disabledAt, disabledRef: users.disabledRef },
+    });
+
+    expect(mapped.transitionDisabled).toBeTypeOf('function');
+
+    expect(
+      () =>
+        new DrizzleUserStore({
+          db,
+          table: users,
+          columns: { disabledAt: users.disabledAt, disabledRef: accounts.tenant },
+        }),
+    ).toThrow(/disabledRef is not a column of the user table/u);
 
     expect(
       () =>
@@ -110,6 +143,66 @@ describe('the user store column map', () => {
           columns: { disabledAt: users.disabledAt, disabledBy: users.passwordHash },
         }),
     ).toThrow(/disabledBy is the password hash column/u);
+  });
+
+  it('keeps authDisabledColumns() to the three columns of the disabled state', () => {
+    // Apps spread it into tables migrated before account deletion: a new
+    // column here would be read by every validation on a database without it.
+    expect(Object.keys(authDisabledColumns())).toEqual([
+      'disabledAt',
+      'disabledReason',
+      'disabledBy',
+    ]);
+
+    expect(Object.keys(authDeletionColumns())).toEqual(['disabledRef']);
+  });
+
+  it('never sends disabled_ref unless it is mapped', async () => {
+    const { db: recorder, sent } = recordingDatabase();
+
+    const store = new DrizzleUserStore({
+      db: recorder,
+      table: users,
+      columns: { disabledAt: users.disabledAt },
+    });
+
+    const state = { disabledAt: 1_000, reason: 'banned', actor: null, ref: 'r1' };
+
+    await store.findDisabled?.('u1');
+    await store.findAccountState?.('u1');
+    await store.disableAccount?.('u1', state);
+    await store.enableAccount?.('u1');
+    await store.deleteUser('u1', { tombstone: { email: 'gone', deletedAt: 1_000 } });
+
+    expect(sent.length).toBeGreaterThan(4);
+    expect(sent.filter((statement) => statement.sql.includes('disabled_ref'))).toEqual([]);
+  });
+
+  it('moves the state only on its request id, and a tombstone clears the id', async () => {
+    const { db: recorder, sent } = recordingDatabase();
+
+    const store = new DrizzleUserStore({
+      db: recorder,
+      table: users,
+      columns: { disabledAt: users.disabledAt, disabledRef: users.disabledRef },
+    });
+
+    await store.transitionDisabled?.('u1', { reason: 'deletion', ref: 'r1' }, null);
+    await store.transitionDisabled?.('u1', { reason: 'deletion', ref: null }, null);
+    await store.deleteUser('u1', { tombstone: { email: 'gone', deletedAt: 1_000 } });
+
+    const updates = sent.filter((statement) => statement.sql.startsWith('update'));
+
+    const [byId, noId, tombstone] = updates.map(({ sql: text, params }) => ({
+      where: text.slice(text.indexOf(' where ')),
+      set: text.slice(0, text.indexOf(' where ')),
+      params,
+    }));
+
+    expect(byId?.where).toMatch(/"disabled_ref" = \$\d+/u);
+    expect(byId?.params).toContain('r1');
+    expect(noId?.where).toMatch(/"disabled_ref" is null/u);
+    expect(tombstone?.set).toMatch(/"disabled_ref" = \$\d+/u);
   });
 
   it('refuses a table without a column it needs, naming the key to map', () => {

@@ -59,7 +59,7 @@ describe.skipIf(!databaseUrl)('drizzle stores on postgres', () => {
           new DrizzleUserStore({
             db: main.db,
             table: users,
-            columns: { disabledAt: users.disabledAt },
+            columns: { disabledAt: users.disabledAt, disabledRef: users.disabledRef },
           }),
           {
             tombstone: true,
