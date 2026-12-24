@@ -69,6 +69,12 @@ describe.skipIf(!databaseUrl)('drizzle stores on postgres', () => {
                 .set({ deletedAt: sql`now()` })
                 .where(eq(users.id, id));
             },
+            disableWithoutReason: async (id) => {
+              await main.db
+                .update(users)
+                .set({ disabledAt: sql`now()`, disabledReason: null, disabledBy: null })
+                .where(eq(users.id, id));
+            },
           },
         ),
         api,

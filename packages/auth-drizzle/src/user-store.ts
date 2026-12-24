@@ -12,6 +12,7 @@ import {
   is,
   isNotNull,
   isNull,
+  or,
   SQL,
   type AnyColumn,
   type SQLWrapper,
@@ -260,7 +261,10 @@ export class DrizzleUserStore<U extends AuthUser = AuthUser> implements UserStor
     from: string | null,
     to: DisabledAccount | null,
   ): Promise<DisabledTransitionResult> {
-    const guard = from === null ? isNull(c.at) : and(isNotNull(c.at), eq(c.reason, from));
+    // A row disabled outside the library may hold no reason: it reads as ''
+    // (`toDisabled`), so '' matches a NULL reason too.
+    const reason = from === '' ? or(eq(c.reason, ''), isNull(c.reason)) : eq(c.reason, from);
+    const guard = from === null ? isNull(c.at) : and(isNotNull(c.at), reason);
 
     const written = await this.update(
       'disabled state',
