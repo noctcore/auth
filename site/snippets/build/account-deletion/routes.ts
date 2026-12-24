@@ -103,6 +103,14 @@ export async function deleteUser(
     // Pick an heir or delete the scope, then call again with `scopes`.
     if (deleted.result === 'last_admin') return { status: 409, body: { scopes: deleted.scopes } };
 
+    // Decisions for an account another run is already erasing: that run's
+    // decisions apply. Call again without `scopes` to finish it.
+    if (deleted.result === 'erasure_in_progress')
+      return { status: 409, body: { code: deleted.result } };
+
+    // `self` is the owner's own actor: give each support agent their own id.
+    if (deleted.result === 'actor_reserved') return { status: 400, body: { code: deleted.result } };
+
     return { status: 200, body: null };
   } catch (error) {
     // The account is closed and signed out, but a step failed before its row
