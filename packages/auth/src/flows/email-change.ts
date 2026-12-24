@@ -21,7 +21,9 @@
  *   old address) BEFORE the address moves, so no failure leaves the address
  *   moved without its revert link. The store moves the address as a
  *   compare-and-set that keeps it unique, so of two accounts racing for one
- *   address exactly one gets it. Confirms of one account run one at a time,
+ *   address exactly one gets it. A write that throws may have committed: the
+ *   account is read again and, when it has the new address, the confirm goes
+ *   on as below (moveAddress). Confirms of one account run one at a time,
  *   so none can void the revert link of another. The old
  *   address is then mailed the revert link, every session of the account is
  *   revoked (the epoch fence), and the caller's is re-issued unless the change
@@ -49,6 +51,7 @@
 import { endLockout, lockOut } from './email-lockout';
 import { addressHolder, releaseAddress, reserveAddress } from './email-reservation';
 import { permanentLockRefusal } from './permanent-lock';
+import { settleThrownWrite } from './read-back';
 import { PURPOSE, RESET_PURPOSES, type FlowSettings } from './settings';
 import type { AuthCore } from '../core/auth-core';
 import { DISABLED_REASON, firstRefusal } from '../core/hooks';
@@ -460,7 +463,9 @@ async function applyChange<U extends AuthUser, A>(
 
   // Fail safe: what must exist once the address moves is written first. A
   // store error after this point leaves at worst a revert link nobody was
-  // mailed for an address that did not move, which pendingRevert ignores.
+  // mailed for an address that did not move, which pendingRevert ignores
+  // (moveAddress reads back a write that throws, so a move that committed is
+  // finished, not left without its mail).
   await core.tokens.revokeAll(user.id, VOIDED_BY_CHANGE);
 
   // Read again after the sweep, as late as the port allows: a verification or
@@ -478,7 +483,7 @@ async function applyChange<U extends AuthUser, A>(
     ? await issueRevert(core, settings, support, user.id, { from, to })
     : await dropRevert(core, user.id);
 
-  const changed = await support.changeEmail(user.id, { from, to });
+  const changed = await moveAddress(core, support, user.id, { from, to }, revert, meta);
 
   if (changed !== 'changed') {
     await dropRevert(core, user.id);
@@ -487,23 +492,8 @@ async function applyChange<U extends AuthUser, A>(
   }
 
   // The address has moved: the old one is told first, so nothing below that
-  // fails or hangs keeps its way back from it. Never dropped by `maxPending`;
-  // the request and confirm limits bound how many there can be.
-  if (revert) {
-    core.mail(
-      {
-        type: 'email-changed',
-        to: from,
-        userId: user.id,
-        newEmail: to,
-        at: new Date(core.clock.now()),
-        revertUrl: revert.url,
-        revertExpiresAt: new Date(revert.expiresAt),
-        ...mailMeta(meta),
-      },
-      { uncapped: true },
-    );
-  }
+  // fails or hangs keeps its way back from it.
+  if (revert) mailRevert(core, user.id, { from, to }, revert, meta);
 
   // Started here, awaited after the revocation: a sink that hangs must not
   // keep the sessions alive. `emit` never rejects, not even when the app's
@@ -543,6 +533,78 @@ async function applyChange<U extends AuthUser, A>(
   );
 
   return issued.ok ? ok({ session: issued.value }) : issued;
+}
+
+/** A revert link as `issueRevert` hands it over: what the mail to the old address carries. */
+type IssuedRevert = Awaited<ReturnType<typeof issueRevert>>;
+
+/**
+ * The store's address write. A write that throws may still have committed
+ * (the connection dropped after the commit), so the account is read again:
+ * when it now has the new address, the move is answered as done and the
+ * confirm goes on with the mail, the event and the revocation, as the revert
+ * does after a throwing write (`markRetryIfRestored`). Otherwise the write's
+ * error is thrown.
+ *
+ * When that read fails too, nobody knows where the address is. Every session
+ * of the account is ended (a failure there is logged), and when a revert link
+ * was written the old address is mailed it, before the write's error is
+ * thrown. The mail is what keeps the stored link from being stranded: had the
+ * address moved, the link would block the next change until it expires while
+ * nobody holds it, and the owner of the old address would not know. Clearing
+ * the link instead would take the owner's way back away from a move that may
+ * have happened. Had the address not moved, the mailed link is refused
+ * (`email_revert_address_moved`), and the link blocks nothing, since it names
+ * an address the account does not have.
+ */
+async function moveAddress<U extends AuthUser, A>(
+  core: AuthCore<U, A>,
+  support: ReturnType<typeof requireSupport>,
+  userId: string,
+  change: { from: NormalizedEmail; to: NormalizedEmail },
+  revert: IssuedRevert | null,
+  meta: RequestMeta,
+): Promise<EmailChangeResult> {
+  try {
+    return await support.changeEmail(userId, change);
+  } catch (error) {
+    await settleThrownWrite(core, userId, error, {
+      landed: (user) => user?.email === change.to,
+      endSessions: () => core.revokeAllSessions(userId, 'email-changed'),
+      unknown: () => {
+        if (revert) mailRevert(core, userId, change, revert, meta);
+      },
+    });
+
+    return 'changed';
+  }
+}
+
+/**
+ * The `email-changed` mail to the old address, with its revert link. Never
+ * dropped by `maxPending`; the request and confirm limits bound how many
+ * there can be.
+ */
+function mailRevert<U extends AuthUser, A>(
+  core: AuthCore<U, A>,
+  userId: string,
+  change: { from: NormalizedEmail; to: NormalizedEmail },
+  revert: IssuedRevert,
+  meta: RequestMeta,
+): void {
+  core.mail(
+    {
+      type: 'email-changed',
+      to: change.from,
+      userId,
+      newEmail: change.to,
+      at: new Date(core.clock.now()),
+      revertUrl: revert.url,
+      revertExpiresAt: new Date(revert.expiresAt),
+      ...mailMeta(meta),
+    },
+    { uncapped: true },
+  );
 }
 
 /**
