@@ -59,11 +59,15 @@ export interface GuardedWrite {
  * only send the user round again for a race they cannot see.
  *
  * A write that throws may still have committed (the connection dropped after
- * the commit), so the password may have changed. The sessions are then ended
- * as after any write (`closeAfterWrite`, which never throws) before the error
- * is rethrown: ending them when the write did not land costs a sign-in, while
- * keeping them when it did would keep an intruder in. A sweep that throws
- * before the write leaves nothing written, and is rethrown as it is.
+ * the commit), so the account is read again. When it holds this hash (a
+ * salted hash this call made, so no other write left it), the write landed
+ * and the answer is true: the flow goes on as after any write, closing,
+ * auditing and mailing the owner. Otherwise, or when that read fails too, the
+ * sessions are ended as after any write (`closeAfterWrite`, which never
+ * throws) before the write's error is rethrown: ending them when the write did
+ * not land costs a sign-in, while keeping them when it did would keep an
+ * intruder in. A sweep that throws before the write leaves nothing written,
+ * and is rethrown as it is.
  */
 export async function writePasswordHash<U extends AuthUser, A>(
   core: AuthCore<U, A>,
@@ -101,6 +105,8 @@ export async function writePasswordHash<U extends AuthUser, A>(
       }))
     );
   } catch (error) {
+    if (await landed(core, userId, hash)) return true;
+
     const closed = await closeAfterWrite(core, userId, reason);
 
     // The write's error is the one thrown; this one would be lost with it,
@@ -112,6 +118,21 @@ export async function writePasswordHash<U extends AuthUser, A>(
       });
 
     throw error;
+  }
+}
+
+/** Whether the account holds `hash` now; false when the read fails. */
+async function landed<U extends AuthUser, A>(
+  core: AuthCore<U, A>,
+  userId: string,
+  hash: string,
+): Promise<boolean> {
+  try {
+    const now = await core.users.findCredentialById(userId);
+
+    return now !== null && now.passwordHash !== null && secretsEqual(now.passwordHash, hash);
+  } catch {
+    return false;
   }
 }
 

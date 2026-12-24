@@ -157,8 +157,10 @@ export async function changePassword<U extends AuthUser, A>(
       retryOver: (hash) => core.verifyPassword(hash, input.currentPassword),
     });
   } catch (error) {
-    // The password may or may not have changed (a write can commit and still
-    // throw; every session, this one included, was ended in case it did).
+    // The account was not seen holding the new hash (a write that committed
+    // and then threw is read back and goes on below), so the password may or
+    // may not have changed: every session, this one included, was ended in
+    // case it did.
     await core.emit(
       { type: 'password.change_failed', userId: user.id, reason: 'write_failed' },
       meta,
