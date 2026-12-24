@@ -26,7 +26,7 @@ Before you go live, read [Going to production](https://noctcore.github.io/auth/s
 | @nestjs/common | 12.6.3 |
 | @nestjs/core | 12.6.3 |
 | @nestjs/platform-express | 12.6.3 |
-| @nestjs/testing | 12.6.3 |
+| @nestjs/testing | 12.7.2 |
 | @noctcore/auth | ^0.19.0 |
 | @noctcore/auth-drizzle | ^0.19.0 |
 | @noctcore/auth-nestjs | ^0.19.0 |
@@ -36,7 +36,7 @@ Before you go live, read [Going to production](https://noctcore.github.io/auth/s
 | reflect-metadata | 0.2.2 |
 | rxjs | 7.8.2 |
 | supertest | 7.3.2 |
-| tsx | 4.23.15 |
+| tsx | 4.23.16 |
 | typescript | 5.9.3 |
 | vitest | 5.1.2 |
 <!-- kit-stack:end -->
