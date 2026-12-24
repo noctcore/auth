@@ -132,6 +132,7 @@ DrizzleUserStore [class]<U extends AuthUser = AuthUser>
     changeEmail(id: string, change: { readonly from: NormalizedEmail; readonly to: NormalizedEmail; readonly clearPassword?: boolean; }): Promise<EmailChangeResult>
     create(input: { email: NormalizedEmail; passwordHash: string | null; }): Promise<U | null>
     deleteUser(id: string, options?: DeleteUserOptions): Promise<DeleteUserResult>
+    deleteUserProblem(options: { readonly tombstone: boolean; }): string | null
     findById(id: string): Promise<U | null>
     findCredentialByEmail(email: NormalizedEmail): Promise<WithPasswordHash<U> | null>
     findCredentialById(id: string): Promise<WithPasswordHash<U> | null>
@@ -140,6 +141,8 @@ DrizzleUserStore [class]<U extends AuthUser = AuthUser>
     private exists
     private findOne
     private live
+    private moveDisabled
+    private readAccountState
     private readDisabled
     private readonly c
     private readonly db
@@ -156,7 +159,9 @@ DrizzleUserStore [class]<U extends AuthUser = AuthUser>
     private writeDisabled
     readonly disableAccount?: (id: string, state: DisabledAccount) => Promise<DisableAccountResult>
     readonly enableAccount?: (id: string) => Promise<EnableAccountResult>
+    readonly findAccountState?: (id: string) => Promise<AccountState | null>
     readonly findDisabled?: (id: string) => Promise<DisabledAccount | null>
+    readonly transitionDisabled?: (id: string, from: string | null, to: DisabledAccount | null) => Promise<DisabledTransitionResult>
     setPasswordHash(id: string, passwordHash: string, options?: { readonly expected?: string | null; readonly email?: NormalizedEmail; }): Promise<boolean>
 DrizzleUserStoreOptions [interface]<U extends AuthUser>
     readonly columns?: Partial<DrizzleUserColumns>
