@@ -31,6 +31,7 @@
  */
 import { DISABLED_REASON } from '../../core/hooks';
 import type { IssuedSession } from '../../core/plugin-context';
+import { secretsEqual } from '../../crypto/hash';
 import { isTokenShape } from '../../crypto/random';
 import type { StoredInvitation } from '../../ports/invitations';
 import type { AuthUser, StoredSession } from '../../ports/stores';
@@ -184,7 +185,7 @@ export async function registerByInvitation<A>(
 
   if (!spent.ok) return spent;
 
-  const created = await r.core.users.create({ email, passwordHash: hashed.value });
+  const created = await createAccount(r, email, hashed.value);
 
   // An account appeared for the address between the lookup and here: the invitation is spent.
   if (!created) return refused(r, 'email_in_use', 'email_taken', null, meta);
@@ -239,6 +240,50 @@ function handedOver(r: Runtime, user: AuthUser): AuthResult<AuthUser> {
     });
 
   return frozen;
+}
+
+/**
+ * The account an invitation sign-up creates. A create that throws may have
+ * committed (the connection dropped after the commit), and the invitation is
+ * already spent, so the address is read again: an account holding the
+ * password hash this sign-up made (salted, so no other write left it there)
+ * is the one this create wrote, and the sign-up goes on with it, as if the
+ * store had answered. Otherwise, or when that read fails too, the store's
+ * error is thrown; the sign-up has issued no session to end.
+ */
+async function createAccount(
+  r: Runtime,
+  email: NormalizedEmail,
+  passwordHash: string,
+): Promise<AuthUser | null> {
+  try {
+    return await r.core.users.create({ email, passwordHash });
+  } catch (error) {
+    const written = await createdDespite(r, email, passwordHash);
+
+    if (!written) throw error;
+
+    return written;
+  }
+}
+
+/** The account at `email` when it holds `passwordHash`, read without the hash; null otherwise or when a read fails. */
+async function createdDespite(
+  r: Runtime,
+  email: NormalizedEmail,
+  passwordHash: string,
+): Promise<AuthUser | null> {
+  try {
+    const found = await r.core.findCredentialByEmail(email);
+
+    if (!found || found.passwordHash === null || !secretsEqual(found.passwordHash, passwordHash))
+      return null;
+
+    // By id, so the hooks and `onAccept` never see the password hash.
+    return await r.core.users.findById(found.id);
+  } catch {
+    return null;
+  }
 }
 
 /** The verified mark after an invitation sign-up: false when the store refuses or fails it. */
