@@ -28,6 +28,14 @@ export interface UserStoreConformanceOptions {
    * soft-delete, and so keep a deleted row as a tombstone.
    */
   readonly tombstone?: boolean;
+  /**
+   * Writes the disabled state of a user with no reason stored (a NULL
+   * reason column), as an app that closed the account outside the library
+   * does. Set it for a store whose reason column is nullable: the cases then
+   * prove such a row reads as reason `''` and that a compare-and-set from
+   * `''` moves it.
+   */
+  readonly disableWithoutReason?: (id: string) => Promise<void>;
 }
 
 export function userStoreConformance(
@@ -481,6 +489,31 @@ function transitionCases(
         assert.ok(user);
         await softDelete(user.id);
         assert.equal(await transition(user.id, null, state('deletion')), 'missing');
+      },
+    });
+
+  const disableWithoutReason = options.disableWithoutReason;
+
+  if (disableWithoutReason)
+    cases.push({
+      name: 'a state written with no reason reads as reason empty, and moves from it',
+      async run() {
+        const user = await store.create({ email: email(), passwordHash: 'h' });
+
+        assert.ok(user);
+        await disableWithoutReason(user.id);
+        assert.equal((await store.findDisabled(user.id))?.reason, '');
+        assert.equal((await store.findAccountState?.(user.id))?.disabled?.reason ?? '', '');
+        assert.equal(await transition(user.id, 'deletion', null), 'stale');
+        assert.equal(await transition(user.id, '', state('deletion')), 'done');
+        assert.equal((await store.findDisabled(user.id))?.reason, 'deletion');
+
+        const other = await store.create({ email: email(), passwordHash: 'h' });
+
+        assert.ok(other);
+        await disableWithoutReason(other.id);
+        assert.equal(await transition(other.id, '', null), 'done');
+        assert.equal(await store.findDisabled(other.id), null);
       },
     });
 
