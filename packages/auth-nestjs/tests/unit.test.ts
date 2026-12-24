@@ -736,11 +736,13 @@ describe('trusted proxies by address and the client IP header', () => {
 async function racingInstances() {
   const clock = manualClock();
   const stores = memoryStores(clock);
+
   // A user the store holds: validation refuses a session of a user that is not there.
   const user = await stores.users.create({
     email: 'legacy@example.com' as NormalizedEmail,
     passwordHash: null,
   });
+
   const userId = user?.id ?? '';
   const rows = new Map<string, LegacySession>();
 
