@@ -5,11 +5,13 @@
  * closed between a hook's check and the write still refuses the write.
  */
 import type {
+  AccountState,
   AuthUser,
   DeleteUserOptions,
   DeleteUserResult,
   DisableAccountResult,
   DisabledAccount,
+  DisabledTransitionResult,
   EmailChangeResult,
   EnableAccountResult,
   Logger,
@@ -17,7 +19,6 @@ import type {
   UserStore,
   WithPasswordHash,
 } from '@noctcore/auth';
-import { systemClock } from '@noctcore/auth';
 import type { PrismaUserDelegate } from './delegates';
 import { isValidationError, P2002, prismaCode, withoutPrismaMessage } from './prisma-errors';
 import { copyWriteWhere, freshWhere } from './write-guard';
@@ -131,6 +132,12 @@ export class PrismaUserStore<U extends AuthUser = AuthUser> implements UserStore
   readonly findDisabled?: (id: string) => Promise<DisabledAccount | null>;
   readonly disableAccount?: (id: string, state: DisabledAccount) => Promise<DisableAccountResult>;
   readonly enableAccount?: (id: string) => Promise<EnableAccountResult>;
+  readonly transitionDisabled?: (
+    id: string,
+    from: string | null,
+    to: DisabledAccount | null,
+  ) => Promise<DisabledTransitionResult>;
+  readonly findAccountState?: (id: string) => Promise<AccountState | null>;
 
   constructor(private readonly options: PrismaUserStoreOptions<U>) {
     const fields = options.fields ?? {};
@@ -167,6 +174,24 @@ export class PrismaUserStore<U extends AuthUser = AuthUser> implements UserStore
     this.findDisabled = (id) => this.readDisabled(columns, id);
     this.disableAccount = (id, state) => this.writeDisabled(columns, id, state);
     this.enableAccount = (id) => this.clearDisabled(columns, id);
+    this.transitionDisabled = (id, from, to) => this.moveDisabled(columns, id, from, to);
+    this.findAccountState = (id) => this.readAccountState(columns, id);
+  }
+
+  /** The disabled columns of a row as the port's state, or null when clear. */
+  private toDisabled(c: DisabledColumns, row: UserRow): DisabledAccount | null {
+    const at = row[c.at];
+
+    if (!(at instanceof Date)) return null;
+
+    const reason = row[c.reason];
+    const by = row[c.by];
+
+    return {
+      disabledAt: at.getTime(),
+      reason: typeof reason === 'string' ? reason : '',
+      actor: typeof by === 'string' ? by : null,
+    };
   }
 
   private async readDisabled(c: DisabledColumns, id: string): Promise<DisabledAccount | null> {
@@ -175,16 +200,44 @@ export class PrismaUserStore<U extends AuthUser = AuthUser> implements UserStore
       select: { [c.at]: true, [c.reason]: true, [c.by]: true },
     })) as UserRow | null;
 
-    if (!row) return null;
+    return row ? this.toDisabled(c, row) : null;
+  }
 
-    const reason = row[c.reason];
-    const by = row[c.by];
+  /** One read: null when there is no live user, else its disabled state. */
+  private async readAccountState(c: DisabledColumns, id: string): Promise<AccountState | null> {
+    const row = (await this.options.delegate.findFirst({
+      where: this.live({ [this.f.id]: id }),
+      select: { [this.f.id]: true, [c.at]: true, [c.reason]: true, [c.by]: true },
+    })) as UserRow | null;
 
-    return {
-      disabledAt: (row[c.at] as Date).getTime(),
-      reason: typeof reason === 'string' ? reason : '',
-      actor: typeof by === 'string' ? by : null,
-    };
+    return row ? { disabled: this.toDisabled(c, row) } : null;
+  }
+
+  /**
+   * A compare-and-set on the stored reason: `from` null matches an open
+   * account, a string matches a disabled one with that reason. On no write,
+   * whether the user is there at all.
+   */
+  private async moveDisabled(
+    c: DisabledColumns,
+    id: string,
+    from: string | null,
+    to: DisabledAccount | null,
+  ): Promise<DisabledTransitionResult> {
+    const guard = from === null ? { [c.at]: null } : { [c.at]: { not: null }, [c.reason]: from };
+
+    const data = to
+      ? { [c.at]: new Date(to.disabledAt), [c.reason]: to.reason, [c.by]: to.actor }
+      : { [c.at]: null, [c.reason]: null, [c.by]: null };
+
+    const written = await this.guardedUpdate('disabled state', {
+      where: this.live({ [this.f.id]: id, ...guard }),
+      data,
+    });
+
+    if (written) return 'done';
+
+    return (await this.exists(id)) ? 'stale' : 'missing';
   }
 
   /** A compare-and-set on the state being clear; on no write, whether the user is there at all. */
@@ -403,29 +456,44 @@ export class PrismaUserStore<U extends AuthUser = AuthUser> implements UserStore
     }
   }
 
-  /** One guarded `updateMany`; true when it changed a row. Prisma's message never leaves. */
+  /**
+   * Why `deleteUser` would throw for this setup, or null: a tombstone needs
+   * the `deletedAt` column, a hard delete a delegate with `deleteMany`. The
+   * deletion flows ask before writing anything.
+   */
+  deleteUserProblem(options: { readonly tombstone: boolean }): string | null {
+    if (options.tombstone)
+      return this.f.deletedAt
+        ? null
+        : 'PrismaUserStore: a tombstone needs the deletedAt column (fields.deletedAt)';
+
+    return typeof this.options.delegate.deleteMany === 'function'
+      ? null
+      : 'PrismaUserStore: deleteUser needs a delegate with deleteMany';
+  }
+
   /**
    * Deletes the live row in one `deleteMany` guarded on the id (and on not
    * being soft-deleted), or with `tombstone` soft-deletes it in one
    * `updateMany`: `deletedAt` set, the address replaced, the password hash
-   * cleared and the disabled state cleared. A tombstone needs the
-   * `deletedAt` column (`fields.deletedAt` not null).
+   * cleared and the disabled state cleared; every other column stays. The
+   * `deletedAt` time is the one the core passes (its clock). A tombstone needs
+   * the `deletedAt` column (`fields.deletedAt` not null).
    */
   async deleteUser(id: string, options: DeleteUserOptions = {}): Promise<DeleteUserResult> {
     const where = this.live({ [this.f.id]: id });
 
-    if (options.tombstone) {
-      const deletedAt = this.f.deletedAt;
+    const problem = this.deleteUserProblem({ tombstone: options.tombstone !== undefined });
 
-      if (!deletedAt)
-        throw new Error(
-          'PrismaUserStore: a tombstone needs the deletedAt column (fields.deletedAt)',
-        );
+    if (problem) throw new Error(problem);
+
+    if (options.tombstone) {
+      const deletedAt = this.f.deletedAt as string;
 
       const written = await this.guardedUpdate('tombstone', {
         where,
         data: {
-          [deletedAt]: new Date(systemClock.now()),
+          [deletedAt]: new Date(options.tombstone.deletedAt),
           [this.f.email]: options.tombstone.email,
           [this.f.passwordHash]: null,
           ...this.clearedDisabled(),
@@ -435,10 +503,9 @@ export class PrismaUserStore<U extends AuthUser = AuthUser> implements UserStore
       return written ? 'deleted' : 'missing';
     }
 
-    const { delegate } = this.options;
-
-    if (typeof delegate.deleteMany !== 'function')
-      throw new Error('PrismaUserStore: deleteUser needs a delegate with deleteMany');
+    // Checked above (`deleteUserProblem`); called on the delegate, which
+    // Prisma needs as `this`.
+    const delegate = this.options.delegate as Required<PrismaUserDelegate>;
 
     try {
       const { count } = await delegate.deleteMany({ where });
@@ -456,6 +523,7 @@ export class PrismaUserStore<U extends AuthUser = AuthUser> implements UserStore
     return c ? { [c.at]: null, [c.reason]: null, [c.by]: null } : {};
   }
 
+  /** One guarded `updateMany`; true when it changed a row. Prisma's message never leaves. */
   private async guardedUpdate(
     write: string,
     args: { where: Record<string, unknown>; data: Record<string, unknown> },
