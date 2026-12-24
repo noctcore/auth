@@ -114,7 +114,11 @@ export const authSessions = pgTable(
   ],
 );
 
-/** One row per user, bumped by every revoke-all and kept for good, so an epoch never lapses. */
+/**
+ * One row per user, bumped by every revoke-all and kept for good, so an epoch
+ * never lapses: keep it when the user is deleted too (no foreign key with
+ * `ON DELETE CASCADE`), since a deleted epoch reads as 0 again.
+ */
 export const authSessionEpochs = pgTable('auth_session_epoch', {
   userId: text('user_id').primaryKey(),
   epoch: integer('epoch').notNull().default(0),
