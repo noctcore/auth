@@ -42,6 +42,13 @@ export interface UserFields {
   readonly disabledReason?: string;
   /** The nullable text column for who disabled the account. Default `disabledBy` (with `disabledAt`). */
   readonly disabledBy?: string;
+  /**
+   * The nullable text column for the id of a deletion request or erasure
+   * (account deletion). Off unless named, with `disabledAt`: name it to give
+   * the store `transitionDisabled`, which the deletion flows need. Adding it
+   * needs no backfill: a row without an id reads as a state with none.
+   */
+  readonly disabledRef?: string;
 }
 
 /** The column names of the disabled state, when the store has it. */
@@ -49,6 +56,8 @@ interface DisabledColumns {
   readonly at: string;
   readonly reason: string;
   readonly by: string;
+  /** The request id column, with `fields.disabledRef`; null without it. */
+  readonly ref: string | null;
 }
 
 export interface PrismaUserStoreOptions<U extends AuthUser> {
@@ -168,6 +177,7 @@ export class PrismaUserStore<U extends AuthUser = AuthUser> implements UserStore
       at: fields.disabledAt,
       reason: fields.disabledReason ?? 'disabledReason',
       by: fields.disabledBy ?? 'disabledBy',
+      ref: fields.disabledRef ?? null,
     };
 
     this.disabledColumns = columns;
@@ -175,8 +185,30 @@ export class PrismaUserStore<U extends AuthUser = AuthUser> implements UserStore
     this.findDisabled = (id) => this.readDisabled(columns, id);
     this.disableAccount = (id, state) => this.writeDisabled(columns, id, state);
     this.enableAccount = (id) => this.clearDisabled(columns, id);
-    this.transitionDisabled = (id, from, to) => this.moveDisabled(columns, id, from, to);
     this.findAccountState = (id) => this.readAccountState(columns, id);
+
+    // The deletion flows bind every state they write to its request id.
+    if (columns.ref !== null)
+      this.transitionDisabled = (id, from, to) => this.moveDisabled(columns, id, from, to);
+  }
+
+  /** The columns a disabled state is read from. */
+  private disabledSelect(c: DisabledColumns): Record<string, true> {
+    return { [c.at]: true, [c.reason]: true, [c.by]: true, ...(c.ref ? { [c.ref]: true } : {}) };
+  }
+
+  /** The columns a state writes (null clears them), its request id with `fields.disabledRef`. */
+  private disabledData(c: DisabledColumns, state: DisabledAccount | null): Record<string, unknown> {
+    const ref = c.ref ? { [c.ref]: state?.ref ?? null } : {};
+
+    return state
+      ? {
+          [c.at]: new Date(state.disabledAt),
+          [c.reason]: state.reason,
+          [c.by]: state.actor,
+          ...ref,
+        }
+      : { [c.at]: null, [c.reason]: null, [c.by]: null, ...ref };
   }
 
   /** The disabled columns of a row as the port's state, or null when clear. */
@@ -187,18 +219,20 @@ export class PrismaUserStore<U extends AuthUser = AuthUser> implements UserStore
 
     const reason = row[c.reason];
     const by = row[c.by];
+    const ref = c.ref ? row[c.ref] : null;
 
     return {
       disabledAt: at.getTime(),
       reason: typeof reason === 'string' ? reason : '',
       actor: typeof by === 'string' ? by : null,
+      ...(typeof ref === 'string' ? { ref } : {}),
     };
   }
 
   private async readDisabled(c: DisabledColumns, id: string): Promise<DisabledAccount | null> {
     const row = (await this.options.delegate.findFirst({
       where: this.live({ [this.f.id]: id, [c.at]: { not: null } }),
-      select: { [c.at]: true, [c.reason]: true, [c.by]: true },
+      select: this.disabledSelect(c),
     })) as UserRow | null;
 
     return row ? this.toDisabled(c, row) : null;
@@ -208,17 +242,16 @@ export class PrismaUserStore<U extends AuthUser = AuthUser> implements UserStore
   private async readAccountState(c: DisabledColumns, id: string): Promise<AccountState | null> {
     const row = (await this.options.delegate.findFirst({
       where: this.live({ [this.f.id]: id }),
-      select: { [this.f.id]: true, [c.at]: true, [c.reason]: true, [c.by]: true },
+      select: { [this.f.id]: true, ...this.disabledSelect(c) },
     })) as UserRow | null;
 
     return row ? { disabled: this.toDisabled(c, row) } : null;
   }
 
   /**
-   * A compare-and-set on the stored reason and time: `from` null matches an
-   * open account, a state matches a disabled one with that reason and a
-   * time within that millisecond. On no write, whether the user is there at
-   * all.
+   * A compare-and-set on the stored reason and request id: `from` null
+   * matches an open account, a state matches a disabled one with that reason
+   * and that id (null: no id). On no write, whether the user is there at all.
    */
   private async moveDisabled(
     c: DisabledColumns,
@@ -228,13 +261,9 @@ export class PrismaUserStore<U extends AuthUser = AuthUser> implements UserStore
   ): Promise<DisabledTransitionResult> {
     const guard = from === null ? { [c.at]: null } : this.disabledGuard(c, from);
 
-    const data = to
-      ? { [c.at]: new Date(to.disabledAt), [c.reason]: to.reason, [c.by]: to.actor }
-      : { [c.at]: null, [c.reason]: null, [c.by]: null };
-
     const written = await this.guardedUpdate('disabled state', {
       where: this.live({ [this.f.id]: id, ...guard }),
-      data,
+      data: this.disabledData(c, to),
     });
 
     if (written) return 'done';
@@ -243,10 +272,9 @@ export class PrismaUserStore<U extends AuthUser = AuthUser> implements UserStore
   }
 
   /**
-   * The stored state `from` names: its reason, and a time within its
-   * millisecond (a column may keep finer time than the ms `findDisabled`
-   * read). A row disabled outside the library may hold no reason: it reads
-   * as '' (`toDisabled`), so '' matches a NULL reason too.
+   * The stored state `from` names: its reason and its request id. A row
+   * disabled outside the library may hold no reason: it reads as ''
+   * (`toDisabled`), so '' matches a NULL reason too.
    */
   private disabledGuard(c: DisabledColumns, from: DisabledFrom): Record<string, unknown> {
     const reason =
@@ -255,8 +283,9 @@ export class PrismaUserStore<U extends AuthUser = AuthUser> implements UserStore
         : { [c.reason]: from.reason };
 
     return {
-      [c.at]: { gte: new Date(from.disabledAt), lt: new Date(from.disabledAt + 1) },
+      [c.at]: { not: null },
       ...reason,
+      ...(c.ref ? { [c.ref]: from.ref } : {}),
     };
   }
 
@@ -268,7 +297,7 @@ export class PrismaUserStore<U extends AuthUser = AuthUser> implements UserStore
   ): Promise<DisableAccountResult> {
     const written = await this.guardedUpdate('disabled state', {
       where: this.live({ [this.f.id]: id, [c.at]: null }),
-      data: { [c.at]: new Date(state.disabledAt), [c.reason]: state.reason, [c.by]: state.actor },
+      data: this.disabledData(c, state),
     });
 
     if (written) return 'disabled';
@@ -279,7 +308,7 @@ export class PrismaUserStore<U extends AuthUser = AuthUser> implements UserStore
   private async clearDisabled(c: DisabledColumns, id: string): Promise<EnableAccountResult> {
     const cleared = await this.guardedUpdate('disabled state', {
       where: this.live({ [this.f.id]: id, [c.at]: { not: null } }),
-      data: { [c.at]: null, [c.reason]: null, [c.by]: null },
+      data: this.disabledData(c, null),
     });
 
     if (cleared) return 'enabled';
@@ -537,10 +566,10 @@ export class PrismaUserStore<U extends AuthUser = AuthUser> implements UserStore
   }
 
   /** The disabled state's columns set to null, when the store has them. */
-  private clearedDisabled(): Record<string, null> {
+  private clearedDisabled(): Record<string, unknown> {
     const c = this.disabledColumns;
 
-    return c ? { [c.at]: null, [c.reason]: null, [c.by]: null } : {};
+    return c ? this.disabledData(c, null) : {};
   }
 
   /** One guarded `updateMany`; true when it changed a row. Prisma's message never leaves. */
