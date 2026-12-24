@@ -5,6 +5,10 @@
 // during a grace period). If the erasure simply removed the membership, the
 // organisation would be left with members and data but no one who can manage
 // it; an attacker holding an admin's session could orphan a scope on purpose.
+// The other way round: any member passing a `delete-scope` decision for a
+// scope they are not the last admin of (a plain member, or one of two
+// admins, or an admin who stopped being the last one during the grace
+// period) would remove every member of the scope with their own account.
 //
 // Stopped by: plugins/membership/deletion.ts and plugins/membership/index.ts
 //   (`beforeAccountDeletion` names every scope the account is the last admin
@@ -13,7 +17,9 @@
 //   erasures race), flows/account-deletion.ts (a named scope refuses the
 //   deletion with `last_admin` unless the app passed a decision for it: give
 //   the role to another member, or delete the scope; the job asks again
-//   when the period ends).
+//   when the period ends; a decision is carried out only for a scope the
+//   account is still the last admin of when its membership is removed, and
+//   is ignored anywhere else).
 // Learn: Erasure and audit trails (/auth/learn/erasure-and-audit-trails/)
 import { describe, expect, it } from 'vitest';
 
@@ -103,5 +109,76 @@ describe('A226: deleting the last admin of a scope', () => {
 
     expect(await t.stores.users.findById(owner.session.userId)).not.toBeNull();
     expect(await store.findMember(SCOPE, owner.session.userId)).toMatchObject({ role: 'owner' });
+  });
+
+  it('a delete-scope decision from a plain member removes only their own membership', async () => {
+    const t = membershipApp();
+    const owner = await t.member('owner');
+    const plain = await t.member('member');
+    const other = await t.member('member');
+
+    expect(
+      await t.auth.accounts.requestDeletion({
+        session: plain.session,
+        scopes: { [SCOPE]: { action: 'delete-scope' } },
+        meta: meta(),
+      }),
+    ).toEqual({ ok: true, value: { deleteAt: null } });
+
+    expect(await t.store.findMember(SCOPE, plain.userId)).toBeNull();
+    expect(await t.store.findMember(SCOPE, owner.userId)).toMatchObject({ role: 'owner' });
+    expect(await t.store.findMember(SCOPE, other.userId)).toMatchObject({ role: 'member' });
+  });
+
+  it('a delete-scope decision from one of two admins leaves the scope and the other admin', async () => {
+    const t = membershipApp();
+    const first = await t.member('owner');
+    const second = await t.member('admin');
+    const plain = await t.member('member');
+
+    expect(
+      await t.auth.accounts.delete({
+        userId: first.userId,
+        actor: ACTOR,
+        scopes: { [SCOPE]: { action: 'delete-scope' } },
+      }),
+    ).toEqual({ result: 'deleted' });
+
+    expect(await t.store.findMember(SCOPE, second.userId)).toMatchObject({ role: 'admin' });
+    expect(await t.store.findMember(SCOPE, plain.userId)).toMatchObject({ role: 'member' });
+  });
+
+  it('the job ignores the decision of a last admin when another admin joined during the grace period', async () => {
+    const store = new MemoryMembershipStore();
+    const t = graceApp({ plugins: [membership({ store, adminRoles: ['owner', 'admin'] })] });
+    const owner = await t.signedInUser('owner@example.com');
+    const plain = await t.signedInUser('plain@example.com');
+    const late = await t.signedInUser('late@example.com');
+
+    await store.addMember({ scope: SCOPE, userId: owner.session.userId, role: 'owner' });
+    await store.addMember({ scope: SCOPE, userId: plain.session.userId, role: 'member' });
+
+    expect(
+      (
+        await t.auth.accounts.requestDeletion({
+          session: owner.session,
+          scopes: { [SCOPE]: { action: 'delete-scope' } },
+          meta: meta(),
+        })
+      ).ok,
+    ).toBe(true);
+
+    // A second admin joins while the deletion is pending.
+    await store.addMember({ scope: SCOPE, userId: late.session.userId, role: 'admin' });
+
+    t.clock.advance(7 * DAY);
+
+    expect(
+      await t.auth.jobs.processAccountDeletion(t.jobs[0] ?? { userId: '', deleteAt: 0 }),
+    ).toEqual({ result: 'deleted' });
+
+    expect(await store.findMember(SCOPE, owner.session.userId)).toBeNull();
+    expect(await store.findMember(SCOPE, late.session.userId)).toMatchObject({ role: 'admin' });
+    expect(await store.findMember(SCOPE, plain.session.userId)).toMatchObject({ role: 'member' });
   });
 });
