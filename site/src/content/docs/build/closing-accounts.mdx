@@ -40,9 +40,9 @@ What it keeps:
 
 ## Turning on the disabled state
 
-The state lives in the user store, in three nullable columns: when (`disabledAt`), your reason (`disabledReason`) and who (`disabledBy`). It is off until you map the columns, so nothing changes for an app that does not migrate.
+The state lives in the user store, in three nullable columns: when (`disabledAt`), your reason (`disabledReason`) and who (`disabledBy`). [Account deletion](/auth/build/account-deletion/) needs a fourth, `disabledRef`: the request id that binds each deletion job to its request. It is off until you map the columns, so nothing changes for an app that does not migrate.
 
-**Prisma.** Add the columns to your user model, migrate, and name `fields.disabledAt`; `disabledReason` and `disabledBy` are the defaults of the two others:
+**Prisma.** Add the columns to your user model, migrate, and name `fields.disabledAt`; `disabledReason` and `disabledBy` are the defaults of the two others. For account deletion add `disabledRef` too and name it in `fields.disabledRef` (it is off unless named):
 
 ```prisma
 model User {
@@ -50,12 +50,13 @@ model User {
   disabledAt     DateTime?
   disabledReason String?
   disabledBy     String?
+  disabledRef    String? // for account deletion
 }
 ```
 
 <Code code={authTs} lang="ts" title="src/auth.ts" />
 
-**Drizzle.** Spread `authDisabledColumns()` into your user table, generate the migration, and map `columns.disabledAt` (the two others are picked from the table). The reason and the actor are admin data: select them only for a support page. See [Drizzle stores](/auth/build/drizzle/).
+**Drizzle.** Spread `authDisabledColumns()` into your user table, generate the migration, and map `columns.disabledAt` (the others, `disabled_ref` for account deletion included, are picked from the table). The reason and the actor are admin data: select them only for a support page. See [Drizzle stores](/auth/build/drizzle/).
 
 **Your own store.** Implement `findDisabled`, `disableAccount` and `enableAccount`, all three or none (`createAuth` refuses a store with some of them), and run the user store conformance suite from `@noctcore/auth/testing`: it proves the round trip, ten concurrent disables with exactly one winner, a missing or soft-deleted user, and the mint fence. See [Writing a store adapter](/auth/build/store-adapter/).
 
@@ -98,7 +99,7 @@ A step that fails does not stop the ones after it. Once all four ran, `disable` 
 
 ## Opening it again
 
-`enable` voids the links and codes once more (a request racing the disable may have minted one), then clears the state. On a store with `transitionDisabled` the clear is a compare-and-set on the state it read (reason and time), so an erasure that took the state over meanwhile is never undone. It restores nothing: sessions, links, trusted devices and keys stay ended, and the user signs in again with the password they had.
+`enable` voids the links and codes once more (a request racing the disable may have minted one), then clears the state. On a store with `transitionDisabled` the clear is a compare-and-set on the state it read (reason and request id), so an erasure that took the state over meanwhile is never undone. It restores nothing: sessions, links, trusted devices and keys stay ended, and the user signs in again with the password they had.
 
 ## Dormant accounts
 

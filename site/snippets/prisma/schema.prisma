@@ -37,6 +37,8 @@ model User {
   disabledAt     DateTime?
   disabledReason String?
   disabledBy     String?
+  // The id of a deletion request (Build, "Account deletion"): fields.disabledRef.
+  disabledRef    String?
   // The app's own records, for the dormant account job.
   lastSeenAt      DateTime?
   dormantNoticeAt DateTime?

@@ -49,14 +49,14 @@ export async function requestDeletion(
 
     // Without a grace period the erasure ran in this request and a step
     // failed. Nobody can repeat it now: the user is signed out. Queue the
-    // job, due now, with the same decisions and the erasure's time: it
-    // finishes this erasure and no other. No `requestedAt` means the
+    // job, due now, with the same decisions and the erasure's id: it
+    // finishes this erasure and no other. No `requestId` means the
     // account was never taken over: nothing began, the user can ask again.
-    if (retry && error.requestedAt !== undefined) {
+    if (retry && error.requestId !== undefined) {
       const job: AccountDeletionJob = {
         userId: error.userId,
         deleteAt: Date.now(),
-        requestedAt: error.requestedAt,
+        requestId: error.requestId,
         ...(scopes ? { scopes } : {}),
       };
 
