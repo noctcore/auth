@@ -150,6 +150,18 @@ describe('accounts.disable', () => {
     );
   });
 
+  it('refuses the reasons the deletion flows own, before anything is written', async () => {
+    const t = await signedIn();
+
+    for (const reason of ['deletion', 'deletion_requested'])
+      await expect(t.auth.accounts.disable({ userId: t.userId, reason })).rejects.toThrow(
+        AuthConfigError,
+      );
+
+    expect(await t.auth.accounts.status(t.userId)).toEqual({ disabled: false });
+    expect(await t.sessionOf(t.token)).not.toBeNull();
+  });
+
   it('answers missing for no such user and runs nothing', async () => {
     const t = setup();
 
@@ -300,8 +312,19 @@ describe('accounts.enable', () => {
     expect(t.audit.types()).not.toContain('account.enabled');
   });
 
-  it('reports a store that cannot clear the state', async () => {
+  it('reports a store that cannot clear the state, with or without the compare-and-set', async () => {
     const t = await signedIn();
+
+    t.stores.users.transitionDisabled = async () => {
+      throw new Error('user store down');
+    };
+
+    await expect(t.auth.accounts.enable({ userId: t.userId })).rejects.toMatchObject({
+      step: 'state',
+    });
+
+    // A store with no deletion support clears the state in one plain write.
+    Object.assign(t.stores.users, { transitionDisabled: undefined });
 
     t.stores.users.enableAccount = async () => {
       throw new Error('user store down');
@@ -310,6 +333,59 @@ describe('accounts.enable', () => {
     await expect(t.auth.accounts.enable({ userId: t.userId })).rejects.toMatchObject({
       step: 'state',
     });
+  });
+
+  it('refuses to open an account an erasure is under way on, even one that began meanwhile', async () => {
+    const t = await signedIn();
+
+    await t.auth.accounts.disable({ userId: t.userId, reason: 'banned' });
+
+    const erasing = { disabledAt: t.clock.now(), reason: 'deletion', actor: 'support-7' };
+    const transition = t.stores.users.transitionDisabled.bind(t.stores.users);
+    let raced = false;
+
+    // The erasure takes the state over between enable's read and its write.
+    t.stores.users.transitionDisabled = async (userId, from, to) => {
+      if (!raced) {
+        raced = true;
+        await transition(userId, from, erasing);
+      }
+
+      return transition(userId, from, to);
+    };
+
+    expect(await t.auth.accounts.enable({ userId: t.userId })).toEqual({
+      result: 'deletion_in_progress',
+    });
+
+    expect(await t.auth.accounts.enable({ userId: t.userId })).toEqual({
+      result: 'deletion_in_progress',
+    });
+
+    expect((await t.stores.users.findDisabled(t.userId))?.reason).toBe('deletion');
+    expect(t.audit.types()).not.toContain('account.enabled');
+  });
+
+  it('reads the state again when another write moved it, and gives up after three reads', async () => {
+    const t = await signedIn();
+
+    await t.auth.accounts.disable({ userId: t.userId, reason: 'banned' });
+
+    let stale = 1;
+
+    t.stores.users.transitionDisabled = async () => (stale-- > 0 ? 'stale' : 'done');
+
+    expect(await t.auth.accounts.enable({ userId: t.userId })).toEqual({ result: 'enabled' });
+
+    t.stores.users.transitionDisabled = async () => 'stale';
+
+    await expect(t.auth.accounts.enable({ userId: t.userId })).rejects.toMatchObject({
+      step: 'state',
+    });
+
+    t.stores.users.transitionDisabled = async () => 'missing';
+
+    expect(await t.auth.accounts.enable({ userId: t.userId })).toEqual({ result: 'missing' });
   });
 
   it('voids the links before it clears the state, and reports a failure there', async () => {

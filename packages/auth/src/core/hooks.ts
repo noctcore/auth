@@ -79,6 +79,21 @@ export type RevocationReason =
  */
 export const DISABLED_REASON = 'disabled_account';
 
+/**
+ * The audit reason of a session refused because its user is no longer live:
+ * deleted, kept as a tombstone, or soft-deleted. Never a client code.
+ */
+export const DELETED_REASON = 'deleted_account';
+
+/** The disabled reason of an account whose owner asked to delete it and whose grace period runs. */
+export const DELETION_REQUESTED_REASON = 'deletion_requested';
+
+/**
+ * The disabled reason of an account an erasure is under way on: the erasure
+ * takes the state over with it, and only finishing the erasure ends it.
+ */
+export const DELETION_REASON = 'deletion';
+
 /** The revocation reason `auth.accounts.disable` reports to `onSessionsRevoked`. */
 export const ACCOUNT_DISABLED_REVOCATION = 'account-disabled';
 

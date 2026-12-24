@@ -556,7 +556,7 @@ export function createAuth<
        * pending deletion, and when it is due. Spends nothing.
        */
       inspectDeletionCancel: (input: { token: string; meta: RequestMeta }) =>
-        inspectDeletionCancel(core, settings, input),
+        inspectDeletionCancel(core, input),
       /** Cancels a pending deletion with the mailed link, once (POST only). The user signs in again. */
       cancelDeletion: (input: { token: string; meta: RequestMeta }) => cancelDeletion(core, input),
       /**

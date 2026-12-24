@@ -4,11 +4,13 @@
  */
 import { systemClock, type Clock } from '../../ports/clock';
 import type {
+  AccountState,
   AuthUser,
   DeleteUserOptions,
   DeleteUserResult,
   DisableAccountResult,
   DisabledAccount,
+  DisabledTransitionResult,
   EmailChangeResult,
   EnableAccountResult,
   UserStore,
@@ -163,6 +165,32 @@ export class MemoryUserStore implements UserStore<AuthUser> {
     return 'enabled';
   }
 
+  async transitionDisabled(
+    id: string,
+    from: string | null,
+    to: DisabledAccount | null,
+  ): Promise<DisabledTransitionResult> {
+    const record = this.byId.get(id);
+
+    if (!this.live(record)) return 'missing';
+    if ((record.disabled?.reason ?? null) !== from) return 'stale';
+
+    record.disabled = to && { disabledAt: to.disabledAt, reason: to.reason, actor: to.actor };
+
+    return 'done';
+  }
+
+  async findAccountState(id: string): Promise<AccountState | null> {
+    const record = this.byId.get(id);
+
+    return this.live(record) ? { disabled: record.disabled && { ...record.disabled } } : null;
+  }
+
+  deleteUserProblem(): string | null {
+    // Soft-deletes and deletes alike.
+    return null;
+  }
+
   async deleteUser(id: string, options: DeleteUserOptions = {}): Promise<DeleteUserResult> {
     const record = this.byId.get(id);
 
@@ -174,7 +202,7 @@ export class MemoryUserStore implements UserStore<AuthUser> {
       return 'deleted';
     }
 
-    record.deletedAt = this.clock.now();
+    record.deletedAt = options.tombstone.deletedAt;
     record.email = options.tombstone.email;
     record.passwordHash = null;
     record.disabled = null;

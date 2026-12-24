@@ -12,9 +12,13 @@
  *    erasure would leave without an admin, given the app's `scopes`
  *    decisions; any scope refuses the deletion (`last_admin`) before
  *    anything is written;
- * 1. `state`: the disabled state (reason `deletion`, or the reason the
- *    account already had), so from here every flow refuses the account and a
- *    sign-in that read it before is ended at mint by the epoch fence;
+ * 1. `state`: the disabled state, taken over with the erasure's own reason
+ *    `deletion` by a compare-and-set on the reason read just before (the
+ *    reason it replaces goes in the `account.deletion_started` row), so from
+ *    here every flow refuses the account, a sign-in that read it before is
+ *    ended at mint by the epoch fence, and neither the cancel link nor
+ *    `accounts.enable` can open it again: only finishing the erasure ends
+ *    that state;
  * 2. `sessions`: every session, through the epoch (reason
  *    `account-deleted`), and with it the device cookies of the lockout
  *    bypass and the trusted devices;
@@ -45,9 +49,12 @@ import { runDisableHooks, runSteps, VOIDED_ON_DISABLE } from './accounts';
 import { PURPOSE, type FlowSettings } from './settings';
 import type { AuthCore } from '../core/auth-core';
 import type { AccountDeletionJob } from '../core/config';
+import { MIN_DELETION_GRACE_MS } from './resolve-settings';
 import {
   ACCOUNT_DELETED_REVOCATION,
   ACCOUNT_DISABLED_REVOCATION,
+  DELETION_REASON,
+  DELETION_REQUESTED_REASON,
   DISABLED_REASON,
   firstRefusal,
   type ScopeDecision,
@@ -74,12 +81,6 @@ import {
 } from '../shared/errors';
 import type { RequestMeta } from '../shared/meta';
 
-/** The disabled reason of an account whose owner asked to delete it and whose grace period runs. */
-export const DELETION_REQUESTED_REASON = 'deletion_requested';
-
-/** The disabled reason an erasure writes on an account that was open. */
-export const DELETION_REASON = 'deletion';
-
 /** The actor of a deletion the user asked for, in the state and the audit rows. */
 export const SELF_ACTOR = 'self';
 
@@ -92,14 +93,27 @@ const SOLE_ADMIN_REASON = 'sole_admin_of_scope';
 /** The most scope decisions one deletion takes. */
 const MAX_SCOPE_DECISIONS = 1000;
 
-/** A user store that can disable and delete. */
-type DeletingUserStore<U extends AuthUser> = UserStore<U> &
-  Required<Pick<UserStore<U>, 'findDisabled' | 'disableAccount' | 'enableAccount' | 'deleteUser'>>;
+/** How many times the takeover reads the state again when another write moved it first. */
+const TAKEOVER_TRIES = 3;
 
-/** The user store, when it can delete; an `AuthConfigError` naming the call otherwise. */
+/** A user store that can disable, take the state over and delete. */
+type DeletingUserStore<U extends AuthUser> = UserStore<U> &
+  Required<
+    Pick<
+      UserStore<U>,
+      'findDisabled' | 'disableAccount' | 'enableAccount' | 'transitionDisabled' | 'deleteUser'
+    >
+  >;
+
+/**
+ * The user store, when it can delete; an `AuthConfigError` naming the call
+ * otherwise. With `settings`, also asks the store whether it can delete the
+ * way the settings ask (`deleteUserProblem`), before anything is written.
+ */
 function deletingStore<U extends AuthUser, A>(
   core: AuthCore<U, A>,
   call: string,
+  settings?: FlowSettings,
 ): DeletingUserStore<U> {
   const users = core.users;
 
@@ -107,11 +121,18 @@ function deletingStore<U extends AuthUser, A>(
     typeof users.findDisabled !== 'function' ||
     typeof users.disableAccount !== 'function' ||
     typeof users.enableAccount !== 'function' ||
+    typeof users.transitionDisabled !== 'function' ||
     typeof users.deleteUser !== 'function'
   )
     throw new AuthConfigError(
-      `accounts.${call} needs a user store with the disabled state (findDisabled, disableAccount, enableAccount) and deleteUser`,
+      `accounts.${call} needs a user store with the disabled state (findDisabled, disableAccount, enableAccount, transitionDisabled) and deleteUser`,
     );
+
+  const problem = settings
+    ? (users.deleteUserProblem?.({ tombstone: settings.deletion.tombstone }) ?? null)
+    : null;
+
+  if (problem !== null) throw new AuthConfigError(`accounts.${call}: ${problem}`);
 
   return users as DeletingUserStore<U>;
 }
@@ -212,6 +233,48 @@ interface EraseInput {
   readonly actor: string;
   readonly scopes: ScopeDecisions;
   readonly meta: RequestMeta | undefined;
+  /**
+   * The state the takeover starts from: `any` (support, or the owner with no
+   * grace period), or only the owner's pending request (the job, so a cancel
+   * that won the race leaves the account open).
+   */
+  readonly from: 'any' | typeof DELETION_REQUESTED_REASON;
+}
+
+/** What the takeover of the state found. */
+type Takeover =
+  | { readonly result: 'taken'; readonly previous: string | null }
+  | { readonly result: 'missing' | 'not_pending' };
+
+/**
+ * Writes the erasure's state over the one read just before, a compare-and-set
+ * on its reason, reading again when another write moved it first. An erasure
+ * already under way (reason `deletion`) is taken as it is.
+ */
+async function takeOver<U extends AuthUser, A>(
+  core: AuthCore<U, A>,
+  store: DeletingUserStore<U>,
+  input: Pick<EraseInput, 'userId' | 'actor' | 'from'>,
+): Promise<Takeover> {
+  const { userId, actor, from } = input;
+
+  for (let attempt = 0; attempt < TAKEOVER_TRIES; attempt++) {
+    const reason = (await store.findDisabled(userId))?.reason ?? null;
+
+    if (reason === DELETION_REASON) return { result: 'taken', previous: null };
+    if (from !== 'any' && reason !== from) return { result: 'not_pending' };
+
+    const write = await store.transitionDisabled(userId, reason, {
+      disabledAt: core.clock.now(),
+      reason: DELETION_REASON,
+      actor,
+    });
+
+    if (write === 'done') return { result: 'taken', previous: reason };
+    if (write === 'missing') return { result: 'missing' };
+  }
+
+  throw new Error("the account's disabled state kept changing during the takeover");
 }
 
 /** The erasure itself: plan, state, sessions, tokens, hooks, then the user row. */
@@ -220,7 +283,7 @@ async function erase<U extends AuthUser, A>(
   settings: FlowSettings,
   store: DeletingUserStore<U>,
   input: EraseInput,
-): Promise<EraseResult> {
+): Promise<EraseResult | { readonly result: 'not_pending' }> {
   const { userId, actor, scopes, meta } = input;
   const user = await store.findById(userId);
 
@@ -242,23 +305,26 @@ async function erase<U extends AuthUser, A>(
     return { result: 'last_admin', scopes: lastAdminOf };
   }
 
-  let state: DisableAccountResult;
+  let state: Takeover;
 
   try {
-    state = await store.disableAccount(userId, {
-      disabledAt: core.clock.now(),
-      reason: DELETION_REASON,
-      actor,
-    });
+    state = await takeOver(core, store, input);
   } catch (error) {
     throw new AccountStepError(userId, [{ step: 'state', error }], { cause: error });
   }
 
-  if (state === 'missing') return { result: 'missing' };
+  if (state.result !== 'taken') return { result: state.result };
 
   // The record that an erasure began, written before anything else can
   // fail, so an erasure that never finishes still left a row.
-  await core.emit({ type: 'account.deletion_started', userId, data: { actor } }, meta);
+  await core.emit(
+    {
+      type: 'account.deletion_started',
+      userId,
+      data: { actor, ...(state.previous === null ? {} : { previousReason: state.previous }) },
+    },
+    meta,
+  );
 
   // Each runs even after one fails; when any failed this throws, and the
   // user row below stays for the repeat.
@@ -274,7 +340,7 @@ async function erase<U extends AuthUser, A>(
     removed = await store.deleteUser(
       userId,
       settings.deletion.tombstone
-        ? { tombstone: { email: tombstoneEmail(core, user) } }
+        ? { tombstone: { email: tombstoneEmail(core, user), deletedAt: core.clock.now() } }
         : undefined,
     );
   } catch (error) {
@@ -331,19 +397,21 @@ export async function deleteAccount<U extends AuthUser, A>(
   settings: FlowSettings,
   input: DeleteAccountInput,
 ): Promise<EraseResult> {
-  const store = deletingStore(core, 'delete');
+  const store = deletingStore(core, 'delete', settings);
 
   assertAdminText('accounts.delete', 'userId', input.userId, true);
   assertAdminText('accounts.delete', 'actor', input.actor, true);
 
   const scopes = scopeDecisions('accounts.delete', input.scopes);
 
+  // From any state, the takeover never answers `not_pending`.
   return erase(core, settings, store, {
     userId: input.userId,
     actor: input.actor,
     scopes,
     meta: input.meta,
-  });
+    from: 'any',
+  }) as Promise<EraseResult>;
 }
 
 export interface RequestDeletionInput<A> {
@@ -399,7 +467,7 @@ export async function requestDeletion<U extends AuthUser, A>(
   settings: FlowSettings,
   input: RequestDeletionInput<A>,
 ): Promise<AuthResult<DeletionRequested>> {
-  const store = deletingStore(core, 'requestDeletion');
+  const store = deletingStore(core, 'requestDeletion', settings);
   const scopes = scopeDecisions('accounts.requestDeletion', input.scopes);
   const { meta } = input;
 
@@ -440,6 +508,7 @@ export async function requestDeletion<U extends AuthUser, A>(
       actor: SELF_ACTOR,
       scopes,
       meta,
+      from: 'any',
     });
 
     return erased.result === 'last_admin'
@@ -489,10 +558,12 @@ async function startGracePeriod<U extends AuthUser, A>(
   });
 
   // Expires no later than `deleteAt`, the first moment the job may erase.
+  // The link keeps the `deleteAt` the mail names, for the page it opens.
   const { token } = await core.tokens.issueLink(
     PURPOSE.accountDeletionCancel,
     userId,
     Math.max(1, deleteAt - core.clock.now()),
+    { deleteAt: String(deleteAt) },
   );
 
   const cancelUrl = cancelLink(
@@ -590,9 +661,13 @@ async function pendingDeletion<U extends AuthUser>(
   return state?.reason === DELETION_REQUESTED_REASON ? state : null;
 }
 
-/** When the job may erase an account whose pending deletion began at `disabledAt`. */
-function dueAt(settings: FlowSettings, disabledAt: number): number {
-  return disabledAt + (settings.deletion.graceMs ?? 0);
+/**
+ * When the job may erase: the `deleteAt` the request mailed and scheduled,
+ * whatever the grace period is today, and never sooner than the shortest
+ * grace period after the request.
+ */
+function dueAt(job: AccountDeletionJob, disabledAt: number): number {
+  return Math.max(job.deleteAt, disabledAt + MIN_DELETION_GRACE_MS);
 }
 
 /** A refused cancel, with its audit row. */
@@ -622,7 +697,6 @@ async function cancelRefused<U extends AuthUser, A>(
  */
 export async function inspectDeletionCancel<U extends AuthUser, A>(
   core: AuthCore<U, A>,
-  settings: FlowSettings,
   input: { readonly token: string; readonly meta: RequestMeta },
 ): Promise<AuthResult<{ readonly deleteAt: number }>> {
   const store = deletingStore(core, 'inspectDeletionCancel');
@@ -640,11 +714,11 @@ export async function inspectDeletionCancel<U extends AuthUser, A>(
 
   if (link.status !== 'valid') return fail('invalid_token', `cancel_link_${link.status}`);
 
-  const pending = await pendingDeletion(store, link.userId);
+  if (!(await pendingDeletion(store, link.userId)))
+    return fail('invalid_token', 'deletion_not_pending');
 
-  if (!pending) return fail('invalid_token', 'deletion_not_pending');
-
-  return ok({ deleteAt: dueAt(settings, pending.disabledAt) });
+  // The date the mail named, kept with the link.
+  return ok({ deleteAt: Number(link.data['deleteAt']) });
 }
 
 /**
@@ -688,9 +762,10 @@ export async function cancelDeletion<U extends AuthUser, A>(
   // while the account still refuses it.
   await core.tokens.revokeAll(userId, VOIDED_ON_DISABLE);
 
-  // An erasure that began meanwhile (the job, at the very end of the
-  // period) leaves nothing to open.
-  if ((await store.enableAccount(userId)) !== 'enabled')
+  // Only the owner's pending request is cleared, by a compare-and-set on its
+  // reason: an erasure that took the state over meanwhile (the job at the
+  // end of the period, or support's `accounts.delete`) leaves nothing to open.
+  if ((await store.transitionDisabled(userId, DELETION_REQUESTED_REASON, null)) !== 'done')
     return cancelRefused(core, userId, 'deletion_not_pending', meta);
 
   await core.emit({ type: 'account.deletion_cancelled', userId }, meta);
@@ -707,34 +782,42 @@ export type ProcessDeletionResult =
   | { readonly result: 'not_due'; readonly deleteAt: number };
 
 /**
- * Finishes a deletion the user asked for once its grace period ended. A job
- * that runs early answers `not_due`; one whose deletion was cancelled
- * answers `not_pending`. Throws `AccountStepError` when a step failed: run
- * it again.
+ * Finishes a deletion the user asked for once its grace period ended (at the
+ * job's `deleteAt`, the date the mail named), or one an erasure began and a
+ * failed step left (reason `deletion`), whenever it runs. A job that runs
+ * early answers `not_due`; one whose deletion was cancelled answers
+ * `not_pending`. Throws `AccountStepError` when a step failed: run it again.
  */
 export async function processAccountDeletion<U extends AuthUser, A>(
   core: AuthCore<U, A>,
   settings: FlowSettings,
   job: AccountDeletionJob,
 ): Promise<ProcessDeletionResult> {
-  const store = deletingStore(core, 'processAccountDeletion');
+  const store = deletingStore(core, 'processAccountDeletion', settings);
 
   assertAdminText('jobs.processAccountDeletion', 'userId', job.userId, true);
 
+  if (typeof job.deleteAt !== 'number' || !Number.isFinite(job.deleteAt))
+    throw new AuthConfigError('jobs.processAccountDeletion: deleteAt must be a number of ms');
+
   const scopes = scopeDecisions('jobs.processAccountDeletion', job.scopes);
-  const pending = await pendingDeletion(store, job.userId);
+  const state = await store.findDisabled(job.userId);
 
-  if (!pending) return { result: 'not_pending' };
+  // An erasure under way is finished at once; a pending request only when due.
+  if (state?.reason !== DELETION_REASON) {
+    if (state?.reason !== DELETION_REQUESTED_REASON) return { result: 'not_pending' };
 
-  const deleteAt = dueAt(settings, pending.disabledAt);
+    const deleteAt = dueAt(job, state.disabledAt);
 
-  if (core.clock.now() < deleteAt) return { result: 'not_due', deleteAt };
+    if (core.clock.now() < deleteAt) return { result: 'not_due', deleteAt };
+  }
 
   return erase(core, settings, store, {
     userId: job.userId,
     actor: SELF_ACTOR,
     scopes,
     meta: undefined,
+    from: DELETION_REQUESTED_REASON,
   });
 }
 

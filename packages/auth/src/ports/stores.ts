@@ -68,13 +68,28 @@ export type DeleteUserResult = 'deleted' | 'missing';
 export interface DeleteUserOptions {
   /**
    * Keep the row as a tombstone instead of removing it: mark it deleted the
-   * way the store soft-deletes, put `email` in the address column in place
-   * of the address and clear the password hash, in one statement. `email` is
-   * a keyed hash of the user id and the address, never an address itself (it
-   * has no `@`) and unique per account, so the address is free for a new
-   * sign-up. A store that cannot soft-delete throws.
+   * way the store soft-deletes (at `deletedAt`, ms since the epoch, from the
+   * auth clock), put `email` in the address column in place of the address,
+   * clear the password hash and the disabled state, in one statement. `email`
+   * is a keyed hash of the user id and the address, never an address itself
+   * (it has no `@`) and unique per account, so the address is free for a new
+   * sign-up. Every other column of the row stays as it was. A store that
+   * cannot soft-delete throws, and says so first in `deleteUserProblem`.
    */
-  readonly tombstone?: { readonly email: string };
+  readonly tombstone?: { readonly email: string; readonly deletedAt: number };
+}
+
+/**
+ * What `UserStore.transitionDisabled` did: `done` when this call wrote;
+ * `stale` when the account was not in the state the call expected (nothing
+ * written); `missing` when there is no live user.
+ */
+export type DisabledTransitionResult = 'done' | 'stale' | 'missing';
+
+/** A live user's account state, as `UserStore.findAccountState` reads it. */
+export interface AccountState {
+  /** The disabled state, or null when the account is open. */
+  readonly disabled: DisabledAccount | null;
 }
 
 export interface UserStore<U extends AuthUser = AuthUser> {
@@ -154,6 +169,30 @@ export interface UserStore<U extends AuthUser = AuthUser> {
   /** Clears the disabled state, in one statement. */
   enableAccount?(id: string): Promise<EnableAccountResult>;
   /**
+   * Moves the disabled state in one statement, a compare-and-set on the
+   * stored reason: the write happens only while the account is in `from`
+   * (null: open; a string: disabled with that reason). `to` is the state to
+   * write, or null to open the account. Of concurrent calls from one state
+   * exactly one gets `done`. Never on a missing or soft-deleted user.
+   * Account deletion needs it: an erasure takes the state over with a reason
+   * of its own, so neither the cancel link nor `accounts.enable` can open an
+   * account an erasure is under way on. Optional, with the other disabled
+   * state methods; the deletion flows throw `AuthConfigError` without it.
+   */
+  transitionDisabled?(
+    id: string,
+    from: string | null,
+    to: DisabledAccount | null,
+  ): Promise<DisabledTransitionResult>;
+  /**
+   * The live user's account state in one read, or null when there is no live
+   * user (never created, deleted, soft-deleted or a tombstone). Optional:
+   * session validation reads it once per request on a store with the
+   * disabled state, so a session of a deleted user is refused; without it
+   * the core reads `findById` and `findDisabled` side by side instead.
+   */
+  findAccountState?(id: string): Promise<AccountState | null>;
+  /**
    * Deletes the user: the last step of `auth.accounts.delete`, run only
    * after every session, link, code and plugin row of the account is gone.
    * Removes the row (a hard delete), or with `tombstone` keeps it as a
@@ -165,6 +204,15 @@ export interface UserStore<U extends AuthUser = AuthUser> {
    * with the disabled state, and throw `AuthConfigError` without them.
    */
   deleteUser?(id: string, options?: DeleteUserOptions): Promise<DeleteUserResult>;
+  /**
+   * Why this store cannot delete a user the way asked (`tombstone` or a hard
+   * delete), as one sentence, or null when it can. The deletion flows ask it
+   * before anything is written, so a store set up without what the last step
+   * needs (a `deletedAt` column for a tombstone, a delegate that can delete)
+   * fails the call at once and not after the account was half erased.
+   * Optional: without it the flows learn it only at the last step.
+   */
+  deleteUserProblem?(options: { readonly tombstone: boolean }): string | null;
 }
 
 export interface StoredSession<A = unknown> {

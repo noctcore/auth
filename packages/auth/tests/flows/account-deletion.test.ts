@@ -7,7 +7,7 @@ import { AccountStepError, AuthConfigError, type AccountDeletionJob } from '../.
 import { DISABLED_REASON } from '../../src/core/hooks';
 import { KEYED_HASH_PURPOSE, TOKEN_PURPOSE } from '../../src/crypto/purposes';
 import type { Logger } from '../../src/ports/logger';
-import { cancelToken, graceApp } from './deletion-setup';
+import { cancelToken, graceApp, graceConfig } from './deletion-setup';
 import { changed } from './email-change-support';
 import { meta, PASSWORD, settled, setup } from './setup';
 
@@ -107,7 +107,11 @@ describe('accounts.delete', () => {
     const { session } = await t.signedInUser();
     const deleteUser = vi.spyOn(t.stores.users, 'deleteUser');
 
+    t.clock.advance(12_345);
     await t.auth.accounts.delete({ userId: session.userId, actor: ACTOR });
+
+    // Stamped with the auth clock, never the store's own.
+    expect(deleteUser.mock.calls[0]?.[1]?.tombstone?.deletedAt).toBe(t.clock.now());
 
     const tombstone = deleteUser.mock.calls[0]?.[1]?.tombstone?.email ?? '';
 
@@ -164,6 +168,47 @@ describe('accounts.delete', () => {
     await expect(t.auth.accounts.delete({ userId: 'u', actor: ACTOR })).rejects.toThrow(
       /deleteUser/u,
     );
+  });
+
+  it('a store that says it cannot delete the way asked refuses before anything is written', async () => {
+    for (const tombstone of [false, true]) {
+      const jobs: AccountDeletionJob[] = [];
+      const config = graceConfig(jobs);
+
+      const t = setup({
+        ...config,
+        accounts: { deletion: { ...config.accounts.deletion, tombstone } },
+      });
+
+      const { token, session } = await t.signedInUser();
+      const asked: boolean[] = [];
+
+      Object.assign(t.stores.users, {
+        deleteUserProblem: (options: { readonly tombstone: boolean }) => {
+          asked.push(options.tombstone);
+
+          return 'no deletedAt column';
+        },
+      });
+
+      await expect(
+        t.auth.accounts.delete({ userId: session.userId, actor: ACTOR }),
+      ).rejects.toThrow(/accounts\.delete: no deletedAt column/u);
+
+      await expect(t.auth.accounts.requestDeletion({ session, meta: meta() })).rejects.toThrow(
+        AuthConfigError,
+      );
+
+      await expect(
+        t.auth.jobs.processAccountDeletion({ userId: session.userId, deleteAt: 0 }),
+      ).rejects.toThrow(AuthConfigError);
+
+      expect(asked).toEqual([tombstone, tombstone, tombstone]);
+      expect(await t.sessionOf(token)).not.toBeNull();
+      expect(await t.auth.accounts.status(session.userId)).toEqual({ disabled: false });
+      expect(jobs).toEqual([]);
+      expect(t.audit.types()).not.toContain('account.deletion_started');
+    }
   });
 });
 
@@ -259,7 +304,7 @@ describe('accounts.delete: the order of the steps and a repeat', () => {
     const t = setup();
     const { token, session } = await t.signedInUser();
 
-    t.stores.users.disableAccount = async () => {
+    t.stores.users.transitionDisabled = async () => {
       throw new Error('users down');
     };
 

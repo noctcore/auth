@@ -42,7 +42,11 @@
  */
 import { PURPOSE } from './settings';
 import type { AuthCore } from '../core/auth-core';
-import { ACCOUNT_DISABLED_REVOCATION } from '../core/hooks';
+import {
+  ACCOUNT_DISABLED_REVOCATION,
+  DELETION_REASON,
+  DELETION_REQUESTED_REASON,
+} from '../core/hooks';
 import type {
   AuthUser,
   DisabledAccount,
@@ -75,6 +79,12 @@ const VOIDED_BY_SUPPORT: readonly string[] = [...VOIDED_ON_DISABLE, PURPOSE.acco
 /** The longest reason code `disable` takes. */
 const MAX_REASON_LENGTH = 100;
 
+/** The reasons the deletion flows own: `disable` refuses to write them. */
+const RESERVED_REASONS: ReadonlySet<string> = new Set([DELETION_REASON, DELETION_REQUESTED_REASON]);
+
+/** How many times `enable` reads the state again when another write moved it first. */
+const ENABLE_TRIES = 3;
+
 export interface DisableAccountInput {
   readonly userId: string;
   /**
@@ -94,6 +104,13 @@ export interface EnableAccountInput {
   readonly actor?: string;
   readonly meta?: RequestMeta;
 }
+
+/**
+ * What `auth.accounts.enable` did: the store's answer, or
+ * `deletion_in_progress` when an erasure is under way on the account (reason
+ * `deletion`): nothing was written, and the only way on is to finish it.
+ */
+export type EnableResult = EnableAccountResult | 'deletion_in_progress';
 
 /** What `auth.accounts.status` answers, for a support page. */
 export type AccountStatus =
@@ -227,6 +244,11 @@ export async function disableAccount<U extends AuthUser, A>(
   assertText('reason', input.reason, true, MAX_REASON_LENGTH);
   assertText('actor', input.actor, false);
 
+  if (RESERVED_REASONS.has(input.reason))
+    throw new AuthConfigError(
+      `accounts.disable: the reason ${input.reason} belongs to the deletion flows; use another`,
+    );
+
   const { userId } = input;
   const actor = input.actor ?? null;
 
@@ -262,13 +284,16 @@ export async function disableAccount<U extends AuthUser, A>(
 
 /**
  * Opens the account again. Restores nothing: the user signs in again.
- * Answers `{ result: 'enabled' }`, `'already'` (it was not disabled) or
- * `'missing'`. Throws `AccountStepError` when a step failed: call it again.
+ * Answers `{ result: 'enabled' }`, `'already'` (it was not disabled),
+ * `'missing'`, or `'deletion_in_progress'` for an account an erasure is
+ * under way on (nothing written: finish the erasure with
+ * `accounts.delete`). Throws `AccountStepError` when a step failed: call it
+ * again.
  */
 export async function enableAccount<U extends AuthUser, A>(
   core: AuthCore<U, A>,
   input: EnableAccountInput,
-): Promise<{ readonly result: EnableAccountResult }> {
+): Promise<{ readonly result: EnableResult }> {
   const store = disablingStore(core, 'enable');
 
   assertText('userId', input.userId, true);
@@ -276,16 +301,19 @@ export async function enableAccount<U extends AuthUser, A>(
 
   const { userId } = input;
 
+  if ((await store.findDisabled(userId))?.reason === DELETION_REASON)
+    return { result: 'deletion_in_progress' };
+
   // Before the state clears: a link minted by a request that raced the
   // disable dies here, while the account still refuses it.
   await runSteps(core, userId, [
     ['tokens', () => core.tokens.revokeAll(userId, VOIDED_BY_SUPPORT)],
   ]);
 
-  let result: EnableAccountResult;
+  let result: EnableResult;
 
   try {
-    result = await store.enableAccount(userId);
+    result = await clearState(store, userId);
   } catch (error) {
     throw new AccountStepError(userId, [{ step: 'state', error }], { cause: error });
   }
@@ -301,6 +329,33 @@ export async function enableAccount<U extends AuthUser, A>(
     );
 
   return { result };
+}
+
+/**
+ * Clears the state. With `transitionDisabled`, a compare-and-set on the
+ * reason read just before, so an erasure that took the state over meanwhile
+ * is never undone; without it (a store with no deletion support, so no
+ * erasure), the plain clear.
+ */
+async function clearState<U extends AuthUser>(
+  store: DisablingUserStore<U>,
+  userId: string,
+): Promise<EnableResult> {
+  if (!store.transitionDisabled) return store.enableAccount(userId);
+
+  for (let attempt = 0; attempt < ENABLE_TRIES; attempt++) {
+    const reason = (await store.findDisabled(userId))?.reason ?? null;
+
+    if (reason === DELETION_REASON) return 'deletion_in_progress';
+
+    // From open, the write changes nothing and tells open from missing.
+    const write = await store.transitionDisabled(userId, reason, null);
+
+    if (write === 'missing') return 'missing';
+    if (write === 'done') return reason === null ? 'already' : 'enabled';
+  }
+
+  throw new Error("the account's disabled state kept changing during enable");
 }
 
 /** The account's state for a support page: enabled, or disabled since when, why and by whom. */

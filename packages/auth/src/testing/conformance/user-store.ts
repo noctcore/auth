@@ -401,6 +401,137 @@ function disabledStateCases(
       },
     });
 
+  cases.push(...transitionCases(store, email, state, options));
+  cases.push(...accountStateCases(store, email, state, options));
+
+  return cases;
+}
+
+/** The `transitionDisabled` cases, for a store that has it. */
+function transitionCases(
+  store: DisablingUserStore,
+  email: () => NormalizedEmail,
+  state: (reason: string) => DisabledAccount,
+  options: UserStoreConformanceOptions,
+): ConformanceCase[] {
+  const transition = store.transitionDisabled?.bind(store);
+
+  if (!transition) return [];
+
+  const cases: ConformanceCase[] = [
+    {
+      name: 'moves the disabled state only from the state it names, a compare-and-set on the reason',
+      async run() {
+        const user = await store.create({ email: email(), passwordHash: 'h' });
+
+        assert.ok(user);
+        // From open: only `null` matches.
+        assert.equal(await transition(user.id, 'deletion_requested', state('deletion')), 'stale');
+        assert.equal(await store.findDisabled(user.id), null);
+        assert.equal(await transition(user.id, null, state('deletion_requested')), 'done');
+        assert.deepEqual(await store.findDisabled(user.id), state('deletion_requested'));
+        // From a reason: only that reason matches.
+        assert.equal(await transition(user.id, null, state('deletion')), 'stale');
+        assert.equal(await transition(user.id, 'banned', null), 'stale');
+        assert.equal(await transition(user.id, 'deletion_requested', state('deletion')), 'done');
+        assert.deepEqual(await store.findDisabled(user.id), state('deletion'));
+        // The old reason no longer matches, so a late cancel opens nothing.
+        assert.equal(await transition(user.id, 'deletion_requested', null), 'stale');
+        assert.equal((await store.findDisabled(user.id))?.reason, 'deletion');
+        // To null: the account opens.
+        assert.equal(await transition(user.id, 'deletion', null), 'done');
+        assert.equal(await store.findDisabled(user.id), null);
+        assert.equal(await transition(uniqueId('missing'), null, state('x')), 'missing');
+      },
+    },
+    {
+      name: 'of 10 concurrent moves from one state exactly one is done',
+      async run() {
+        const user = await store.create({ email: email(), passwordHash: 'h' });
+
+        assert.ok(user);
+        assert.equal(await transition(user.id, null, state('deletion_requested')), 'done');
+
+        // Half take the state over, half clear it: one wins, the rest are stale.
+        const results = await times(10, (i) =>
+          transition(user.id, 'deletion_requested', i % 2 === 0 ? state('deletion') : null),
+        );
+
+        assert.equal(results.filter((r) => r === 'done').length, 1, 'exactly one may move it');
+        assert.equal(results.filter((r) => r === 'stale').length, 9);
+
+        const winner = results.indexOf('done');
+
+        assert.equal(
+          (await store.findDisabled(user.id))?.reason ?? null,
+          winner % 2 === 0 ? 'deletion' : null,
+        );
+      },
+    },
+  ];
+
+  const softDelete = options.softDelete;
+
+  if (softDelete)
+    cases.push({
+      name: 'a soft-deleted user is never moved',
+      async run() {
+        const user = await store.create({ email: email(), passwordHash: 'h' });
+
+        assert.ok(user);
+        await softDelete(user.id);
+        assert.equal(await transition(user.id, null, state('deletion')), 'missing');
+      },
+    });
+
+  return cases;
+}
+
+/** The `findAccountState` cases, for a store that has it. */
+function accountStateCases(
+  store: DisablingUserStore,
+  email: () => NormalizedEmail,
+  state: (reason: string) => DisabledAccount,
+  options: UserStoreConformanceOptions,
+): ConformanceCase[] {
+  const find = store.findAccountState?.bind(store);
+
+  if (!find) return [];
+
+  const cases: ConformanceCase[] = [
+    {
+      name: 'reads a live account state in one call, and null for a user that is not live',
+      async run() {
+        const user = await store.create({ email: email(), passwordHash: 'h' });
+
+        assert.ok(user);
+        assert.deepEqual(await find(user.id), { disabled: null });
+        assert.equal(await store.disableAccount(user.id, state('banned')), 'disabled');
+        assert.deepEqual(await find(user.id), { disabled: state('banned') });
+        assert.equal(await find(uniqueId('missing')), null);
+
+        if (!store.deleteUser) return;
+
+        assert.equal(await store.deleteUser(user.id), 'deleted');
+        assert.equal(await find(user.id), null);
+      },
+    },
+  ];
+
+  const softDelete = options.softDelete;
+
+  if (softDelete)
+    cases.push({
+      name: 'reads null for a soft-deleted user',
+      async run() {
+        const user = await store.create({ email: email(), passwordHash: 'h' });
+
+        assert.ok(user);
+        await softDelete(user.id);
+        assert.equal(await find(user.id), null);
+      },
+    });
+
   return cases;
 }
 
@@ -497,10 +628,23 @@ function deletionCases(
             actor: null,
           });
 
-        assert.equal(await deleteUser(user.id, { tombstone: { email: tombstone } }), 'deleted');
+        assert.equal(
+          await deleteUser(user.id, {
+            tombstone: { email: tombstone, deletedAt: systemClock.now() },
+          }),
+          'deleted',
+        );
+
         await gone(user.id, address);
         assert.equal(await store.findCredentialByEmail(tombstone as NormalizedEmail), null);
-        assert.equal(await deleteUser(user.id, { tombstone: { email: tombstone } }), 'missing');
+
+        assert.equal(
+          await deleteUser(user.id, {
+            tombstone: { email: tombstone, deletedAt: systemClock.now() },
+          }),
+          'missing',
+        );
+
         assert.equal(await deleteUser(user.id), 'missing');
         assert.ok(await store.create({ email: address, passwordHash: 'h2' }));
       },

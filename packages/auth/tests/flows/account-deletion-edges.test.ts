@@ -16,6 +16,8 @@ import { cancelToken, graceApp, graceConfig } from './deletion-setup';
 import { meta, setup } from './setup';
 
 const ACTOR = 'support-7';
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
 
 /** Plain data nested one level deeper than a frozen view copies. */
 function tooDeep(): Record<string, unknown> {
@@ -93,7 +95,7 @@ describe('a store that answers missing midway', () => {
     const t = setup();
     const { token, session } = await t.signedInUser();
 
-    t.stores.users.disableAccount = async () => 'missing';
+    t.stores.users.transitionDisabled = async () => 'missing';
 
     expect(await t.auth.accounts.delete({ userId: session.userId, actor: ACTOR })).toEqual({
       result: 'missing',
@@ -255,7 +257,28 @@ describe('requestDeletion with a grace period racing another write', () => {
 });
 
 describe('the cancel link and the job at their edges', () => {
-  it('the job of an app that turned the grace period off erases a pending deletion at once', async () => {
+  it('the job keeps to the mailed deleteAt, whatever the grace period is today', async () => {
+    const jobs: AccountDeletionJob[] = [];
+    const t = setup(graceConfig(jobs));
+    const { session } = await t.signedInUser();
+
+    expect((await t.auth.accounts.requestDeletion({ session, meta: meta() })).ok).toBe(true);
+
+    const job = jobs[0] as AccountDeletionJob;
+
+    // The date the mail named, not today's grace period: a job carrying a
+    // later date (an app that lengthened the period and rescheduled) waits
+    // for it, and the job as scheduled runs at the mailed date.
+    t.clock.advance(7 * DAY);
+
+    expect(
+      await t.auth.jobs.processAccountDeletion({ ...job, deleteAt: job.deleteAt + DAY }),
+    ).toEqual({ result: 'not_due', deleteAt: job.deleteAt + DAY });
+
+    expect(await t.auth.jobs.processAccountDeletion(job)).toEqual({ result: 'deleted' });
+  });
+
+  it('the job of an app that turned the grace period off waits an hour after the request', async () => {
     const t = setup();
     const { session } = await t.signedInUser();
 
@@ -265,12 +288,24 @@ describe('the cancel link and the job at their edges', () => {
       actor: 'self',
     });
 
-    expect(
-      await t.auth.jobs.processAccountDeletion({
-        userId: session.userId,
-        deleteAt: t.clock.now(),
-      }),
-    ).toEqual({ result: 'deleted' });
+    const job = { userId: session.userId, deleteAt: t.clock.now() };
+
+    expect(await t.auth.jobs.processAccountDeletion(job)).toEqual({
+      result: 'not_due',
+      deleteAt: t.clock.now() + HOUR,
+    });
+
+    t.clock.advance(HOUR);
+    expect(await t.auth.jobs.processAccountDeletion(job)).toEqual({ result: 'deleted' });
+  });
+
+  it('the job refuses a deleteAt that is not a number of ms', async () => {
+    const t = setup();
+
+    for (const deleteAt of [Number.NaN, Infinity, '1' as unknown as number])
+      await expect(t.auth.jobs.processAccountDeletion({ userId: 'u1', deleteAt })).rejects.toThrow(
+        AuthConfigError,
+      );
   });
 
   it('opening and spending the link are rate limited per IP', async () => {
@@ -289,24 +324,94 @@ describe('the cancel link and the job at their edges', () => {
     });
   });
 
-  it('an erasure that began between the redeem and the open leaves nothing to open', async () => {
+  it('the page of a link whose account an erasure took over shows nothing to cancel', async () => {
     const t = graceApp();
     const { session } = await t.signedInUser();
 
     await t.auth.accounts.requestDeletion({ session, meta: meta() });
 
-    t.stores.users.enableAccount = async () => 'missing';
+    await t.stores.users.transitionDisabled(session.userId, 'deletion_requested', {
+      disabledAt: t.clock.now(),
+      reason: 'deletion',
+      actor: ACTOR,
+    });
+
+    expect(
+      await t.auth.accounts.inspectDeletionCancel({ token: cancelToken(t), meta: meta() }),
+    ).toMatchObject({ ok: false, code: 'invalid_token', reason: 'deletion_not_pending' });
+  });
+
+  it('a job whose request support replaced after the job read it erases nothing', async () => {
+    const t = graceApp();
+    const { session } = await t.signedInUser();
+
+    await t.auth.accounts.requestDeletion({ session, meta: meta() });
+    t.clock.advance(7 * DAY);
+
+    // Support's closure lands between the job's read and the erasure's takeover.
+    const findById = t.stores.users.findById.bind(t.stores.users);
+
+    t.stores.users.findById = async (id) => {
+      await t.stores.users.transitionDisabled(id, 'deletion_requested', {
+        disabledAt: t.clock.now(),
+        reason: 'fraud',
+        actor: ACTOR,
+      });
+
+      return findById(id);
+    };
+
+    expect(await t.auth.jobs.processAccountDeletion(t.jobs[0] as AccountDeletionJob)).toEqual({
+      result: 'not_pending',
+    });
+
+    expect((await t.stores.users.findDisabled(session.userId))?.reason).toBe('fraud');
+    expect(t.audit.types()).not.toContain('account.deletion_started');
+  });
+
+  it('a takeover whose state keeps moving stops with step state after three reads', async () => {
+    const t = setup();
+    const { session } = await t.signedInUser();
+
+    t.stores.users.transitionDisabled = async () => 'stale';
+
+    await expect(
+      t.auth.accounts.delete({ userId: session.userId, actor: ACTOR }),
+    ).rejects.toMatchObject({ step: 'state' });
+
+    expect(t.audit.types()).not.toContain('account.deletion_started');
+  });
+
+  it('a cancel that lost the race to the job after the redeem opens nothing', async () => {
+    const t = graceApp();
+    const { session } = await t.signedInUser();
+
+    await t.auth.accounts.requestDeletion({ session, meta: meta() });
+
+    // The erasure takes the state over between the redeem and the clear.
+    const transition = t.stores.users.transitionDisabled.bind(t.stores.users);
+
+    t.stores.users.transitionDisabled = async (userId, from, to) => {
+      await transition(userId, 'deletion_requested', {
+        disabledAt: t.clock.now(),
+        reason: 'deletion',
+        actor: 'self',
+      });
+
+      return transition(userId, from, to);
+    };
 
     expect(
       await t.auth.accounts.cancelDeletion({ token: cancelToken(t), meta: meta() }),
     ).toMatchObject({ ok: false, code: 'invalid_token', reason: 'deletion_not_pending' });
 
     expect(t.audit.types()).not.toContain('account.deletion_cancelled');
+    expect((await t.stores.users.findDisabled(session.userId))?.reason).toBe('deletion');
   });
 });
 
 describe('the membership plugin when the scope changes during the erasure', () => {
-  it('a transfer to someone who already holds an admin role changes no role', async () => {
+  it('a transfer decision for a scope with another admin is ignored and changes no role', async () => {
     const t = membershipApp();
     const owner = await t.member('owner');
     const admin = await t.member('admin');
