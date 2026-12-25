@@ -100,11 +100,12 @@
 // client with that code, and a failure handed on through a type with no
 // `code` and `reason` (a cast from `object`, as above). The fixtures in
 // reason-walk/pairs/ are the shapes it follows or must report.
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join, resolve } from 'node:path';
 import ts from 'typescript';
 
-const PACKAGE = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+import { PACKAGE_DIR } from './package-dir';
+
+const PACKAGE = resolve(PACKAGE_DIR);
 // The compiler names files with forward slashes, on Windows too.
 const ROOT = `${PACKAGE.replaceAll('\\', '/')}/`;
 const SRC = `${ROOT}src/`;
