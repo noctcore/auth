@@ -36,6 +36,10 @@ describe('sameOriginLocation', () => {
     ['an empty path', ''],
   ])('refuses %s', (_what, path) => {
     expect(() => sameOriginLocation(request, path)).toThrow(AuthConfigError);
+
+    expect(() => sameOriginLocation(request, path)).toThrow(
+      'A redirect path must start with a single "/" and name no other host',
+    );
   });
 
   it('refuses a result that left the request origin', () => {
@@ -49,5 +53,9 @@ describe('sameOriginLocation', () => {
     } as unknown as NextRequest;
 
     expect(() => sameOriginLocation(strayed, '/sign-in')).toThrow(AuthConfigError);
+
+    expect(() => sameOriginLocation(strayed, '/sign-in')).toThrow(
+      'A redirect from the proxy must stay on the request origin',
+    );
   });
 });

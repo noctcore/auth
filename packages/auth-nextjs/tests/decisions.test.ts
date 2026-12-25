@@ -2,7 +2,7 @@
 // errors a misconfiguration gets, the boundaries of the guards, the cookies
 // and headers on every answer, and what the proxy forwards. The mutation
 // run (`bun run test:mutation`) holds these to account.
-import { AuthConfigError, type SessionCookieConfig } from '@noctcore/auth';
+import { AuthConfigError, type CookieSpec, type SessionCookieConfig } from '@noctcore/auth';
 import { NextRequest } from 'next/server';
 import { describe, expect, it, vi } from 'vitest';
 import { createNextAuth, type NextAuthOptions } from '../src';
@@ -329,5 +329,127 @@ describe('the presence proxy', () => {
 
     expect(strict.every((line) => line.includes('SameSite=Strict'))).toBe(true);
     expect(lax.every((line) => line.includes('SameSite=Lax'))).toBe(true);
+  });
+});
+
+describe('what setCookie refuses, and what it lets through', () => {
+  /** A GET through a route whose handler writes `spec`. */
+  const write = (spec: CookieSpec) => {
+    const { next } = setup();
+
+    const route = next.route(
+      (_request, { setCookie }) => {
+        setCookie(spec);
+
+        return new Response('written');
+      },
+      { session: 'optional' },
+    );
+
+    return new Browser().fetch(route);
+  };
+
+  const cookie = (
+    name: string,
+    value: string,
+    attributes: Partial<Record<keyof CookieSpec['attributes'], unknown>> = {},
+  ) =>
+    ({
+      name,
+      value,
+      attributes: {
+        httpOnly: true,
+        secure: false,
+        sameSite: 'lax',
+        path: '/',
+        maxAge: 600,
+        ...attributes,
+      },
+    }) as CookieSpec;
+
+  it.each([
+    [
+      'a name',
+      cookie('a b', 'v'),
+      'setCookie cookie name must be letters, digits, `_` and `-` with an optional `__Host-` or `__Secure-` prefix',
+    ],
+    [
+      'a reserved name',
+      cookie('csrf', 'v'),
+      'setCookie cannot write csrf: use setSession or signOut for the session, device and CSRF cookies',
+    ],
+    [
+      'a path',
+      cookie('pref', 'v', { path: 'relative' }),
+      'setCookie cookie path must start with `/` and contain only printable ASCII characters without `;`',
+    ],
+    [
+      'a sameSite',
+      cookie('pref', 'v', { sameSite: 'loose' }),
+      "setCookie sameSite must be 'lax', 'strict' or 'none'",
+    ],
+    ['a maxAge', cookie('pref', 'v', { maxAge: 1.5 }), 'setCookie maxAge must be a safe integer'],
+    [
+      'a value',
+      cookie('pref', 'a;b'),
+      'setCookie cookie value must contain no `;` or control characters',
+    ],
+    [
+      'a DEL in the value',
+      cookie('pref', 'a\u007fb'),
+      'setCookie cookie value must contain no `;` or control characters',
+    ],
+  ])('says what is wrong with %s', async (_what, spec, message) => {
+    await expect(write(spec)).rejects.toThrow(message);
+  });
+
+  it('takes a space in the value, and a space and a tilde in the path', async () => {
+    const response = await write(cookie('pref', 'two words', { path: '/a b~' }));
+    const line = response.headers.getSetCookie().find((header) => header.startsWith('pref='));
+
+    expect(line).toContain('pref=two%20words');
+    expect(line).toContain('Path=/a b~');
+  });
+});
+
+describe('what the proxy forwards when it hands nothing out', () => {
+  const proxy = () => setup().next.presenceProxy({ protect: [], signIn: '/login' });
+
+  const post = (headers: Record<string, string> = {}) =>
+    new NextRequest(`${ORIGIN}/`, { method: 'POST', headers });
+
+  it('overrides no request header on a direct call', () => {
+    const response = proxy()(post());
+
+    expect(response.headers.get('x-middleware-override-headers')).toBeNull();
+  });
+
+  it('leaves the cookie header and the response alone when only adding headers', () => {
+    const run = proxy();
+    const response = run.forward(post({ cookie: 'a=1;b=2' }), { 'x-nonce': 'n' });
+
+    expect(response.headers.get('x-middleware-request-x-nonce')).toBe('n');
+    expect(response.headers.get('x-middleware-request-cookie')).toBe('a=1;b=2');
+    expect(response.headers.get('cache-control')).toBeNull();
+
+    const bare = run.forward(post(), { 'x-nonce': 'n' });
+
+    expect(bare.headers.get('x-middleware-request-cookie')).toBeNull();
+  });
+
+  it('says what is wrong with the extra headers', () => {
+    const run = proxy();
+
+    expect(() => run.forward(post(), null as never)).toThrow(
+      'requestHeaders must be a Headers instance, a record or a pair list',
+    );
+
+    expect(() => run.forward(post(), { 'bad header': '1' })).toThrow(
+      'requestHeaders contains an invalid header name or value',
+    );
+
+    expect(() => run.forward(post(), { Cookie: 'x' })).toThrow(
+      'presenceProxy cannot override the reserved request header "cookie"',
+    );
   });
 });

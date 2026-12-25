@@ -210,6 +210,28 @@ describe('route()', () => {
     });
   });
 
+  it('passes on another error a handler throws after it caught a failed sign-out', async () => {
+    const { auth, next, stores } = setup();
+    const issued = await issue(auth);
+    const browser = new Browser();
+
+    browser.hold(issued);
+    await browser.fetch(next.route(() => new Response('page')));
+
+    vi.spyOn(stores.sessions, 'delete').mockRejectedValue(new Error('down'));
+    vi.spyOn(stores.sessions, 'bumpEpoch').mockRejectedValue(new Error('down'));
+
+    const failing = next.route(async (_request, ctx) => {
+      await ctx.signOut().catch(() => {});
+
+      throw new Error('the handler failed');
+    });
+
+    await expect(
+      browser.fetch(failing, 'POST', { 'x-csrf-token': browser.cookie('csrf') ?? '' }),
+    ).rejects.toThrow('the handler failed');
+  });
+
   it('passes a handler error that is not a failed sign-out through', async () => {
     const { next } = setup();
     const browser = new Browser();
@@ -745,6 +767,11 @@ describe('route() with an API key', () => {
 
     const inherited = Object.create({ apiKey: { scope: 'repo:read' } }) as object;
     const inheritedUndefined = Object.create({ apiKey: undefined }) as object;
+
+    // The message too: the session route's own guard throws the same class for an action.
+    expect(() => next.route(handler, inherited as never)).toThrow(
+      'apiKey must be an own property of the route options, not inherited from a prototype',
+    );
 
     expect(() => next.route(handler, inherited as never)).toThrow(AuthConfigError);
     expect(() => next.route(handler, inheritedUndefined as never)).toThrow(AuthConfigError);

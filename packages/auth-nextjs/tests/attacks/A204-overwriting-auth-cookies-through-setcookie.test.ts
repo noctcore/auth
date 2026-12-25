@@ -315,6 +315,11 @@ describe('A204: overwriting auth cookies or injecting Set-Cookie attributes thro
       AuthConfigError,
     );
 
+    // Refused as a reserved name, not because the writer failed to start.
+    await expect(browser.act(writeDevice, [browser.form()] as const)).rejects.toThrow(
+      'setCookie cannot write __Host-device:',
+    );
+
     expect(written()).toEqual([]);
   });
 
