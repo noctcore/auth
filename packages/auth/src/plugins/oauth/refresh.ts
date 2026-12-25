@@ -31,7 +31,7 @@
  * - No token reaches an audit row, a log line or an error.
  */
 import { GRANT_REVOKED } from './token';
-import { OAuthError } from './errors';
+import { OAuthError, REASON_PATTERN } from './errors';
 import { liveOwner, unreadableTokens, type ProviderTokensInput } from './linking';
 import { checkedProviderTokens, type ProviderTokens } from './provider';
 import { providerAccountKey, providerContext, refused, type Runtime } from './runtime';
@@ -203,10 +203,15 @@ async function callProvider(
   } catch (error) {
     if (error instanceof OAuthError && error.reason === GRANT_REVOKED) return 'revoked';
 
+    // As at the callback: a provider's reason only when it reads like one, and the error's class.
     r.core.logger.warn('oauth: a provider token refresh failed; the kept tokens stay', {
       provider: account.provider,
       userId: account.userId,
-      error: error instanceof OAuthError ? error.reason : describeError(error),
+      reason:
+        error instanceof OAuthError && REASON_PATTERN.test(error.reason)
+          ? error.reason
+          : 'refresh_failed',
+      error: error instanceof Error ? error.name : typeof error,
     });
   }
 

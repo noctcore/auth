@@ -20,7 +20,7 @@
  * not resolved. A store or hook that throws on the way is logged and answered
  * with `oauth_failed` (`internal_error`), the state cookie still cleared.
  */
-import { OAuthError } from './errors';
+import { OAuthError, REASON_PATTERN } from './errors';
 import { checkedIdentity, type ProviderIdentity } from './provider';
 import { linkIdentity, loginWithIdentity, type OAuthOutcome } from './linking';
 import {
@@ -60,7 +60,6 @@ export type CallbackResult<A> = AuthResult<OAuthOutcome<A>> & {
 };
 
 const MAX_CODE_LENGTH = 4096;
-const REASON_PATTERN = /^[a-z0-9_]{1,64}$/u;
 
 /** The parameter when it appears exactly once as a string, else null. */
 function param(params: CallbackParams, name: string): string | null {
