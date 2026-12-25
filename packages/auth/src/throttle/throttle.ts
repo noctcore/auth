@@ -531,6 +531,44 @@ export class Throttle {
     if (this.clock.now() < until) await this.counters.reset(keys.emailChange(userId));
   }
 
+  /**
+   * Claims the refresh of one linked provider account's tokens (an atomic
+   * increment, so of parallel callers, in this process or in any other on
+   * the same counter store, one gets it). `until` is when the claim lapses
+   * if `releaseProviderRefresh` never runs: `windowMs` from the first claim,
+   * which later callers do not extend. Throws when the store fails.
+   *
+   * @internal The OAuth plugin uses it.
+   */
+  async claimProviderRefresh(
+    account: string,
+    windowMs: number,
+  ): Promise<{ readonly claimed: boolean; readonly until: number }> {
+    const claim = await this.counters.increment(keys.providerRefresh(account), windowMs);
+
+    return { claimed: claim.count === 1, until: claim.resetAt };
+  }
+
+  /**
+   * Whether a refresh claim of the account is still held: not released and
+   * not lapsed. Throws when the store fails.
+   *
+   * @internal The OAuth plugin uses it.
+   */
+  async providerRefreshHeld(account: string): Promise<boolean> {
+    return (await this.counters.get(keys.providerRefresh(account))) !== null;
+  }
+
+  /**
+   * Lets go of a refresh claim. One that lapsed is left alone: the key may be
+   * the next refresh's by now.
+   *
+   * @internal The OAuth plugin uses it.
+   */
+  async releaseProviderRefresh(account: string, until: number): Promise<void> {
+    if (this.clock.now() < until) await this.counters.reset(keys.providerRefresh(account));
+  }
+
   /** A correct second-factor code: the account's attempt budget starts over. */
   async factorSucceeded(account: string): Promise<void> {
     await this.counters.reset(keys.account(keys.factor(account)));
