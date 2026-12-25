@@ -39,13 +39,12 @@
  */
 import type { ProviderIdentity, ProviderTokens } from './provider';
 import { actingSession, refused, type Runtime } from './runtime';
+import { NO_TOKENS, openTokens, sealTokens } from './sealed-tokens';
 import { DISABLED_REASON, type SecuringReason } from '../../core/hooks';
 import type { IssuedSession } from '../../core/plugin-context';
-import { SEALED_PURPOSE } from '../../crypto/purposes';
 import { mailMeta } from '../../ports/mail';
-import type { StoredProviderAccount, StoredProviderTokens } from '../../ports/provider-accounts';
+import type { StoredProviderAccount } from '../../ports/provider-accounts';
 import type { AuthUser, StoredSession } from '../../ports/stores';
-import type { SecretCipher } from '../../ports/two-factor';
 import { describeError } from '../../shared/describe-error';
 import { fail, ok, type AuthFailure, type AuthResult } from '../../shared/errors';
 import type { RequestMeta } from '../../shared/meta';
@@ -102,9 +101,6 @@ export interface ProviderRef {
   readonly issuer: string | null;
 }
 
-const utf8 = new TextEncoder();
-const fromUtf8 = new TextDecoder('utf-8', { fatal: true });
-
 /**
  * The one frozen view of `user` a callback uses from here on: for every hook,
  * the link, the mail and the session, so no hook can point any of them at
@@ -137,100 +133,6 @@ async function hasSecondFactor(r: Runtime, user: AuthUser): Promise<boolean> {
   }
 
   return false;
-}
-
-/** The purpose a sealed provider token names, so no other ciphertext of the app passes for one. */
-const TOKEN_PURPOSE = SEALED_PURPOSE.oauthToken;
-
-type TokenField = 'access' | 'refresh';
-
-/** What a sealed token is bound to. */
-interface TokenBinding {
-  readonly userId: string;
-  readonly provider: string;
-  readonly subject: string;
-}
-
-/**
- * The cipher's context and the plaintext both name the purpose, the provider,
- * the subject and the field. A cipher that binds only `userId` still refuses
- * a swap: the plaintext check in `openToken` fails for a ciphertext from
- * another row, field or table (a TOTP secret has no such plaintext at all).
- */
-function tokenContext(binding: TokenBinding, field: TokenField) {
-  return { ...binding, purpose: TOKEN_PURPOSE, field };
-}
-
-async function sealToken(
-  cipher: SecretCipher,
-  binding: TokenBinding,
-  field: TokenField,
-  token: string,
-): Promise<string> {
-  const { provider, subject } = binding;
-
-  const plaintext = JSON.stringify({
-    v: 1,
-    purpose: TOKEN_PURPOSE,
-    provider,
-    subject,
-    field,
-    token,
-  });
-
-  return cipher.encrypt(utf8.encode(plaintext), tokenContext(binding, field));
-}
-
-/** The token, or null when the ciphertext does not open or was sealed for anything else. */
-async function openToken(
-  cipher: SecretCipher,
-  binding: TokenBinding,
-  field: TokenField,
-  ciphertext: string,
-): Promise<string | null> {
-  let sealed: unknown;
-
-  try {
-    sealed = JSON.parse(
-      fromUtf8.decode(await cipher.decrypt(ciphertext, tokenContext(binding, field))),
-    );
-  } catch {
-    return null;
-  }
-
-  if (typeof sealed !== 'object' || sealed === null) return null;
-
-  const fields = sealed as Record<string, unknown>;
-
-  const bound =
-    fields['v'] === 1 &&
-    fields['purpose'] === TOKEN_PURPOSE &&
-    fields['provider'] === binding.provider &&
-    fields['subject'] === binding.subject &&
-    fields['field'] === field;
-
-  const token = fields['token'];
-
-  return bound && typeof token === 'string' ? token : null;
-}
-
-async function sealTokens(
-  r: Runtime,
-  binding: TokenBinding,
-  tokens: ProviderTokens,
-): Promise<StoredProviderTokens> {
-  const { cipher } = r.settings;
-
-  if (!cipher) return { accessToken: null, refreshToken: null, accessTokenExpiresAt: null };
-
-  return {
-    accessToken: await sealToken(cipher, binding, 'access', tokens.accessToken),
-    refreshToken:
-      tokens.refreshToken === null
-        ? null
-        : await sealToken(cipher, binding, 'refresh', tokens.refreshToken),
-    accessTokenExpiresAt: tokens.accessTokenExpiresAt,
-  };
 }
 
 /** Writes the link, with its audit row. The owner's mail is `mailLinked`, once the link stands. */
@@ -358,13 +260,6 @@ interface IssueOptions {
   readonly rememberMe: boolean;
   readonly epoch: Awaited<ReturnType<Runtime['core']['sessions']['readEpoch']>>;
 }
-
-/** What a dropped account keeps of its provider tokens. */
-const NO_TOKENS: StoredProviderTokens = {
-  accessToken: null,
-  refreshToken: null,
-  accessTokenExpiresAt: null,
-};
 
 /**
  * A provider sign-in of a disabled account: the answer and the audit row an
@@ -842,7 +737,10 @@ async function liveUser<A>(r: Runtime, session: StoredSession<A>): Promise<AuthR
  * `liveUser` of an account the app has not disabled, read by
  * `requireActingSession`; the reason for a session that is not live is kept.
  */
-async function liveOwner<A>(r: Runtime, session: StoredSession<A>): Promise<AuthResult<string>> {
+export async function liveOwner<A>(
+  r: Runtime,
+  session: StoredSession<A>,
+): Promise<AuthResult<string>> {
   const unnamed = unnamedSession(session);
 
   if (unnamed) return refused(r, unnamed.code, unnamed.reason, undefined);
@@ -871,9 +769,10 @@ export async function accounts<A>(
 
 /**
  * The provider tokens kept for the signed-in user's account, decrypted, or
- * null when none are kept (`tokens` off, or no account of the provider). A
- * token that does not open for its account (another row's, another field's,
- * another table's ciphertext) is refused with `oauth_failed`.
+ * null when none are kept (`tokens` off, no account of the provider, or
+ * tokens dropped by a disable or by a refresh that found the grant revoked).
+ * A token that does not open for its account (another row's, another
+ * field's, another table's ciphertext) is refused with `oauth_failed`.
  */
 export async function providerTokens<A>(
   r: Runtime,
@@ -891,27 +790,27 @@ export async function providerTokens<A>(
     (held) => held.provider === input.provider,
   );
 
-  if (!cipher || !account?.accessToken) return ok(null);
+  if (!cipher || !account) return ok(null);
 
-  const binding = { userId: user.value, provider: account.provider, subject: account.subject };
-  const accessToken = await openToken(cipher, binding, 'access', account.accessToken);
+  const tokens = await openTokens(cipher, user.value, account);
 
-  const refreshToken =
-    account.refreshToken === null
-      ? null
-      : await openToken(cipher, binding, 'refresh', account.refreshToken);
+  if (tokens !== 'unreadable') return ok(tokens);
 
-  const readable = accessToken !== null && (account.refreshToken === null || refreshToken !== null);
+  return unreadableTokens(r, account.provider, user.value);
+}
 
-  if (readable)
-    return ok({ accessToken, refreshToken, accessTokenExpiresAt: account.accessTokenExpiresAt });
-
+/** A kept token that did not open for its account: logged, and refused with `oauth_failed`. */
+export function unreadableTokens(
+  r: Runtime,
+  provider: string,
+  userId: string,
+): Promise<AuthFailure> {
   r.core.logger.error('oauth: a stored provider token did not open for its account', {
-    provider: account.provider,
-    userId: user.value,
+    provider,
+    userId,
   });
 
-  return refused(r, 'oauth_failed', 'token_unreadable', undefined, user.value);
+  return refused(r, 'oauth_failed', 'token_unreadable', undefined, userId);
 }
 
 /**

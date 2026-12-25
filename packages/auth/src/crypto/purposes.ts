@@ -75,7 +75,10 @@ export function apiKeyGrantPurpose(keyId: string): string {
 
 /** The `keyedHash` purposes. */
 export const KEYED_HASH_PURPOSE = {
-  /** The per-account throttle key of the OAuth plugin, so no provider subject is a counter key. */
+  /**
+   * The OAuth plugin's counter keys of one provider account (its callback
+   * window, its token refresh claim), so no provider subject is a counter key.
+   */
   oauthAccount: 'oauth-account',
   /** A device login's user code as stored: no other secret is hashed under it. */
   deviceUserCode: 'device-user-code',

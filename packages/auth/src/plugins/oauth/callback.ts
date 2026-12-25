@@ -23,7 +23,14 @@
 import { OAuthError } from './errors';
 import { checkedIdentity, type ProviderIdentity } from './provider';
 import { linkIdentity, loginWithIdentity, type OAuthOutcome } from './linking';
-import { limit, providerContext, refused, OAUTH_STATE_PURPOSE, type Runtime } from './runtime';
+import {
+  limit,
+  providerAccountKey,
+  providerContext,
+  refused,
+  OAUTH_STATE_PURPOSE,
+  type Runtime,
+} from './runtime';
 import { clearStateCookie, readStateCookie } from './state';
 import { secretsEqual } from '../../crypto/hash';
 import type { CookieSpec } from '../../http/cookie';
@@ -140,7 +147,12 @@ async function finish<A>(
 
   if (!identity) return refused(r, 'oauth_failed', 'identity_invalid', meta);
 
-  const perAccount = await limit(r, 'account', `${provider.id}:${identity.subject}`, meta);
+  const perAccount = await limit(
+    r,
+    'account',
+    providerAccountKey(r, provider.id, identity.subject),
+    meta,
+  );
 
   if (perAccount) return perAccount;
 
