@@ -437,6 +437,7 @@ Throttle [class]
     addressSignedUp(account: string): Promise<void>
     breachNoticeOnce(userId: string, passwordHash: string | null): Promise<boolean>
     claimEmailChange(userId: string): Promise<{ readonly claimed: boolean; readonly until: number; }>
+    claimProviderRefresh(account: string, windowMs: number): Promise<{ readonly claimed: boolean; readonly until: number; }>
     claimRecoveryCodeRotation(userId: string, windowMs: number): Promise<boolean>
     clearAccount(account: string): Promise<void>
     clearPermanent(account: string, owner?: string | null): Promise<LockState>
@@ -476,6 +477,7 @@ Throttle [class]
     private readonly permanentAfter
     private readonly quietPeriodMs
     private runningLock
+    providerRefreshHeld(account: string): Promise<boolean>
     readonly countSuccesses: boolean
     readonly deviceMaxAgeMs: number
     readonly ipv6Prefix: number
@@ -486,6 +488,7 @@ Throttle [class]
     refund(scope: string, rule: RateLimitRule, reserved: number): Promise<void>
     refundSuccess(account: string): Promise<void>
     releaseEmailChange(userId: string, until: number): Promise<void>
+    releaseProviderRefresh(account: string, until: number): Promise<void>
     signInCompleted(account: string): Promise<void>
     windowHit(scope: string, rule: RateLimitRule): Promise<WindowHit>
 TokenRedemption [type] = { readonly status: 'valid'; readonly userId: string; readonly data: Readonly<Record<string, string>>; /** When the token stops working, in ms since the epoch. */ readonly expiresAt: number; } | { readonly status: 'expired' | 'consumed' | 'exhausted' | 'mismatch'; readonly namedUserId: string; } | { readonly status: 'unknown'; }

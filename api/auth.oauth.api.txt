@@ -6,6 +6,8 @@ GOOGLE_ISSUER
 ID_TOKEN_ALGORITHMS
 OAUTH_STATE_PURPOSE
 OAuthError
+REFRESH_SKEW_MS
+TOKEN_ERROR_CODES
 codeChallenge
 discord
 entraId
@@ -15,6 +17,7 @@ google
 oauth
 oauthFlows
 oidc
+refreshTokens
 verifyIdToken
 
 ## declarations
@@ -133,11 +136,12 @@ OAuthCapableAuth [interface]<A = Record<string, never>>
     readonly oauth?: unknown
     readonly requireFreshAuth: (session: StoredSession<A>) => AuthResult<void>
 OAuthError [class]
-    (new) (reason: string): OAuthError
+    (new) (reason: string, tokenError?: TokenErrorCode | null): OAuthError
     cause?: unknown
     message: string
     readonly name = "OAuthError"
     readonly reason: string
+    readonly tokenError: TokenErrorCode | null
     stack?: string
     static captureStackTrace(targetObject: object, constructorOpt?: Function): void
     static prepareStackTrace(err: Error, stackTraces: NodeJS.CallSite[]): any
@@ -149,6 +153,7 @@ OAuthFlows [interface]<A = Record<string, never>>
     readonly authorizeLink: (input: AuthorizeLinkInput<A>) => Promise<AuthResult<AuthorizationRequest>>
     readonly callback: (input: CallbackInput<A>) => Promise<CallbackResult<A>>
     readonly providerTokens: (input: ProviderTokensInput<A>) => Promise<AuthResult<ProviderTokens | null>>
+    readonly refreshProviderTokens: (input: ProviderTokensInput<A>) => Promise<AuthResult<ProviderAccessToken>>
     readonly stateCookieName: () => string
     readonly unlink: (input: UnlinkInput<A>) => Promise<AuthResult<void>>
 OAuthHttp [interface]
@@ -173,6 +178,7 @@ OAuthProvider [interface]
     readonly issuer?: string
     readonly pkce?: boolean
     readonly redirectUri: string
+    refresh?(input: RefreshInput, context: ProviderContext): Promise<ProviderTokens>
 oidc [function]: (options: OidcProviderOptions) => OAuthProvider
 OidcProviderOptions [interface]
     readonly algorithms?: readonly IdTokenAlgorithm[]
@@ -183,6 +189,9 @@ OidcProviderOptions [interface]
     readonly issuer: string
     readonly redirectUri: string
     readonly scopes?: readonly string[]
+ProviderAccessToken [interface]
+    readonly accessToken: string
+    readonly accessTokenExpiresAt: number | null
 ProviderAccountStore [interface]
     find(provider: string, subject: string): Promise<StoredProviderAccount | null>
     link(account: StoredProviderAccount): Promise<boolean>
@@ -205,6 +214,17 @@ ProviderTokens [interface]
 ProviderTokensInput [interface]<A>
     readonly provider: string
     readonly session: StoredSession<A>
+REFRESH_SKEW_MS [const]: 60000
+RefreshInput [interface]
+    readonly refreshToken: string
+refreshTokens [function]: (http: OAuthHttp, input: RefreshTokensInput) => Promise<ProviderTokens>
+RefreshTokensInput [interface]
+    readonly clientId: string
+    readonly clientSecret: string | null
+    readonly now: number
+    readonly refreshToken: string
+    readonly revokedErrors?: readonly string[]
+    readonly tokenEndpoint: string
 StoredProviderAccount [interface]
     readonly accessToken: string | null
     readonly accessTokenExpiresAt: number | null
@@ -215,6 +235,8 @@ StoredProviderAccount [interface]
     readonly subject: string
     readonly userId: string
 StoredProviderTokens [type] = Pick<StoredProviderAccount, 'accessToken' | 'refreshToken' | 'accessTokenExpiresAt'>
+TOKEN_ERROR_CODES [const]: readonly ["invalid_request", "invalid_client", "invalid_grant", "unauthorized_client", "unsupported_grant_type", "invalid_scope"]
+TokenErrorCode [type] = (typeof TOKEN_ERROR_CODES)[number]
 UnlinkInput [interface]<A>
     readonly meta: RequestMeta
     readonly provider: string
@@ -590,6 +612,7 @@ Throttle [class]
     addressSignedUp(account: string): Promise<void>
     breachNoticeOnce(userId: string, passwordHash: string | null): Promise<boolean>
     claimEmailChange(userId: string): Promise<{ readonly claimed: boolean; readonly until: number; }>
+    claimProviderRefresh(account: string, windowMs: number): Promise<{ readonly claimed: boolean; readonly until: number; }>
     claimRecoveryCodeRotation(userId: string, windowMs: number): Promise<boolean>
     clearAccount(account: string): Promise<void>
     clearPermanent(account: string, owner?: string | null): Promise<LockState>
@@ -629,6 +652,7 @@ Throttle [class]
     private readonly permanentAfter
     private readonly quietPeriodMs
     private runningLock
+    providerRefreshHeld(account: string): Promise<boolean>
     readonly countSuccesses: boolean
     readonly deviceMaxAgeMs: number
     readonly ipv6Prefix: number
@@ -639,6 +663,7 @@ Throttle [class]
     refund(scope: string, rule: RateLimitRule, reserved: number): Promise<void>
     refundSuccess(account: string): Promise<void>
     releaseEmailChange(userId: string, until: number): Promise<void>
+    releaseProviderRefresh(account: string, until: number): Promise<void>
     signInCompleted(account: string): Promise<void>
     windowHit(scope: string, rule: RateLimitRule): Promise<WindowHit>
 TokenRedemption [type] = { readonly status: 'valid'; readonly userId: string; readonly data: Readonly<Record<string, string>>; /** When the token stops working, in ms since the epoch. */ readonly expiresAt: number; } | { readonly status: 'expired' | 'consumed' | 'exhausted' | 'mismatch'; readonly namedUserId: string; } | { readonly status: 'unknown'; }
