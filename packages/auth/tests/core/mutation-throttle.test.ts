@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { LOCKOUT_EXPIRES_AT } from '../../src/shared/duration';
 import { manualClock, MemoryCounterStore, type ManualClock } from '../../src/testing';
 import { accountKey, counterKeys } from '../../src/throttle/counter-keys';
+import { DoorRules } from '../../src/throttle/door-rules';
 import { Throttle } from '../../src/throttle/throttle';
 
 const MIN = 60_000;
@@ -270,5 +271,38 @@ describe('lockout options', () => {
       expect(() => new Throttle(counters, clock, { permanent: { afterLocks } })).toThrow(
         'throttle.lockout.permanent.afterLocks must be an integer of at least 1',
       );
+  });
+});
+
+describe('the permanent tier outside a sign-in', () => {
+  it('says whether it is on', () => {
+    expect(new Throttle(counters, clock).permanentTier).toBe(false);
+
+    expect(new Throttle(counters, clock, { permanent: { afterLocks: 1 } }).permanentTier).toBe(
+      true,
+    );
+  });
+
+  it('drops the marker an address took before it had an account, on sign-up', async () => {
+    const t = new Throttle(counters, clock, { permanent: { afterLocks: 1 } });
+
+    await counters.set(counterKeys.permanent(victim), 1, LOCKOUT_EXPIRES_AT - clock.now());
+
+    await t.addressSignedUp(victim);
+
+    expect(await counters.get(counterKeys.permanent(victim))).toBeNull();
+  });
+});
+
+describe('a door rule that names no mode', () => {
+  it('resolves to enforce', () => {
+    const rules = new DoorRules<'login'>({
+      defaults: { login: { limit: 1, window: '1m' } },
+      doors: {},
+      perAddressDoors: [],
+      ipKey: (ip) => ip,
+    });
+
+    expect(rules.for('login', 'key')).toEqual({ limit: 1, window: '1m', mode: 'enforce' });
   });
 });
