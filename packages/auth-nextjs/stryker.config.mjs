@@ -16,6 +16,9 @@
 //   name the core would have handed out.
 // - state.ts: the empty `catch` in `windowMilliseconds`. Without it the window
 //   is undefined instead of NaN, and `!(undefined > 0)` refuses the same.
+// - writers.ts: `i < text.length` turned `<=` in `hasControl` and
+//   `hasNonPrintableAscii`. The extra turn reads `charCodeAt(length)`, which is
+//   NaN, and NaN fails every comparison in the loop body.
 import process from 'node:process';
 
 /** @type {import('@stryker-mutator/api/core').PartialStrykerOptions} */
@@ -33,7 +36,7 @@ export default {
   reporters: ['clear-text', 'progress', 'html', 'json'],
   htmlReporter: { fileName: 'reports/mutation/index.html' },
   jsonReporter: { fileName: 'reports/mutation/mutation.json' },
-  // Measured 99.40 on 2026-12-07 (500 killed, the three survivors above).
+  // Measured 99.42 on 2026-12-25 (850 detected of 855, the five survivors above).
   // The weekly workflow sets MUTATION_SHARD and checks the score against this same `break` in its
   // last job, once every report is in.
   thresholds: { high: 99, low: 90, break: process.env.MUTATION_SHARD ? null : 99 },
