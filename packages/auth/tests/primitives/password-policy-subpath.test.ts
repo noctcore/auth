@@ -5,14 +5,14 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { builtinModules } from 'node:module';
 import { isAbsolute, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 import * as rootEntry from '../../src/index';
 import * as policyEntry from '../../src/password/policy';
 import { hasLocalFilesAndSockets } from '../runtimes/runtime';
+import { PACKAGE_DIR } from '../attacks/package-dir';
 
-const PKG_DIR = fileURLToPath(new URL('../../', import.meta.url));
+const PKG_DIR = PACKAGE_DIR;
 const SRC_ENTRY = join(PKG_DIR, 'src', 'password', 'policy.ts');
 const DIST_ESM = join(PKG_DIR, 'dist', 'password-policy.js');
 const PACKAGE_JSON = join(PKG_DIR, 'package.json');

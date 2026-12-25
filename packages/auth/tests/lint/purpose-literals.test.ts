@@ -86,8 +86,9 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
+import { PACKAGE_DIR } from '../attacks/package-dir';
 
-const SRC = join(import.meta.dirname, '..', '..', 'src');
+const SRC = join(PACKAGE_DIR, 'src');
 const REGISTRY = 'crypto/purposes.ts';
 
 /** The helpers that take a purpose, by the index of the purpose argument. */

@@ -23,6 +23,7 @@
 //   or only takes away).
 // Learn: Revocation races and the epoch fence (/auth/learn/revocation-races/)
 import { readdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 
 import { AuthCore } from '../../src/core/auth-core';
@@ -46,6 +47,7 @@ import { acting, membershipApp } from '../membership/setup';
 import { oauthApp } from '../oauth/setup';
 import { hasLocalFilesAndSockets } from '../runtimes/runtime';
 import { twoFactorApp } from '../two-factor/setup';
+import { PACKAGE_DIR } from './package-dir';
 
 /** How a plugin method stands to the guard. */
 type Rule =
@@ -623,7 +625,7 @@ const GUARDED = Object.entries(RULES).flatMap(([plugin, methods]) =>
 describe('A213: a plugin write for the user of a session that skips the acting-user guard', () => {
   // workerd has no file system to list the plugin directories from.
   it.skipIf(!hasLocalFilesAndSockets)('classifies every plugin directory', () => {
-    const dirs = readdirSync(new URL('../../src/plugins/', import.meta.url), {
+    const dirs = readdirSync(join(PACKAGE_DIR, 'src/plugins'), {
       withFileTypes: true,
     })
       .filter((entry) => entry.isDirectory())

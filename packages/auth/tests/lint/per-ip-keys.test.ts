@@ -57,8 +57,9 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { PACKAGE_DIR } from '../attacks/package-dir';
 
-const PACKAGES = join(import.meta.dirname, '..', '..', '..');
+const PACKAGES = join(PACKAGE_DIR, '..');
 const SOURCES = ['auth/src', 'auth-trpc/src', 'auth-nestjs/src', 'auth-nextjs/src'];
 
 /** The one file allowed to key with `rateLimitIpKey` (a stand-in throttle with no `ipKey`). */
