@@ -37,6 +37,7 @@ export const AUTH_ERROR_MESSAGES: Readonly<Record<AuthErrorCode, string>> = {
   oauth_link_required:
     'An account with this address exists. Sign in with your password, then link the provider from your account.',
   oauth_account_in_use: 'That provider account is already linked to another user.',
+  oauth_reconnect_required: 'Your connection to that provider has expired. Sign in with it again.',
   last_sign_in_method: 'Keep at least one way to sign in before removing this one.',
 };
 // #endregion auth-messages

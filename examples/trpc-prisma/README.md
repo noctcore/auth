@@ -103,7 +103,7 @@ Mail is printed to stdout, links and codes included, so the flows work on your m
 - Add procedures next to the existing ones in `src/server/router.ts`, on `publicProcedure` or `protectedProcedure`; `npm test` fails on one built on neither.
 - Two-step sign-in needs a two-factor store of its own: here `PrismaTwoFactorStore` on four tables (`AuthTwoFactor`, `AuthRecoveryCodes`, `AuthTrustedDevice`, `AuthStepUp`). Drop the plugin and those models if you do not want it.
 - What the kit leaves out:
-  - OAuth sign-in: `src/client/errors.ts` already has a sentence for each OAuth code (`oauth_failed`, `oauth_link_required`, `oauth_account_in_use`, `last_sign_in_method`, `email_unverified`), so adding a provider needs no new messages.
+  - OAuth sign-in: `src/client/errors.ts` already has a sentence for each OAuth code (`oauth_failed`, `oauth_link_required`, `oauth_account_in_use`, `oauth_reconnect_required`, `last_sign_in_method`, `email_unverified`), so adding a provider needs no new messages.
   - A real mailer: mail is printed to the server terminal.
   - Passkeys and magic links.
 - Behind a CDN or reverse proxy, send the same Content-Security-Policy and `Referrer-Policy: no-referrer` there, or let the server's headers through unchanged; set `TRUST_PROXY` and `APP_ORIGIN` for your deployment.

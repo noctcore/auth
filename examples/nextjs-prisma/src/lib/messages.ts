@@ -35,6 +35,7 @@ export const AUTH_ERROR_MESSAGES: Readonly<Record<AuthErrorCode, string>> = {
   oauth_link_required:
     'An account already uses this address. Sign in with your password, then link GitHub from your account page.',
   oauth_account_in_use: 'That GitHub account is already linked to another user.',
+  oauth_reconnect_required: 'Your connection to GitHub has expired. Sign in with GitHub again.',
   last_sign_in_method: 'Keep at least one way to sign in before removing this one.',
 };
 
