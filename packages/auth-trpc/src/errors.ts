@@ -53,6 +53,7 @@ export const AUTH_ERROR_TRPC_CODES: Readonly<Record<AuthErrorCode, TRPC_ERROR_CO
   oauth_failed: 'BAD_REQUEST',
   oauth_link_required: 'CONFLICT',
   oauth_account_in_use: 'CONFLICT',
+  oauth_reconnect_required: 'FORBIDDEN',
   last_sign_in_method: 'CONFLICT',
 };
 
