@@ -4,7 +4,6 @@
 // the subpath small enough for a browser bundle with no server modules.
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { describe, expect, expectTypeOf, it } from 'vitest';
 
 import * as rootEntry from '../../src/index';
@@ -25,8 +24,9 @@ import {
 import { purposeWorld } from '../attacks/purpose-world';
 import { membershipApp } from '../membership/setup';
 import { hasLocalFilesAndSockets } from '../runtimes/runtime';
+import { PACKAGE_DIR } from '../attacks/package-dir';
 
-const PKG_DIR = fileURLToPath(new URL('../../', import.meta.url));
+const PKG_DIR = PACKAGE_DIR;
 const PACKAGE_JSON = join(PKG_DIR, 'package.json');
 const SRC_ENTRY = join(PKG_DIR, 'src', 'messages.ts');
 

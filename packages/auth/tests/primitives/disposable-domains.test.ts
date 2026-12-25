@@ -4,7 +4,6 @@
 // entry is data only: no fetch, and nothing in the core imports it.
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -16,10 +15,11 @@ import { resolveEmailNormalizer, type EmailPolicy } from '../../src/shared/email
 import { resolveEmailDomainPolicy } from '../../src/shared/email-domains';
 
 import { hasLocalFilesAndSockets } from '../runtimes/runtime';
+import { PACKAGE_DIR } from '../attacks/package-dir';
 
 // The tests that read the source tree skip themselves on workerd, which has no
 // repository on disk; the list itself is checked on every runtime.
-const SRC = fileURLToPath(new URL('../../src/', import.meta.url));
+const SRC = join(PACKAGE_DIR, 'src/');
 const LIST_FILE = join(SRC, 'disposable-domains', 'list.ts');
 
 function sourceFiles(dir: string): string[] {

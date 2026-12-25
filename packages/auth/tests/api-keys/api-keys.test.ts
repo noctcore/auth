@@ -1,6 +1,5 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it, vi } from 'vitest';
 
@@ -10,8 +9,9 @@ import { KNOWN_REASONS } from '../../src/plugins/api-keys/options';
 import { MemoryApiKeyStore } from '../../src/testing';
 import { hasLocalFilesAndSockets } from '../runtimes/runtime';
 import { apiKeyApp, bearer, meta, PREFIX, SCOPES } from './setup';
+import { PACKAGE_DIR } from '../attacks/package-dir';
 
-const SRC = fileURLToPath(new URL('../../src/', import.meta.url));
+const SRC = join(PACKAGE_DIR, 'src');
 
 const base = (overrides: Partial<ApiKeysOptions> = {}): ApiKeysOptions => ({
   store: new MemoryApiKeyStore(),
