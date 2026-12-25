@@ -12,7 +12,7 @@ import { CodeChallengeMethod, OAuth2Client } from 'arctic';
 import { OAuthError } from './errors';
 import { checkProviderId, checkRedirectUri } from './options';
 import type { OAuthProvider, ProviderContext } from './provider';
-import { exchangeCode } from './token';
+import { exchangeCode, refreshTokens } from './token';
 import { assertStringList } from '../../shared/config-checks';
 import { AuthConfigError } from '../../shared/errors';
 
@@ -50,6 +50,8 @@ export interface OAuth2ProviderSpec {
   readonly sendsIssuer: boolean;
   /** Reads the identity with the access token, through the plugin's HTTP client. Throws `OAuthError`. */
   readonly identify: (accessToken: string, context: ProviderContext) => Promise<ApiIdentity>;
+  /** `error` codes besides `invalid_grant` the provider answers a refresh token it no longer accepts with, in a 200. */
+  readonly revokedErrors?: readonly string[];
 }
 
 const nonEmpty = (value: unknown): value is string => typeof value === 'string' && value !== '';
@@ -111,6 +113,16 @@ export function oauth2Provider(
       });
 
       return { ...(await spec.identify(tokens.accessToken, context)), tokens };
+    },
+    refresh(input, context) {
+      return refreshTokens(context.http, {
+        tokenEndpoint: spec.tokenEndpoint,
+        clientId,
+        clientSecret,
+        refreshToken: input.refreshToken,
+        now: context.now(),
+        revokedErrors: spec.revokedErrors ?? [],
+      });
     },
   };
 }

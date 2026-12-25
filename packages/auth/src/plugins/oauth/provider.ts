@@ -94,6 +94,21 @@ export interface OAuthProvider {
    * `OAuthError` with a fixed reason to refuse; never put provider text in it.
    */
   exchange(input: ExchangeInput, context: ProviderContext): Promise<ProviderIdentity>;
+  /**
+   * Trades the stored refresh token for new tokens (`refreshTokens` sends the
+   * request). Return `refreshToken: null` when the provider sent no new one:
+   * the plugin keeps the one it has. Throw `OAuthError('invalid_grant')` when
+   * the provider says the refresh token is invalid, expired or revoked: the
+   * plugin then drops the stored tokens. Anything else thrown keeps them.
+   * Leave it out for a provider that cannot refresh: `refreshProviderTokens`
+   * then answers `oauth_reconnect_required` once the access token is stale.
+   */
+  refresh?(input: RefreshInput, context: ProviderContext): Promise<ProviderTokens>;
+}
+
+export interface RefreshInput {
+  /** The refresh token the plugin kept for the account. */
+  readonly refreshToken: string;
 }
 
 const one = (url: URL, name: string): string | null => {
@@ -142,7 +157,8 @@ export function checkedIdentity(identity: unknown): ProviderIdentity | null {
   };
 }
 
-function checkedProviderTokens(tokens: unknown): ProviderTokens | null {
+/** The tokens as the plugin trusts them: a non-empty access token, a string or null refresh token, a finite expiry or null. */
+export function checkedProviderTokens(tokens: unknown): ProviderTokens | null {
   if (typeof tokens !== 'object' || tokens === null) return null;
 
   const { accessToken, refreshToken, accessTokenExpiresAt } = tokens as Record<string, unknown>;
