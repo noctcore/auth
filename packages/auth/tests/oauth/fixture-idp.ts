@@ -3,6 +3,14 @@
 // redirect_uri, the PKCE verifier and the client secret, and ID tokens signed
 // with a real RS256 key. `approve` stands in for the person consenting at the
 // provider: it reads the authorization URL and returns the callback query.
+//
+// The token endpoint also takes the refresh grant, the way providers that
+// rotate refresh tokens do: each use spends the refresh token and issues a
+// new one, and presenting a spent one again revokes every refresh token of
+// that person (reuse detection). `tweaks.rotate = false` keeps the refresh
+// token (Google), `revoke` withdraws a person's grant, `tweaks.holdRefresh`
+// holds each refresh answer until the test lets it go, and `tweaks.refreshDown`
+// answers a refresh the provider never read (an outage).
 import { encodeBase64urlNoPadding } from '@oslojs/encoding';
 import { codeChallenge } from '../../src/plugins/oauth';
 
@@ -122,7 +130,28 @@ export async function fixtureIdp(options: FixtureOptions) {
     header?: ((header: Record<string, unknown>) => Record<string, unknown>) | undefined;
     tokenResponse?: ((body: Record<string, unknown>) => Record<string, unknown>) | undefined;
     signWith?: CryptoKey | undefined;
+    /** False: a refresh keeps the refresh token and sends none back. Default true. */
+    rotate?: boolean | undefined;
+    /** Awaited by each refresh before it is answered (after it is counted). */
+    holdRefresh?: Promise<void> | undefined;
+    /** Answers each refresh before the provider reads it (an outage): nothing is spent. */
+    refreshDown?: (() => Response) | undefined;
+    /**
+     * Replaces the answer to a refresh the provider has done (a rotated
+     * refresh token is spent by then): a changed body, or a whole `Response`
+     * (an answer lost on the way back).
+     */
+    refreshResponse?:
+      ((body: Record<string, unknown>) => Record<string, unknown> | Response) | undefined;
   } = {};
+
+  /** The refresh tokens the provider accepts, to the subject each was issued to. */
+  const grants = new Map<string, string>();
+  /** Refresh tokens spent by a rotation, to their subject: presenting one again revokes the subject's. */
+  const spent = new Map<string, string>();
+  /** Every refresh request, with the refresh token it presented, in arrival order. */
+  const refreshes: string[] = [];
+  let rotations = 0;
 
   const requests: Array<{ method: string; url: string }> = [];
 
@@ -156,8 +185,71 @@ export async function fixtureIdp(options: FixtureOptions) {
     );
   }
 
+  /** Withdraws every refresh token of `subject`, as a person revoking the app at the provider. */
+  function revoke(subject: string): void {
+    for (const [token, owner] of grants) if (owner === subject) grants.delete(token);
+  }
+
+  function clientRefused(request: Request, form: URLSearchParams): Response | null {
+    if (clientSecret !== null) {
+      const expected = `Basic ${btoa(`${clientId}:${clientSecret}`)}`;
+
+      return request.headers.get('authorization') === expected
+        ? null
+        : json({ error: 'invalid_client' }, 401);
+    }
+
+    return form.get('client_id') === clientId ? null : json({ error: 'invalid_client' }, 401);
+  }
+
+  async function refresh(request: Request, form: URLSearchParams): Promise<Response> {
+    const presented = form.get('refresh_token') ?? '';
+
+    refreshes.push(presented);
+
+    if (tweaks.holdRefresh) await tweaks.holdRefresh;
+    if (tweaks.refreshDown) return tweaks.refreshDown();
+
+    const client = clientRefused(request, form);
+
+    if (client) return client;
+
+    const subject = grants.get(presented);
+
+    if (subject === undefined) {
+      const reused = spent.get(presented);
+
+      if (reused !== undefined) revoke(reused);
+
+      return json({ error: 'invalid_grant' }, 400);
+    }
+
+    const n = ++rotations;
+    const rotate = tweaks.rotate ?? true;
+
+    const body: Record<string, unknown> = {
+      access_token: `access-${subject}-r${n}`,
+      token_type: 'Bearer',
+      expires_in: 3600,
+    };
+
+    if (rotate) {
+      grants.delete(presented);
+      spent.set(presented, subject);
+      grants.set(`refresh-${subject}-r${n}`, subject);
+      body['refresh_token'] = `refresh-${subject}-r${n}`;
+    }
+
+    const answer = tweaks.refreshResponse ? tweaks.refreshResponse(body) : body;
+
+    return answer instanceof Response ? answer : json(answer);
+  }
+
   async function token(request: Request): Promise<Response> {
     const form = new URLSearchParams(await request.text());
+
+    if (form.get('grant_type') === 'refresh_token') return refresh(request, form);
+
     const code = form.get('code') ?? '';
     const pending = codes.get(code);
 
@@ -171,14 +263,11 @@ export async function fixtureIdp(options: FixtureOptions) {
     if (codeChallenge(form.get('code_verifier') ?? '') !== pending.challenge)
       return json({ error: 'invalid_grant' }, 400);
 
-    if (clientSecret !== null) {
-      const expected = `Basic ${btoa(`${clientId}:${clientSecret}`)}`;
+    const client = clientRefused(request, form);
 
-      if (request.headers.get('authorization') !== expected)
-        return json({ error: 'invalid_client' }, 401);
-    } else if (form.get('client_id') !== clientId) {
-      return json({ error: 'invalid_client' }, 401);
-    }
+    if (client) return client;
+
+    grants.set(`refresh-${pending.subject}`, pending.subject);
 
     const body: Record<string, unknown> = {
       access_token: `access-${pending.subject}`,
@@ -247,6 +336,9 @@ export async function fixtureIdp(options: FixtureOptions) {
     users,
     tweaks,
     requests,
+    grants,
+    refreshes,
+    revoke,
     fetch,
     approve,
     /** Adds or changes a person at the provider. */

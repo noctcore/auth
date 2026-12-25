@@ -44,6 +44,7 @@ import { deviceApp } from '../device-code/setup';
 import { meta } from '../flows/setup';
 import { invitationApp, SCOPE as INVITE_SCOPE } from '../invitations/setup';
 import { acting, membershipApp } from '../membership/setup';
+import { refreshApp } from '../oauth/refresh-setup';
 import { oauthApp } from '../oauth/setup';
 import { hasLocalFilesAndSockets } from '../runtimes/runtime';
 import { twoFactorApp } from '../two-factor/setup';
@@ -102,6 +103,7 @@ const RULES = {
     unlink: guarded,
     accounts: allowed('lists the links only, without tokens'),
     providerTokens: guarded,
+    refreshProviderTokens: guarded,
     stateCookieName: noSession,
   },
   twoFactor: {
@@ -454,6 +456,19 @@ const CASES: Readonly<Record<string, () => Promise<Case>>> = {
       session: user.session,
       disable: () => stateOnly(t, user.userId),
       call: () => t.auth.oauth.providerTokens({ session: user.session, provider: 'acme' }),
+    };
+  },
+  'oauth.refreshProviderTokens': async () => {
+    const t = await refreshApp();
+    const user = await t.providerUser();
+
+    // Inside the skew, so the call refreshes and stores the rotated tokens.
+    t.ageTokens();
+
+    return {
+      session: user.session,
+      disable: () => stateOnly(t, user.userId),
+      call: () => t.auth.oauth.refreshProviderTokens({ session: user.session, provider: 'acme' }),
     };
   },
   'twoFactor.enroll': async () => {
