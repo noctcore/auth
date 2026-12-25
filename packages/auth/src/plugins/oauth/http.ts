@@ -12,10 +12,13 @@
  *   provider cannot make the server buffer an unbounded body;
  * - only a 200 with a JSON object counts (a JSON array for `getJsonList`,
  *   such as GitHub's list of addresses); anything else throws an
- *   `OAuthError` whose reason names the status, never the body.
+ *   `OAuthError` whose reason names the status, never the body. A token
+ *   request (`postForm`) refused with a 400 or 401 also carries the answer's
+ *   RFC 6749 `error` code, only when it is one the RFC defines
+ *   (`tokenError`).
  */
 import { isAllowedUrlString } from './base-url';
-import { OAuthError } from './errors';
+import { OAuthError, tokenErrorOf } from './errors';
 
 export interface OAuthHttp {
   /** GET, expecting a JSON object. */
@@ -25,7 +28,11 @@ export interface OAuthHttp {
   ): Promise<Record<string, unknown>>;
   /** GET, expecting a JSON array (a provider API that answers with a list). */
   getJsonList(url: string, headers?: Readonly<Record<string, string>>): Promise<unknown[]>;
-  /** POST of a form, expecting a JSON object. */
+  /**
+   * POST of a form (a token request), expecting a JSON object. A 400 or 401
+   * throws an `OAuthError` carrying the answer's RFC 6749 `error` code in
+   * `tokenError`, when it is one the RFC defines.
+   */
   postForm(
     url: string,
     form: URLSearchParams,
@@ -99,7 +106,35 @@ function asList(value: unknown): unknown[] {
 export function createHttp(settings: HttpSettings): OAuthHttp {
   const loopbackOrigins = settings.loopbackOrigins ?? new Set<string>();
 
-  const send = async (url: string, init: RequestInit): Promise<unknown> => {
+  /**
+   * The error for an answer other than a 200. A token request's 400 or 401
+   * is read (within the same cap) for its RFC 6749 `error` code; any other
+   * body is dropped unread.
+   */
+  const refusal = async (response: Response, readsTokenError: boolean): Promise<OAuthError> => {
+    const reason = `status_${response.status}`;
+
+    if (!readsTokenError || (response.status !== 400 && response.status !== 401)) {
+      await response.body?.cancel();
+
+      return new OAuthError(reason);
+    }
+
+    try {
+      return new OAuthError(
+        reason,
+        tokenErrorOf(JSON.parse(await readCapped(response, settings.maxResponseBytes))),
+      );
+    } catch {
+      return new OAuthError(reason);
+    }
+  };
+
+  const send = async (
+    url: string,
+    init: RequestInit,
+    readsTokenError = false,
+  ): Promise<unknown> => {
     if (!isAllowedUrlString(url, loopbackOrigins)) throw new OAuthError('not_https');
 
     let response: Response;
@@ -114,11 +149,7 @@ export function createHttp(settings: HttpSettings): OAuthHttp {
       throw new OAuthError('unreachable');
     }
 
-    if (response.status !== 200) {
-      await response.body?.cancel();
-
-      throw new OAuthError(`status_${response.status}`);
-    }
+    if (response.status !== 200) throw await refusal(response, readsTokenError);
 
     return parseJson(await readCapped(response, settings.maxResponseBytes));
   };
@@ -131,15 +162,19 @@ export function createHttp(settings: HttpSettings): OAuthHttp {
     getJsonList: async (url, headers = {}) => asList(await get(url, headers)),
     postForm: async (url, form, headers = {}) =>
       asObject(
-        await send(url, {
-          method: 'POST',
-          body: form.toString(),
-          headers: {
-            accept: 'application/json',
-            'content-type': 'application/x-www-form-urlencoded',
-            ...headers,
+        await send(
+          url,
+          {
+            method: 'POST',
+            body: form.toString(),
+            headers: {
+              accept: 'application/json',
+              'content-type': 'application/x-www-form-urlencoded',
+              ...headers,
+            },
           },
-        }),
+          true,
+        ),
       ),
   };
 }
