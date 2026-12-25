@@ -136,7 +136,7 @@ OAuthCapableAuth [interface]<A = Record<string, never>>
     readonly oauth?: unknown
     readonly requireFreshAuth: (session: StoredSession<A>) => AuthResult<void>
 OAuthError [class]
-    (new) (reason: string, tokenError?: TokenErrorCode | null): OAuthError
+    (new) (reason: string, tokenError?: TokenErrorCode | null, options?: ErrorOptions): OAuthError
     cause?: unknown
     message: string
     readonly name = "OAuthError"
