@@ -283,6 +283,16 @@ describe('the permanent tier outside a sign-in', () => {
     );
   });
 
+  it('leaves the store alone on sign-up while the tier is off', async () => {
+    const t = new Throttle(counters, clock);
+
+    await counters.set(counterKeys.permanent(victim), 1, LOCKOUT_EXPIRES_AT - clock.now());
+
+    await t.addressSignedUp(victim);
+
+    expect(await counters.get(counterKeys.permanent(victim))).not.toBeNull();
+  });
+
   it('drops the marker an address took before it had an account, on sign-up', async () => {
     const t = new Throttle(counters, clock, { permanent: { afterLocks: 1 } });
 
