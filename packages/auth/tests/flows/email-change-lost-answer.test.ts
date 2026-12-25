@@ -259,4 +259,51 @@ describe('an email change whose address write throws', () => {
       context: { userId: session.userId, error: 'sessions down' },
     });
   });
+
+  it('hands the revert mail over before the sessions end, while the revocation hangs', async () => {
+    const t = setup();
+    const { session, code } = await pendingChange(t);
+
+    vi.spyOn(t.stores.users, 'changeEmail').mockRejectedValueOnce(new Error('store down'));
+    t.stores.sessions.bumpEpoch = () => new Promise<never>(() => undefined);
+
+    void t.auth.confirmEmailChangeCode({ session, code, meta: meta() });
+    await settled();
+
+    expect(t.mailer.last('email-changed')).toMatchObject({ to: OLD, uncertain: true });
+  });
+
+  it('does not settle the confirm before the unconfirmed audit row is written', async () => {
+    const t = setup();
+    const { session, code } = await pendingChange(t);
+    const read = vi.spyOn(t.stores.users, 'findById');
+    const emit = t.audit.emit.bind(t.audit);
+    let release = (): void => undefined;
+
+    t.audit.emit = (event, about) =>
+      event.type === 'email.change_failed'
+        ? new Promise<void>((resolve) => {
+            release = () => resolve(emit(event, about));
+          })
+        : emit(event, about);
+
+    commitThenThrow(t, () => read.mockRejectedValueOnce(new Error('read failed')));
+
+    let settledConfirm = false;
+
+    const confirm = t.auth
+      .confirmEmailChangeCode({ session, code, meta: meta() })
+      .finally(() => (settledConfirm = true));
+
+    await settled();
+
+    // The sessions are gone while the row is still being written, and the confirm waits for it.
+    expect(await t.stores.sessions.listByUser(session.userId)).toEqual([]);
+    expect(settledConfirm).toBe(false);
+
+    release();
+
+    await expect(confirm).rejects.toThrow('connection lost after commit');
+    expect(t.audit.types()).toContain('email.change_failed');
+  });
 });
