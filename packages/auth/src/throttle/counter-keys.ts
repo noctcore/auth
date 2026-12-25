@@ -69,6 +69,12 @@ export const counterKeys = {
    * waits its turn. Hashed, so the counter store never holds a user id.
    */
   emailChange: (userId: string) => `emc:${sha256Hex(`email-change:${userId}`)}`,
+  /**
+   * Present while one refresh of a linked provider account's tokens runs:
+   * every other refresh of that account waits for it. `account` is the OAuth
+   * plugin's keyed hash of the provider and subject, so no subject is a key.
+   */
+  providerRefresh: (account: string) => `oref:${account}`,
   /** The scope of a second factor's lock, tier and attempts: never an account's own keys. */
   factor: (account: string) => `2fa:${account}`,
 } as const;
