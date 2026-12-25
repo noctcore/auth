@@ -221,8 +221,10 @@ describe('route()', () => {
     vi.spyOn(stores.sessions, 'delete').mockRejectedValue(new Error('down'));
     vi.spyOn(stores.sessions, 'bumpEpoch').mockRejectedValue(new Error('down'));
 
+    let signOut: unknown;
+
     const failing = next.route(async (_request, ctx) => {
-      await ctx.signOut().catch(() => {});
+      signOut = await ctx.signOut().catch((error: unknown) => error);
 
       throw new Error('the handler failed');
     });
@@ -230,6 +232,9 @@ describe('route()', () => {
     await expect(
       browser.fetch(failing, 'POST', { 'x-csrf-token': browser.cookie('csrf') ?? '' }),
     ).rejects.toThrow('the handler failed');
+
+    // The sign-out did fail first, with the store's error.
+    expect(signOut).toMatchObject({ message: 'down' });
   });
 
   it('passes a handler error that is not a failed sign-out through', async () => {
