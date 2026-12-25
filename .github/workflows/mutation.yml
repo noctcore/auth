@@ -2,9 +2,8 @@ name: mutation
 
 # Mutation testing for the core (packages/auth/stryker.config.mjs) and the
 # Next.js adapter (packages/auth-nextjs/stryker.config.mjs). The core alone has
-# about 7800 mutants, which a 4 vCPU runner works through at roughly 4 a second,
-# so it runs as five shards in parallel (one job each) next to the adapter.
-# Too long for every push, so it runs weekly and on demand.
+# over 9000 mutants, so it runs as ten shards in parallel (one job each) next
+# to the adapter. Too long for every push, so it runs weekly and on demand.
 #
 # A shard sees only part of the mutants, so its own score means little: the
 # configs switch their `break` threshold off when MUTATION_SHARD is set, and the
@@ -34,35 +33,56 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Shard sizes (mutants): two-factor, invitations and membership 1949;
-          # oauth 1862; throttle 507; device code and api keys 1662; the rest of
-          # the core 1816; the adapter 538. The last core shard is a catch-all:
-          # it mutates the config's whole `mutate` list minus the globs of the
-          # other core shards (`exclude`), so a new directory lands there
-          # without a workflow change. Add a glob to `exclude` only when a new
-          # shard takes it over. The score job also checks that every file the
-          # config mutates is in exactly one report.
-          - name: core, two-factor and teams
+          # A shard's time goes mostly into its static mutants (module level code:
+          # each one reruns the whole related suite), so shards are cut by those,
+          # not by mutant count, to stay well under the job timeout. The last core
+          # shard is a catch-all: it mutates the config's whole `mutate` list minus
+          # the globs of the other core shards (`exclude`), so a new directory
+          # lands there without a workflow change. Add a glob to `exclude` only
+          # when a shard takes it over. A new shard also goes into the score job's
+          # list, which checks that every file the config mutates is in exactly one
+          # report.
+          - name: core, two-factor
             id: core-a
             package: auth
-            mutate: 'src/plugins/two-factor/**/*.ts,src/plugins/invitations/**/*.ts,src/plugins/membership/**/*.ts'
+            mutate: 'src/plugins/two-factor/**/*.ts'
+          - name: core, invitations and membership
+            id: core-h
+            package: auth
+            mutate: 'src/plugins/invitations/**/*.ts,src/plugins/membership/**/*.ts'
           - name: core, oauth
             id: core-b
             package: auth
             mutate: 'src/plugins/oauth/**/*.ts'
-          - name: core, throttle
+          - name: core, throttle counters
             id: core-c
             package: auth
-            mutate: 'src/throttle/**/*.ts'
+            mutate: 'src/throttle/throttle.ts'
+          - name: core, throttle rules and keys
+            id: core-g
+            package: auth
+            mutate: 'src/throttle/**/*.ts,!src/throttle/throttle.ts'
           - name: core, device code and api keys
             id: core-e
             package: auth
             mutate: 'src/plugins/device-code/**/*.ts,src/plugins/api-keys/**/*.ts'
+          - name: core, sessions
+            id: core-s
+            package: auth
+            mutate: 'src/session/**/*.ts'
+          - name: core, email change and one-time tokens
+            id: core-m
+            package: auth
+            mutate: 'src/flows/email-change.ts,src/tokens/**/*.ts'
+          - name: core, email domains, addresses and background tasks
+            id: core-n
+            package: auth
+            mutate: 'src/shared/email-domains.ts,src/shared/ip-canonical.ts,src/core/background.ts'
           - name: core, everything else
             id: core-d
             package: auth
             mutate: ''
-            exclude: 'src/plugins/two-factor/**/*.ts,src/plugins/invitations/**/*.ts,src/plugins/membership/**/*.ts,src/plugins/oauth/**/*.ts,src/throttle/**/*.ts,src/plugins/device-code/**/*.ts,src/plugins/api-keys/**/*.ts'
+            exclude: 'src/plugins/two-factor/**/*.ts,src/plugins/invitations/**/*.ts,src/plugins/membership/**/*.ts,src/plugins/oauth/**/*.ts,src/throttle/**/*.ts,src/plugins/device-code/**/*.ts,src/plugins/api-keys/**/*.ts,src/session/**/*.ts,src/flows/email-change.ts,src/tokens/**/*.ts,src/shared/email-domains.ts,src/shared/ip-canonical.ts,src/core/background.ts'
           - name: adapter, auth-nextjs
             id: nextjs
             package: auth-nextjs
@@ -150,7 +170,10 @@ jobs:
           import { resolve } from 'node:path';
 
           const packages = {
-            auth: ['core-a', 'core-b', 'core-c', 'core-e', 'core-d'],
+            auth: [
+              'core-a', 'core-h', 'core-b', 'core-c', 'core-g',
+              'core-e', 'core-s', 'core-m', 'core-n', 'core-d',
+            ],
             'auth-nextjs': ['nextjs'],
           };
           // Files the config matches but Stryker lists in no report because they
