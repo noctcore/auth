@@ -34,7 +34,6 @@
 // Learn: Enumeration (/auth/learn/enumeration/)
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { describe, expect, expectTypeOf, it } from 'vitest';
 
 import {
@@ -47,13 +46,14 @@ import {
   type ResultMessages,
 } from '../../src';
 import { externalReason } from '../../src/shared/errors';
+import { PACKAGE_DIR } from './package-dir';
 import type { PurposeWorld } from './purpose-world';
 import { EMAIL, meta, PASSWORD, registered, settled, setup } from './support';
 import type { MembershipApp } from '../membership/setup';
 import { hasLocalFilesAndSockets } from '../runtimes/runtime';
 
-const SRC = fileURLToPath(new URL('../../src/', import.meta.url));
-const HERE = fileURLToPath(new URL('.', import.meta.url));
+const SRC = join(PACKAGE_DIR, 'src');
+const HERE = join(PACKAGE_DIR, 'tests/attacks');
 
 // The flow result types, walked ------------------------------------------------
 
