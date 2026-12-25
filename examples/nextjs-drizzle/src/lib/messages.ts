@@ -43,6 +43,7 @@ export const MESSAGES: Readonly<Record<AuthErrorCode | AdapterCode, string>> = {
   oauth_link_required:
     'An account with this address exists. Sign in with your password, then link GitHub from your account.',
   oauth_account_in_use: 'That GitHub account is already linked to another user.',
+  oauth_reconnect_required: 'Your connection to GitHub has expired. Sign in with GitHub again.',
   last_sign_in_method: 'Keep at least one way to sign in before removing this one.',
   internal: 'Something went wrong on our side. Try again in a moment.',
 };
