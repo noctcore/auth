@@ -19,8 +19,9 @@
 //   stored, never calling the provider itself; the rotated refresh token is
 //   written before the access token is returned, over a re-read row only;
 //   only a revoked grant drops the kept tokens, any other failure keeps them;
-//   the log line and the audit row carry the provider, the user id and a
-//   fixed reason), throttle/throttle.ts (`claimProviderRefresh`),
+//   the audit row carries the provider, the user id and a fixed reason, and
+//   the log line a reason and the error's class name, never its message),
+//   throttle/throttle.ts (`claimProviderRefresh`),
 //   plugins/oauth/token.ts (`invalid_grant` is the only revoked answer, with
 //   a provider's own code in a 200 where it names one).
 // Learn: Account linking (/auth/learn/account-linking/)
