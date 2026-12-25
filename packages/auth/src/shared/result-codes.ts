@@ -57,6 +57,7 @@ const REQUEST_EMAIL_CHANGE = 'requestEmailChange';
 const DEVICE_APPROVE = 'deviceCode.approve';
 const REQUEST_PASSWORD_RESET = 'requestPasswordReset';
 const OAUTH_AUTHORIZE_LINK = 'oauth.authorizeLink';
+const OAUTH_REFRESH_PROVIDER_TOKENS = 'oauth.refreshProviderTokens';
 const API_KEYS_AUTHORIZE_CREATION = 'apiKeys.authorizeCreation';
 const REQUEST_DELETION = 'accounts.requestDeletion';
 
@@ -301,9 +302,22 @@ export const RESULT_CODES = Object.freeze({
   oauth_failed: {
     meaning:
       "The OAuth plugin: the sign-in through the provider failed (state missing, wrong, spent or expired, a provider error, a token that did not check out). One code for every cause; the provider's own error text never reaches it.",
-    flows: ['oauth.authorize', OAUTH_AUTHORIZE_LINK, OAUTH_CALLBACK, 'oauth.providerTokens'],
+    flows: [
+      'oauth.authorize',
+      OAUTH_AUTHORIZE_LINK,
+      OAUTH_CALLBACK,
+      'oauth.providerTokens',
+      OAUTH_REFRESH_PROVIDER_TOKENS,
+    ],
     message: 'Signing in with this provider did not work. Try again.',
     enumerationSafe: true,
+  },
+  oauth_reconnect_required: {
+    meaning:
+      'The OAuth plugin: the linked provider account has no access token the app can use or refresh: the provider revoked the grant, the plugin keeps no tokens or no refresh token for the account, or the provider has no `refresh`. The link stays; have the user sign in through the provider again (`oauth.authorize`), which stores new tokens.',
+    flows: [OAUTH_REFRESH_PROVIDER_TOKENS],
+    message: 'Your connection to this provider has expired. Sign in with it again to continue.',
+    enumerationSafe: false,
   },
   oauth_link_required: {
     meaning:

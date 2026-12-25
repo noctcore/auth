@@ -22,6 +22,10 @@
  *   `loginChallenge` hooks, so the two-factor plugin still asks for a factor.
  * - Discovery, keys and the token endpoint go through one HTTP client: HTTPS
  *   only, a timeout, a response size cap, no redirects.
+ * - With `tokens: { cipher }`, `refreshProviderTokens` refreshes a linked
+ *   account's tokens one call at a time per account (a claim in the counter
+ *   store, shared across processes) and stores a rotated refresh token
+ *   before it answers; only a revoked grant drops the kept tokens.
  *
  * ```ts
  * const auth = createAuth({
@@ -62,6 +66,7 @@ import {
 } from './linking';
 import { resolveSettings, type OAuthOptions } from './options';
 import type { ProviderTokens } from './provider';
+import { refreshProviderTokens, type ProviderAccessToken } from './refresh';
 import type { Context, Runtime } from './runtime';
 import { stateCookieName } from './state';
 import type { SecuringReason } from '../../core/hooks';
@@ -75,7 +80,8 @@ export { discord } from './discord';
 export type { DiscordProviderOptions } from './discord';
 export { entraId, ENTRA_AUTHORITY } from './entra-id';
 export type { EntraIdProviderOptions } from './entra-id';
-export { OAuthError } from './errors';
+export { OAuthError, TOKEN_ERROR_CODES } from './errors';
+export type { TokenErrorCode } from './errors';
 export { github } from './github';
 export type { GitHubProviderOptions } from './github';
 export { google, GOOGLE_ISSUER } from './google';
@@ -95,10 +101,13 @@ export type {
   ProviderContext,
   ProviderIdentity,
   ProviderTokens,
+  RefreshInput,
 } from './provider';
+export { REFRESH_SKEW_MS } from './refresh';
+export type { ProviderAccessToken } from './refresh';
 export { OAUTH_STATE_PURPOSE } from './runtime';
-export { codeChallenge, exchangeCode } from './token';
-export type { ExchangeCodeInput, ExchangedTokens } from './token';
+export { codeChallenge, exchangeCode, refreshTokens } from './token';
+export type { ExchangeCodeInput, ExchangedTokens, RefreshTokensInput } from './token';
 export type {
   ProviderAccountStore,
   StoredProviderAccount,
@@ -127,6 +136,16 @@ export interface OAuthFlows<A = Record<string, never>> {
   readonly providerTokens: (
     input: ProviderTokensInput<A>,
   ) => Promise<AuthResult<ProviderTokens | null>>;
+  /**
+   * A usable access token for the signed-in user's linked account: the kept
+   * one while it has more than a minute left, else a new one from the
+   * provider, stored (with a rotated refresh token) before it is returned.
+   * One refresh per account at a time, across processes sharing the counter
+   * store. Needs `tokens: { cipher }`.
+   */
+  readonly refreshProviderTokens: (
+    input: ProviderTokensInput<A>,
+  ) => Promise<AuthResult<ProviderAccessToken>>;
   /** The state cookie's name, for an app that reads cookies itself. */
   readonly stateCookieName: () => string;
 }
@@ -147,6 +166,7 @@ const OAUTH_FLOW_METHODS = [
   'unlink',
   'accounts',
   'providerTokens',
+  'refreshProviderTokens',
   'stateCookieName',
 ] as const;
 
@@ -223,6 +243,7 @@ export function oauth<A = Record<string, never>>(options: OAuthOptions) {
         unlink: (input) => unlink(r, input),
         accounts: (session) => accounts(r, session),
         providerTokens: (input) => providerTokens(r, input),
+        refreshProviderTokens: (input) => refreshProviderTokens(r, input),
         stateCookieName: () => stateCookieName(r.core.cookie),
       };
     },
