@@ -17,6 +17,7 @@ import { oauthApp, type OAuthAppOptions } from './setup';
 export { meta } from './setup';
 
 type Session = StoredSession<Record<string, never>>;
+type Config = AuthConfig<AuthUser, Record<string, never>, readonly AuthPlugin[]>;
 
 const KEY = Buffer.from(new Uint8Array(32).map((_, i) => (i * 53 + 7) % 256)).toString('base64');
 
@@ -109,9 +110,9 @@ export async function refreshApp(options: OAuthAppOptions = {}) {
 
   /**
    * Another auth instance over the same stores, the same key and the same
-   * cipher key: another process of the app.
+   * cipher key: another process of the app, logging to `logger` when given.
    */
-  function otherProcess(plugin: Partial<OAuthOptions> = {}) {
+  function otherProcess(plugin: Partial<OAuthOptions> = {}, logger?: Config['logger']) {
     const other = createAuth({
       stores: app.stores,
       password: { hasher: plainHasher(), breachCheck: false },
@@ -125,6 +126,7 @@ export async function refreshApp(options: OAuthAppOptions = {}) {
       mailer: recordingMailer(),
       audit: recordingAudit(),
       clock: app.clock,
+      ...(logger ? { logger } : {}),
       plugins: [
         oauth({
           store: app.store,
@@ -142,7 +144,7 @@ export async function refreshApp(options: OAuthAppOptions = {}) {
           ...plugin,
         }),
       ],
-    } as AuthConfig<AuthUser, Record<string, never>, readonly AuthPlugin[]>);
+    } as Config);
 
     const flows = oauthFlows(other);
 
