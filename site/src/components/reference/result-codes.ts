@@ -181,10 +181,10 @@ export const troubleshooting = {
   },
   oauth_failed: {
     reasons:
-      '`state_cookie_missing`, `state_mismatch`, `state_unknown`, `state_expired`, `state_consumed`, `code_missing`, `provider_error`, `provider_unavailable`, `provider_mismatch`, `unknown_provider`, `exchange_failed`, `token_unreadable`, `identity_invalid`, `issuer_mismatch`, `issuer_changed`, `provider_email_missing`, `provider_email_unverified`, `authorization_url_<problem>`, `link_removed`, `user_missing`, `internal_error`',
+      '`state_cookie_missing`, `state_mismatch`, `state_unknown`, `state_expired`, `state_consumed`, `code_missing`, `provider_error`, `provider_unavailable`, `provider_mismatch`, `unknown_provider`, `exchange_failed`, `token_unreadable`, `identity_invalid`, `issuer_mismatch`, `issuer_changed`, `provider_email_missing`, `provider_email_unverified`, `authorization_url_<problem>`, `link_removed`, `user_missing`, `internal_error`, `refresh_failed`, `concurrent_refresh_failed`',
     cause:
-      'The provider sign-in failed; the state, the provider answer or the ID token did not check out.',
-    fix: 'Start the flow again on the same host and browser; see [OAuth state is missing or does not match](#oauth-state).',
+      'The provider sign-in failed; the state, the provider answer or the ID token did not check out. From `refreshProviderTokens`: the provider did not answer the refresh with usable tokens (`refresh_failed`), or the refresh this call waited for stored none (`concurrent_refresh_failed`); the kept tokens stay.',
+    fix: 'Start the flow again on the same host and browser; see [OAuth state is missing or does not match](#oauth-state). A failed refresh can be tried again later.',
   },
   oauth_link_required: {
     reasons:
@@ -192,6 +192,12 @@ export const troubleshooting = {
     cause:
       'An account with the provider address exists, and the linking rules do not let this sign-in attach to it.',
     fix: 'Ask the user to sign in with their own method, then link the provider from the account settings.',
+  },
+  oauth_reconnect_required: {
+    reasons: '`no_tokens`, `no_refresh_token`, `refresh_unsupported`, `grant_revoked`',
+    cause:
+      'The linked provider account has no access token the app can use or refresh: the provider revoked the grant, the plugin keeps no tokens or no refresh token for it, or the provider has no `refresh`. The link stays.',
+    fix: 'Have the user sign in through the provider again (`oauth.authorize`); that sign-in stores new tokens.',
   },
   oauth_account_in_use: {
     reasons: '`subject_linked_elsewhere`, `provider_already_linked`, `link_conflict`',

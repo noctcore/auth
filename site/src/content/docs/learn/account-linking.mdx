@@ -34,6 +34,7 @@ Signing in through Google, GitHub or a company's identity provider adds a second
 - **A stolen code, a forged token, a wrong destination.** An authorization code leaks from a log, an ID token minted for another app is replayed, a `redirect_uri` built from a forged `Host` header sends the code elsewhere, or the return path after sign-in points at a look-alike site.
 - **A link that outlives the recovery.** An intruder who holds the account for a while links their own provider account from inside it. The owner takes the account back through a password reset or by reverting an email change, and the intruder signs in through the provider again.
 - **No way back in.** An account made through a provider has no password; unlinking its only provider locks it out for good.
+- **A lost refresh token.** Many providers rotate the refresh token on each use and revoke the whole grant when a spent one comes back. Two refreshes of one account at once send the same token twice, and the link needs a sign-in again; an outage read as a revoked grant throws away a token that still works.
 
 ## The rule
 
@@ -112,6 +113,16 @@ When the owner gets a `provider-linked` mail for a link they did not make, someo
 
 Support can do the same for a user: `store.unlinkAll(userId)` removes every link of the account, and serves the owner as well as account deletion.
 
+### Refreshing kept tokens, one at a time
+
+With `tokens: { cipher }`, `refreshProviderTokens` answers the kept access token while it has more than 60 seconds left, and otherwise refreshes it with the kept refresh token.
+
+**One refresh per account.** A refresh first takes a claim in the counter store, keyed on the provider account. A second call for the same account, in the same process or in another one on the same counter store, never calls the provider: it waits for the claim to go, then answers with what the first call stored. The claim lasts twice the HTTP timeout plus 10 seconds, so a process that dies holding it holds up that account no longer. The rotated refresh token is stored before the access token is returned, and a provider that does not rotate keeps the one it had ([A231](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A231-losing-a-rotated-refresh-token.test.ts)).
+
+**An outage keeps the tokens.** Only a revoked grant (`invalid_grant`, or a code the provider names, such as GitHub's `bad_refresh_token`) drops the kept tokens. The link stays, the call answers `oauth_reconnect_required`, and the next sign-in through the provider stores new tokens. A timeout, a server error or a refused client answers `oauth_failed` and keeps them. Log lines and audit rows name the provider, the user and a reason, never a token.
+
+**Only your own link.** The session is read live first, and the link is looked up among that user's own links by its exact provider id. A session object carrying another user's id, one already signed out, or the session of a user without that link refreshes nothing ([A232](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A232-refreshing-another-users-provider-link.test.ts)).
+
 ### An account keeps a way in
 
 `unlink` needs fresh authentication. For an account without a password, the store removes a provider only while the account keeps another one, decided and written in one atomic step, so two unlinks at once cannot both pass ([A137](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A137-unlinking-the-last-sign-in-method.test.ts)).
@@ -129,6 +140,10 @@ The plugin's defaults written out. How to wire it, routes included: [Generic OID
 **Remove an account whose link failed.** A sign-up creates the account, marks it verified and runs your `afterRegister` hooks before it writes the link. If the link then fails (the subject linked by a concurrent flow, a store error), an ordinary verified account without a password stays behind, and its owner gets in through a password reset. The user store has no delete, so the plugin does not remove it. The same is left when the store's `create` throws after it wrote the account (a dropped connection): unlike a sign-up with a password, the OAuth sign-up does not read the address back, because an account without a password carries nothing of this sign-up's own, and a passwordless account with no link may as well be another sign-up's, so it rejects and links nothing.
 
 **Keep provider tokens unless asked.** Access and refresh tokens are dropped by default. With `tokens: { cipher }` they are kept encrypted, bound to the user, the provider, the subject and the field, inside the plaintext as well as in the cipher's context, so a ciphertext moved to another row, field or table does not open, even with a cipher that binds only the user id. The shipped `aesGcmCipher` (`@noctcore/auth/cipher`) binds every one of those fields as associated data as well.
+
+**Recover a rotation whose answer was lost.** When the provider rotated the refresh token and its answer never arrived, the kept refresh token is spent. The next refresh finds the grant revoked, and the user signs in through the provider again.
+
+**Share one refresh between processes on separate counter stores, or past a stalled holder.** The claim lives in the counter store, so processes that do not share one can refresh the same account at once. A holder that stalls longer than its claim lasts (a paused process) lets another call take the claim and send the same refresh token.
 
 ## Attack tests
 
@@ -159,6 +174,8 @@ The plugin's defaults written out. How to wire it, routes included: [Generic OID
 | [A201](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A201-downgrading-a-provider-base-url-to-plain-http.test.ts) | Downgrading a built-in provider's base URL to plain http | `plugins/oauth/base-url.ts`, `plugins/oauth/http.ts`, `plugins/oauth/runtime.ts` |
 | [A202](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A202-crossing-issuers-through-a-provider-base-url.test.ts) | Crossing issuers through a built-in provider's base URL | `plugins/oauth/github.ts`, `plugins/oauth/google.ts`, `plugins/oauth/linking.ts` |
 | [A219](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A219-crossing-tenants-at-microsoft-entra-id.test.ts) | Crossing tenants at Microsoft Entra ID | `plugins/oauth/entra-id.ts`, `plugins/oauth/linking.ts` |
+| [A231](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A231-losing-a-rotated-refresh-token.test.ts) | Losing a rotated refresh token to a concurrent refresh or an outage | `plugins/oauth/refresh.ts`, `throttle/throttle.ts`, `plugins/oauth/token.ts` |
+| [A232](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A232-refreshing-another-users-provider-link.test.ts) | Refreshing another user's provider link through a session | `plugins/oauth/refresh.ts`, `plugins/oauth/linking.ts`, `core/auth-core.ts` |
 
 </div>
 
