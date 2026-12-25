@@ -5,7 +5,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { AuthConfigError } from '../../src';
-import type { OAuthProvider } from '../../src/plugins/oauth';
+import { OAuthError, type OAuthProvider, type ProviderTokens } from '../../src/plugins/oauth';
 import {
   CLAIM_MS,
   meta,
@@ -247,13 +247,103 @@ describe('refreshProviderTokens: a provider that cannot answer', () => {
 
     expect(warn).toHaveBeenCalledWith(
       'oauth: a provider token refresh failed; the kept tokens stay',
-      { provider: 'acme', userId: session.userId, error: 'status_503' },
+      { provider: 'acme', userId: session.userId, reason: 'status_503', error: 'OAuthError' },
     );
 
     const written = JSON.stringify([warn.mock.calls, app.audit.events]);
 
     expect(written).not.toContain('refresh-sub-1');
     expect(written).not.toContain('access-sub-1');
+  });
+
+  /** A process whose `acme` refreshes with `refresh`, the rest as the fixture provider. */
+  function withRefresh(
+    app: RefreshApp,
+    refresh: OAuthProvider['refresh'],
+    logger?: Parameters<RefreshApp['otherProcess']>[1],
+  ) {
+    const { provider } = app;
+
+    return app.otherProcess(
+      {
+        providers: [
+          {
+            id: 'acme',
+            issuer: ISSUER,
+            redirectUri: provider.redirectUri,
+            authorizationUrl: (input, context) => provider.authorizationUrl(input, context),
+            exchange: (input, context) => provider.exchange(input, context),
+            ...(refresh ? { refresh } : {}),
+          } satisfies OAuthProvider,
+        ],
+      },
+      logger,
+    );
+  }
+
+  it.each([
+    [
+      'an error that is not an OAuthError',
+      new TypeError('refresh-sub-1 went wrong'),
+      'refresh_failed',
+      'TypeError',
+    ],
+    [
+      'an OAuthError whose reason is not one',
+      new OAuthError('Bad refresh-sub-1'),
+      'refresh_failed',
+      'OAuthError',
+    ],
+    ['a value that is not an error', 'refresh-sub-1', 'refresh_failed', 'string'],
+  ])(
+    'logs only a fixed reason and the class of %s a provider throws',
+    async (_, thrown, reason, name) => {
+      const warn = vi.fn();
+      const app = await refreshApp();
+      const { session } = await app.providerUser();
+      const before = await app.kept(session);
+
+      const other = withRefresh(app, () => Promise.reject(thrown as Error), {
+        warn,
+        error: vi.fn(),
+      });
+
+      app.ageTokens();
+
+      expect(await other.refreshProviderTokens({ session, provider: 'acme' })).toMatchObject({
+        ok: false,
+        code: 'oauth_failed',
+        reason: 'refresh_failed',
+      });
+
+      expect(warn).toHaveBeenCalledWith(
+        'oauth: a provider token refresh failed; the kept tokens stay',
+        { provider: 'acme', userId: session.userId, reason, error: name },
+      );
+
+      expect(JSON.stringify(warn.mock.calls)).not.toContain('refresh-sub-1');
+      expect(await app.kept(session)).toEqual(before);
+    },
+  );
+
+  it('keeps the tokens when a provider answers a refresh with something that is not tokens', async () => {
+    const app = await refreshApp();
+    const { session } = await app.providerUser();
+    const before = await app.kept(session);
+
+    const other = withRefresh(app, () =>
+      Promise.resolve({ accessToken: '', refreshToken: null } as unknown as ProviderTokens),
+    );
+
+    app.ageTokens();
+
+    expect(await other.refreshProviderTokens({ session, provider: 'acme' })).toMatchObject({
+      ok: false,
+      code: 'oauth_failed',
+      reason: 'refresh_failed',
+    });
+
+    expect(await app.kept(session)).toEqual(before);
   });
 });
 
@@ -558,6 +648,50 @@ describe('refreshProviderTokens: one refresh per account at a time', () => {
     expect(await first).toMatchObject({ ok: true });
   });
 
+  it('answers a waiting call with forbidden when the link went during the refresh it waited for', async () => {
+    const app = await refreshApp();
+    const { session, userId } = await app.providerUser();
+
+    app.ageTokens();
+
+    const release = app.holdRefreshes();
+    const first = refresh(app, session);
+
+    await until(() => app.idp.refreshes.length === 1);
+
+    const second = refresh(app, session);
+
+    await pause(150);
+    await app.store.unlinkAll(userId);
+    release();
+
+    expect(await first).toMatchObject({ code: 'forbidden', reason: 'not_linked' });
+    expect(await second).toMatchObject({ code: 'forbidden', reason: 'not_linked' });
+    expect(app.idp.refreshes).toHaveLength(1);
+  });
+
+  it('answers forbidden for a link removed between its first read and its claim, without a provider call', async () => {
+    const app = await refreshApp();
+    const { session, userId } = await app.providerUser();
+    const increment = app.stores.counters.increment.bind(app.stores.counters);
+
+    app.ageTokens();
+
+    app.stores.counters.increment = async (key, windowMs) => {
+      if (key.startsWith('oref:')) await app.store.unlinkAll(userId);
+
+      return increment(key, windowMs);
+    };
+
+    expect(await refresh(app, session)).toMatchObject({
+      ok: false,
+      code: 'forbidden',
+      reason: 'not_linked',
+    });
+
+    expect(app.idp.refreshes).toEqual([]);
+  });
+
   it('lets go of the claim when the refresh ends, so the next one runs at once', async () => {
     const app = await refreshApp();
     const { session, subject } = await app.providerUser();
@@ -645,6 +779,53 @@ describe('refreshProviderTokens: writes that race it', () => {
 
     expect(await pending).toMatchObject({ ok: true, value: { accessToken: 'access-sub-1-r1' } });
     expect(await app.kept(session)).toEqual(signedIn);
+  });
+
+  it('keeps tokens a sign-in stored during a refresh the provider refused as revoked, and answers with them', async () => {
+    const app = await refreshApp();
+    const { session } = await app.providerUser();
+
+    app.ageTokens();
+    app.idp.tweaks.refreshDown = () => Response.json({ error: 'invalid_grant' }, { status: 400 });
+
+    const release = app.holdRefreshes();
+    const pending = refresh(app, session);
+
+    await until(() => app.idp.refreshes.length === 1);
+    app.idp.tweaks.holdRefresh = undefined;
+    await app.signIn('sub-1');
+
+    const signedIn = await app.kept(session);
+
+    release();
+
+    expect(await pending).toEqual({
+      ok: true,
+      value: {
+        accessToken: signedIn?.accessToken,
+        accessTokenExpiresAt: signedIn?.accessTokenExpiresAt,
+      },
+    });
+
+    expect(await app.kept(session)).toEqual(signedIn);
+  });
+
+  it('writes nothing for a link removed during a refresh the provider refused as revoked', async () => {
+    const app = await refreshApp();
+    const { session, userId } = await app.providerUser();
+
+    app.ageTokens();
+    app.idp.tweaks.refreshDown = () => Response.json({ error: 'invalid_grant' }, { status: 400 });
+
+    const release = app.holdRefreshes();
+    const pending = refresh(app, session);
+
+    await until(() => app.idp.refreshes.length === 1);
+    await app.store.unlinkAll(userId);
+    release();
+
+    expect(await pending).toMatchObject({ ok: false, code: 'forbidden', reason: 'not_linked' });
+    expect(await app.store.find('acme', 'sub-1')).toBeNull();
   });
 
   it('writes nothing for a link removed during the refresh', async () => {
