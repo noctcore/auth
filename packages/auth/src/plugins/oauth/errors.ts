@@ -12,6 +12,9 @@ export const TOKEN_ERROR_CODES = [
   'invalid_scope',
 ] as const;
 
+/** What a provider's `OAuthError` reason must look like to reach a log line or an audit row. */
+export const REASON_PATTERN = /^[a-z0-9_]{1,64}$/u;
+
 /** One `error` code of a refused token request (RFC 6749, section 5.2). */
 export type TokenErrorCode = (typeof TOKEN_ERROR_CODES)[number];
 
