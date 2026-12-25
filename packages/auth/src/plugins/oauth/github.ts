@@ -113,6 +113,8 @@ export function github(options: GitHubProviderOptions): OAuthProvider {
           : "scopes must include 'user:email' (or 'user'): the address comes from the emails API",
       sendsIssuer: false,
       identify: (accessToken, context) => identify(api, accessToken, context),
+      // GitHub answers a refresh token it no longer accepts with a 200 and this code.
+      revokedErrors: ['bad_refresh_token'],
     },
     credentials,
   );

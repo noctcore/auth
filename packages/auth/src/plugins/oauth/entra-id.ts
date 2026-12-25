@@ -38,7 +38,7 @@ import { unverifiedClaims, verifyIdToken, type Jwk } from './jwt';
 import { cachedKeySet } from './key-set';
 import { checkProviderId, checkRedirectUri } from './options';
 import type { OAuthProvider } from './provider';
-import { exchangeCode } from './token';
+import { exchangeCode, refreshTokens } from './token';
 import { assertStringList } from '../../shared/config-checks';
 import { AuthConfigError } from '../../shared/errors';
 
@@ -269,6 +269,15 @@ export function entraId(options: EntraIdProviderOptions): OAuthProvider {
         emailVerified: claims['xms_edov'] === true,
         tokens,
       };
+    },
+    refresh(input, context) {
+      return refreshTokens(context.http, {
+        tokenEndpoint: `${base}/oauth2/v2.0/token`,
+        clientId,
+        clientSecret,
+        refreshToken: input.refreshToken,
+        now: context.now(),
+      });
     },
   };
 

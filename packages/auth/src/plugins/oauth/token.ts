@@ -1,10 +1,11 @@
 /**
  * The authorization code exchange (RFC 6749 section 4.1.3, with the PKCE
- * verifier of RFC 7636) through the plugin's bounded HTTP client, the
- * response read with `arctic`'s `OAuth2Tokens`. `arctic` sends its own
- * requests with the global `fetch`, with no timeout and no size cap, so the
- * request itself is sent from here; a provider calls this instead of its
- * `arctic` client's `validateAuthorizationCode`.
+ * verifier of RFC 7636) and the refresh (RFC 6749 section 6) through the
+ * plugin's bounded HTTP client, the response read with `arctic`'s
+ * `OAuth2Tokens`. `arctic` sends its own requests with the global `fetch`,
+ * with no timeout and no size cap, so the request itself is sent from here; a
+ * provider calls these instead of its `arctic` client's
+ * `validateAuthorizationCode` and `refreshAccessToken`.
  */
 import { OAuth2Tokens } from 'arctic';
 import { encodeBase64, encodeBase64urlNoPadding } from '@oslojs/encoding';
@@ -66,6 +67,29 @@ function readTokens(data: Record<string, unknown>, now: number): ExchangedTokens
   }
 }
 
+/** Sends a token request, the client authenticated by HTTP Basic, or by `client_id` for a public client. */
+function tokenRequest(
+  http: OAuthHttp,
+  client: {
+    readonly tokenEndpoint: string;
+    readonly clientId: string;
+    readonly clientSecret: string | null;
+  },
+  form: URLSearchParams,
+): Promise<Record<string, unknown>> {
+  const headers: Record<string, string> = {};
+
+  if (client.clientSecret === null) {
+    form.set('client_id', client.clientId);
+  } else {
+    const credentials = `${formEncode(client.clientId)}:${formEncode(client.clientSecret)}`;
+
+    headers['authorization'] = `Basic ${encodeBase64(new TextEncoder().encode(credentials))}`;
+  }
+
+  return http.postForm(client.tokenEndpoint, form, headers);
+}
+
 /** Exchanges an authorization code for tokens. Throws `OAuthError`. */
 export async function exchangeCode(
   http: OAuthHttp,
@@ -79,15 +103,61 @@ export async function exchangeCode(
 
   if (input.codeVerifier !== null) form.set('code_verifier', input.codeVerifier);
 
-  const headers: Record<string, string> = {};
+  return readTokens(await tokenRequest(http, input, form), input.now);
+}
 
-  if (input.clientSecret === null) {
-    form.set('client_id', input.clientId);
-  } else {
-    const credentials = `${formEncode(input.clientId)}:${formEncode(input.clientSecret)}`;
+export interface RefreshTokensInput {
+  readonly tokenEndpoint: string;
+  readonly clientId: string;
+  /** Sent as HTTP Basic credentials; null for a public client, which sends `client_id` in the body. */
+  readonly clientSecret: string | null;
+  readonly refreshToken: string;
+  /** ms since the epoch, for the access token's expiry. */
+  readonly now: number;
+  /**
+   * `error` codes besides `invalid_grant` that the provider sends in a 200
+   * answer for a refresh token it no longer accepts (GitHub's
+   * `bad_refresh_token`).
+   */
+  readonly revokedErrors?: readonly string[];
+}
 
-    headers['authorization'] = `Basic ${encodeBase64(new TextEncoder().encode(credentials))}`;
+/** The reason `refreshTokens` throws when the provider no longer accepts the refresh token. */
+export const GRANT_REVOKED = 'invalid_grant';
+
+/**
+ * Trades a refresh token for new tokens (RFC 6749 section 6). Throws
+ * `OAuthError`: with the reason `invalid_grant` when the provider says the
+ * refresh token is invalid, expired or revoked (`invalid_grant` on a 400 or
+ * 401 or in a 200, or one of `revokedErrors` in a 200), otherwise with the
+ * reason of the failure. `refreshToken` in the answer is null when the provider sent no
+ * new one: it did not rotate it, and the one sent stays in use. An ID token
+ * in the answer is ignored.
+ */
+export async function refreshTokens(
+  http: OAuthHttp,
+  input: RefreshTokensInput,
+): Promise<ProviderTokens> {
+  const form = new URLSearchParams({
+    grant_type: 'refresh_token',
+    refresh_token: input.refreshToken,
+  });
+
+  const isRevoked = (reported: unknown) =>
+    reported === GRANT_REVOKED || (input.revokedErrors ?? []).some((name) => name === reported);
+
+  let data: Record<string, unknown>;
+
+  try {
+    data = await tokenRequest(http, input, form);
+  } catch (error) {
+    if (error instanceof OAuthError && isRevoked(error.tokenError))
+      throw new OAuthError(GRANT_REVOKED, error.tokenError, { cause: error });
+
+    throw error;
   }
 
-  return readTokens(await http.postForm(input.tokenEndpoint, form, headers), input.now);
+  if (isRevoked(data['error'])) throw new OAuthError(GRANT_REVOKED);
+
+  return readTokens(data, input.now).tokens;
 }

@@ -21,6 +21,8 @@
  *   again for an unknown `kid` at most once a minute.
  * - The identity is the ID token's `sub`; the email counts as verified only
  *   when `email_verified` is the boolean `true`.
+ * - A refresh goes to the token endpoint of the same discovery document; an
+ *   ID token in its answer is ignored.
  */
 import { CodeChallengeMethod, OAuth2Client } from 'arctic';
 import { allowLoopbackBases, isAllowedUrlString } from './base-url';
@@ -29,7 +31,7 @@ import { ID_TOKEN_ALGORITHMS, verifyIdTokenWithAliases, type IdTokenAlgorithm } 
 import { cachedKeySet } from './key-set';
 import { checkProviderId, checkRedirectUri } from './options';
 import type { OAuthProvider, ProviderContext } from './provider';
-import { exchangeCode } from './token';
+import { exchangeCode, refreshTokens } from './token';
 import { assertStringList, configMilliseconds } from '../../shared/config-checks';
 import type { Duration } from '../../shared/duration';
 import { AuthConfigError } from '../../shared/errors';
@@ -279,6 +281,17 @@ export function oidcProvider(
         emailVerified: claims['email_verified'] === true,
         tokens: exchanged.tokens,
       };
+    },
+    async refresh(input, context) {
+      const { tokenEndpoint } = await discover(context);
+
+      return refreshTokens(context.http, {
+        tokenEndpoint,
+        clientId,
+        clientSecret,
+        refreshToken: input.refreshToken,
+        now: context.now(),
+      });
     },
   };
 
