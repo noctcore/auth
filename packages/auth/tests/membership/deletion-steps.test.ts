@@ -108,10 +108,10 @@ describe('transferring the deleted admin’s role', () => {
 
   it('gives nothing to an heir who left meanwhile', async () => {
     const { r, store } = runtime({ members, answer: 'last_admin' });
-    let reads = 0;
 
-    // The first read finds the heir for the plan of this scope; then it is gone.
-    store.findMember.mockImplementation(async () => (reads++ === 0 ? null : null));
+    // The heir is gone by the time `transfer` reads it: the guard returns
+    // there, where reading the missing heir's role would throw a TypeError.
+    store.findMember.mockResolvedValue(null);
 
     await expect(removeMemberships(r, GONE, transfer)).rejects.toThrow(
       'membership: the deleted account is the last admin of a scope',
