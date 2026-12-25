@@ -34,6 +34,7 @@ const pl = {
   oauth_link_required:
     'Zaloguj się najpierw swoją zwykłą metodą, a potem połącz tego dostawcę w ustawieniach konta.',
   oauth_account_in_use: 'To konto dostawcy jest już połączone z innym kontem.',
+  oauth_reconnect_required: 'Połączenie z tym dostawcą wygasło. Zaloguj się przez niego ponownie.',
   last_sign_in_method: 'Dodaj inny sposób logowania, zanim usuniesz ten.',
   internal: 'Coś poszło nie tak po naszej stronie. Spróbuj za chwilę.',
 } satisfies ResultMessages;

@@ -113,6 +113,17 @@ const invitePerIp = ruleDefault(INVITE_OPTIONS, 'perIp');
 
 const OAUTH_OPTIONS = 'auth/src/plugins/oauth/options.ts';
 const oauthStateTtlMs = lifetime('auth/src/plugins/oauth/state.ts', 'STATE_TTL_MS');
+const OAUTH_REFRESH = 'auth/src/plugins/oauth/refresh.ts';
+const refreshSkewMs = lifetime(OAUTH_REFRESH, 'REFRESH_SKEW_MS');
+const claimMarginMs = Number(
+  read(OAUTH_REFRESH, /const CLAIM_MARGIN_MS = ([\d_]+);/u).replaceAll('_', ''),
+);
+const claimTimeouts = read(OAUTH_REFRESH, /const REFRESH_REQUESTS = (\d+);/u);
+read(
+  OAUTH_REFRESH,
+  /return (REFRESH_REQUESTS) \* r\.settings\.httpSettings\.timeoutMs \+ CLAIM_MARGIN_MS;/u,
+);
+const claimTimes = claimTimeouts === '2' ? 'twice' : `${claimTimeouts} times`;
 
 /** An AttemptRule default the OAuth plugin resolves: `rule('perIp', options.perIp, { limit: 10, window: '1m' })`. */
 function oauthRule(name: string): { limit: number; window: string } {
@@ -218,6 +229,8 @@ const PAGES: Record<string, readonly string[]> = {
   'account-linking': [
     `a state of ${TOKEN_BYTES * 8} random bits`,
     `which lives ${oauthStateTtlMs / MINUTE} minutes`,
+    `more than ${refreshSkewMs / 1000} seconds left`,
+    `${claimTimes} the HTTP timeout plus ${claimMarginMs / 1000} seconds`,
   ],
   'api-keys': [
     `${Number(keyPrefix?.[1]) + 1} to ${Number(keyPrefix?.[2]) + 1} lowercase letters and digits`,
