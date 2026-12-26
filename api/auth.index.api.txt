@@ -813,6 +813,7 @@ ProviderAccountStore [interface]
     find(provider: string, subject: string): Promise<StoredProviderAccount | null>
     link(account: StoredProviderAccount): Promise<boolean>
     listByUser(userId: string): Promise<StoredProviderAccount[]>
+    replaceTokens?(input: ReplaceTokensInput): Promise<boolean>
     setTokens(provider: string, subject: string, tokens: StoredProviderTokens): Promise<void>
     unlink(input: { readonly userId: string; readonly provider: string; readonly requireAnother: boolean; /** Remove the account only when it is this subject's. */ readonly subject?: string; }): Promise<UnlinkResult>
     unlinkAll(userId: string): Promise<string[]>
@@ -858,6 +859,12 @@ RegisterInput [interface]
     readonly password: string
 RegisterOutcome [interface]<A>
     readonly session: IssuedSession<A> | null
+ReplaceTokensInput [interface]
+    readonly expected: StoredProviderTokens
+    readonly provider: string
+    readonly subject: string
+    readonly tokens: StoredProviderTokens
+    readonly userId: string
 RequestDeletionInput [interface]<A>
     readonly meta: RequestMeta
     readonly scopes?: Readonly<Record<string, ScopeDecision>>
@@ -1077,6 +1084,7 @@ Throttle [class]
     isSessionEnded(sessionId: string): Promise<boolean>
     lockState(account: string, owner?: string | null): Promise<LockState>
     loginSucceeded(account: string, ip: string, deviceId?: string | null): Promise<void>
+    markProviderTokenFresh(account: string, windowMs: number): Promise<void>
     markSessionEnded(sessionId: string, until: number): Promise<void>
     noticeOnce(scope: string, resetAt: number): Promise<boolean>
     peek(scope: string, rule: RateLimitRule): Promise<{ readonly allowed: boolean; readonly retryAfterSeconds: number; }>
@@ -1103,6 +1111,7 @@ Throttle [class]
     private readonly quietPeriodMs
     private runningLock
     providerRefreshHeld(account: string): Promise<boolean>
+    providerTokenFresh(account: string): Promise<boolean>
     readonly countSuccesses: boolean
     readonly deviceMaxAgeMs: number
     readonly ipv6Prefix: number

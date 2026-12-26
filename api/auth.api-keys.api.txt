@@ -452,6 +452,7 @@ Throttle [class]
     isSessionEnded(sessionId: string): Promise<boolean>
     lockState(account: string, owner?: string | null): Promise<LockState>
     loginSucceeded(account: string, ip: string, deviceId?: string | null): Promise<void>
+    markProviderTokenFresh(account: string, windowMs: number): Promise<void>
     markSessionEnded(sessionId: string, until: number): Promise<void>
     noticeOnce(scope: string, resetAt: number): Promise<boolean>
     peek(scope: string, rule: RateLimitRule): Promise<{ readonly allowed: boolean; readonly retryAfterSeconds: number; }>
@@ -478,6 +479,7 @@ Throttle [class]
     private readonly quietPeriodMs
     private runningLock
     providerRefreshHeld(account: string): Promise<boolean>
+    providerTokenFresh(account: string): Promise<boolean>
     readonly countSuccesses: boolean
     readonly deviceMaxAgeMs: number
     readonly ipv6Prefix: number

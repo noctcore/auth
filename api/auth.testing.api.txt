@@ -96,6 +96,7 @@ MemoryProviderAccountStore [class]
     private ofUser
     private readonly accounts
     readonly [NOT_FOR_PRODUCTION] = "in-memory: nothing survives a restart or is shared between processes"
+    replaceTokens(input: ReplaceTokensInput): Promise<boolean>
     setTokens(provider: string, subject: string, tokens: StoredProviderTokens): Promise<void>
     unlink(input: { userId: string; provider: string; requireAnother: boolean; subject?: string; }): Promise<UnlinkResult>
     unlinkAll(userId: string): Promise<string[]>
@@ -295,6 +296,7 @@ ProviderAccountStore [interface]
     find(provider: string, subject: string): Promise<StoredProviderAccount | null>
     link(account: StoredProviderAccount): Promise<boolean>
     listByUser(userId: string): Promise<StoredProviderAccount[]>
+    replaceTokens?(input: ReplaceTokensInput): Promise<boolean>
     setTokens(provider: string, subject: string, tokens: StoredProviderTokens): Promise<void>
     unlink(input: { readonly userId: string; readonly provider: string; readonly requireAnother: boolean; /** Remove the account only when it is this subject's. */ readonly subject?: string; }): Promise<UnlinkResult>
     unlinkAll(userId: string): Promise<string[]>
@@ -305,6 +307,12 @@ RecognisingHasher [interface]
     recognises(hash: string): boolean
     useLogger?(logger: Logger): void
     verify(hash: string, password: string): Promise<boolean>
+ReplaceTokensInput [interface]
+    readonly expected: StoredProviderTokens
+    readonly provider: string
+    readonly subject: string
+    readonly tokens: StoredProviderTokens
+    readonly userId: string
 RequestMeta [interface]
     readonly ip: string
     readonly origin?: string | undefined

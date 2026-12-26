@@ -112,6 +112,7 @@ PrismaProviderAccountStore [class]
     private commit
     private readonly delegates
     private versionOf
+    replaceTokens(input: ReplaceTokensInput): Promise<boolean>
     setTokens(provider: string, subject: string, tokens: StoredProviderTokens): Promise<void>
     unlink(input: { readonly userId: string; readonly provider: string; readonly requireAnother: boolean; readonly subject?: string; }): Promise<UnlinkResult>
     unlinkAll(userId: string): Promise<string[]>
