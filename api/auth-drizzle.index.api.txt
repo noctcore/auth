@@ -85,6 +85,7 @@ DrizzleProviderAccountStore [class]
     link(account: StoredProviderAccount): Promise<boolean>
     listByUser(userId: string): Promise<StoredProviderAccount[]>
     private readonly db
+    replaceTokens(input: ReplaceTokensInput): Promise<boolean>
     setTokens(provider: string, subject: string, tokens: StoredProviderTokens): Promise<void>
     unlink(input: { readonly userId: string; readonly provider: string; readonly requireAnother: boolean; readonly subject?: string; }): Promise<UnlinkResult>
     unlinkAll(userId: string): Promise<string[]>
