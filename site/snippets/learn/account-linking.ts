@@ -12,6 +12,8 @@ export const oauthDefaults = {
   perIp: { limit: 10, window: '1m' },
   // Callbacks per provider account, from every IP.
   perAccount: { limit: 5, window: '1m' },
+  // Provider calls refreshProviderTokens makes per linked account.
+  perRefresh: { limit: 5, window: '1m' },
   // Every request to a provider: HTTPS only, no redirects.
   http: { timeout: '5s', maxResponseBytes: 64 * 1024 },
 } satisfies Partial<OAuthOptions>;

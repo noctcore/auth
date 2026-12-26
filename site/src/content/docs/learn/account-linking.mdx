@@ -117,9 +117,9 @@ Support can do the same for a user: `store.unlinkAll(userId)` removes every link
 
 With `tokens: { cipher }`, `refreshProviderTokens` answers the kept access token while it has more than 60 seconds left, and otherwise refreshes it with the kept refresh token.
 
-**One refresh per account.** A refresh first takes a claim in the counter store, keyed on the provider account. A second call for the same account, in the same process or in another one on the same counter store, never calls the provider: it waits for the claim to go, then answers with what the first call stored. The claim lasts twice the HTTP timeout plus 10 seconds, so a process that dies holding it holds up that account no longer. The rotated refresh token is stored before the access token is returned, and a provider that does not rotate keeps the one it had ([A231](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A231-losing-a-rotated-refresh-token.test.ts)).
+**One refresh per account.** A refresh first takes a claim in the counter store, keyed on the provider account. A second call for the same account, in the same process or in another one on the same counter store, never calls the provider: it waits for the claim to go, then answers with what the first call stored. The claim lasts twice the HTTP timeout plus 10 seconds, so a process that dies holding it holds up that account no longer. The rotated refresh token is stored before the access token is returned, only over the tokens the refresh read and only on the same user's row (the store's `replaceTokens`, one atomic step), and a provider that does not rotate keeps the one it had ([A231](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A231-losing-a-rotated-refresh-token.test.ts)). The calls that reach the provider are limited per account (`perRefresh`).
 
-**An outage keeps the tokens.** Only a revoked grant (`invalid_grant`, or a code the provider names, such as GitHub's `bad_refresh_token`) drops the kept tokens. The link stays, the call answers `oauth_reconnect_required`, and the next sign-in through the provider stores new tokens. A timeout, a server error or a refused client answers `oauth_failed` and keeps them. Log lines and audit rows name the provider, the user and a reason, never a token.
+**An outage keeps the tokens.** Only a revoked grant (`invalid_grant`, or a code the provider names, such as GitHub's `bad_refresh_token`) drops the kept tokens. The link stays, the call answers `oauth_reconnect_required`, and the next sign-in through the provider stores new tokens. A timeout, a server error or a refused client answers `oauth_failed` and keeps them. Log lines and audit rows name the user and a reason, and the provider once the link is found, never a token.
 
 **Only your own link.** The session is read live first, and the link is looked up among that user's own links by its exact provider id. A session object carrying another user's id, one already signed out, or the session of a user without that link refreshes nothing ([A232](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A232-refreshing-another-users-provider-link.test.ts)).
 
@@ -144,6 +144,8 @@ The plugin's defaults written out. How to wire it, routes included: [Generic OID
 **Recover a rotation whose answer was lost.** When the provider rotated the refresh token and its answer never arrived, the kept refresh token is spent. The next refresh finds the grant revoked, and the user signs in through the provider again.
 
 **Share one refresh between processes on separate counter stores, or past a stalled holder.** The claim lives in the counter store, so processes that do not share one can refresh the same account at once. A holder that stalls longer than its claim lasts (a paused process) lets another call take the claim and send the same refresh token.
+
+**Guard the write on a store without `replaceTokens`.** Such a store is read again just before the write, so a sign-in that stores tokens between that read and the write is overwritten.
 
 ## Attack tests
 
