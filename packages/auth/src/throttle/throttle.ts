@@ -569,6 +569,27 @@ export class Throttle {
     if (this.clock.now() < until) await this.counters.reset(keys.providerRefresh(account));
   }
 
+  /**
+   * Marks the account's provider access token, refreshed without an expiry,
+   * as fresh for `windowMs` (a mark already held keeps its own end). Throws
+   * when the store fails.
+   *
+   * @internal The OAuth plugin uses it.
+   */
+  async markProviderTokenFresh(account: string, windowMs: number): Promise<void> {
+    await this.counters.increment(keys.providerTokenFresh(account), windowMs);
+  }
+
+  /**
+   * Whether the account's provider access token is still marked fresh.
+   * Throws when the store fails.
+   *
+   * @internal The OAuth plugin uses it.
+   */
+  async providerTokenFresh(account: string): Promise<boolean> {
+    return (await this.counters.get(keys.providerTokenFresh(account))) !== null;
+  }
+
   /** A correct second-factor code: the account's attempt budget starts over. */
   async factorSucceeded(account: string): Promise<void> {
     await this.counters.reset(keys.account(keys.factor(account)));
