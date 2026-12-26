@@ -5,7 +5,9 @@
  * another account is decided atomically, so concurrent unlinks never strip
  * the last one; `unlinkAll` removes every account of one user and no other;
  * the issuer and the tokens are stored as given, tokens only for the named
- * account.
+ * account; `replaceTokens`, where the store has it, writes only over the
+ * exact tokens it is handed, on the named user's row, and of concurrent
+ * replaces of the same tokens exactly one writes.
  *
  * Guide: Build, "Writing a store adapter".
  */
@@ -272,6 +274,128 @@ export function providerAccountStoreConformance(store: ProviderAccountStore): Co
 
         await store.setTokens(stored.provider, uniqueId('subject'), tokens);
         assert.equal(await store.find(stored.provider, uniqueId('subject')), null);
+      },
+    },
+    {
+      name: "replaceTokens writes only over the exact tokens it is handed, on the named user's row",
+      async run() {
+        if (!store.replaceTokens) return;
+
+        const first = {
+          accessToken: 'ciphertext-access-1',
+          refreshToken: 'ciphertext-refresh-1',
+          accessTokenExpiresAt: Math.floor(systemClock.now() / 1000) * 1000 + 3_600_000,
+        };
+
+        const stored = account(first);
+        const neighbour = account({ provider: stored.provider, ...first });
+        const at = { userId: stored.userId, provider: stored.provider, subject: stored.subject };
+        const unlinkedSubject = uniqueId('subject');
+
+        await store.link(stored);
+        await store.link(neighbour);
+
+        const second = {
+          accessToken: 'ciphertext-access-2',
+          refreshToken: 'ciphertext-refresh-2',
+          accessTokenExpiresAt: first.accessTokenExpiresAt + 3_600_000,
+        };
+
+        assert.equal(await store.replaceTokens({ ...at, expected: first, tokens: second }), true);
+
+        assert.deepEqual(await store.find(stored.provider, stored.subject), {
+          ...stored,
+          ...second,
+        });
+
+        assert.deepEqual(await store.find(neighbour.provider, neighbour.subject), neighbour);
+
+        // Tokens that are no longer there, by any one field, or another user's row: nothing written.
+        const misses = [
+          { ...at, expected: first },
+          { ...at, expected: { ...second, accessToken: 'ciphertext-access-x' } },
+          { ...at, expected: { ...second, refreshToken: 'ciphertext-refresh-x' } },
+          { ...at, expected: { ...second, refreshToken: null } },
+          {
+            ...at,
+            expected: { ...second, accessTokenExpiresAt: second.accessTokenExpiresAt + 1000 },
+          },
+          { ...at, expected: { ...second, accessTokenExpiresAt: null } },
+          { ...at, userId: uniqueId('user'), expected: second },
+          { ...at, subject: unlinkedSubject, expected: second },
+        ];
+
+        for (const miss of misses)
+          assert.equal(await store.replaceTokens({ ...miss, tokens: first }), false);
+
+        assert.deepEqual(await store.find(stored.provider, stored.subject), {
+          ...stored,
+          ...second,
+        });
+
+        assert.equal(await store.find(stored.provider, unlinkedSubject), null);
+
+        // Absent tokens match absent tokens: a drop, then a write over the dropped row.
+        const cleared = { accessToken: null, refreshToken: null, accessTokenExpiresAt: null };
+
+        assert.equal(await store.replaceTokens({ ...at, expected: second, tokens: cleared }), true);
+
+        assert.deepEqual(await store.find(stored.provider, stored.subject), {
+          ...stored,
+          ...cleared,
+        });
+
+        assert.equal(await store.replaceTokens({ ...at, expected: cleared, tokens: first }), true);
+
+        assert.deepEqual(await store.find(stored.provider, stored.subject), {
+          ...stored,
+          ...first,
+        });
+      },
+    },
+    {
+      name: 'of concurrent replaceTokens over the same tokens, exactly one writes',
+      async run() {
+        if (!store.replaceTokens) return;
+
+        const replace = store.replaceTokens.bind(store);
+
+        const stored = account({
+          accessToken: 'ciphertext-access',
+          refreshToken: 'ciphertext-refresh',
+        });
+
+        const expected = {
+          accessToken: 'ciphertext-access',
+          refreshToken: 'ciphertext-refresh',
+          accessTokenExpiresAt: null,
+        };
+
+        await store.link(stored);
+
+        const attempts = Array.from({ length: 10 }, (_, i) => ({
+          accessToken: `ciphertext-access-${i}`,
+          refreshToken: `ciphertext-refresh-${i}`,
+          accessTokenExpiresAt: null,
+        }));
+
+        const results = await Promise.all(
+          attempts.map((tokens) =>
+            replace({
+              userId: stored.userId,
+              provider: stored.provider,
+              subject: stored.subject,
+              expected,
+              tokens,
+            }),
+          ),
+        );
+
+        assert.equal(results.filter(Boolean).length, 1);
+
+        const won = attempts[results.indexOf(true)];
+
+        assert.deepEqual(await store.find(stored.provider, stored.subject), { ...stored, ...won });
       },
     },
   ];
