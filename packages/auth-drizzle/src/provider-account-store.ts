@@ -35,8 +35,9 @@
  *
  * Inside your own transaction (`db` is a Drizzle transaction) the store's
  * transactions are savepoints and run at your transaction's isolation level:
- * at REPEATABLE READ or SERIALIZABLE a link or unlink that races another
- * can fail with a serialization error (40001) instead of conflicting.
+ * at REPEATABLE READ or SERIALIZABLE a link, an unlink or a `replaceTokens`
+ * that races another can fail with a serialization error (40001) instead of
+ * conflicting (a replace, instead of answering false).
  */
 import { and, eq, isNull, sql, type AnyColumn, type SQL } from 'drizzle-orm';
 import type {
