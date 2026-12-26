@@ -96,12 +96,19 @@ export interface OAuthProvider {
   exchange(input: ExchangeInput, context: ProviderContext): Promise<ProviderIdentity>;
   /**
    * Trades the stored refresh token for new tokens (`refreshTokens` sends the
-   * request). Return `refreshToken: null` when the provider sent no new one:
-   * the plugin keeps the one it has. Throw `OAuthError('invalid_grant')` when
-   * the provider says the refresh token is invalid, expired or revoked: the
-   * plugin then drops the stored tokens. Anything else thrown keeps them.
-   * Leave it out for a provider that cannot refresh: `refreshProviderTokens`
-   * then answers `oauth_reconnect_required` once the access token is stale.
+   * request). Return `refreshToken: null` (an empty string counts as null)
+   * when the provider sent no new one: the plugin keeps the one it has.
+   * Throw `OAuthError('invalid_grant')` when the provider says the refresh
+   * token is invalid, expired or revoked: the plugin then drops the stored
+   * tokens. Anything else thrown keeps them. Leave it out for a provider that
+   * cannot refresh: `refreshProviderTokens` then answers
+   * `oauth_reconnect_required` once the access token is stale.
+   *
+   * Send every request through `context.http`, at most two of them: the
+   * plugin's claim on the account lasts twice that client's timeout plus
+   * 10 seconds. A refresh that takes longer (its own client, its own retries)
+   * can still be running when the claim lapses, and a second refresh of the
+   * account then sends the same refresh token.
    */
   refresh?(input: RefreshInput, context: ProviderContext): Promise<ProviderTokens>;
 }
@@ -157,7 +164,11 @@ export function checkedIdentity(identity: unknown): ProviderIdentity | null {
   };
 }
 
-/** The tokens as the plugin trusts them: a non-empty access token, a string or null refresh token, a finite expiry or null. */
+/**
+ * The tokens as the plugin trusts them: a non-empty access token, a string or
+ * null refresh token (an empty one reads as null, so it never replaces one
+ * that works), a finite expiry or null.
+ */
 export function checkedProviderTokens(tokens: unknown): ProviderTokens | null {
   if (typeof tokens !== 'object' || tokens === null) return null;
 
@@ -169,7 +180,7 @@ export function checkedProviderTokens(tokens: unknown): ProviderTokens | null {
 
   return {
     accessToken,
-    refreshToken: refreshToken,
+    refreshToken: refreshToken === '' ? null : refreshToken,
     accessTokenExpiresAt: accessTokenExpiresAt as number | null,
   };
 }
