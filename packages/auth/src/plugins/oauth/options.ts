@@ -73,6 +73,11 @@ export interface OAuthOptions {
   readonly perIp?: AttemptRule;
   /** Callbacks per provider account, from every IP. Default 5 per minute. */
   readonly perAccount?: AttemptRule;
+  /**
+   * Provider calls `refreshProviderTokens` makes per linked account, from
+   * every process on the counter store. Default 5 per minute.
+   */
+  readonly perRefresh?: AttemptRule;
 }
 
 export interface OAuthSettings {
@@ -85,6 +90,7 @@ export interface OAuthSettings {
   readonly httpSettings: HttpSettings;
   readonly perIp: AttemptRule;
   readonly perAccount: AttemptRule;
+  readonly perRefresh: AttemptRule;
 }
 
 const PROVIDER_ID = /^[a-z0-9][a-z0-9-]{0,31}$/u;
@@ -216,5 +222,6 @@ export function resolveSettings(options: OAuthOptions): OAuthSettings {
     httpSettings,
     perIp: rule('perIp', options.perIp, { limit: 10, window: '1m' }),
     perAccount: rule('perAccount', options.perAccount, { limit: 5, window: '1m' }),
+    perRefresh: rule('perRefresh', options.perRefresh, { limit: 5, window: '1m' }),
   };
 }
