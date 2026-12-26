@@ -19,6 +19,10 @@
  *   timeout plus `CLAIM_MARGIN_MS`, so a process that dies holding it blocks
  *   nobody for longer. The provider calls themselves are limited per account
  *   (`perRefresh`).
+ * - Every answer with a token after the claim (the refresh's own, tokens
+ *   another refresh or a sign-in stored, a waiting call's) reads the account's
+ *   disabled state again first, so a disable that landed after the session
+ *   check gets no token.
  * - The new tokens are stored before the access token is returned, unless
  *   a sign-in stored tokens meanwhile (kept in their place, below). A
  *   provider that sends no new refresh token keeps the old one in use.
@@ -157,6 +161,13 @@ async function answerWith(call: Refresh, account: StoredProviderAccount): Promis
   return 'ok' in tokens ? tokens : accessAnswer(tokens);
 }
 
+/** `answerWith`, once the account's disabled state is read again: a disable since the session check gets no token. */
+async function answerIfEnabled(call: Refresh, account: StoredProviderAccount): Promise<Answer> {
+  if (await call.r.core.isAccountDisabled(call.userId)) return disabled(call);
+
+  return answerWith(call, account);
+}
+
 /** The account's row as it is now, when it is still this user's; null when it is gone or another's. */
 async function ownRow(
   call: Refresh,
@@ -231,9 +242,6 @@ async function afterOtherRefresh(
 ): Promise<Answer> {
   await waitForRelease(call, until);
 
-  // A disable while it waited: the holder's own check does not cover this call.
-  if (await call.r.core.isAccountDisabled(call.userId)) return disabled(call);
-
   const row = await ownRow(call, read);
 
   if (!row) return notLinked(call);
@@ -241,7 +249,8 @@ async function afterOtherRefresh(
   // The other refresh stored nothing: it failed (its own call has the reason) or still runs.
   if (sameTokens(row, read)) return refusedFor(call, 'oauth_failed', 'concurrent_refresh_failed');
 
-  return answerWith(call, row);
+  // A disable while it waited: the holder's own check does not cover this call.
+  return answerIfEnabled(call, row);
 }
 
 /** The provider said the grant is revoked: the tokens it read go, the link stays. */
@@ -250,7 +259,7 @@ async function dropRevokedTokens(call: Refresh, read: StoredProviderAccount): Pr
 
   if (replaced === null) return notLinked(call);
   // Tokens stored meanwhile (a sign-in through the provider) are not the revoked ones.
-  if (replaced !== 'replaced') return answerWith(call, replaced);
+  if (replaced !== 'replaced') return answerIfEnabled(call, replaced);
 
   return reconnect(call, 'grant_revoked');
 }
@@ -298,7 +307,7 @@ async function refreshUnderClaim(
   const read = await ownRow(call, first);
 
   if (!read) return notLinked(call);
-  if (!sameTokens(read, first)) return answerWith(call, read);
+  if (!sameTokens(read, first)) return answerIfEnabled(call, read);
 
   const limited = await limit(r, 'refresh', call.key, undefined);
 
