@@ -17,10 +17,11 @@
 //   so every process on the same counter store shares it; a call that does
 //   not get the claim waits for it to go and answers with what the holder
 //   stored, never calling the provider itself; the rotated refresh token is
-//   written before the access token is returned, over a re-read row only;
-//   only a revoked grant drops the kept tokens, any other failure keeps them;
-//   the audit row carries the provider, the user id and a fixed reason, and
-//   the log line a reason and the error's class name, never its message),
+//   written before the access token is returned, only over the tokens the
+//   refresh read, through the store's `replaceTokens`; only a revoked grant
+//   drops the kept tokens, any other failure keeps them; the audit row
+//   carries the user id, a fixed reason and the provider (`data.provider`),
+//   and the log line a reason and the error's class name, never its message),
 //   throttle/throttle.ts (`claimProviderRefresh`),
 //   plugins/oauth/token.ts (`invalid_grant` is the only revoked answer, with
 //   a provider's own code in a 200 where it names one).
