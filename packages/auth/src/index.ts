@@ -201,6 +201,7 @@ export type { ApiKeyStore, StoredApiKey } from './ports/api-keys';
 export type { InvitationStore, StoredInvitation } from './ports/invitations';
 export type {
   ProviderAccountStore,
+  ReplaceTokensInput,
   StoredProviderAccount,
   StoredProviderTokens,
   UnlinkResult,

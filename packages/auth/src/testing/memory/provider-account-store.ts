@@ -6,6 +6,7 @@
  */
 import type {
   ProviderAccountStore,
+  ReplaceTokensInput,
   StoredProviderAccount,
   StoredProviderTokens,
   UnlinkResult,
@@ -14,6 +15,12 @@ import { NOT_FOR_PRODUCTION } from '../../ports/production';
 import { IN_MEMORY } from './in-memory';
 
 const key = (provider: string, subject: string) => JSON.stringify([provider, subject]);
+
+/** The account holds exactly these tokens: both ciphertexts and the expiry. */
+const holds = (account: StoredProviderAccount, tokens: StoredProviderTokens) =>
+  account.accessToken === tokens.accessToken &&
+  account.refreshToken === tokens.refreshToken &&
+  account.accessTokenExpiresAt === tokens.accessTokenExpiresAt;
 
 export class MemoryProviderAccountStore implements ProviderAccountStore {
   readonly [NOT_FOR_PRODUCTION] = IN_MEMORY;
@@ -78,6 +85,18 @@ export class MemoryProviderAccountStore implements ProviderAccountStore {
     const account = this.accounts.get(key(provider, subject));
 
     if (account) this.accounts.set(key(provider, subject), { ...account, ...tokens });
+  }
+
+  async replaceTokens(input: ReplaceTokensInput): Promise<boolean> {
+    const at = key(input.provider, input.subject);
+    const account = this.accounts.get(at);
+
+    if (!account || account.userId !== input.userId || !holds(account, input.expected))
+      return false;
+
+    this.accounts.set(at, { ...account, ...input.tokens });
+
+    return true;
   }
 
   private ofUser(userId: string, provider: string): StoredProviderAccount | undefined {

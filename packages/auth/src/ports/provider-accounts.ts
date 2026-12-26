@@ -13,7 +13,10 @@
  *   keeps another one, in one atomic step, so two unlinks at once can never
  *   leave a passwordless user with no way to sign in;
  * - `unlinkAll` removes every account of a user (account recovery, account
- *   deletion: the rows have no foreign key to your user table).
+ *   deletion: the rows have no foreign key to your user table);
+ * - `replaceTokens`, where the store has it, writes only over the exact
+ *   tokens the caller read, on the row of the user it names, in one atomic
+ *   step.
  *
  * Guide: Learn, "Account linking"; Build, "Generic OIDC".
  */
@@ -89,4 +92,29 @@ export interface ProviderAccountStore {
   unlinkAll(userId: string): Promise<string[]>;
   /** Replaces the stored tokens of the account; does nothing when it is gone. */
   setTokens(provider: string, subject: string, tokens: StoredProviderTokens): Promise<void>;
+  /**
+   * Replaces the account's tokens with `tokens` only while its row is still
+   * `userId`'s and still holds exactly `expected` (both ciphertexts and the
+   * expiry), decided and written in one atomic step. True when it wrote;
+   * false, and nothing written, otherwise (the row gone, another user's, or
+   * holding other tokens).
+   *
+   * Optional. `refreshProviderTokens` uses it to store refreshed tokens, and
+   * to drop revoked ones, without overwriting a sign-in that stored tokens
+   * meanwhile. Without it the refresh reads the row again and then calls
+   * `setTokens`, so a write that lands between that read and the write is
+   * overwritten.
+   */
+  replaceTokens?(input: ReplaceTokensInput): Promise<boolean>;
+}
+
+/** What `replaceTokens` is handed. */
+export interface ReplaceTokensInput {
+  readonly userId: string;
+  readonly provider: string;
+  readonly subject: string;
+  /** The tokens the row must still hold, as they were read. */
+  readonly expected: StoredProviderTokens;
+  /** The tokens written in their place. */
+  readonly tokens: StoredProviderTokens;
 }
