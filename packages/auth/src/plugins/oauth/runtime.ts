@@ -41,7 +41,15 @@ export const OAUTH_STATE_PURPOSE = TOKEN_PURPOSE.oauthState;
 /** The keyed-hash purpose of the per-account throttle key, so no provider subject is a counter key. */
 const ACCOUNT_PURPOSE = KEYED_HASH_PURPOSE.oauthAccount;
 
-export type LimitDoor = 'authorize-ip' | 'callback-ip' | 'account';
+/** The setting each door counts against. */
+const RULES = {
+  'authorize-ip': 'perIp',
+  'callback-ip': 'perIp',
+  account: 'perAccount',
+  refresh: 'perRefresh',
+} as const;
+
+export type LimitDoor = keyof typeof RULES;
 
 /** The keyed hash a provider account's counter keys are built on, so no provider subject is a counter key. */
 export function providerAccountKey(r: Runtime, provider: string, subject: string): string {
@@ -50,16 +58,16 @@ export function providerAccountKey(r: Runtime, provider: string, subject: string
 
 /**
  * One hit on a window; a `rate_limited` failure (and one audit row per window)
- * when over it. `key` is the IP key, or `providerAccountKey` for the account door.
+ * when over it. `key` is the IP key, or `providerAccountKey` for the account
+ * and refresh doors.
  */
 export async function limit(
   r: Runtime,
   door: LimitDoor,
   key: string,
-  meta: RequestMeta,
+  meta: RequestMeta | undefined,
 ): Promise<AuthFailure | null> {
-  const rule = door === 'account' ? r.settings.perAccount : r.settings.perIp;
-  const hit = await r.core.throttle.hit(`oauth-${door}:${key}`, rule);
+  const hit = await r.core.throttle.hit(`oauth-${door}:${key}`, r.settings[RULES[door]]);
 
   if (hit.allowed) return null;
 
