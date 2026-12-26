@@ -35,8 +35,11 @@
  * - New tokens are written, and revoked ones dropped, only over the tokens
  *   the refresh read, on the row of the same user: through the store's
  *   `replaceTokens` in one atomic step, or, on a store without it, by reading
- *   the row again just before `setTokens` (a write landing between those two
- *   is overwritten). Tokens a sign-in stored meanwhile are kept.
+ *   the row again just before `setTokens`, keyed on the provider and the
+ *   subject only. Between those two, a sign-in's tokens are overwritten, and
+ *   a relink of the subject to another user gets this refresh's tokens (which
+ *   do not open for that user) or, on a revoked grant or a disabled account,
+ *   loses its own. Tokens a sign-in stored before that read are kept.
  * - No token reaches an audit row, a log line or an error. An `oauth.failed`
  *   row of a refusal for a linked account names its provider.
  */
@@ -191,7 +194,8 @@ async function ownRow(
  * this user's and still holds them: `replaced`, or the row as it is now
  * (null when it is gone or another user's). One atomic step on a store with
  * `replaceTokens`; on one without, the row is read again just before
- * `setTokens`, and a write landing between the two is overwritten.
+ * `setTokens`, and a write landing between the two (a sign-in, or a relink of
+ * the subject to another user) is overwritten.
  */
 async function replaceIfUnchanged(
   call: Refresh,
