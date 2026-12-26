@@ -7,41 +7,52 @@
  *   has not disabled), and the account is looked up among that user's links
  *   only. A ciphertext from another account does not open (sealed-tokens.ts).
  * - A kept access token with more than `REFRESH_SKEW_MS` left is returned as
- *   it is; one that expires sooner, or whose expiry the provider did not
- *   give, is refreshed.
+ *   it is. One whose expiry the provider did not give is returned as it is
+ *   for `UNDATED_FRESH_MS` after a refresh stored it, and refreshed after
+ *   that; one that expires sooner is refreshed.
  * - One refresh per account at a time, across every process on the same
  *   counter store: a refresh first claims the account there (an atomic
  *   increment). A call that finds the claim held makes no provider call: it
- *   waits until the claim is released or lapses, then answers with the
- *   tokens the refresh stored. The claim lapses after twice the HTTP timeout
- *   plus `CLAIM_MARGIN_MS`, so a process that dies holding it blocks nobody
- *   for longer.
- * - The new tokens are stored before the access token is returned. A
+ *   waits until the claim is released or lapses, looking again after
+ *   `POLL_MS` and then at doubling gaps of at most `MAX_POLL_MS`, and answers
+ *   with the tokens the refresh stored. The claim lapses after twice the HTTP
+ *   timeout plus `CLAIM_MARGIN_MS`, so a process that dies holding it blocks
+ *   nobody for longer. The provider calls themselves are limited per account
+ *   (`perRefresh`).
+ * - The new tokens are stored before the access token is returned, unless
+ *   a sign-in stored tokens meanwhile (kept in their place, below). A
  *   provider that sends no new refresh token keeps the old one in use.
  * - A provider that says the grant is revoked (`invalid_grant`): the kept
  *   tokens are dropped, the link stays, and the answer is
  *   `oauth_reconnect_required` until a sign-in through the provider stores
- *   new ones. Any other failure (an outage, a timeout, a
- *   malformed answer) leaves the kept tokens as they were and answers
- *   `oauth_failed`.
- * - New tokens are written, and revoked ones dropped, only while the row
- *   still holds the tokens the refresh read, re-read just before: tokens a
- *   sign-in stored meanwhile are kept and answered with. The one other write
- *   drops the tokens of an account disabled while the refresh ran.
- * - No token reaches an audit row, a log line or an error.
+ *   new ones. Any other failure (an outage, a timeout, a malformed answer)
+ *   leaves the kept tokens as they were and answers `oauth_failed`.
+ * - New tokens are written, and revoked ones dropped, only over the tokens
+ *   the refresh read, on the row of the same user: through the store's
+ *   `replaceTokens` in one atomic step, or, on a store without it, by reading
+ *   the row again just before `setTokens` (a write landing between those two
+ *   is overwritten). Tokens a sign-in stored meanwhile are kept.
+ * - No token reaches an audit row, a log line or an error. An `oauth.failed`
+ *   row of a refusal for a linked account names its provider.
  */
 import { GRANT_REVOKED } from './token';
 import { OAuthError, REASON_PATTERN } from './errors';
 import { liveOwner, unreadableTokens, type ProviderTokensInput } from './linking';
 import { checkedProviderTokens, type ProviderTokens } from './provider';
-import { providerAccountKey, providerContext, refused, type Runtime } from './runtime';
+import { limit, providerAccountKey, providerContext, refused, type Runtime } from './runtime';
 import { NO_TOKENS, openTokens, sealTokens } from './sealed-tokens';
 import { DISABLED_REASON } from '../../core/hooks';
 import { secretsEqual } from '../../crypto/hash';
-import type { StoredProviderAccount } from '../../ports/provider-accounts';
+import type { StoredProviderAccount, StoredProviderTokens } from '../../ports/provider-accounts';
 import type { SecretCipher } from '../../ports/two-factor';
 import { describeError } from '../../shared/describe-error';
-import { AuthConfigError, ok, type AuthFailure, type AuthResult } from '../../shared/errors';
+import {
+  AuthConfigError,
+  ok,
+  type AuthErrorCode,
+  type AuthFailure,
+  type AuthResult,
+} from '../../shared/errors';
 import { isStorableText } from '../../shared/text';
 
 /** An access token a provider issued for the signed-in user's linked account. */
@@ -54,16 +65,32 @@ export interface ProviderAccessToken {
 /** A kept access token that expires within this is refreshed: a minute. */
 export const REFRESH_SKEW_MS = 60_000;
 
+/** How long an access token refreshed without an expiry is answered without another refresh: a minute. */
+export const UNDATED_FRESH_MS = 60_000;
+
 /** The HTTP requests one refresh may send, each within the timeout: discovery, then the token endpoint. */
 const REFRESH_REQUESTS = 2;
 
 /** What a refresh claim lasts beyond those requests. */
 const CLAIM_MARGIN_MS = 10_000;
 
-/** How often a call waiting for another refresh of the account looks again. */
+/** When a call waiting for another refresh of the account first looks again. */
 const POLL_MS = 100;
 
+/** The longest gap between two looks of a waiting call: each gap doubles up to this. */
+const MAX_POLL_MS = 1_000;
+
 type Answer = AuthResult<ProviderAccessToken>;
+
+/** One call's refresh of one linked account. */
+interface Refresh {
+  readonly r: Runtime;
+  readonly cipher: SecretCipher;
+  readonly userId: string;
+  readonly provider: string;
+  /** The account's keyed hash, which its claim and freshness mark are keyed on. */
+  readonly key: string;
+}
 
 /** How long a refresh claim lasts: the HTTP timeout for each request, plus the margin. */
 function claimMs(r: Runtime): number {
@@ -78,7 +105,7 @@ function sameCiphertext(a: string | null, b: string | null): boolean {
 }
 
 /** The same stored tokens: the same ciphertexts and expiry. */
-function sameTokens(a: StoredProviderAccount, b: StoredProviderAccount): boolean {
+function sameTokens(a: StoredProviderTokens, b: StoredProviderTokens): boolean {
   return (
     sameCiphertext(a.accessToken, b.accessToken) &&
     sameCiphertext(a.refreshToken, b.refreshToken) &&
@@ -86,104 +113,146 @@ function sameTokens(a: StoredProviderAccount, b: StoredProviderAccount): boolean
   );
 }
 
-const notLinked = (r: Runtime, userId: string) =>
-  refused(r, 'forbidden', 'not_linked', undefined, userId);
+/** The tokens of a row, as they are compared. */
+const tokensOf = (row: StoredProviderAccount): StoredProviderTokens => ({
+  accessToken: row.accessToken,
+  refreshToken: row.refreshToken,
+  accessTokenExpiresAt: row.accessTokenExpiresAt,
+});
 
-const reconnect = (r: Runtime, userId: string, reason: string) =>
-  refused(r, 'oauth_reconnect_required', reason, undefined, userId);
+/** The answer carrying `tokens`' access token, never the refresh token. */
+const accessAnswer = (tokens: ProviderTokens): Answer =>
+  ok({ accessToken: tokens.accessToken, accessTokenExpiresAt: tokens.accessTokenExpiresAt });
+
+/** The audit row of a refusal for the linked account, naming its provider. */
+const refusedFor = (call: Refresh, code: AuthErrorCode, reason: string) =>
+  refused(call.r, code, reason, undefined, call.userId, 'oauth.failed', {
+    provider: call.provider,
+  });
+
+const notLinked = (call: Refresh) => refusedFor(call, 'forbidden', 'not_linked');
+
+const reconnect = (call: Refresh, reason: string) =>
+  refusedFor(call, 'oauth_reconnect_required', reason);
+
+const disabled = (call: Refresh) => refusedFor(call, 'session_expired', DISABLED_REASON);
 
 /** The account's kept tokens, opened, or why there are none to use. */
 async function keptTokens(
-  r: Runtime,
-  cipher: SecretCipher,
-  userId: string,
+  call: Refresh,
   account: StoredProviderAccount,
 ): Promise<ProviderTokens | AuthFailure> {
-  const tokens = await openTokens(cipher, userId, account);
+  const tokens = await openTokens(call.cipher, call.userId, account);
 
-  if (tokens === null) return reconnect(r, userId, 'no_tokens');
-  if (tokens === 'unreadable') return unreadableTokens(r, account.provider, userId);
+  if (tokens === null) return reconnect(call, 'no_tokens');
+  if (tokens === 'unreadable') return unreadableTokens(call.r, account.provider, call.userId);
 
   return tokens;
 }
 
 /** The account's kept access token as the answer, or why there is none. */
-async function answerWith(
-  r: Runtime,
-  cipher: SecretCipher,
-  userId: string,
-  account: StoredProviderAccount,
-): Promise<Answer> {
-  const tokens = await keptTokens(r, cipher, userId, account);
+async function answerWith(call: Refresh, account: StoredProviderAccount): Promise<Answer> {
+  const tokens = await keptTokens(call, account);
 
-  if ('ok' in tokens) return tokens;
-
-  return ok({ accessToken: tokens.accessToken, accessTokenExpiresAt: tokens.accessTokenExpiresAt });
+  return 'ok' in tokens ? tokens : accessAnswer(tokens);
 }
 
 /** The account's row as it is now, when it is still this user's; null when it is gone or another's. */
 async function ownRow(
-  r: Runtime,
-  userId: string,
+  call: Refresh,
   account: StoredProviderAccount,
 ): Promise<StoredProviderAccount | null> {
-  const row = await r.store.find(account.provider, account.subject);
+  const row = await call.r.store.find(account.provider, account.subject);
 
-  return row?.userId === userId ? row : null;
+  return row?.userId === call.userId ? row : null;
+}
+
+/**
+ * Writes `tokens` over the tokens of `read`, only while the row is still
+ * this user's and still holds them: `replaced`, or the row as it is now
+ * (null when it is gone or another user's). One atomic step on a store with
+ * `replaceTokens`; on one without, the row is read again just before
+ * `setTokens`, and a write landing between the two is overwritten.
+ */
+async function replaceIfUnchanged(
+  call: Refresh,
+  read: StoredProviderAccount,
+  tokens: StoredProviderTokens,
+): Promise<'replaced' | StoredProviderAccount | null> {
+  const { store } = call.r;
+
+  if (store.replaceTokens) {
+    const replaced = await store.replaceTokens({
+      userId: call.userId,
+      provider: read.provider,
+      subject: read.subject,
+      expected: tokensOf(read),
+      tokens,
+    });
+
+    return replaced ? 'replaced' : ownRow(call, read);
+  }
+
+  const row = await ownRow(call, read);
+
+  if (!row || !sameTokens(row, read)) return row;
+
+  await store.setTokens(read.provider, read.subject, tokens);
+
+  return 'replaced';
 }
 
 /**
  * Waits while another call holds the account's refresh claim: until it is
- * released, it lapses (`until`, on the auth clock), or as many looks as the
- * claim's whole life allows have passed.
+ * released, it lapses (`until`, on the auth clock), or gaps adding up to the
+ * claim's whole life have passed. The gaps start at `POLL_MS` and double up
+ * to `MAX_POLL_MS`.
  */
-async function waitForRelease(r: Runtime, key: string, until: number): Promise<void> {
-  const looks = Math.ceil(claimMs(r) / POLL_MS);
+async function waitForRelease(call: Refresh, until: number): Promise<void> {
+  const { r } = call;
+  const life = claimMs(r);
 
-  for (let look = 0; look < looks && r.core.clock.now() < until; look++) {
-    await new Promise<void>((resolve) => setTimeout(resolve, POLL_MS));
+  for (
+    let waited = 0, gap = POLL_MS;
+    waited < life && r.core.clock.now() < until;
+    waited += gap, gap = Math.min(gap * 2, MAX_POLL_MS)
+  ) {
+    await new Promise<void>((resolve) => setTimeout(resolve, gap));
 
-    if (!(await r.core.throttle.providerRefreshHeld(key))) return;
+    if (!(await r.core.throttle.providerRefreshHeld(call.key))) return;
   }
 }
 
 /** A call that found the claim held: the tokens the other refresh stored, read once it is over. */
 async function afterOtherRefresh(
-  r: Runtime,
-  cipher: SecretCipher,
-  userId: string,
+  call: Refresh,
   read: StoredProviderAccount,
-  claim: { readonly key: string; readonly until: number },
+  until: number,
 ): Promise<Answer> {
-  await waitForRelease(r, claim.key, claim.until);
+  await waitForRelease(call, until);
 
-  const row = await ownRow(r, userId, read);
+  // A disable while it waited: the holder's own check does not cover this call.
+  if (await call.r.core.isAccountDisabled(call.userId)) return disabled(call);
 
-  if (!row) return notLinked(r, userId);
+  const row = await ownRow(call, read);
+
+  if (!row) return notLinked(call);
 
   // The other refresh stored nothing: it failed (its own call has the reason) or still runs.
-  if (sameTokens(row, read))
-    return refused(r, 'oauth_failed', 'concurrent_refresh_failed', undefined, userId);
+  if (sameTokens(row, read)) return refusedFor(call, 'oauth_failed', 'concurrent_refresh_failed');
 
-  return answerWith(r, cipher, userId, row);
+  return answerWith(call, row);
 }
 
 /** The provider said the grant is revoked: the tokens it read go, the link stays. */
-async function dropRevokedTokens(
-  r: Runtime,
-  cipher: SecretCipher,
-  userId: string,
-  read: StoredProviderAccount,
-): Promise<Answer> {
-  const row = await ownRow(r, userId, read);
+async function dropRevokedTokens(call: Refresh, read: StoredProviderAccount): Promise<Answer> {
+  const replaced = await replaceIfUnchanged(call, read, NO_TOKENS);
 
-  if (!row) return notLinked(r, userId);
+  if (replaced === null) return notLinked(call);
   // Tokens stored meanwhile (a sign-in through the provider) are not the revoked ones.
-  if (!sameTokens(row, read)) return answerWith(r, cipher, userId, row);
+  if (replaced !== 'replaced') return answerWith(call, replaced);
 
-  await r.store.setTokens(read.provider, read.subject, NO_TOKENS);
-
-  return reconnect(r, userId, 'grant_revoked');
+  return reconnect(call, 'grant_revoked');
 }
 
 /** Sends the refresh to the provider. */
@@ -191,22 +260,21 @@ type CallRefresh = (refreshToken: string) => Promise<unknown>;
 
 /** The provider's new tokens, or the failure; a revoked grant is reported as `revoked`. */
 async function callProvider(
-  r: Runtime,
-  call: CallRefresh,
-  account: StoredProviderAccount,
+  call: Refresh,
+  send: CallRefresh,
   refreshToken: string,
 ): Promise<ProviderTokens | 'revoked' | AuthFailure> {
   try {
-    const tokens = checkedProviderTokens(await call(refreshToken));
+    const tokens = checkedProviderTokens(await send(refreshToken));
 
     if (tokens) return tokens;
   } catch (error) {
     if (error instanceof OAuthError && error.reason === GRANT_REVOKED) return 'revoked';
 
     // As at the callback: a provider's reason only when it reads like one, and the error's class.
-    r.core.logger.warn('oauth: a provider token refresh failed; the kept tokens stay', {
-      provider: account.provider,
-      userId: account.userId,
+    call.r.core.logger.warn('oauth: a provider token refresh failed; the kept tokens stay', {
+      provider: call.provider,
+      userId: call.userId,
       reason:
         error instanceof OAuthError && REASON_PATTERN.test(error.reason)
           ? error.reason
@@ -215,57 +283,76 @@ async function callProvider(
     });
   }
 
-  return refused(r, 'oauth_failed', 'refresh_failed', undefined, account.userId);
+  return refusedFor(call, 'oauth_failed', 'refresh_failed');
 }
 
 /** The refresh itself, by the call that holds the claim. */
-async function refreshHeld(
-  r: Runtime,
-  cipher: SecretCipher,
-  call: CallRefresh,
-  userId: string,
+async function refreshUnderClaim(
+  call: Refresh,
+  send: CallRefresh,
   first: StoredProviderAccount,
   refreshToken: string,
 ): Promise<Answer> {
+  const { r } = call;
   // A refresh that ended between the first read and the claim stored new tokens: use them.
-  const read = await ownRow(r, userId, first);
+  const read = await ownRow(call, first);
 
-  if (!read) return notLinked(r, userId);
-  if (!sameTokens(read, first)) return answerWith(r, cipher, userId, read);
+  if (!read) return notLinked(call);
+  if (!sameTokens(read, first)) return answerWith(call, read);
 
-  const called = await callProvider(r, call, read, refreshToken);
+  const limited = await limit(r, 'refresh', call.key, undefined);
 
-  if (called === 'revoked') return dropRevokedTokens(r, cipher, userId, read);
-  if ('ok' in called) return called;
+  if (limited) return limited;
+
+  const refreshed = await callProvider(call, send, refreshToken);
+
+  if (refreshed === 'revoked') return dropRevokedTokens(call, read);
+  if ('ok' in refreshed) return refreshed;
 
   // A provider that does not rotate the refresh token sends none: the old one stays in use.
-  const next: ProviderTokens = { ...called, refreshToken: called.refreshToken ?? refreshToken };
-  const binding = { userId, provider: read.provider, subject: read.subject };
-  // Sealed before the re-read, so the read and the write stay close together.
+  const next: ProviderTokens = {
+    ...refreshed,
+    refreshToken: refreshed.refreshToken ?? refreshToken,
+  };
+
+  const binding = { userId: call.userId, provider: read.provider, subject: read.subject };
   const sealed = await sealTokens(r, binding, next);
-  const row = await ownRow(r, userId, read);
+  const replaced = await replaceIfUnchanged(call, read, sealed);
 
-  if (!row) return notLinked(r, userId);
+  if (replaced === null) return notLinked(call);
 
-  // Tokens stored meanwhile (a sign-in through the provider) stay; this call still has its own.
-  if (sameTokens(row, read)) await r.store.setTokens(read.provider, read.subject, sealed);
+  // A disable that landed after the session check gets no token, and what
+  // the row holds now (this refresh's tokens, or a sign-in's) is dropped,
+  // while it still holds them. A disable after this read drops them itself.
+  if (await r.core.isAccountDisabled(call.userId)) {
+    await replaceIfUnchanged(
+      call,
+      replaced === 'replaced' ? { ...read, ...sealed } : replaced,
+      NO_TOKENS,
+    );
 
-  // A disable that landed after the session check gets no token, and may
-  // have dropped the kept ones before the write above: read the state again
-  // and drop them. A disable after this read drops them itself.
-  if (await r.core.isAccountDisabled(userId)) {
-    await r.store.setTokens(read.provider, read.subject, NO_TOKENS);
-
-    return refused(r, 'session_expired', DISABLED_REASON, undefined, userId);
+    return disabled(call);
   }
 
-  return ok({ accessToken: next.accessToken, accessTokenExpiresAt: next.accessTokenExpiresAt });
+  // Tokens stored meanwhile (a sign-in through the provider) stay, and this
+  // call still answers with its own. Only a token this call stored is marked.
+  if (replaced === 'replaced' && next.accessTokenExpiresAt === null)
+    await r.core.throttle.markProviderTokenFresh(call.key, UNDATED_FRESH_MS);
+
+  return accessAnswer(next);
+}
+
+/** The kept access token needs no refresh: more than the skew left, or undated and marked fresh. */
+async function stillFresh(call: Refresh, expiresAt: number | null): Promise<boolean> {
+  if (expiresAt === null) return call.r.core.throttle.providerTokenFresh(call.key);
+
+  return expiresAt - call.r.core.clock.now() > REFRESH_SKEW_MS;
 }
 
 /**
  * A usable access token for the signed-in user's account of `provider`:
- * the kept one while it has more than `REFRESH_SKEW_MS` left, else a new one
- * from the provider, stored first (see the module comment).
+ * the kept one while it is fresh, else a new one from the provider, stored
+ * first (see the module comment).
  */
 export async function refreshProviderTokens<A>(
   r: Runtime,
@@ -285,46 +372,48 @@ export async function refreshProviderTokens<A>(
   const userId = user.value;
 
   // A provider id a database could not hold names no linked account.
-  if (!isStorableText(input.provider)) return notLinked(r, userId);
+  const account = isStorableText(input.provider)
+    ? (await r.store.listByUser(userId)).find((held) => held.provider === input.provider)
+    : undefined;
 
-  const account = (await r.store.listByUser(userId)).find(
-    (held) => held.provider === input.provider,
-  );
+  if (!account) return refused(r, 'forbidden', 'not_linked', undefined, userId);
 
-  if (!account) return notLinked(r, userId);
+  const call: Refresh = {
+    r,
+    cipher,
+    userId,
+    provider: account.provider,
+    key: providerAccountKey(r, account.provider, account.subject),
+  };
 
-  const kept = await keptTokens(r, cipher, userId, account);
+  const kept = await keptTokens(call, account);
 
   if ('ok' in kept) return kept;
 
-  const expiresAt = kept.accessTokenExpiresAt;
+  if (await stillFresh(call, kept.accessTokenExpiresAt)) return accessAnswer(kept);
 
-  if (expiresAt !== null && expiresAt - r.core.clock.now() > REFRESH_SKEW_MS)
-    return ok({ accessToken: kept.accessToken, accessTokenExpiresAt: expiresAt });
-
-  if (kept.refreshToken === null) return reconnect(r, userId, 'no_refresh_token');
+  if (kept.refreshToken === null) return reconnect(call, 'no_refresh_token');
 
   const provider = r.settings.providers.get(account.provider);
 
-  if (!provider) return refused(r, 'oauth_failed', 'unknown_provider', undefined, userId);
+  if (!provider) return refusedFor(call, 'oauth_failed', 'unknown_provider');
 
   const refresh = provider.refresh?.bind(provider);
 
-  if (!refresh) return reconnect(r, userId, 'refresh_unsupported');
+  if (!refresh) return reconnect(call, 'refresh_unsupported');
 
-  const call: CallRefresh = (refreshToken) =>
+  const send: CallRefresh = (refreshToken) =>
     refresh({ refreshToken }, providerContext(r, provider));
 
-  const key = providerAccountKey(r, account.provider, account.subject);
-  const { claimed, until } = await r.core.throttle.claimProviderRefresh(key, claimMs(r));
+  const { claimed, until } = await r.core.throttle.claimProviderRefresh(call.key, claimMs(r));
 
-  if (!claimed) return afterOtherRefresh(r, cipher, userId, account, { key, until });
+  if (!claimed) return afterOtherRefresh(call, account, until);
 
   try {
-    return await refreshHeld(r, cipher, call, userId, account, kept.refreshToken);
+    return await refreshUnderClaim(call, send, account, kept.refreshToken);
   } finally {
     // The refresh's own outcome stands; the claim lapses by itself.
-    await r.core.throttle.releaseProviderRefresh(key, until).catch((error: unknown) => {
+    await r.core.throttle.releaseProviderRefresh(call.key, until).catch((error: unknown) => {
       r.core.logger.error('oauth: a provider refresh claim was not released', {
         provider: account.provider,
         userId,
