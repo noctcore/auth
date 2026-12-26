@@ -18,7 +18,8 @@
  *   with the tokens the refresh stored. The claim lapses after twice the HTTP
  *   timeout plus `CLAIM_MARGIN_MS`, so a process that dies holding it blocks
  *   nobody for longer. The provider calls themselves are limited per account
- *   (`perRefresh`).
+ *   (`perRefresh`): a call that waited for a refresh which stored nothing
+ *   answers `rate_limited` too while that limit is spent.
  * - Every answer with a token after the claim (the refresh's own, tokens
  *   another refresh or a sign-in stored, a waiting call's) reads the account's
  *   disabled state again first, so a disable that landed after the session
@@ -43,7 +44,14 @@ import { GRANT_REVOKED } from './token';
 import { OAuthError, REASON_PATTERN } from './errors';
 import { liveOwner, unreadableTokens, type ProviderTokensInput } from './linking';
 import { checkedProviderTokens, type ProviderTokens } from './provider';
-import { limit, providerAccountKey, providerContext, refused, type Runtime } from './runtime';
+import {
+  limit,
+  limitSpent,
+  providerAccountKey,
+  providerContext,
+  refused,
+  type Runtime,
+} from './runtime';
 import { NO_TOKENS, openTokens, sealTokens } from './sealed-tokens';
 import { DISABLED_REASON } from '../../core/hooks';
 import { secretsEqual } from '../../crypto/hash';
@@ -246,8 +254,13 @@ async function afterOtherRefresh(
 
   if (!row) return notLinked(call);
 
-  // The other refresh stored nothing: it failed (its own call has the reason) or still runs.
-  if (sameTokens(row, read)) return refusedFor(call, 'oauth_failed', 'concurrent_refresh_failed');
+  // The other refresh stored nothing (over the limit, failed, or still
+  // running): while the account's limit is spent this call is refused too.
+  if (sameTokens(row, read))
+    return (
+      (await limitSpent(call.r, 'refresh', call.key)) ??
+      refusedFor(call, 'oauth_failed', 'concurrent_refresh_failed')
+    );
 
   // A disable while it waited: the holder's own check does not cover this call.
   return answerIfEnabled(call, row);

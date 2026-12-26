@@ -56,6 +56,10 @@ export function providerAccountKey(r: Runtime, provider: string, subject: string
   return r.core.keyedHash(ACCOUNT_PURPOSE, `${provider}:${subject}`);
 }
 
+/** A door's `rate_limited` failure. */
+const rateLimited = (door: LimitDoor, retryAfterSeconds: number): AuthFailure =>
+  fail('rate_limited', `rate_limited:oauth-${door}`, { retryAfterSeconds });
+
 /**
  * One hit on a window; a `rate_limited` failure (and one audit row per window)
  * when over it. `key` is the IP key, or `providerAccountKey` for the account
@@ -74,9 +78,22 @@ export async function limit(
   if (hit.firstRefusal)
     await r.core.emit({ type: 'rate_limit.exceeded', reason: `oauth-${door}` }, meta);
 
-  return fail('rate_limited', `rate_limited:oauth-${door}`, {
-    retryAfterSeconds: hit.retryAfterSeconds,
-  });
+  return rateLimited(door, hit.retryAfterSeconds);
+}
+
+/**
+ * The door's `rate_limited` failure while its window is full (the next hit
+ * would be refused), without counting a hit or writing an audit row; null
+ * while it has room.
+ */
+export async function limitSpent(
+  r: Runtime,
+  door: LimitDoor,
+  key: string,
+): Promise<AuthFailure | null> {
+  const window = await r.core.throttle.peek(`oauth-${door}:${key}`, r.settings[RULES[door]]);
+
+  return window.allowed ? null : rateLimited(door, window.retryAfterSeconds);
 }
 
 /** Writes the audit row of a refusal (with `data`, when given) and returns the failure. */
