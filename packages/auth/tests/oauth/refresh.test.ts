@@ -4,8 +4,9 @@
 // token is returned.
 import { describe, expect, it, vi } from 'vitest';
 
-import { AuthConfigError } from '../../src';
+import { AuthConfigError, type StoredProviderAccount } from '../../src';
 import { OAuthError, type OAuthProvider, type ProviderTokens } from '../../src/plugins/oauth';
+import { UNDATED_FRESH_MS } from '../../src/plugins/oauth/refresh';
 import {
   CLAIM_MS,
   meta,
@@ -95,6 +96,39 @@ describe('refreshProviderTokens: when it calls the provider', () => {
     });
   });
 
+  it('answers a token it refreshed without an expiry for a minute, then refreshes it again', async () => {
+    const app = await refreshApp();
+
+    app.idp.tweaks.refreshResponse = ({ expires_in: _, ...body }) => body;
+
+    const { session } = await app.providerUser();
+
+    app.ageTokens();
+
+    expect(await refresh(app, session)).toEqual({
+      ok: true,
+      value: { accessToken: 'access-sub-1-r1', accessTokenExpiresAt: null },
+    });
+
+    app.clock.advance(UNDATED_FRESH_MS - 1);
+
+    expect(await refresh(app, session)).toMatchObject({
+      ok: true,
+      value: { accessToken: 'access-sub-1-r1' },
+    });
+
+    expect(app.idp.refreshes).toEqual(['refresh-sub-1']);
+
+    app.clock.advance(1);
+
+    expect(await refresh(app, session)).toMatchObject({
+      ok: true,
+      value: { accessToken: 'access-sub-1-r2' },
+    });
+
+    expect(app.idp.refreshes).toEqual(['refresh-sub-1', 'refresh-sub-1-r1']);
+  });
+
   it('keeps the refresh token in use when the provider does not rotate it', async () => {
     const app = await refreshApp();
     const { session } = await app.providerUser();
@@ -135,10 +169,12 @@ describe('refreshProviderTokens: a revoked grant', () => {
       value: [{ provider: 'acme' }],
     });
 
-    expect(app.audit.events.at(-1)).toMatchObject({
+    expect(app.audit.events.at(-1)).toEqual({
       type: 'oauth.failed',
       userId,
       reason: 'grant_revoked',
+      data: { provider: 'acme' },
+      meta: undefined,
     });
 
     // Until the user goes through the provider again.
@@ -326,6 +362,31 @@ describe('refreshProviderTokens: a provider that cannot answer', () => {
     },
   );
 
+  it('keeps the refresh token in use when a provider answers an empty one', async () => {
+    const app = await refreshApp();
+    const { session } = await app.providerUser();
+
+    const other = withRefresh(app, () =>
+      Promise.resolve({
+        accessToken: 'access-custom',
+        refreshToken: '',
+        accessTokenExpiresAt: null,
+      }),
+    );
+
+    app.ageTokens();
+
+    expect(await other.refreshProviderTokens({ session, provider: 'acme' })).toMatchObject({
+      ok: true,
+      value: { accessToken: 'access-custom' },
+    });
+
+    expect(await app.kept(session)).toMatchObject({
+      accessToken: 'access-custom',
+      refreshToken: 'refresh-sub-1',
+    });
+  });
+
   it('keeps the tokens when a provider answers a refresh with something that is not tokens', async () => {
     const app = await refreshApp();
     const { session } = await app.providerUser();
@@ -474,6 +535,11 @@ describe('refreshProviderTokens: what it refuses', () => {
       code: 'oauth_failed',
       reason: 'token_unreadable',
     });
+
+    expect(app.audit.events.at(-1)).toMatchObject({
+      reason: 'token_unreadable',
+      data: { provider: 'acme' },
+    });
   });
 
   it('throws AuthConfigError when the plugin keeps no tokens', async () => {
@@ -572,6 +638,12 @@ describe('refreshProviderTokens: one refresh per account at a time', () => {
 
     expect(app.idp.refreshes).toHaveLength(1);
     expect(await app.kept(session)).toEqual(before);
+
+    // Each refusal names the provider of the link it was for.
+    expect(app.audit.events.filter((event) => event.type === 'oauth.failed')).toEqual([
+      expect.objectContaining({ reason: 'refresh_failed', data: { provider: 'acme' } }),
+      expect.objectContaining({ reason: 'concurrent_refresh_failed', data: { provider: 'acme' } }),
+    ]);
   });
 
   it('answers a waiting call with oauth_reconnect_required when the refresh it waited for found the grant revoked', async () => {
@@ -593,6 +665,75 @@ describe('refreshProviderTokens: one refresh per account at a time', () => {
 
     expect(await first).toMatchObject({ reason: 'grant_revoked' });
     expect(await second).toMatchObject({ code: 'oauth_reconnect_required', reason: 'no_tokens' });
+  });
+
+  it('answers a waiting call with session_expired for an account disabled while it waited', async () => {
+    const app = await refreshApp();
+    const { session, userId } = await app.providerUser();
+    const { users } = app.stores;
+    const findDisabled = users.findDisabled?.bind(users);
+
+    app.ageTokens();
+
+    const release = app.holdRefreshes();
+    const first = refresh(app, session);
+
+    await until(() => app.idp.refreshes.length === 1);
+
+    const second = refresh(app, session);
+
+    await pause(150);
+    release();
+
+    expect(await first).toMatchObject({ ok: true, value: { accessToken: 'access-sub-1-r1' } });
+
+    // The disable's state is written but its token step has not run: the new tokens are still kept.
+    users.findDisabled = async (id) =>
+      id === userId
+        ? { disabledAt: app.clock.now(), reason: 'fraud_hold', actor: null }
+        : ((await findDisabled?.(id)) ?? null);
+
+    expect(await second).toMatchObject({
+      ok: false,
+      code: 'session_expired',
+      reason: 'disabled_account',
+    });
+
+    expect(await app.store.find('acme', 'sub-1')).toMatchObject({ userId });
+  });
+
+  it('looks again after 100 ms, then at doubling gaps of at most a second', async () => {
+    const app = await refreshApp();
+    const { session, subject } = await app.providerUser();
+    const get = vi.spyOn(app.stores.counters, 'get');
+
+    app.ageTokens();
+    // A process that claimed the refresh and died before letting go.
+    await app.auth.probe.throttle.claimProviderRefresh(app.claimKey(subject), CLAIM_MS);
+
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+
+    try {
+      let answer: Awaited<ReturnType<typeof refresh>> | undefined;
+
+      void refresh(app, session).then((settled) => (answer = settled));
+
+      // Moves the faked timers on in steps, letting the call's own work run between them.
+      for (let step = 0; step < 1_000 && !answer; step++) {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        await vi.advanceTimersByTimeAsync(100);
+      }
+
+      expect(answer).toMatchObject({ reason: 'concurrent_refresh_failed' });
+    } finally {
+      vi.useRealTimers();
+    }
+
+    const looks = get.mock.calls.filter(([key]) => key.startsWith('oref:'));
+
+    // 100, 200, 400 and 800 ms, then a second at a time over the claim's 20 s,
+    // where a look every 100 ms would make 200.
+    expect(looks).toHaveLength(23);
   });
 
   it('stops waiting when the claim of a process that died lapses, and refreshes after that', async () => {
@@ -759,6 +900,66 @@ describe('refreshProviderTokens: one refresh per account at a time', () => {
   });
 });
 
+describe('refreshProviderTokens: how often it calls the provider', () => {
+  it('calls the provider at most five times a minute per account, across processes', async () => {
+    const app = await refreshApp();
+    const { session } = await app.providerUser();
+    const other = app.otherProcess();
+
+    app.idp.tweaks.refreshDown = () => new Response('', { status: 503 });
+    app.ageTokens();
+
+    for (const flows of [app.auth.oauth, other, app.auth.oauth, other, app.auth.oauth])
+      expect(await flows.refreshProviderTokens({ session, provider: 'acme' })).toMatchObject({
+        reason: 'refresh_failed',
+      });
+
+    expect(app.idp.refreshes).toHaveLength(5);
+
+    for (const flows of [app.auth.oauth, other])
+      expect(await flows.refreshProviderTokens({ session, provider: 'acme' })).toEqual({
+        ok: false,
+        code: 'rate_limited',
+        reason: 'rate_limited:oauth-refresh',
+        retryAfterSeconds: 60,
+      });
+
+    expect(app.idp.refreshes).toHaveLength(5);
+
+    expect(app.audit.events.filter((event) => event.type === 'rate_limit.exceeded')).toEqual([
+      { type: 'rate_limit.exceeded', reason: 'oauth-refresh', meta: undefined },
+    ]);
+
+    app.idp.tweaks.refreshDown = undefined;
+    app.clock.advance(60_000);
+
+    expect(await refresh(app, session)).toMatchObject({
+      ok: true,
+      value: { accessToken: 'access-sub-1-r1' },
+    });
+  });
+
+  it('counts only provider calls: a fresh kept token and a waiting call do not', async () => {
+    const app = await refreshApp({ plugin: { perRefresh: { limit: 1, window: '1m' } } });
+    const { session } = await app.providerUser();
+
+    for (let call = 0; call < 3; call++)
+      expect(await refresh(app, session)).toMatchObject({ ok: true });
+
+    app.ageTokens();
+
+    const release = app.holdRefreshes();
+    const answers = [refresh(app, session), refresh(app, session), refresh(app, session)];
+
+    await until(() => app.idp.refreshes.length === 1);
+    await pause(150);
+    release();
+
+    expect((await Promise.all(answers)).map((answer) => answer.ok)).toEqual([true, true, true]);
+    expect(app.idp.refreshes).toHaveLength(1);
+  });
+});
+
 describe('refreshProviderTokens: writes that race it', () => {
   it('keeps tokens a sign-in stored during the refresh, and answers with its own token', async () => {
     const app = await refreshApp();
@@ -867,5 +1068,208 @@ describe('refreshProviderTokens: writes that race it', () => {
     const row = await app.store.find('acme', 'sub-1');
 
     expect(row).toMatchObject({ accessToken: null, refreshToken: null, userId });
+  });
+
+  it('drops the tokens it stored for an account whose disabled state landed during the refresh', async () => {
+    const app = await refreshApp();
+    const { session, userId } = await app.providerUser();
+    const { users } = app.stores;
+    const findDisabled = users.findDisabled?.bind(users);
+
+    app.ageTokens();
+
+    const release = app.holdRefreshes();
+    const pending = refresh(app, session);
+
+    await until(() => app.idp.refreshes.length === 1);
+
+    // Only the state: the disable's own token step has not run.
+    users.findDisabled = async (id) =>
+      id === userId
+        ? { disabledAt: app.clock.now(), reason: 'fraud_hold', actor: null }
+        : ((await findDisabled?.(id)) ?? null);
+
+    release();
+
+    expect(await pending).toMatchObject({
+      ok: false,
+      code: 'session_expired',
+      reason: 'disabled_account',
+    });
+
+    expect(await app.store.find('acme', 'sub-1')).toMatchObject({
+      userId,
+      accessToken: null,
+      refreshToken: null,
+    });
+  });
+
+  /** Runs `race` once, just before the plugin's conditional token write reaches the store. */
+  function beforeTheWrite(app: RefreshApp, race: () => Promise<void>) {
+    const replace = app.store.replaceTokens.bind(app.store);
+    let raced = false;
+
+    app.store.replaceTokens = async (input) => {
+      if (!raced) {
+        raced = true;
+        await race();
+      }
+
+      return replace(input);
+    };
+  }
+
+  /** Moves the subject's row, tokens and all, to a user who never had it. */
+  async function relinkToAnother(app: RefreshApp, userId: string): Promise<StoredProviderAccount> {
+    const row = await app.store.find('acme', 'sub-1');
+
+    if (!row) throw new Error('no row');
+
+    const moved = { ...row, userId: 'user-b' };
+
+    await app.store.unlinkAll(userId);
+    await app.store.link(moved);
+
+    return moved;
+  }
+
+  it.each([
+    ['a refresh', undefined, 'access-sub-1-r1'],
+    ['a refresh the provider refused as revoked', 'revoked', null],
+  ] as const)(
+    'keeps tokens a sign-in stored between the last read and the write of %s',
+    async (_, outcome, own) => {
+      const app = await refreshApp();
+      const { session } = await app.providerUser();
+      let signedIn: ProviderTokens | null = null;
+
+      if (outcome === 'revoked')
+        app.idp.tweaks.refreshDown = () =>
+          Response.json({ error: 'invalid_grant' }, { status: 400 });
+
+      app.ageTokens();
+
+      beforeTheWrite(app, async () => {
+        app.idp.tweaks.refreshDown = undefined;
+        await app.signIn('sub-1');
+        signedIn = await app.kept(session);
+      });
+
+      const answer = await refresh(app, session);
+
+      expect(signedIn).not.toBeNull();
+      expect(await app.kept(session)).toEqual(signedIn);
+
+      // Its own new token, or, with the grant revoked, the sign-in's.
+      expect(answer).toMatchObject({
+        ok: true,
+        value: { accessToken: own ?? (signedIn as ProviderTokens | null)?.accessToken },
+      });
+    },
+  );
+
+  it.each([
+    ['a refresh', undefined],
+    ['a refresh the provider refused as revoked', 'revoked'],
+  ] as const)(
+    "writes nothing to another user's row the subject moved to between the last read and the write of %s",
+    async (_, outcome) => {
+      const app = await refreshApp();
+      const { session, userId } = await app.providerUser();
+      let moved: StoredProviderAccount | null = null;
+
+      if (outcome === 'revoked')
+        app.idp.tweaks.refreshDown = () =>
+          Response.json({ error: 'invalid_grant' }, { status: 400 });
+
+      app.ageTokens();
+
+      beforeTheWrite(app, async () => {
+        moved = await relinkToAnother(app, userId);
+      });
+
+      expect(await refresh(app, session)).toMatchObject({
+        ok: false,
+        code: 'forbidden',
+        reason: 'not_linked',
+      });
+
+      expect(moved).not.toBeNull();
+      expect(await app.store.find('acme', 'sub-1')).toEqual(moved);
+    },
+  );
+});
+
+describe('refreshProviderTokens: on a store without replaceTokens', () => {
+  /** The app's store as one written before `replaceTokens`: the refresh reads, then writes. */
+  function withoutReplace(app: RefreshApp): void {
+    // The method lives on the class: an own property of undefined hides it.
+    Object.assign(app.store, { replaceTokens: undefined });
+  }
+
+  it('stores the rotated refresh token, and drops the tokens of a revoked grant', async () => {
+    const app = await refreshApp();
+    const { session } = await app.providerUser();
+
+    withoutReplace(app);
+    app.ageTokens();
+
+    expect(await refresh(app, session)).toMatchObject({
+      ok: true,
+      value: { accessToken: 'access-sub-1-r1' },
+    });
+
+    expect(await app.kept(session)).toMatchObject({ refreshToken: 'refresh-sub-1-r1' });
+
+    app.idp.revoke('sub-1');
+    app.ageTokens();
+
+    expect(await refresh(app, session)).toMatchObject({ reason: 'grant_revoked' });
+    expect(await app.kept(session)).toBeNull();
+  });
+
+  it('keeps tokens a sign-in stored during the provider call, read again before the write', async () => {
+    const app = await refreshApp();
+    const { session } = await app.providerUser();
+
+    withoutReplace(app);
+    app.ageTokens();
+
+    const release = app.holdRefreshes();
+    const pending = refresh(app, session);
+
+    await until(() => app.idp.refreshes.length === 1);
+    app.idp.tweaks.holdRefresh = undefined;
+    await app.signIn('sub-1');
+
+    const signedIn = await app.kept(session);
+
+    release();
+
+    expect(await pending).toMatchObject({ ok: true, value: { accessToken: 'access-sub-1-r1' } });
+    expect(await app.kept(session)).toEqual(signedIn);
+  });
+
+  it("writes nothing to another user's row the subject moved to during the provider call", async () => {
+    const app = await refreshApp();
+    const { session, userId } = await app.providerUser();
+
+    withoutReplace(app);
+    app.ageTokens();
+
+    const release = app.holdRefreshes();
+    const pending = refresh(app, session);
+
+    await until(() => app.idp.refreshes.length === 1);
+
+    const row = await app.store.find('acme', 'sub-1');
+    const moved = { ...(row as StoredProviderAccount), userId: 'user-b' };
+
+    await app.store.unlinkAll(userId);
+    await app.store.link(moved);
+    release();
+
+    expect(await pending).toMatchObject({ ok: false, code: 'forbidden', reason: 'not_linked' });
+    expect(await app.store.find('acme', 'sub-1')).toEqual(moved);
   });
 });
