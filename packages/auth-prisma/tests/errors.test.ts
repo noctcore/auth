@@ -781,7 +781,7 @@ describe('PrismaProviderAccountStore errors', () => {
     expect(calls).toBe(100);
   });
 
-  it('sends a replace again after a write conflict, throws after three, and rethrows anything else', async () => {
+  it('sends a replace again after a write conflict, pausing a little longer each time, throws after three, and rethrows anything else', async () => {
     const tokens = { accessToken: 'a', refreshToken: 'r', accessTokenExpiresAt: null };
     const replace = { userId: 'u1', provider: 'p', subject: 's', expected: tokens, tokens };
     let calls = 0;
@@ -797,19 +797,37 @@ describe('PrismaProviderAccountStore errors', () => {
       throw prismaError('P2034');
     };
 
-    await expect(replacing(conflict).replaceTokens(replace)).rejects.toMatchObject({
-      code: 'P2034',
-    });
+    vi.useFakeTimers();
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
 
-    expect(calls).toBe(3);
+    const pauses = vi.spyOn(globalThis, 'setTimeout');
 
-    calls = 0;
+    try {
+      // The pauses run on the fake clock: the replace settles once they have all passed.
+      const lost = expect(replacing(conflict).replaceTokens(replace)).rejects.toMatchObject({
+        code: 'P2034',
+      });
 
-    expect(
-      await replacing((call) => (call === 1 ? conflict() : { count: 1 })).replaceTokens(replace),
-    ).toBe(true);
+      await vi.runAllTimersAsync();
+      await lost;
 
-    expect(calls).toBe(2);
+      expect(calls).toBe(3);
+      // 20 ms per try already made, plus half of 20 ms of jitter; none after the last try.
+      expect(pauses.mock.calls.map(([, ms]) => ms)).toEqual([30, 50]);
+
+      calls = 0;
+
+      const won = replacing((call) => (call === 1 ? conflict() : { count: 1 })).replaceTokens(
+        replace,
+      );
+
+      await vi.runAllTimersAsync();
+      expect(await won).toBe(true);
+      expect(calls).toBe(2);
+    } finally {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    }
 
     await expect(
       replacing(() => {

@@ -21,9 +21,11 @@
  *   tokens one updates a row and the other none. At REPEATABLE READ or
  *   SERIALIZABLE the second fails with a serialization error instead, which
  *   Prisma reports as P2034 (a write conflict or a deadlock, on any
- *   database): the store sends the statement again, which reads the row as
- *   committed, so a replace that lost answers false and a refresh gets an
- *   answer, not an error. After three such failures in a row it throws.
+ *   database): the store sends the statement again after a short pause
+ *   (`REPLACE_BACKOFF_MS` times the try, plus a random extra of less than
+ *   `REPLACE_BACKOFF_MS`), and the new statement reads the row as committed,
+ *   so a replace that lost answers false and a refresh gets an answer, not an
+ *   error. After three such failures in a row it throws.
  */
 import type {
   ProviderAccountStore,
@@ -51,6 +53,16 @@ const MAX_ATTEMPTS = 50;
 
 /** Tries of a `replaceTokens` statement that keeps failing with a write conflict before it throws. */
 const REPLACE_ATTEMPTS = 3;
+
+/** The pause before another try of a `replaceTokens` statement, per try already made; jitter adds less than one more of it. */
+const REPLACE_BACKOFF_MS = 20;
+
+/** The pause after try `attempt` of a replace that hit a write conflict, jittered so racing replaces spread out. */
+function replaceBackoff(attempt: number): Promise<void> {
+  const ms = REPLACE_BACKOFF_MS * attempt + Math.floor(Math.random() * REPLACE_BACKOFF_MS);
+
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 function toAccount(row: AccountRow): StoredProviderAccount {
   return {
@@ -191,6 +203,8 @@ export class PrismaProviderAccountStore implements ProviderAccountStore {
       } catch (error) {
         if (prismaCode(error) !== P2034 || attempt >= REPLACE_ATTEMPTS) throw error;
       }
+
+      await replaceBackoff(attempt);
     }
   }
 
