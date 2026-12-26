@@ -510,13 +510,15 @@ describe('refreshProviderTokens: what it refuses', () => {
     ).toMatchObject({ ok: false, code: 'session_expired' });
   });
 
-  it('answers session_expired for a session of a disabled account', async () => {
+  it('answers session_expired for a session of a disabled account, before any provider call', async () => {
     const app = await refreshApp();
     const { session, userId } = await app.providerUser();
 
     await app.auth.accounts.disable({ userId, reason: 'fraud_hold' });
+    app.ageTokens();
 
     expect(await refresh(app, session)).toMatchObject({ ok: false, code: 'session_expired' });
+    expect(app.idp.refreshes).toEqual([]);
   });
 
   it('answers oauth_failed for a kept token that does not open for the account', async () => {
