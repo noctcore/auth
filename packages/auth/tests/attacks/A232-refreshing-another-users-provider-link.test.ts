@@ -11,9 +11,10 @@
 //
 // Stopped by: plugins/oauth/refresh.ts (the session is read live through
 //   `liveOwner`, the link is looked up among that user's own links by the
-//   exact provider id, and the row is read again before the provider call
-//   and before any write, which go ahead only while it is still that user's
-//   link), plugins/oauth/linking.ts (`liveOwner`), core/auth-core.ts
+//   exact provider id, the row is read again before the provider call, and
+//   every write names that user through `replaceTokens`, so it goes ahead
+//   only while the row is still that user's link), plugins/oauth/linking.ts
+//   (`liveOwner`), core/auth-core.ts
 //   (`requireActingSession` refuses a session object whose user id is not
 //   the stored session's).
 // Learn: Account linking (/auth/learn/account-linking/)
