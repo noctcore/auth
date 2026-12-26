@@ -9,7 +9,7 @@ import type { OAuthProvider, ProviderContext } from './provider';
 import { DISABLED_REASON } from '../../core/hooks';
 import type { PluginContext } from '../../core/plugin-context';
 import { KEYED_HASH_PURPOSE, TOKEN_PURPOSE } from '../../crypto/purposes';
-import type { AuthEventType } from '../../ports/audit';
+import type { AuthEvent, AuthEventType } from '../../ports/audit';
 import type { ProviderAccountStore } from '../../ports/provider-accounts';
 import type { AuthUser, StoredSession } from '../../ports/stores';
 import {
@@ -79,7 +79,7 @@ export async function limit(
   });
 }
 
-/** Writes the audit row of a refusal and returns the failure. */
+/** Writes the audit row of a refusal (with `data`, when given) and returns the failure. */
 export async function refused(
   r: Runtime,
   code: AuthErrorCode,
@@ -87,8 +87,12 @@ export async function refused(
   meta: RequestMeta | undefined,
   userId?: string,
   type: AuthEventType = 'oauth.failed',
+  data?: AuthEvent['data'],
 ): Promise<AuthFailure> {
-  await r.core.emit({ type, ...(userId === undefined ? {} : { userId }), reason }, meta);
+  await r.core.emit(
+    { type, ...(userId === undefined ? {} : { userId }), reason, ...(data ? { data } : {}) },
+    meta,
+  );
 
   return fail(code, reason);
 }

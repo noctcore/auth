@@ -810,7 +810,9 @@ export function unreadableTokens(
     userId,
   });
 
-  return refused(r, 'oauth_failed', 'token_unreadable', undefined, userId);
+  return refused(r, 'oauth_failed', 'token_unreadable', undefined, userId, 'oauth.failed', {
+    provider,
+  });
 }
 
 /**
