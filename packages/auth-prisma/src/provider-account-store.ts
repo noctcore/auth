@@ -14,9 +14,16 @@
  *   for a concurrent one on the same row and re-checks its `where` after that
  *   one commits, so two unlinks of a user's last two accounts cannot both
  *   commit at any isolation level.
+ * - `replaceTokens` is one `updateMany` whose `where` names the user, the
+ *   provider, the subject and the exact tokens it expects. At READ COMMITTED
+ *   (PostgreSQL's default) the statement re-checks its `where` after a
+ *   concurrent update of the row commits, so of two replaces of the same
+ *   tokens one updates a row and the other none; at REPEATABLE READ or
+ *   SERIALIZABLE the second fails with a serialization error instead.
  */
 import type {
   ProviderAccountStore,
+  ReplaceTokensInput,
   StoredProviderAccount,
   StoredProviderTokens,
   UnlinkResult,
@@ -157,6 +164,21 @@ export class PrismaProviderAccountStore implements ProviderAccountStore {
       where: { provider, subject },
       data: tokenColumns(tokens),
     });
+  }
+
+  async replaceTokens(input: ReplaceTokensInput): Promise<boolean> {
+    // A null in the `where` matches a null column.
+    const { count } = await this.delegates.account.updateMany({
+      where: {
+        provider: input.provider,
+        subject: input.subject,
+        userId: input.userId,
+        ...tokenColumns(input.expected),
+      },
+      data: tokenColumns(input.tokens),
+    });
+
+    return count > 0;
   }
 
   /** The owner row's version, or null when the user has never unlinked. */
