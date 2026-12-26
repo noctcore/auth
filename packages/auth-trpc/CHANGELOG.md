@@ -1,5 +1,21 @@
 # @noctcore/auth-trpc
 
+## 0.20.0
+
+Release notes for every `@noctcore/auth*` package in 0.20.0, with the full text of each entry: [v0.20.0](https://github.com/noctcore/auth/releases/tag/v0.20.0).
+
+### Minor Changes
+
+- `auth.oauth.refreshProviderTokens` refreshes a linked provider's tokens one call at a time per account, and stores a rotated refresh token before it answers. ([#588](https://github.com/noctcore/auth/pull/588), [docs](https://noctcore.github.io/auth/build/oidc/#refreshing-provider-tokens))
+
+  **Behaviour change:** an empty refresh token is read as none, whether a provider sends it now or an earlier version kept it, so `providerTokens` answers `refreshToken: null` for it instead of an empty string.
+
+  **Action needed:** a `switch` or a map over `AuthErrorCode` that checks it is exhaustive (a `ResultMessages` map too) must handle the new code `oauth_reconnect_required`.
+
+### Patch Changes
+
+- Every published `@noctcore/auth*` package now ships its `LICENSE` file, and `@noctcore/auth` ships the notices of the code it bundles. ([#581](https://github.com/noctcore/auth/pull/581))
+
 ## 0.19.0
 
 Release notes for every `@noctcore/auth*` package in 0.19.0, with the full text of each entry: [v0.19.0](https://github.com/noctcore/auth/releases/tag/v0.19.0).
