@@ -23,6 +23,12 @@
  * - `unlinkAll` deletes every row of the user with `DELETE ... RETURNING`,
  *   so the providers it names are exactly the rows it removed, an account
  *   linked a moment earlier included.
+ * - `replaceTokens` is one `UPDATE ... RETURNING` (at READ COMMITTED,
+ *   whatever the database's default) whose `WHERE` names the user, the
+ *   provider, the subject and the exact tokens it expects: PostgreSQL
+ *   re-checks the `WHERE` after a concurrent update of the row commits, so
+ *   of two replaces of the same tokens one gets a row back and the other
+ *   none.
  *
  * The rows have no foreign key to your user table: call `unlinkAll(userId)`
  * when you delete a user.
@@ -32,9 +38,10 @@
  * at REPEATABLE READ or SERIALIZABLE a link or unlink that races another
  * can fail with a serialization error (40001) instead of conflicting.
  */
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, isNull, sql, type AnyColumn, type SQL } from 'drizzle-orm';
 import type {
   ProviderAccountStore,
+  ReplaceTokensInput,
   StoredProviderAccount,
   StoredProviderTokens,
   UnlinkResult,
@@ -70,6 +77,11 @@ function tokenColumns(tokens: StoredProviderTokens) {
     accessTokenExpiresAt:
       tokens.accessTokenExpiresAt === null ? null : new Date(tokens.accessTokenExpiresAt),
   };
+}
+
+/** The column holds `value`: `IS NULL` for null, as `=` never matches a null. */
+function holds(column: AnyColumn, value: string | Date | null): SQL {
+  return value === null ? isNull(column) : eq(column, value);
 }
 
 /** Takes the user's owner row lock, creating the row on a first unlink; held until commit. */
@@ -236,5 +248,34 @@ export class DrizzleProviderAccountStore implements ProviderAccountStore {
         .set(tokenColumns(tokens))
         .where(and(eq(a.provider, provider), eq(a.subject, subject))),
     );
+  }
+
+  async replaceTokens(input: ReplaceTokensInput): Promise<boolean> {
+    const expected = tokenColumns(input.expected);
+
+    // READ COMMITTED even on a SERIALIZABLE default, where a concurrent
+    // replace would fail with a serialization error instead of matching no row.
+    const rows = await guarded(STORE, 'token update', () =>
+      this.db.transaction(
+        (tx) =>
+          tx
+            .update(a)
+            .set(tokenColumns(input.tokens))
+            .where(
+              and(
+                eq(a.provider, input.provider),
+                eq(a.subject, input.subject),
+                eq(a.userId, input.userId),
+                holds(a.accessToken, expected.accessToken),
+                holds(a.refreshToken, expected.refreshToken),
+                holds(a.accessTokenExpiresAt, expected.accessTokenExpiresAt),
+              ),
+            )
+            .returning({ provider: a.provider }),
+        { isolationLevel: 'read committed' },
+      ),
+    );
+
+    return rows.length > 0;
   }
 }
