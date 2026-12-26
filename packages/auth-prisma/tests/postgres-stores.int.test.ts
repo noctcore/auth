@@ -1,7 +1,9 @@
 // The Postgres session and counter stores against a real PostgreSQL: the
 // conformance suites (with a second connection pool for the races), then what
 // only this backend has: the isolation level, the store-side cap and epoch
-// fence, the one clock, and the cleanup.
+// fence, the one clock, and the cleanup. Also the provider account store's
+// `replaceTokens` on a SERIALIZABLE default, where a replace that loses to a
+// concurrent write fails with a write conflict instead of matching nothing.
 import { afterAll, describe, expect, it } from 'vitest';
 import {
   counterStoreConformance,
@@ -18,8 +20,24 @@ import {
   type SessionStore,
   type StoredSession,
 } from '@noctcore/auth';
-import { deleteExpiredAuthRows, PrismaCounterStore, PrismaSessionStore } from '../src';
+import {
+  deleteExpiredAuthRows,
+  PrismaCounterStore,
+  PrismaProviderAccountStore,
+  PrismaSessionStore,
+} from '../src';
+import type { PrismaClient } from './generated/prisma/client';
 import { databaseUrl, postgresClient } from './postgres';
+
+/** The connections of the client whose replace waits on a row lock. */
+const WAITER = 'replace-waiter';
+
+const providerAccounts = (client: PrismaClient) =>
+  new PrismaProviderAccountStore({
+    client,
+    account: client.authProviderAccount,
+    owner: client.authProviderAccountOwner,
+  });
 
 function session(overrides: Partial<StoredSession> = {}): StoredSession {
   const now = Date.now();
@@ -47,9 +65,15 @@ describe.skipIf(!databaseUrl)('postgres session and counter stores', () => {
   const second = postgresClient();
   // A database whose default is SERIALIZABLE: the create transaction must still run at READ COMMITTED.
   const strict = postgresClient('-c default_transaction_isolation=serializable');
+  const waiter = postgresClient('-c default_transaction_isolation=serializable', WAITER);
 
   afterAll(async () => {
-    await Promise.all([prisma.$disconnect(), second.$disconnect(), strict.$disconnect()]);
+    await Promise.all([
+      prisma.$disconnect(),
+      second.$disconnect(),
+      strict.$disconnect(),
+      waiter.$disconnect(),
+    ]);
   });
 
   const api = { describe, it };
@@ -104,6 +128,60 @@ describe.skipIf(!databaseUrl)('postgres session and counter stores', () => {
     await spy.create(s, 60_000, { maxPerUser: 10 });
     expect(seen).toEqual(['read committed']);
     expect(await sessions.get(s.id)).toEqual(s);
+  });
+
+  /** Resolves once a statement of the waiter client waits on a row lock. */
+  async function waiterBlocked(): Promise<void> {
+    for (let look = 0; look < 500; look++) {
+      const [row] = await prisma.$queryRaw<{ waiting: number }[]>`
+        SELECT count(*)::int AS "waiting" FROM pg_stat_activity
+        WHERE application_name = ${WAITER} AND wait_event_type = 'Lock'`;
+
+      if (row?.waiting) return;
+
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+
+    throw new Error('the replace never waited on the row lock');
+  }
+
+  it('answers false for a replaceTokens that loses to a write committed while it waited, on a SERIALIZABLE default', async () => {
+    const at = { userId: uniqueId('user'), provider: uniqueId('p'), subject: uniqueId('s') };
+    const first = { accessToken: 'a1', refreshToken: 'r1', accessTokenExpiresAt: null };
+    const second = { accessToken: 'a2', refreshToken: 'r2', accessTokenExpiresAt: null };
+
+    await providerAccounts(prisma).link({ ...at, issuer: null, createdAt: Date.now(), ...first });
+
+    let locked!: () => void;
+    let commit!: () => void;
+    const rowLocked = new Promise<void>((resolve) => (locked = resolve));
+    const committed = new Promise<void>((resolve) => (commit = resolve));
+
+    // Another write of the row, holding its lock until told to commit.
+    const writer = prisma.$transaction(async (tx) => {
+      await tx.authProviderAccount.updateMany({
+        where: { provider: at.provider, subject: at.subject },
+        data: second,
+      });
+
+      locked();
+      await committed;
+    });
+
+    await rowLocked;
+
+    const replace = providerAccounts(waiter).replaceTokens({
+      ...at,
+      expected: first,
+      tokens: { accessToken: 'a3', refreshToken: 'r3', accessTokenExpiresAt: null },
+    });
+
+    await waiterBlocked();
+    commit();
+    await writer;
+
+    expect(await replace).toBe(false);
+    expect(await providerAccounts(prisma).find(at.provider, at.subject)).toMatchObject(second);
   });
 
   it('declares no epoch TTL and no session limit: an epoch row is kept for good', () => {

@@ -780,6 +780,43 @@ describe('PrismaProviderAccountStore errors', () => {
     await expect(losing.unlinkAll('u1')).rejects.toThrow('unlinkAll lost the race 50 times');
     expect(calls).toBe(100);
   });
+
+  it('sends a replace again after a write conflict, throws after three, and rethrows anything else', async () => {
+    const tokens = { accessToken: 'a', refreshToken: 'r', accessTokenExpiresAt: null };
+    const replace = { userId: 'u1', provider: 'p', subject: 's', expected: tokens, tokens };
+    let calls = 0;
+
+    const replacing = (answer: (call: number) => unknown) =>
+      new PrismaProviderAccountStore({
+        client: { $transaction: async () => [] },
+        account: delegate({ updateMany: async () => answer(++calls) }),
+        owner: delegate({}),
+      });
+
+    const conflict = () => {
+      throw prismaError('P2034');
+    };
+
+    await expect(replacing(conflict).replaceTokens(replace)).rejects.toMatchObject({
+      code: 'P2034',
+    });
+
+    expect(calls).toBe(3);
+
+    calls = 0;
+
+    expect(
+      await replacing((call) => (call === 1 ? conflict() : { count: 1 })).replaceTokens(replace),
+    ).toBe(true);
+
+    expect(calls).toBe(2);
+
+    await expect(
+      replacing(() => {
+        throw outage;
+      }).replaceTokens(replace),
+    ).rejects.toBe(outage);
+  });
 });
 
 describe('PrismaApiKeyStore errors', () => {
