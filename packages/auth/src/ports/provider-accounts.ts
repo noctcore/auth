@@ -102,8 +102,9 @@ export interface ProviderAccountStore {
    * Optional. `refreshProviderTokens` uses it to store refreshed tokens, and
    * to drop revoked ones, without overwriting a sign-in that stored tokens
    * meanwhile. Without it the refresh reads the row again and then calls
-   * `setTokens`, so a write that lands between that read and the write is
-   * overwritten.
+   * `setTokens`, which is keyed on the provider and the subject only, so a
+   * write that lands between that read and the write is overwritten, a
+   * relink of the subject to another user included.
    */
   replaceTokens?(input: ReplaceTokensInput): Promise<boolean>;
 }

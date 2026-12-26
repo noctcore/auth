@@ -12,11 +12,13 @@
 // Stopped by: plugins/oauth/refresh.ts (the session is read live through
 //   `liveOwner`, the link is looked up among that user's own links by the
 //   exact provider id, the row is read again before the provider call, and
-//   every write names that user through `replaceTokens`, so it goes ahead
-//   only while the row is still that user's link), plugins/oauth/linking.ts
-//   (`liveOwner`), core/auth-core.ts
+//   on a store with `replaceTokens` every write names that user, so it goes
+//   ahead only while the row is still that user's link),
+//   plugins/oauth/linking.ts (`liveOwner`), core/auth-core.ts
 //   (`requireActingSession` refuses a session object whose user id is not
-//   the stored session's).
+//   the stored session's). Not covered: on a store without `replaceTokens`,
+//   a relink of the subject to another user between the refresh's last read
+//   and its `setTokens` (tests/oauth/refresh.test.ts pins it).
 // Learn: Account linking (/auth/learn/account-linking/)
 import { describe, expect, it } from 'vitest';
 
