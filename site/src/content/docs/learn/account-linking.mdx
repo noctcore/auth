@@ -145,7 +145,7 @@ The plugin's defaults written out. How to wire it, routes included: [Generic OID
 
 **Share one refresh between processes on separate counter stores, or past a stalled holder.** The claim lives in the counter store, so processes that do not share one can refresh the same account at once. A holder that stalls longer than its claim lasts (a paused process) lets another call take the claim and send the same refresh token.
 
-**Guard the write on a store without `replaceTokens`.** Such a store is read again just before the write, so a sign-in that stores tokens between that read and the write is overwritten.
+**Guard the write on a store without `replaceTokens`.** Such a store is read again just before the write, which names only the provider and the subject. A sign-in that stores tokens between that read and the write is overwritten, and a relink of the subject to another user in that gap gets the refresh's tokens (which do not open for that user) or, when the grant was revoked or the account disabled, loses its own. On a store with `replaceTokens`, a row the subject has moved to another user is never written.
 
 ## Attack tests
 
