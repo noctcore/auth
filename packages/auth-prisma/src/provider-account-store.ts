@@ -15,11 +15,15 @@
  *   one commits, so two unlinks of a user's last two accounts cannot both
  *   commit at any isolation level.
  * - `replaceTokens` is one `updateMany` whose `where` names the user, the
- *   provider, the subject and the exact tokens it expects. At READ COMMITTED
- *   (PostgreSQL's default) the statement re-checks its `where` after a
+ *   provider, the subject and the exact tokens it expects. On PostgreSQL at
+ *   READ COMMITTED (its default) the statement re-checks its `where` after a
  *   concurrent update of the row commits, so of two replaces of the same
- *   tokens one updates a row and the other none; at REPEATABLE READ or
- *   SERIALIZABLE the second fails with a serialization error instead.
+ *   tokens one updates a row and the other none. At REPEATABLE READ or
+ *   SERIALIZABLE the second fails with a serialization error instead, which
+ *   Prisma reports as P2034 (a write conflict or a deadlock, on any
+ *   database): the store sends the statement again, which reads the row as
+ *   committed, so a replace that lost answers false and a refresh gets an
+ *   answer, not an error. After three such failures in a row it throws.
  */
 import type {
   ProviderAccountStore,
@@ -29,7 +33,7 @@ import type {
   UnlinkResult,
 } from '@noctcore/auth';
 import type { PrismaProviderAccountDelegates } from './delegates';
-import { P2002, P2025, prismaCode } from './prisma-errors';
+import { P2002, P2025, P2034, prismaCode } from './prisma-errors';
 
 interface AccountRow {
   provider: string;
@@ -44,6 +48,9 @@ interface AccountRow {
 
 /** Retries before an unlink that keeps losing the race to other unlinks of its user gives up. */
 const MAX_ATTEMPTS = 50;
+
+/** Tries of a `replaceTokens` statement that keeps failing with a write conflict before it throws. */
+const REPLACE_ATTEMPTS = 3;
 
 function toAccount(row: AccountRow): StoredProviderAccount {
   return {
@@ -167,18 +174,24 @@ export class PrismaProviderAccountStore implements ProviderAccountStore {
   }
 
   async replaceTokens(input: ReplaceTokensInput): Promise<boolean> {
-    // A null in the `where` matches a null column.
-    const { count } = await this.delegates.account.updateMany({
-      where: {
-        provider: input.provider,
-        subject: input.subject,
-        userId: input.userId,
-        ...tokenColumns(input.expected),
-      },
-      data: tokenColumns(input.tokens),
-    });
+    for (let attempt = 1; ; attempt++) {
+      try {
+        // A null in the `where` matches a null column.
+        const { count } = await this.delegates.account.updateMany({
+          where: {
+            provider: input.provider,
+            subject: input.subject,
+            userId: input.userId,
+            ...tokenColumns(input.expected),
+          },
+          data: tokenColumns(input.tokens),
+        });
 
-    return count > 0;
+        return count > 0;
+      } catch (error) {
+        if (prismaCode(error) !== P2034 || attempt >= REPLACE_ATTEMPTS) throw error;
+      }
+    }
   }
 
   /** The owner row's version, or null when the user has never unlinked. */

@@ -4,6 +4,8 @@
 
 export const P2002 = 'P2002';
 export const P2025 = 'P2025';
+/** A write conflict or a deadlock: the statement was rolled back. */
+export const P2034 = 'P2034';
 
 export function prismaCode(error: unknown): string | undefined {
   return typeof error === 'object' && error !== null && 'code' in error
