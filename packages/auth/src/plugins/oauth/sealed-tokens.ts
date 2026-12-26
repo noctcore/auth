@@ -118,7 +118,9 @@ export async function sealTokens(
 /**
  * The account's kept tokens, opened for `userId`: null when none are kept (no
  * access token), `'unreadable'` when a ciphertext does not open for this
- * account (another row's, another field's, another table's).
+ * account (another row's, another field's, another table's). An empty
+ * refresh token (an earlier version kept one as the provider sent it) opens
+ * as none.
  */
 export async function openTokens(
   cipher: SecretCipher,
@@ -140,5 +142,9 @@ export async function openTokens(
   if (accessToken === null || (account.refreshToken !== null && refreshToken === null))
     return 'unreadable';
 
-  return { accessToken, refreshToken, accessTokenExpiresAt: account.accessTokenExpiresAt };
+  return {
+    accessToken,
+    refreshToken: refreshToken === '' ? null : refreshToken,
+    accessTokenExpiresAt: account.accessTokenExpiresAt,
+  };
 }
