@@ -75,6 +75,12 @@ export const counterKeys = {
    * plugin's keyed hash of the provider and subject, so no subject is a key.
    */
   providerRefresh: (account: string) => `oref:${account}`,
+  /**
+   * Present for a while after a refresh stored an access token whose expiry
+   * the provider did not give: the token counts as fresh until it lapses.
+   * `account` is the same keyed hash.
+   */
+  providerTokenFresh: (account: string) => `ofresh:${account}`,
   /** The scope of a second factor's lock, tier and attempts: never an account's own keys. */
   factor: (account: string) => `2fa:${account}`,
 } as const;
