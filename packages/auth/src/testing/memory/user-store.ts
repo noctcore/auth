@@ -5,6 +5,7 @@
 import { systemClock, type Clock } from '../../ports/clock';
 import type {
   AccountState,
+  AddPendingActionResult,
   AuthUser,
   DeleteUserOptions,
   DeleteUserResult,
@@ -14,6 +15,7 @@ import type {
   DisabledTransitionResult,
   EmailChangeResult,
   EnableAccountResult,
+  RemovePendingActionResult,
   UserStore,
   WithPasswordHash,
 } from '../../ports/stores';
@@ -28,6 +30,8 @@ interface UserRecord {
   passwordHash: string | null;
   deletedAt: number | null;
   disabled: DisabledAccount | null;
+  /** The pending actions, sorted, each once. */
+  actions: readonly string[];
 }
 
 /** Whether a held state is the one `from` names: its reason and request id. */
@@ -96,6 +100,7 @@ export class MemoryUserStore implements UserStore<AuthUser> {
       passwordHash: input.passwordHash,
       deletedAt: null,
       disabled: null,
+      actions: [],
     };
 
     this.byId.set(record.id, record);
@@ -202,7 +207,37 @@ export class MemoryUserStore implements UserStore<AuthUser> {
   async findAccountState(id: string): Promise<AccountState | null> {
     const record = this.byId.get(id);
 
-    return this.live(record) ? { disabled: record.disabled && { ...record.disabled } } : null;
+    return this.live(record)
+      ? { disabled: record.disabled && { ...record.disabled }, pendingActions: [...record.actions] }
+      : null;
+  }
+
+  async findPendingActions(id: string): Promise<readonly string[] | null> {
+    const record = this.byId.get(id);
+
+    return this.live(record) ? [...record.actions] : null;
+  }
+
+  async addPendingAction(id: string, action: string): Promise<AddPendingActionResult> {
+    const record = this.byId.get(id);
+
+    if (!this.live(record)) return 'missing';
+    if (record.actions.includes(action)) return 'already';
+
+    record.actions = [...record.actions, action].sort();
+
+    return 'added';
+  }
+
+  async removePendingAction(id: string, action: string): Promise<RemovePendingActionResult> {
+    const record = this.byId.get(id);
+
+    if (!this.live(record)) return 'missing';
+    if (!record.actions.includes(action)) return 'already';
+
+    record.actions = record.actions.filter((held) => held !== action);
+
+    return 'removed';
   }
 
   deleteUserProblem(): string | null {
@@ -225,6 +260,7 @@ export class MemoryUserStore implements UserStore<AuthUser> {
     record.email = options.tombstone.email;
     record.passwordHash = null;
     record.disabled = null;
+    record.actions = [];
 
     return 'deleted';
   }

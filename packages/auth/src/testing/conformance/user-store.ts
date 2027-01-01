@@ -6,7 +6,10 @@
  * with the disabled state (`findDisabled`, `disableAccount`,
  * `enableAccount`): a disable that is a compare-and-set keeping the first
  * state, read back at once, and the mint fence it serves, with sign-ins
- * racing a disable the way the core runs both.
+ * racing a disable the way the core runs both. For a store with the pending
+ * actions (`findPendingActions`, `addPendingAction`, `removePendingAction`):
+ * each add and remove is one atomic step, concurrent writes of one account
+ * never drop each other's action, and a user that is not live has none.
  *
  * Guide: Build, "Writing a store adapter".
  */
@@ -285,6 +288,7 @@ export function userStoreConformance(
 
   cases.push(...disabledStateCases(store, email, options));
   cases.push(...deletionCases(store, email, options));
+  cases.push(...pendingActionCases(store, email, options));
 
   const softDelete = options.softDelete;
 
@@ -607,9 +611,19 @@ function accountStateCases(
         const user = await store.create({ email: email(), passwordHash: 'h' });
 
         assert.ok(user);
-        assert.deepEqual(await find(user.id), { disabled: null });
+
+        // A store with the pending actions may put them in the state too.
+        const withActions = async (disabled: DisabledAccount | null) => {
+          const read = await find(user.id);
+
+          return read?.pendingActions === undefined
+            ? { disabled }
+            : { disabled, pendingActions: [] };
+        };
+
+        assert.deepEqual(await find(user.id), await withActions(null));
         assert.equal(await store.disableAccount(user.id, state('banned')), 'disabled');
-        assert.deepEqual(await find(user.id), { disabled: state('banned') });
+        assert.deepEqual(await find(user.id), await withActions(state('banned')));
         assert.equal(await find(uniqueId('missing')), null);
 
         if (!store.deleteUser) return;
@@ -631,6 +645,165 @@ function accountStateCases(
         assert.ok(user);
         await softDelete(user.id);
         assert.equal(await find(user.id), null);
+      },
+    });
+
+  return cases;
+}
+
+/** The pending action cases, for a store that has all three methods. */
+function pendingActionCases(
+  store: UserStore,
+  email: () => NormalizedEmail,
+  options: UserStoreConformanceOptions,
+): ConformanceCase[] {
+  const find = store.findPendingActions?.bind(store);
+  const add = store.addPendingAction?.bind(store);
+  const remove = store.removePendingAction?.bind(store);
+
+  if (!find || !add || !remove) return [];
+
+  const fresh = async (): Promise<string> => {
+    const user = await store.create({ email: email(), passwordHash: 'h' });
+
+    assert.ok(user);
+
+    return user.id;
+  };
+
+  /** The state read, when the store puts the actions there: it must agree with `find`. */
+  const stateAgrees = async (id: string): Promise<void> => {
+    const state = await store.findAccountState?.(id);
+
+    if (state?.pendingActions !== undefined)
+      assert.deepEqual([...state.pendingActions], [...((await find(id)) ?? [])]);
+  };
+
+  const cases: ConformanceCase[] = [
+    {
+      name: 'adds and removes pending actions, reads them sorted and each once, at once',
+      async run() {
+        const id = await fresh();
+
+        assert.deepEqual(await find(id), []);
+        assert.equal(await add(id, 'verify-email'), 'added');
+        assert.equal(await add(id, 'accept-terms'), 'added');
+        assert.equal(await add(id, 'accept-terms'), 'already');
+        assert.deepEqual(await find(id), ['accept-terms', 'verify-email']);
+        await stateAgrees(id);
+
+        assert.equal(await remove(id, 'verify-email'), 'removed');
+        assert.equal(await remove(id, 'verify-email'), 'already');
+        assert.deepEqual(await find(id), ['accept-terms']);
+        await stateAgrees(id);
+
+        assert.equal(await remove(id, 'accept-terms'), 'removed');
+        assert.deepEqual(await find(id), []);
+        await stateAgrees(id);
+      },
+    },
+    {
+      name: 'a user that is not live has no pending actions and takes none',
+      async run() {
+        const missing = uniqueId('missing');
+
+        assert.equal(await find(missing), null);
+        assert.equal(await add(missing, 'accept-terms'), 'missing');
+        assert.equal(await remove(missing, 'accept-terms'), 'missing');
+
+        if (!store.deleteUser) return;
+
+        const id = await fresh();
+
+        assert.equal(await add(id, 'accept-terms'), 'added');
+        assert.equal(await store.deleteUser(id), 'deleted');
+        assert.equal(await find(id), null);
+        assert.equal(await add(id, 'accept-terms'), 'missing');
+        assert.equal(await remove(id, 'accept-terms'), 'missing');
+      },
+    },
+    {
+      name: 'of 10 concurrent adds of one action exactly one writes, and of 10 removes exactly one',
+      async run() {
+        const id = await fresh();
+
+        const added = await times(10, () => add(id, 'change-password'));
+
+        assert.equal(added.filter((r) => r === 'added').length, 1);
+        assert.equal(added.filter((r) => r === 'already').length, 9);
+        assert.deepEqual(await find(id), ['change-password']);
+
+        const removed = await times(10, () => remove(id, 'change-password'));
+
+        assert.equal(removed.filter((r) => r === 'removed').length, 1);
+        assert.equal(removed.filter((r) => r === 'already').length, 9);
+        assert.deepEqual(await find(id), []);
+      },
+    },
+    {
+      name: 'concurrent writes of different actions on one account never drop each other',
+      async run() {
+        const id = await fresh();
+        const names = Array.from({ length: 8 }, (_, i) => `step-${i}`);
+
+        assert.equal(await add(id, 'keep'), 'added');
+
+        const added = await Promise.all(names.map((name) => add(id, name)));
+
+        assert.deepEqual(
+          added,
+          names.map(() => 'added'),
+        );
+
+        assert.deepEqual(await find(id), [...names, 'keep'].sort());
+
+        const removed = await Promise.all(names.map((name) => remove(id, name)));
+
+        assert.deepEqual(
+          removed,
+          names.map(() => 'removed'),
+        );
+
+        assert.deepEqual(await find(id), ['keep']);
+        await stateAgrees(id);
+      },
+    },
+  ];
+
+  const softDelete = options.softDelete;
+
+  if (softDelete)
+    cases.push({
+      name: 'a soft-deleted user has no pending actions and takes none',
+      async run() {
+        const id = await fresh();
+
+        assert.equal(await add(id, 'accept-terms'), 'added');
+        await softDelete(id);
+        assert.equal(await find(id), null);
+        assert.equal(await add(id, 'verify-email'), 'missing');
+        assert.equal(await remove(id, 'accept-terms'), 'missing');
+      },
+    });
+
+  const deleteUser = store.deleteUser?.bind(store);
+
+  if (options.tombstone && deleteUser)
+    cases.push({
+      name: 'a tombstone keeps no pending actions a read can find',
+      async run() {
+        const id = await fresh();
+        const tombstone = uniqueId('tombstone').replace(/[^0-9a-z]/gu, '');
+
+        assert.equal(await add(id, 'accept-terms'), 'added');
+
+        assert.equal(
+          await deleteUser(id, { tombstone: { email: tombstone, deletedAt: systemClock.now() } }),
+          'deleted',
+        );
+
+        assert.equal(await find(id), null);
+        assert.equal(await remove(id, 'accept-terms'), 'missing');
       },
     });
 
