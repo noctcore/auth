@@ -54,8 +54,18 @@ export const SELF_ACTION_ACTOR = 'self';
 /** The actor of a `change-password` the breach check at login required. */
 export const BREACH_CHECK_ACTOR = 'breach-check';
 
-/** The actors the library writes: an app's call may not name them. */
+/** The actors the library writes: an app's call may not name them, in any spelling. */
 const RESERVED_ACTORS: ReadonlySet<string> = new Set([SELF_ACTION_ACTOR, BREACH_CHECK_ACTOR]);
+
+/**
+ * A format character (Unicode Cf: zero-width spaces and joiners, direction
+ * marks, the byte order mark). Invisible in an audit viewer, so `self` with
+ * one appended would read as the library's own actor: refused in an actor.
+ */
+const FORMAT_CHARACTER = /\p{Cf}/u;
+
+/** An actor as the reserved-actor check compares it: NFKC, trimmed, lower case. */
+const actorKey = (actor: string): string => actor.normalize('NFKC').trim().toLowerCase();
 
 /** Lowercase letters and digits in words joined by single hyphens, starting with a letter. */
 const ACTION_NAME = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/u;
@@ -76,7 +86,13 @@ export interface RequireActionInput {
    * hyphens, starting with a letter, at most 64 characters.
    */
   readonly action: string;
-  /** Who is asking (your admin's id, or a named system actor), for the audit row. */
+  /**
+   * Who is asking (your admin's id, or a named system actor), for the audit
+   * row. The row carries an actor only when you give one. Text without
+   * control or format characters; `self` and `breach-check` (in any case,
+   * with spaces around them, or in a compatibility form) are the library's
+   * own and refused.
+   */
   readonly actor?: string;
   readonly meta?: RequestMeta;
 }
@@ -96,7 +112,11 @@ export type RequireActionResult =
 export interface ClearActionInput {
   readonly userId: string;
   readonly action: string;
-  /** Who is clearing it (your admin's id, or the user's own id from your route), for the audit row. */
+  /**
+   * Who is clearing it (your admin's id, or the user's own id from your
+   * route), for the audit row, which carries an actor only when you give
+   * one. The same checks as `requireAction`'s actor.
+   */
   readonly actor?: string;
   readonly meta?: RequestMeta;
 }
@@ -138,9 +158,16 @@ function assertInput(call: string, input: RequireActionInput | ClearActionInput)
       `accounts.${call}: action must be lowercase letters and digits in words joined by single hyphens, starting with a letter, at most ${MAX_ACTION_LENGTH} characters`,
     );
 
-  if (input.actor !== undefined && RESERVED_ACTORS.has(input.actor))
+  if (input.actor === undefined) return;
+
+  if (FORMAT_CHARACTER.test(input.actor))
     throw new AuthConfigError(
-      `accounts.${call}: actor ${input.actor} is written only by the library; name your admin`,
+      `accounts.${call}: actor must not contain format characters (zero-width or direction marks)`,
+    );
+
+  if (RESERVED_ACTORS.has(actorKey(input.actor)))
+    throw new AuthConfigError(
+      `accounts.${call}: actor ${input.actor.trim()} is written only by the library; name your admin`,
     );
 }
 
