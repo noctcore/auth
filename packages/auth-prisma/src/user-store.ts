@@ -6,6 +6,7 @@
  */
 import type {
   AccountState,
+  AddPendingActionResult,
   AuthUser,
   DeleteUserOptions,
   DeleteUserResult,
@@ -17,11 +18,12 @@ import type {
   EnableAccountResult,
   Logger,
   NormalizedEmail,
+  RemovePendingActionResult,
   UserStore,
   WithPasswordHash,
 } from '@noctcore/auth';
 import type { PrismaUserDelegate } from './delegates';
-import { isValidationError, P2002, prismaCode, withoutPrismaMessage } from './prisma-errors';
+import { isValidationError, P2002, P2034, prismaCode, withoutPrismaMessage } from './prisma-errors';
 import { copyWriteWhere, freshWhere } from './write-guard';
 
 /** Column names on your user model. */
@@ -49,6 +51,43 @@ export interface UserFields {
    * needs no backfill: a row without an id reads as a state with none.
    */
   readonly disabledRef?: string;
+  /**
+   * The nullable text column for the account's pending actions
+   * (`auth.accounts.requireAction`): the names sorted and joined by single
+   * spaces, null for none. Off unless named: name it to give the store
+   * `findPendingActions`, `addPendingAction` and `removePendingAction`.
+   * Adding it needs no backfill: a null reads as no actions.
+   */
+  readonly pendingActions?: string;
+}
+
+/**
+ * Tries of a pending-action write whose compare-and-set lost to another
+ * write of the same column (or hit a write conflict, P2034) before it
+ * throws. Each lost try means another write landed, so N writers racing on
+ * one account all land within N tries.
+ */
+const ACTION_WRITE_TRIES = 10;
+
+/** The pause after lost try `attempt`, per try already made; jitter adds less than one more of it. */
+const ACTION_BACKOFF_MS = 5;
+
+function actionBackoff(attempt: number): Promise<void> {
+  const ms = ACTION_BACKOFF_MS * attempt + Math.floor(Math.random() * ACTION_BACKOFF_MS);
+
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** The stored pending actions as a list: sorted, each once; null and '' read as none. */
+function parseActions(value: unknown): readonly string[] {
+  if (typeof value !== 'string' || value === '') return [];
+
+  return [...new Set(value.split(' ').filter((name) => name !== ''))].sort();
+}
+
+/** A list as stored: sorted and joined, or null when empty. */
+function formatActions(actions: readonly string[]): string | null {
+  return actions.length === 0 ? null : actions.join(' ');
 }
 
 /** The column names of the disabled state, when the store has it. */
@@ -137,6 +176,8 @@ export class PrismaUserStore<U extends AuthUser = AuthUser> implements UserStore
   private readonly writeWhere: Readonly<Record<string, unknown>> | undefined;
   /** The disabled state's columns, with `fields.disabledAt`. */
   private readonly disabledColumns: DisabledColumns | null = null;
+  /** The pending actions column, with `fields.pendingActions`. */
+  private readonly actionsColumn: string | null = null;
 
   /** Set only with `fields.disabledAt`: the disabled state (`auth.accounts`). */
   readonly findDisabled?: (id: string) => Promise<DisabledAccount | null>;
@@ -148,6 +189,10 @@ export class PrismaUserStore<U extends AuthUser = AuthUser> implements UserStore
     to: DisabledAccount | null,
   ) => Promise<DisabledTransitionResult>;
   readonly findAccountState?: (id: string) => Promise<AccountState | null>;
+  /** Set only with `fields.pendingActions`: the account's pending actions. */
+  readonly findPendingActions?: (id: string) => Promise<readonly string[] | null>;
+  readonly addPendingAction?: (id: string, action: string) => Promise<AddPendingActionResult>;
+  readonly removePendingAction?: (id: string, action: string) => Promise<RemovePendingActionResult>;
 
   constructor(private readonly options: PrismaUserStoreOptions<U>) {
     const fields = options.fields ?? {};
@@ -170,6 +215,19 @@ export class PrismaUserStore<U extends AuthUser = AuthUser> implements UserStore
     };
 
     this.selectWithHash = { ...this.selectUser, [this.f.passwordHash]: true };
+
+    if (fields.pendingActions) {
+      const column = fields.pendingActions;
+
+      this.actionsColumn = column;
+      this.findPendingActions = (id) => this.readActions(column, id);
+
+      this.addPendingAction = (id, action) =>
+        this.moveAction(column, id, action, 'add') as Promise<AddPendingActionResult>;
+
+      this.removePendingAction = (id, action) =>
+        this.moveAction(column, id, action, 'remove') as Promise<RemovePendingActionResult>;
+    }
 
     if (!fields.disabledAt) return;
 
@@ -238,14 +296,91 @@ export class PrismaUserStore<U extends AuthUser = AuthUser> implements UserStore
     return row ? this.toDisabled(c, row) : null;
   }
 
-  /** One read: null when there is no live user, else its disabled state. */
+  /**
+   * One read: null when there is no live user, else its disabled state and,
+   * with `fields.pendingActions`, its pending actions.
+   */
   private async readAccountState(c: DisabledColumns, id: string): Promise<AccountState | null> {
+    const actions = this.actionsColumn;
+
     const row = (await this.options.delegate.findFirst({
       where: this.live({ [this.f.id]: id }),
-      select: { [this.f.id]: true, ...this.disabledSelect(c) },
+      select: {
+        [this.f.id]: true,
+        ...this.disabledSelect(c),
+        ...(actions ? { [actions]: true } : {}),
+      },
     })) as UserRow | null;
 
-    return row ? { disabled: this.toDisabled(c, row) } : null;
+    if (!row) return null;
+
+    const disabled = this.toDisabled(c, row);
+
+    return actions ? { disabled, pendingActions: parseActions(row[actions]) } : { disabled };
+  }
+
+  /** The live user's pending actions, or null when there is no live user. */
+  private async readActions(column: string, id: string): Promise<readonly string[] | null> {
+    const row = (await this.options.delegate.findFirst({
+      where: this.live({ [this.f.id]: id }),
+      select: { [this.f.id]: true, [column]: true },
+    })) as UserRow | null;
+
+    return row ? parseActions(row[column]) : null;
+  }
+
+  /**
+   * Adds or removes one action: a compare-and-set on the column's stored
+   * value (the value read is in the `where` of the same UPDATE), so a write
+   * that raced another one of the column changes no row and is tried again
+   * on the new value, after a short jittered pause. A write conflict
+   * (P2034, at REPEATABLE READ or SERIALIZABLE) counts as a lost try.
+   * Nothing is written when the action is already in (or already out of)
+   * the list. Throws after `ACTION_WRITE_TRIES` lost tries.
+   */
+  private async moveAction(
+    column: string,
+    id: string,
+    action: string,
+    move: 'add' | 'remove',
+  ): Promise<AddPendingActionResult | RemovePendingActionResult> {
+    for (let attempt = 1; attempt <= ACTION_WRITE_TRIES; attempt += 1) {
+      const row = (await this.options.delegate.findFirst({
+        where: this.live({ [this.f.id]: id }),
+        select: { [this.f.id]: true, [column]: true },
+      })) as UserRow | null;
+
+      if (!row) return 'missing';
+
+      const stored = row[column];
+      const current = parseActions(stored);
+      const has = current.includes(action);
+
+      if (move === 'add' ? has : !has) return 'already';
+
+      const next =
+        move === 'add'
+          ? parseActions([...current, action].join(' '))
+          : current.filter((name) => name !== action);
+
+      try {
+        const written = await this.guardedUpdate('pending actions', {
+          where: this.live({
+            [this.f.id]: id,
+            [column]: typeof stored === 'string' ? stored : null,
+          }),
+          data: { [column]: formatActions(next) },
+        });
+
+        if (written) return move === 'add' ? 'added' : 'removed';
+      } catch (error) {
+        if (prismaCode(error) !== P2034) throw error;
+      }
+
+      if (attempt < ACTION_WRITE_TRIES) await actionBackoff(attempt);
+    }
+
+    throw new Error('PrismaUserStore: the pending actions kept changing under the write');
   }
 
   /**
@@ -524,10 +659,10 @@ export class PrismaUserStore<U extends AuthUser = AuthUser> implements UserStore
   /**
    * Deletes the live row in one `deleteMany` guarded on the id (and on not
    * being soft-deleted), or with `tombstone` soft-deletes it in one
-   * `updateMany`: `deletedAt` set, the address replaced, the password hash
-   * cleared and the disabled state cleared; every other column stays. The
-   * `deletedAt` time is the one the core passes (its clock). A tombstone needs
-   * the `deletedAt` column (`fields.deletedAt` not null).
+   * `updateMany`: `deletedAt` set, the address replaced, the password hash,
+   * the disabled state and the pending actions cleared; every other column
+   * stays. The `deletedAt` time is the one the core passes (its clock). A
+   * tombstone needs the `deletedAt` column (`fields.deletedAt` not null).
    */
   async deleteUser(id: string, options: DeleteUserOptions = {}): Promise<DeleteUserResult> {
     const where = this.live({ [this.f.id]: id });
@@ -546,6 +681,7 @@ export class PrismaUserStore<U extends AuthUser = AuthUser> implements UserStore
           [this.f.email]: options.tombstone.email,
           [this.f.passwordHash]: null,
           ...this.clearedDisabled(),
+          ...(this.actionsColumn ? { [this.actionsColumn]: null } : {}),
         },
       });
 

@@ -21,6 +21,8 @@ model User {
   disabledReason String?
   disabledBy     String?
   disabledRef    String?
+  // The pending actions (`fields.pendingActions`).
+  pendingActions String?
   displayName   String    @default("")
   profile       Profile?
   tokens        AuthTokenOfUser[]
