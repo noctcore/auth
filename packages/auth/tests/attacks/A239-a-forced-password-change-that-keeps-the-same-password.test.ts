@@ -13,14 +13,18 @@
 //   the store, asks for the current password first; then the new one is
 //   refused with `password_unchanged` when it is the current one once
 //   normalised or when the current hash accepts it; a written password ends
-//   every session and re-issues this one; only then is `change-password`
-//   taken off, with an `account.action_cleared` row, actor `self`),
+//   every session; then `change-password` is taken off, with an
+//   `account.action_cleared` row, actor `self`, and this session is
+//   re-issued, owing nothing; only a change the account owed when the flow
+//   read its actions clears it, and never one whose sessions could not be
+//   ended), flows/password-write.ts (`closeAfterWrite` tells a failed
+//   revocation from a failed sweep of the reset links),
 //   flows/pending-actions.ts (`clearFinishedAction`). Not covered: a change
 //   back to the old password later (no password history is kept), and a
 //   password reset, which proves the mailbox, not the old password, and does
 //   not clear the action.
 // Learn: Sessions and expiry (/auth/learn/sessions-and-expiry/)
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { PasswordHasher, PasswordResetJob } from '../../src';
 import type { StoredSession } from '../../src/ports/stores';
@@ -65,6 +69,13 @@ const change = (
     newPassword,
     meta: meta(),
   });
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+const cleared = (t: { audit: { events: readonly { type: string }[] } }) =>
+  t.audit.events.filter((e) => e.type === 'account.action_cleared');
 
 describe('A239: a forced password change that keeps the same password', () => {
   it('refuses the current password, typed the same, and changes nothing', async () => {
@@ -133,12 +144,15 @@ describe('A239: a forced password change that keeps the same password', () => {
 
     expect(changed.value.pendingActions).toEqual([]);
 
-    // The sessions end before the action comes off.
+    // The sessions end, then the action comes off, then this one is re-issued.
     const order = t.audit.events
       .map((e) => e.type)
-      .filter((type) => ['sessions.revoked', 'account.action_cleared'].includes(type));
+      .filter((type) =>
+        ['sessions.revoked', 'account.action_cleared', 'session.created'].includes(type),
+      )
+      .slice(-3);
 
-    expect(order).toEqual(['sessions.revoked', 'account.action_cleared']);
+    expect(order).toEqual(['sessions.revoked', 'account.action_cleared', 'session.created']);
 
     expect(t.audit.events.find((e) => e.type === 'account.action_cleared')).toMatchObject({
       userId: t.userId,
@@ -149,6 +163,80 @@ describe('A239: a forced password change that keeps the same password', () => {
       ok: false,
       code: 'invalid_credentials',
     });
+  });
+
+  it('keeps the action when the other sessions could not be ended, and throws', async () => {
+    const t = await forced();
+    const outage = new Error('session store down');
+
+    // The revocation's first store step: the epoch that fences every session out.
+    vi.spyOn(t.stores.sessions, 'bumpEpoch').mockRejectedValueOnce(outage);
+
+    await expect(change(t, PASSWORD, NEW_PASSWORD)).rejects.toBe(outage);
+
+    expect(await t.auth.accounts.pendingActions(t.userId)).toEqual(['change-password']);
+    expect(cleared(t)).toEqual([]);
+  });
+
+  it('keeps the action when a secureAccount hook fails after the revocation, and throws', async () => {
+    const failure = new Error('key store down');
+
+    const t = await forced(PASSWORD, {
+      hooks: {
+        secureAccount: () => {
+          throw failure;
+        },
+      },
+    });
+
+    await expect(change(t, PASSWORD, NEW_PASSWORD)).rejects.toBe(failure);
+
+    expect(await t.sessionOf(t.thief.token)).toBeNull();
+    expect(await t.auth.accounts.pendingActions(t.userId)).toEqual(['change-password']);
+    expect(cleared(t)).toEqual([]);
+  });
+
+  it('clears it when only the sweep of the reset links failed and the sessions ended, then throws', async () => {
+    const t = await forced();
+    const outage = new Error('token store down');
+    const { tokens } = t.auth.context;
+    const revokeAll = tokens.revokeAll.bind(tokens);
+
+    // The sweep before the write passes; both tries after it fail.
+    vi.spyOn(tokens, 'revokeAll').mockImplementationOnce(revokeAll).mockRejectedValue(outage);
+
+    await expect(change(t, PASSWORD, NEW_PASSWORD)).rejects.toBe(outage);
+
+    expect(await t.sessionOf(t.thief.token)).toBeNull();
+    expect(await t.auth.accounts.pendingActions(t.userId)).toEqual([]);
+    expect(cleared(t)).toHaveLength(1);
+  });
+
+  it('leaves an action required while an unforced change ran: that change never checked it', async () => {
+    const live: { app?: Awaited<ReturnType<typeof forced>> } = {};
+
+    const racing = await forced(PASSWORD, {
+      hooks: {
+        // Lands after the change read the actions and before it writes.
+        beforePasswordChange: async ({ user }) => {
+          await live.app?.auth.accounts.requireAction({
+            userId: user.id,
+            action: 'change-password',
+          });
+        },
+      },
+    });
+
+    await racing.auth.accounts.clearAction({ userId: racing.userId, action: 'change-password' });
+    live.app = racing;
+
+    const changed = await change(racing, PASSWORD, NEW_PASSWORD);
+
+    expect(changed).toMatchObject({ ok: true });
+    expect(await racing.auth.accounts.pendingActions(racing.userId)).toEqual(['change-password']);
+    // The one clear is the setup's own, before the change started.
+    expect(cleared(racing)).toHaveLength(1);
+    expect(changed.ok && changed.value.pendingActions).toEqual(['change-password']);
   });
 
   it('keeps the action after a password reset: proving the mailbox is not the change', async () => {
