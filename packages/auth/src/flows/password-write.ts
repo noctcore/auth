@@ -138,9 +138,15 @@ async function landed<U extends AuthUser, A>(
   }
 }
 
-/** What closing after a write left to rethrow: nothing, or its first failure. */
+/**
+ * What closing after a write left to rethrow: nothing, or its first failure.
+ * `revokeFailed` says whether ending the sessions itself threw (the store, or
+ * a `secureAccount` hook), apart from a sweep of the password tokens that
+ * failed while the sessions did end.
+ */
 export type CloseResult =
-  { readonly failed: false } | { readonly failed: true; readonly error: unknown };
+  | { readonly failed: false; readonly revokeFailed: false }
+  | { readonly failed: true; readonly error: unknown; readonly revokeFailed: boolean };
 
 /**
  * After a written hash: voids the password tokens again (tried twice), then
@@ -152,21 +158,23 @@ export async function closeAfterWrite<U extends AuthUser, A>(
   userId: string,
   reason: RevocationReason,
 ): Promise<CloseResult> {
-  let result: CloseResult = { failed: false };
+  let failure: { readonly error: unknown } | null = null;
 
   try {
     await sweepTwice(core, userId);
   } catch (error) {
-    result = { failed: true, error };
+    failure = { error };
   }
 
   try {
     await core.revokeAllSessions(userId, reason);
   } catch (error) {
-    if (!result.failed) result = { failed: true, error };
+    return { failed: true, error: (failure ?? { error }).error, revokeFailed: true };
   }
 
-  return result;
+  return failure
+    ? { failed: true, error: failure.error, revokeFailed: false }
+    : { failed: false, revokeFailed: false };
 }
 
 async function sweepTwice<U extends AuthUser, A>(core: AuthCore<U, A>, userId: string) {

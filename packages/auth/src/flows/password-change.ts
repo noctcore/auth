@@ -14,7 +14,8 @@
  * confined the same way, so it widens nothing. A change is refused with
  * `action_required` unless `change-password` is among the actions; then it
  * also refuses the current password as the new one (`password_unchanged`),
- * and a written password takes the action off.
+ * ends every other session, takes the action off and re-issues this session,
+ * in that order. A change whose sessions could not be ended keeps the action.
  */
 import { sendLockNotice } from './lock-notice';
 import { gateRefusal } from './login';
@@ -222,9 +223,16 @@ export async function changePassword<U extends AuthUser, A>(
     ...mailMeta(meta),
   });
 
-  // The new password is written, so the change the account owed is done,
-  // even when the close failed. Never throws: a failure leaves it pending.
-  await clearFinishedAction(core, user.id, BUILT_IN_ACTIONS.changePassword, meta);
+  // Only a change the account owed when this flow read its actions takes
+  // `change-password` off: one required after that read was never checked
+  // against the current password. It fails closed: when ending the other
+  // sessions threw, the action stays and the change throws. A sweep of the
+  // reset links that failed while the sessions did end still clears it (a
+  // link goes to the owner's mailbox, and a reset never clears the action).
+  // Cleared before the session is re-issued, so the new one owes nothing.
+  // Never throws: a store that cannot take it off leaves it pending.
+  if (forced && !closed.revokeFailed)
+    await clearFinishedAction(core, user.id, BUILT_IN_ACTIONS.changePassword, meta);
 
   if (closed.failed) throw closed.error;
 
