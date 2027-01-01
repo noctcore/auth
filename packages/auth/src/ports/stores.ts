@@ -78,7 +78,8 @@ export interface DeleteUserOptions {
    * Keep the row as a tombstone instead of removing it: mark it deleted the
    * way the store soft-deletes (at `deletedAt`, ms since the epoch, from the
    * auth clock), put `email` in the address column in place of the address,
-   * clear the password hash and the disabled state, in one statement. `email`
+   * clear the password hash, the disabled state and the pending actions, in
+   * one statement. `email`
    * is a keyed hash of the user id and the address, never an address itself
    * (it has no `@`) and unique per account, so the address is free for a new
    * sign-up. Every other column of the row stays as it was. A store that
@@ -108,7 +109,27 @@ export interface DisabledFrom {
 export interface AccountState {
   /** The disabled state, or null when the account is open. */
   readonly disabled: DisabledAccount | null;
+  /**
+   * The account's pending actions, as `findPendingActions` reads them. A
+   * store with the pending actions sets it here, so session validation reads
+   * both in one call; left out, the core reads `findPendingActions` beside it.
+   */
+  readonly pendingActions?: readonly string[];
 }
+
+/**
+ * What `UserStore.addPendingAction` did: `added` when this call wrote the
+ * action; `already` when it was pending before (nothing written); `missing`
+ * when there is no live user.
+ */
+export type AddPendingActionResult = 'added' | 'already' | 'missing';
+
+/**
+ * What `UserStore.removePendingAction` did: `removed` when this call took the
+ * action off; `already` when it was not pending (nothing written); `missing`
+ * when there is no live user.
+ */
+export type RemovePendingActionResult = 'removed' | 'already' | 'missing';
 
 export interface UserStore<U extends AuthUser = AuthUser> {
   /**
@@ -223,6 +244,31 @@ export interface UserStore<U extends AuthUser = AuthUser> {
    * account's session.
    */
   findAccountState?(id: string): Promise<AccountState | null>;
+  /**
+   * The live user's pending actions (`auth.accounts.requireAction`): the
+   * action names, sorted, each once; empty when none is pending; null when
+   * there is no live user. Read from the primary, never from a cache or a
+   * lagging replica: session validation reads it on every request, so an
+   * action written a moment ago confines the session on its next request.
+   * The pending actions methods are optional, all three or none:
+   * `auth.accounts.requireAction` needs them and throws `AuthConfigError`
+   * without them.
+   */
+  findPendingActions?(id: string): Promise<readonly string[] | null>;
+  /**
+   * Adds one action to the live user's pending actions, in one atomic step:
+   * of concurrent calls for one action exactly one gets `added`, and a call
+   * for another action never drops it. Never on a missing or soft-deleted
+   * user. The core checks the name first (lowercase letters, digits and
+   * single hyphens, at most 64 characters), so it never holds a space.
+   */
+  addPendingAction?(id: string, action: string): Promise<AddPendingActionResult>;
+  /**
+   * Takes one action off the live user's pending actions, in one atomic step,
+   * leaving every other action as it is: of concurrent calls for one action
+   * exactly one gets `removed`.
+   */
+  removePendingAction?(id: string, action: string): Promise<RemovePendingActionResult>;
   /**
    * Deletes the user: the last step of `auth.accounts.delete`, run only
    * after every session, link, code and plugin row of the account is gone.
