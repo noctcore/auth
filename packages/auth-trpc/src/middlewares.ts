@@ -27,6 +27,9 @@
  *   every procedure whose meta does not say `auth: 'public'`. A public
  *   procedure that also asks for a role or a fresh proof is a configuration
  *   error, refused on every call rather than read one way or the other.
+ * - A public procedure (`publicProcedure`, or `auth: 'public'` under the
+ *   guard) is not refused for a session with pending actions, but one whose
+ *   meta does not serve them gets no session: `ctx.auth.session` is null.
  *
  * Each body is tagged with what it checks, so `describeProcedures` can list a
  * plain tRPC router's procedures with their access rule.
@@ -145,8 +148,9 @@ export interface AuthProcedureMeta extends RateLimitMeta {
    * finishes it (`change-password`, `verify-email`, your `accept-terms`) and
    * what a user needs on the way (status, re-authentication, sign out).
    * `'*'` stands for any pending action. Every other procedure refuses such
-   * a session with `action_required`. It opens nothing else; `freshAuth`
-   * passes on it only for the action it serves.
+   * a session with `action_required`, and a public procedure without the
+   * mark gets no session (`ctx.auth.session` is null). It opens nothing
+   * else; `freshAuth` passes on it only for the action it serves.
    */
   readonly pendingActions?: readonly string[];
   /**
@@ -239,15 +243,35 @@ async function principalOf(call: SessionCall): Promise<Checked> {
 /**
  * The CSRF check on a mutation, then the procedure, with the call's own
  * `ctx.auth` on a WebSocket connection. For the bodies that need no session.
+ * On a public procedure (`asPublic`), a session that owes an action the
+ * procedure's meta does not serve is handed on as no session.
  */
-async function nextAfterCsrf<TResult>(call: MetaCall<TResult>): Promise<TResult> {
+async function nextAfterCsrf<TResult>(call: MetaCall<TResult>, asPublic = false): Promise<TResult> {
   checkCsrf(call);
 
-  if (!stateOf(call.ctx).internals.perCall) return call.next();
+  const found = stateOf(call.ctx);
+  const current = found.internals.perCall ? await currentState(call) : found;
+  const auth = asPublic ? publicView(current, call.meta) : current.state;
 
-  const { state } = await currentState(call);
+  if (auth === found.state) return call.next();
 
-  return call.next({ ctx: { auth: state } });
+  return call.next({ ctx: { auth } });
+}
+
+/**
+ * `ctx.auth` for a public procedure: the state as it is, except that a
+ * session with pending actions the procedure's meta `pendingActions` does
+ * not serve becomes no session (`session` null, `user()` null), as for a
+ * visitor. Not refused, since the procedure is public. The cookie writers,
+ * `signOut` among them, still act on the request's session cookie.
+ */
+function publicView({ state, internals }: Found, meta: unknown): AuthState {
+  const { session } = state;
+
+  if (!session || (session.pendingActions ?? []).length === 0) return state;
+  if (servedAction(session, meta) !== undefined) return state;
+
+  return callView(state, internals, null, internals.validatedAt);
 }
 
 /**
@@ -319,10 +343,14 @@ export const csrfBody = tagged('csrf', async <TResult>(call: MetaCall<TResult>):
   nextAfterCsrf(call),
 );
 
-/** Marks a procedure as open without a session, for `describeProcedures`. CSRF still applies. */
+/**
+ * Marks a procedure as open without a session, for `describeProcedures`. CSRF
+ * still applies, and a session that owes an action the meta does not serve
+ * reaches the procedure as no session.
+ */
 export const publicBody = tagged(
   'public',
-  async <TResult>(call: MetaCall<TResult>): Promise<TResult> => nextAfterCsrf(call),
+  async <TResult>(call: MetaCall<TResult>): Promise<TResult> => nextAfterCsrf(call, true),
 );
 
 export const authedBody = tagged(
@@ -411,7 +439,7 @@ function refusePublic(meta: unknown, what: string): void {
 export async function guardBody<TResult>(
   call: MiddlewareCall<TResult> & { readonly meta?: unknown },
 ): Promise<TResult> {
-  if (isPublicMeta(call.meta)) return nextAfterCsrf(call);
+  if (isPublicMeta(call.meta)) return nextAfterCsrf(call, true);
 
   return nextChecked(call, await principalOf(call));
 }

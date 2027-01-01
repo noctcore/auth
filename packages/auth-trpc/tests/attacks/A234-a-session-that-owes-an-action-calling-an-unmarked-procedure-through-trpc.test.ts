@@ -12,7 +12,10 @@
 //   refuses a session with pending actions with `action_required` unless
 //   the procedure's meta `pendingActions` names one of them or `'*'`; the
 //   actions come from validation on this request, never from the call, and
-//   the same check runs when an open subscription is revalidated).
+//   the same check runs when an open subscription is revalidated). A public
+//   procedure (`publicProcedure`, or `auth: 'public'` under the guard) is not
+//   refused, but one whose meta does not serve the actions gets no session:
+//   `ctx.auth.session` and `ctx.auth.user()` are null.
 // Learn: Sessions and expiry (/auth/learn/sessions-and-expiry/)
 import { initTRPC } from '@trpc/server';
 import { fetchRequestHandler } from '@trpc/server/adapters/fetch';
@@ -36,7 +39,14 @@ const t = initTRPC
   .meta<AuthProcedureMeta>()
   .create({ errorFormatter: authErrorFormatter });
 
-const { protectedProcedure, freshAuth, role } = createAuthMiddlewares(t);
+const { protectedProcedure, publicProcedure, freshAuth, role, writesCookies } =
+  createAuthMiddlewares(t);
+
+/** What a public procedure sees of the caller. */
+const caller = async ({ ctx }: { ctx: { auth: AuthState } }) => ({
+  pending: ctx.auth.session?.pendingActions ?? null,
+  user: (await ctx.auth.user())?.id ?? null,
+});
 
 /** Events the test pushes into an open subscription. */
 function channel() {
@@ -89,6 +99,9 @@ const router = t.router({
     .meta({ pendingActions: 'change-password' as unknown as readonly string[] })
     .query(() => 'malformed'),
   ticks: protectedProcedure.subscription(({ signal }) => feed.events(signal)),
+  whoami: publicProcedure.query(caller),
+  publicTerms: publicProcedure.meta({ pendingActions: ['accept-terms'] }).query(caller),
+  logout: publicProcedure.use(writesCookies).mutation(({ ctx }) => ctx.auth.signOut()),
 });
 
 async function signedIn() {
@@ -244,6 +257,29 @@ describe('A234: a session that owes an action through tRPC', () => {
     await expect((await caller()).sensitive()).rejects.toThrow('fresh_auth_required');
   });
 
+  it('hands it to an unmarked public procedure as no session, and to a marked one as itself', async () => {
+    const { userId, owe, caller: call } = await signedIn();
+
+    expect(await (await call()).whoami()).toEqual({ pending: null, user: userId });
+
+    await owe('accept-terms');
+
+    expect(await (await call()).whoami()).toEqual({ pending: null, user: null });
+
+    expect(await (await call()).publicTerms()).toEqual({
+      pending: ['accept-terms'],
+      user: userId,
+    });
+
+    // The cookie writers act on the request's session cookie, so a public
+    // sign-out still ends the session.
+    expect(await (await call()).terms()).toBe('terms');
+
+    await (await call()).logout();
+
+    await expect((await call()).terms()).rejects.toThrow('session_expired');
+  });
+
   it('opens nothing for an input or a header that claims the action is done', async () => {
     const { owe, caller } = await signedIn();
 
@@ -321,5 +357,27 @@ describe('A234: a session that owes an action through tRPC', () => {
         next,
       }),
     ).resolves.toBe('ran');
+
+    // A public procedure runs, with no session unless its meta serves the action.
+    const seen = async (meta: AuthProcedureMeta) => {
+      const context = await ctx();
+
+      return guard.use({
+        ctx: context,
+        type: 'query',
+        meta,
+        next: (opts?: { ctx?: object }) => {
+          const auth = (opts?.ctx as { auth?: AuthState } | undefined)?.auth ?? context.auth;
+
+          return Promise.resolve(auth.session?.pendingActions ?? null);
+        },
+      });
+    };
+
+    await expect(seen({ auth: 'public' })).resolves.toBeNull();
+
+    await expect(seen({ auth: 'public', pendingActions: ['change-password'] })).resolves.toEqual([
+      'change-password',
+    ]);
   });
 });
