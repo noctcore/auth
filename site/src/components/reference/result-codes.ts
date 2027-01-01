@@ -165,7 +165,7 @@ export const troubleshooting = {
   action_required: {
     reasons: '`actions_pending`',
     cause:
-      'The account owes an action (`auth.accounts.requireAction`: a forced password change, a verified address, accepted terms) and this request does not serve it: an unmarked route, a flow outside the action, or a fresh-auth check for anything else.',
+      'The account owes an action (`auth.accounts.requireAction`: a forced password change, a verified address, accepted terms) and this request does not serve it: an unmarked route that needs a session, a flow outside the action, or a fresh-auth check for anything else.',
     fix: 'Send the user to the page that finishes the action (the session lists it in `pendingActions`); see [Required actions](/auth/build/required-actions/).',
   },
   two_factor_enrollment_required: {

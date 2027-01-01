@@ -11,6 +11,7 @@ import {
   AuthMeta,
   CurrentSession,
   CurrentUser,
+  PendingAction,
   Public,
   SessionCookies,
 } from '@noctcore/auth-nestjs';
@@ -64,7 +65,10 @@ export class AuthController {
   // on load, and POSTs it here when the user clicks Confirm: a mail scanner
   // that fetches the link never verifies anything. The guard still resolves
   // the session on a public route, so a link for another account is refused.
+  // The mark keeps it for an account that owes `verify-email` (Build,
+  // "Required actions"): a public route without it gets no such session.
   @Public()
+  @PendingAction('verify-email')
   @Post('verify-email-link')
   async verifyEmailLink(
     @Body() body: { token: string },

@@ -4,7 +4,8 @@ import { redirect } from 'next/navigation';
 import { auth, nextAuth } from '../../nextjs/lib/auth';
 
 // A wrapped action refuses a session that owes an action unless its
-// `allowActions` names one of them. Sign-out stays open to every action.
+// `allowActions` names one of them (one with `session: 'optional'` gets
+// `signedIn: null` instead). Sign-out stays open to every action.
 export const signOut = nextAuth.action(
   async ({ signOut }, _previous: unknown, _form: FormData) => {
     await signOut();

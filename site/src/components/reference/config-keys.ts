@@ -163,7 +163,7 @@ export const password: readonly ConfigRow[] = [
     key: 'password.requireChangeOnBreach',
     type: 'boolean',
     default: '`false`',
-    does: 'When the check at login finds the password breached, also require `change-password` on the account (actor `breach-check`), so its sessions reach only the routes marked for it until the password changes. Needs `breachCheckAtLogin` and a user store with the pending actions: see [Required actions](/auth/build/required-actions/).',
+    does: 'When the check at login finds the password breached, also require `change-password` on the account (actor `breach-check`), unless the password changed while the check ran. From the first request after the check has written it, the account's sessions reach only the routes marked for it until the password changes. Needs `breachCheckAtLogin` and a user store with the pending actions: see [Required actions](/auth/build/required-actions/).',
   },
 ];
 

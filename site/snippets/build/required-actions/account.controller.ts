@@ -12,7 +12,8 @@ import type { AppAuth } from '../node-server/auth';
 type Session = ValidatedSession<Record<string, never>>;
 
 // A session that owes an action reaches only the routes marked for it (here,
-// or on the controller); every other route answers 403 action_required.
+// or on the controller). Every other route that needs a session answers 403
+// action_required; a @Public() one without the mark gets no session.
 @Controller('account')
 export class RequiredActionsController {
   constructor(
