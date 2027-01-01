@@ -62,6 +62,7 @@ const STATUS: Record<RefusalCode, number> = {
   forbidden: 403,
   fresh_auth_required: 403,
   two_factor_enrollment_required: 403,
+  action_required: 403,
   internal: 500,
 };
 

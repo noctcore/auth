@@ -80,7 +80,14 @@ const STATUS: Record<ApiKeyRefusalCode, number> = {
 };
 
 /** The session options an API key route cannot take: each one reads or guards a session. */
-const SESSION_OPTIONS = ['session', 'csrf', 'role', 'freshAuth', 'allowEnrollment'] as const;
+const SESSION_OPTIONS = [
+  'session',
+  'csrf',
+  'role',
+  'freshAuth',
+  'allowEnrollment',
+  'allowActions',
+] as const;
 
 /**
  * True when the route asked for the API key mode. Only an own property counts:

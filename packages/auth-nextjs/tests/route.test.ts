@@ -644,6 +644,7 @@ describe('route() with an API key', () => {
       { role: 'admin' },
       { freshAuth: true },
       { allowEnrollment: false },
+      { allowActions: ['*'] },
     ]) {
       expect(() =>
         next.route(handler, { apiKey: { scope: 'repo:read' }, ...extra } as never),
@@ -693,6 +694,7 @@ describe('route() with an API key', () => {
         role: undefined,
         freshAuth: undefined,
         allowEnrollment: undefined,
+        allowActions: undefined,
       } as never),
     ).not.toThrow();
   });
