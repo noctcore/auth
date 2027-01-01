@@ -32,6 +32,7 @@
  * Guide: Build, "Required actions".
  */
 import type { AuthCore } from '../core/auth-core';
+import { secretsEqual } from '../crypto/hash';
 import type { AuthUser, UserStore } from '../ports/stores';
 import { assertAdminText } from '../shared/admin-input';
 import { describeError } from '../shared/describe-error';
@@ -354,10 +355,17 @@ export async function clearFinishedAction<U extends AuthUser, A>(
  * `change-password` for an account whose password the breach check at login
  * found on the list (`password.requireChangeOnBreach`). Runs off the
  * response path; a store that cannot write it is logged.
+ *
+ * Bound to the password that was checked: the account is read just before
+ * the write, and nothing is written unless it still holds `checkedHash` (the
+ * hash the login verified), so a password changed while the lookup ran gets
+ * no stale action. A change whose write lands between that read and this
+ * write still leaves it, and the user changes the password once more.
  */
 export async function requireChangeAfterBreach<U extends AuthUser, A>(
   core: AuthCore<U, A>,
   userId: string,
+  checkedHash: string | null,
   meta: RequestMeta,
 ): Promise<void> {
   const add = core.users.addPendingAction?.bind(core.users);
@@ -367,6 +375,11 @@ export async function requireChangeAfterBreach<U extends AuthUser, A>(
   const action = BUILT_IN_ACTIONS.changePassword;
 
   try {
+    const current = await core.users.findCredentialById(userId);
+
+    if (!checkedHash || !current?.passwordHash || !secretsEqual(current.passwordHash, checkedHash))
+      return;
+
     const added = await settleActionWrite(core, userId, action, 'added', () => add(userId, action));
 
     if (added !== 'added') return;
