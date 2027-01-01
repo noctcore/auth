@@ -105,7 +105,8 @@ export interface AuthState<U extends AuthUser = AuthUser, A = unknown> {
   /**
    * The session the core accepted, or null when there is none or it was
    * refused. Under the two-factor plugin's `enforcement` it carries
-   * `twoFactor` (grace or enrollment-only) for this request. On a WebSocket
+   * `twoFactor` (grace or enrollment-only) for this request, and
+   * `pendingActions` when the account owes an action. On a WebSocket
    * connection (`ws`) it is validated per call by the adapter's middlewares,
    * and null in a procedure that has none of them.
    */

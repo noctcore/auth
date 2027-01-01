@@ -15,7 +15,9 @@
  *   the `csrf` step was left out of the chain. It refuses an
  *   `enrollment-only` session (the two-factor plugin's `enforcement`, past
  *   the grace window) with `two_factor_enrollment_required`, unless the
- *   procedure's meta says `twoFactorEnrollment: true`.
+ *   procedure's meta says `twoFactorEnrollment: true`, and a session with
+ *   pending actions (`auth.accounts.requireAction`) with `action_required`,
+ *   unless the meta's `pendingActions` names one of them (or `'*'`).
  * - `freshAuth` and `role` run the `authed` check themselves, so either one
  *   alone still refuses a caller without a session or a forged mutation.
  * - `writesCookies` refuses every call that is not a mutation, and runs the
@@ -138,6 +140,16 @@ export interface AuthProcedureMeta extends RateLimitMeta {
    */
   readonly twoFactorEnrollment?: boolean;
   /**
+   * A session with pending actions (`auth.accounts.requireAction`) may call
+   * this procedure when it owes one of these: mark the procedure that
+   * finishes it (`change-password`, `verify-email`, your `accept-terms`) and
+   * what a user needs on the way (status, re-authentication, sign out).
+   * `'*'` stands for any pending action. Every other procedure refuses such
+   * a session with `action_required`. It opens nothing else; `freshAuth`
+   * passes on it only for the action it serves.
+   */
+  readonly pendingActions?: readonly string[];
+  /**
    * `false`: a call to this procedure does not count as activity for the
    * session's idle timeout (a poll the page makes on a timer). The session
    * is still validated and the procedure's guards still apply. A batch
@@ -148,6 +160,23 @@ export interface AuthProcedureMeta extends RateLimitMeta {
 
 const allowsEnrollmentOnly = (meta: unknown): boolean =>
   (meta as AuthProcedureMeta | null | undefined)?.twoFactorEnrollment === true;
+
+/**
+ * The pending action of the session this procedure serves, per its meta's
+ * `pendingActions`; undefined when it serves none. A meta value that is not a
+ * list of names serves none.
+ */
+function servedAction(session: ValidatedSession<unknown>, meta: unknown): string | undefined {
+  const marked: unknown = (meta as AuthProcedureMeta | null | undefined)?.pendingActions;
+
+  if (!Array.isArray(marked)) return undefined;
+
+  const names = marked as readonly unknown[];
+
+  return (session.pendingActions ?? []).find(
+    (action) => names.includes(action) || names.includes('*'),
+  );
+}
 
 interface SessionCall {
   readonly ctx: unknown;
@@ -221,7 +250,10 @@ async function nextAfterCsrf<TResult>(call: MetaCall<TResult>): Promise<TResult>
   return call.next({ ctx: { auth: state } });
 }
 
-/** The session check itself: a session, its user, and enrollment-only only where allowed. */
+/**
+ * The session check itself: a session, its user, enrollment-only only where
+ * allowed, and pending actions only on a procedure marked for one of them.
+ */
 function standing(
   session: ValidatedSession<unknown> | null,
   user: AuthUser | null,
@@ -231,6 +263,9 @@ function standing(
 
   if (session.twoFactor?.state === 'enrollment-only' && !allowsEnrollmentOnly(meta))
     throw toTRPCError(fail('two_factor_enrollment_required', 'enrollment_only'));
+
+  if ((session.pendingActions ?? []).length > 0 && servedAction(session, meta) === undefined)
+    throw toTRPCError(fail('action_required', 'actions_pending'));
 
   return { user, session };
 }
@@ -394,7 +429,12 @@ export function freshAuthBody(maxAge?: Duration) {
     const checked = await principalOf(call);
     const { principal } = checked;
     const { auth } = checked.internals.options;
-    const fresh = auth.requireFreshAuth(principal.session);
+    const serves = servedAction(principal.session, call.meta);
+
+    const fresh = auth.requireFreshAuth(
+      principal.session,
+      serves === undefined ? undefined : { action: serves },
+    );
 
     const withinMaxAge =
       maxAgeMs === undefined ||
