@@ -13,6 +13,7 @@ import {
   isNotNull,
   isNull,
   or,
+  sql,
   SQL,
   type AnyColumn,
   type SQLWrapper,
@@ -20,6 +21,7 @@ import {
 import { getTableConfig, type PgColumn, type PgTable } from 'drizzle-orm/pg-core';
 import type {
   AccountState,
+  AddPendingActionResult,
   AuthUser,
   DeleteUserOptions,
   DeleteUserResult,
@@ -30,6 +32,7 @@ import type {
   EmailChangeResult,
   EnableAccountResult,
   NormalizedEmail,
+  RemovePendingActionResult,
   UserStore,
   WithPasswordHash,
 } from '@noctcore/auth';
@@ -64,6 +67,26 @@ export interface DrizzleUserColumns {
    * need.
    */
   readonly disabledRef?: PgColumn;
+  /**
+   * The nullable text column of the account's pending actions
+   * (`auth.accounts.requireAction`; `authPendingActionsColumns()` adds it):
+   * the names joined by single spaces, null for none. Off unless mapped:
+   * map it to give the store `findPendingActions`, `addPendingAction` and
+   * `removePendingAction`.
+   */
+  readonly pendingActions?: PgColumn;
+}
+
+/** The stored pending actions as a list: sorted, each once; null and '' read as none. */
+function parseActions(value: unknown): readonly string[] {
+  if (typeof value !== 'string' || value === '') return [];
+
+  return [...new Set(value.split(' ').filter((name) => name !== ''))].sort();
+}
+
+/** The stored pending actions as a SQL text array ('' for none, dropped by the callers). */
+function storedNames(column: PgColumn): SQL {
+  return sql`string_to_array(coalesce(${column}, ''), ' ')`;
 }
 
 /** The columns of the disabled state, when the store has it. */
@@ -168,6 +191,10 @@ export class DrizzleUserStore<U extends AuthUser = AuthUser> implements UserStor
     to: DisabledAccount | null,
   ) => Promise<DisabledTransitionResult>;
   readonly findAccountState?: (id: string) => Promise<AccountState | null>;
+  /** Set only with `columns.pendingActions`: the account's pending actions. */
+  readonly findPendingActions?: (id: string) => Promise<readonly string[] | null>;
+  readonly addPendingAction?: (id: string, action: string) => Promise<AddPendingActionResult>;
+  readonly removePendingAction?: (id: string, action: string) => Promise<RemovePendingActionResult>;
 
   constructor(private readonly options: DrizzleUserStoreOptions<U>) {
     this.db = options.db;
@@ -202,6 +229,7 @@ export class DrizzleUserStore<U extends AuthUser = AuthUser> implements UserStor
             ...(map.disabledRef ? { disabledRef: map.disabledRef } : {}),
           }
         : {}),
+      ...(map.pendingActions ? { pendingActions: map.pendingActions } : {}),
     };
 
     const select = options.select ?? {};
@@ -230,6 +258,14 @@ export class DrizzleUserStore<U extends AuthUser = AuthUser> implements UserStor
     };
 
     this.selectWithHash = { ...this.selectUser, passwordHash: this.c.passwordHash };
+
+    const actions = this.c.pendingActions;
+
+    if (actions) {
+      this.findPendingActions = (id) => this.readActions(actions, id);
+      this.addPendingAction = (id, action) => this.addAction(actions, id, action);
+      this.removePendingAction = (id, action) => this.removeAction(actions, id, action);
+    }
 
     const { disabledAt, disabledReason, disabledBy, disabledRef } = this.c;
 
@@ -281,14 +317,86 @@ export class DrizzleUserStore<U extends AuthUser = AuthUser> implements UserStor
     return row ? toDisabled(row) : null;
   }
 
-  /** One read: null when there is no live user, else its disabled state. */
+  /**
+   * One read: null when there is no live user, else its disabled state and,
+   * with `columns.pendingActions`, its pending actions.
+   */
   private async readAccountState(c: DisabledColumns, id: string): Promise<AccountState | null> {
+    const actions = this.c.pendingActions;
+
     const row = await this.findOne(
-      { id: this.c.id, ...this.disabledFields(c) },
+      { id: this.c.id, ...this.disabledFields(c), ...(actions ? { actions } : {}) },
       this.live(eq(this.c.id, id)),
     );
 
-    return row ? { disabled: toDisabled(row) } : null;
+    if (!row) return null;
+
+    const disabled = toDisabled(row);
+
+    return actions ? { disabled, pendingActions: parseActions(row['actions']) } : { disabled };
+  }
+
+  /** The live user's pending actions, or null when there is no live user. */
+  private async readActions(column: PgColumn, id: string): Promise<readonly string[] | null> {
+    const row = await this.findOne(
+      { id: this.c.id, actions: column },
+      this.live(eq(this.c.id, id)),
+    );
+
+    return row ? parseActions(row['actions']) : null;
+  }
+
+  /**
+   * Adds one action in one UPDATE: the new list is computed from the row's
+   * value in the SET, and the WHERE takes only a row without the action, so
+   * concurrent writes of the row queue on its lock and each sees the last
+   * one's list (READ COMMITTED). On no row, whether the user is there at all.
+   */
+  private async addAction(
+    column: PgColumn,
+    id: string,
+    action: string,
+  ): Promise<AddPendingActionResult> {
+    const names = storedNames(column);
+
+    const written = await this.update(
+      'pending actions',
+      {
+        [this.key(column)]:
+          sql`(select string_agg(name, ' ' order by name collate "C") from (select unnest(${names}) union select ${action}::text) as t(name) where name <> '')`,
+      },
+      this.live(eq(this.c.id, id), sql`not (${action}::text = any(${names}))`),
+    );
+
+    if (written) return 'added';
+
+    return (await this.exists(id)) ? 'already' : 'missing';
+  }
+
+  /**
+   * Takes one action off in one UPDATE, the other actions kept from the
+   * row's value in the SET (null once none is left); the WHERE takes only a
+   * row with the action. On no row, whether the user is there at all.
+   */
+  private async removeAction(
+    column: PgColumn,
+    id: string,
+    action: string,
+  ): Promise<RemovePendingActionResult> {
+    const names = storedNames(column);
+
+    const written = await this.update(
+      'pending actions',
+      {
+        [this.key(column)]:
+          sql`(select string_agg(name, ' ' order by name collate "C") from (select distinct unnest(${names})) as t(name) where name <> '' and name <> ${action}::text)`,
+      },
+      this.live(eq(this.c.id, id), sql`${action}::text = any(${names})`),
+    );
+
+    if (written) return 'removed';
+
+    return (await this.exists(id)) ? 'already' : 'missing';
   }
 
   /**
@@ -517,19 +625,21 @@ export class DrizzleUserStore<U extends AuthUser = AuthUser> implements UserStor
   /**
    * Deletes the live row in one guarded DELETE, or with `tombstone`
    * soft-deletes it in one guarded UPDATE: `deletedAt` set (to the time the
-   * core passes, from its clock), the address replaced, the password hash and
-   * the disabled state cleared; every other column stays. A tombstone needs
-   * the `deletedAt` column (`columns.deletedAt` not null).
+   * core passes, from its clock), the address replaced, the password hash,
+   * the disabled state and the pending actions cleared; every other column
+   * stays. A tombstone needs the `deletedAt` column (`columns.deletedAt` not
+   * null).
    */
   async deleteUser(id: string, options: DeleteUserOptions = {}): Promise<DeleteUserResult> {
     const where = this.live(eq(this.c.id, id));
 
     if (options.tombstone) {
-      const { deletedAt, disabledAt, disabledReason, disabledBy, disabledRef } = this.c;
+      const { deletedAt, disabledAt, disabledReason, disabledBy, disabledRef, pendingActions } =
+        this.c;
 
       if (!deletedAt) throw new TypeError(this.deleteUserProblem({ tombstone: true }) as string);
 
-      const cleared = [disabledAt, disabledReason, disabledBy, disabledRef].filter(
+      const cleared = [disabledAt, disabledReason, disabledBy, disabledRef, pendingActions].filter(
         (column): column is PgColumn => column !== undefined,
       );
 
@@ -598,6 +708,7 @@ function refuseSelectedHash(
     ['disabledReason', columns.disabledReason ?? null],
     ['disabledBy', columns.disabledBy ?? null],
     ['disabledRef', columns.disabledRef ?? null],
+    ['pendingActions', columns.pendingActions ?? null],
     ...Object.entries(select).map(([key, column]) => [`select.${key}`, column] as const),
   ] as const;
 

@@ -78,6 +78,20 @@ export function authDeletionColumns() {
 }
 
 /**
+ * The column of the account's pending actions (`auth.accounts.requireAction`):
+ * the names joined by single spaces, null for none. Spread it into your user
+ * table, migrate (one nullable `ALTER TABLE ... ADD COLUMN`, no backfill),
+ * and hand it to the user store as `columns: { pendingActions:
+ * users.pendingActions }`. Off unless mapped: the store never reads or writes
+ * it otherwise.
+ */
+export function authPendingActionsColumns() {
+  return {
+    pendingActions: text('pending_actions'),
+  };
+}
+
+/**
  * One-time tokens. Rows hold only a SHA-256 (links) or an HMAC (codes), never
  * the token. One live token per user and purpose, enforced by the primary key.
  */

@@ -39,6 +39,7 @@ export {
   authTables,
   authDeletionColumns,
   authDisabledColumns,
+  authPendingActionsColumns,
   authTokens,
   authUserColumns,
 } from './tables';

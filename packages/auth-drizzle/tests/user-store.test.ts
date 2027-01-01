@@ -18,6 +18,7 @@ import { drizzle } from 'drizzle-orm/pg-proxy';
 import {
   authDeletionColumns,
   authDisabledColumns,
+  authPendingActionsColumns,
   authUserColumns,
   DrizzleUserStore,
   type AuthDrizzleDatabase,
@@ -203,6 +204,79 @@ describe('the user store column map', () => {
     expect(byId?.params).toContain('r1');
     expect(noId?.where).toMatch(/"disabled_ref" is null/u);
     expect(tombstone?.set).toMatch(/"disabled_ref" = \$\d+/u);
+  });
+
+  it('keeps authPendingActionsColumns() to the one column of the pending actions', () => {
+    expect(Object.keys(authPendingActionsColumns())).toEqual(['pendingActions']);
+  });
+
+  it('has no pending actions and never sends pending_actions unless it is mapped', async () => {
+    const { db: recorder, sent } = recordingDatabase();
+
+    const store = new DrizzleUserStore({
+      db: recorder,
+      table: users,
+      columns: { disabledAt: users.disabledAt },
+    });
+
+    expect(store.findPendingActions).toBeUndefined();
+    expect(store.addPendingAction).toBeUndefined();
+    expect(store.removePendingAction).toBeUndefined();
+
+    await store.findById('u1');
+    await store.findAccountState?.('u1');
+    await store.deleteUser('u1', { tombstone: { email: 'gone', deletedAt: 1_000 } });
+
+    expect(sent.length).toBeGreaterThan(2);
+    expect(sent.filter((statement) => statement.sql.includes('pending_actions'))).toEqual([]);
+  });
+
+  it('writes an action in one guarded UPDATE, reads it with the state, and a tombstone clears it', async () => {
+    const { db: recorder, sent } = recordingDatabase();
+
+    const store = new DrizzleUserStore({
+      db: recorder,
+      table: users,
+      columns: { disabledAt: users.disabledAt, pendingActions: users.pendingActions },
+    });
+
+    await store.findAccountState?.('u1');
+    await store.addPendingAction?.('u1', 'accept-terms');
+    await store.removePendingAction?.('u1', 'accept-terms');
+    await store.deleteUser('u1', { tombstone: { email: 'gone', deletedAt: 1_000 } });
+
+    const [state] = sent;
+    const updates = sent.filter((statement) => statement.sql.startsWith('update'));
+
+    const [add, remove, tombstone] = updates.map(({ sql: text, params }) => ({
+      where: text.slice(text.indexOf(' where ')),
+      set: text.slice(0, text.indexOf(' where ')),
+      params,
+    }));
+
+    expect(state?.sql).toMatch(/^select .*"pending_actions"/u);
+    expect(add?.set).toMatch(/"pending_actions" = \(select string_agg/u);
+
+    expect(add?.where).toMatch(
+      /not \(\$\d+::text = any\(string_to_array\(coalesce\("users"\."pending_actions"/u,
+    );
+
+    expect(add?.params).toContain('accept-terms');
+    expect(remove?.where).toMatch(/\$\d+::text = any\(string_to_array/u);
+    expect(remove?.where).not.toMatch(/not \(/u);
+    expect(tombstone?.set).toMatch(/"pending_actions" = \$\d+/u);
+  });
+
+  it('refuses a pending actions column of another table or the password hash', () => {
+    expect(
+      () =>
+        new DrizzleUserStore({ db, table: users, columns: { pendingActions: accounts.tenant } }),
+    ).toThrow(/pendingActions is not a column of the user table/u);
+
+    expect(
+      () =>
+        new DrizzleUserStore({ db, table: users, columns: { pendingActions: users.passwordHash } }),
+    ).toThrow(/pendingActions is the password hash column/u);
   });
 
   it('refuses a table without a column it needs, naming the key to map', () => {
