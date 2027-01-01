@@ -118,7 +118,7 @@ bun add @noctcore/auth-nextjs @noctcore/auth next react
 
    1. the CSRF check: the `Origin` is on `allowedOrigins`, `Sec-Fetch-Site` says `same-origin` whenever the browser sends it, and the double-submit token from the form field (`csrfFieldName`, `csrf_token` by default) matches its cookie and is bound to this session or pre-session, which stops login CSRF too;
    2. the session, through the core (`validateRequest`, so the epoch fence applies), and the user, loaded from your store on this call;
-   3. the guards: `session_expired` with no session, then the enrollment-only standing, the role and fresh authentication, when asked for.
+   3. the guards: `session_expired` with no session, then the enrollment-only standing, the pending actions, the role and fresh authentication, when asked for.
 
    `session: 'optional'` lets a caller with no session through, with `signedIn: null`; the CSRF check still runs. The body gets `setSession`, `signOut`, `setCookie`, `signedIn`, `meta` (the client IP through `trustedHops`, the user agent and the origin) and `readDeviceToken()` (the trusted-device cookie, for `auth.login`). The token is held outside the context, so a body that returns or serializes the whole context cannot leak it.
 
@@ -150,7 +150,7 @@ bun add @noctcore/auth-nextjs @noctcore/auth next react
 
    - **`signOut()`** ends the session through the core (`auth.logout`), clears its cookie and starts a fresh pre-session with a CSRF token bound to it. A store that cannot delete the session gets it fenced instead ([Signing out fails closed](/auth/learn/sessions-and-expiry/#signing-out-fails-closed)). When even that fails, `signOut()` still clears the session and CSRF cookies, then throws; left uncaught, the action answers `{ ok: false, code: 'internal' }` and a route a 500 `internal`, both with the cleared cookies.
    - **Revoking a session.** `auth.sessions.revoke` takes the public `handle` the list showed, never the store key. Another device's session needs a fresh password proof by default (`session.requireFreshAuth.revokeSession`), and a handle that names none of the caller's sessions, another user's included, answers `{ revoked: false }`. See [Session handles](/auth/learn/sessions-and-expiry/#session-handles).
-   - **Your own sensitive action.** Pass the guards in the options: `{ freshAuth: '5m' }` asks for a password proof from the last five minutes, `{ role: 'admin' }` (or a list, any one of which will do) needs the `roles` option of `createNextAuth`, and `{ allowEnrollment: true }` lets an enrollment-only session through, for the pages that enroll a second factor. A role check without the `roles` option throws an `AuthConfigError` where the action is defined.
+   - **Your own sensitive action.** Pass the guards in the options: `{ freshAuth: '5m' }` asks for a password proof from the last five minutes, `{ role: 'admin' }` (or a list, any one of which will do) needs the `roles` option of `createNextAuth`, and `{ allowEnrollment: true }` lets an enrollment-only session through, for the pages that enroll a second factor. `{ allowActions: ['change-password'] }` lets through a session whose account owes that action ([Required actions](/auth/build/required-actions/)); every other guard refuses it with `action_required`, `session: 'optional'` included, so give the sign-out action `allowActions: ['*']`. A role check without the `roles` option throws an `AuthConfigError` where the action is defined.
    - **`csrf: 'origin'`** drops the token for an action called with plain arguments instead of a form; the `Origin` allowlist and `Sec-Fetch-Site` checks still run, and so does Next's own Origin-against-Host check.
 
 5. ### The form
@@ -165,7 +165,7 @@ bun add @noctcore/auth-nextjs @noctcore/auth next react
 
    `requireSession()` validates the session through the core on this request and loads the user from your store, so a sign-out, a revocation or a deleted user lands on the next request. It answers `{ ok: true, value: { session, user } }` or `{ ok: false, code }` and never throws a refusal: the page calls `redirect()` (or `notFound()`) itself, since those throw by design.
 
-   - **Once per request.** The session is validated once per request (React's `cache`), however many components ask. `getSession()` answers the caller or `null`; `requireRole(role)` is `requireSession` with a role.
+   - **Once per request.** The session is validated once per request (React's `cache`), however many components ask. `getSession()` answers the caller or `null`, with no guard (an enrollment-only session, or one that owes an action, is answered as it is); `requireRole(role)` is `requireSession` with a role.
    - **Rendered per request.** Every session read awaits `connection()`, so a page that reads the session is never prerendered or cached with one user's data for another.
    - **`csrfToken()`** reads the token from the CSRF cookie the proxy handed out: `null` when the cookie is missing or stale, and a form posted without a token is refused.
    - **`requestMeta()`** builds `RequestMeta` (client IP through `trustedHops`, user agent and origin) from `headers()` using the same code path `action()` and `route()` use, for flows a Server Component calls directly (such as `auth.apiKeys.list({ session, meta })`). It awaits `connection()` so the page renders per request.
@@ -314,6 +314,7 @@ The CSRF, pre-session and blank session cookies are `Secure` exactly when the se
 | `role`            | the user holds the role, or any one of a list (needs the `roles` option)        |
 | `freshAuth`       | the password proof is fresh: `true` uses the core's window, a duration narrows it |
 | `allowEnrollment` | `true` lets an enrollment-only session through, for the pages that enroll a factor |
+| `allowActions`    | the account owes one of these actions (`auth.accounts.requireAction`), or any with `['*']`; a session that owes one is refused everywhere else, and a fresh-auth check passes only for the action served. A list that is not a non-empty list of action names throws an `AuthConfigError` where it is defined |
 
 `action` and `route` also take `session` (`'required'`, the default, or `'optional'`) and `csrf` (`'token'`, the default, or `'origin'`). A `role` or `freshAuth` on an `optional` session throws an `AuthConfigError` where the action or route is defined: an anonymous caller would get through while a signed-in one without the role was refused. `route` takes `apiKey` instead of all of these for a route that serves API keys ([API key routes](#api-key-routes), with its own codes). Only these codes ever reach the caller:
 
@@ -323,6 +324,7 @@ The CSRF, pre-session and blank session cookies are `Secure` exactly when the se
 | `forbidden`                      | `{ ok: false, code }`, as returned | `403`                |
 | `fresh_auth_required`            | `{ ok: false, code }`, as returned | `403`                |
 | `two_factor_enrollment_required` | `{ ok: false, code }`, as returned | `403`                |
+| `action_required`                | `{ ok: false, code }`, as returned | `403`                |
 | `internal`                       | `{ ok: false, code }`, as returned | `500`                |
 
 - **`forbidden`** is a failed CSRF check or a missing role.
@@ -370,7 +372,7 @@ Every method you export through `route()` needs the key, `GET`, `HEAD` and `OPTI
 | `rate_limited`  | `429`  | a failure window is full; sent with `Retry-After`                                                                            |
 | `internal`      | `500`  | a store threw; only the error's name is logged                                                                               |
 
-These throw an `AuthConfigError` where the route is defined: `apiKey` without a non-empty `scope`, a `scope` the `apiKeys` plugin does not list (it would refuse every request with `403`; an auth that does not expose `allowedScopes`, such as one built from an older core copy, is not checked at definition, and `requireScope` still refuses at request time), an inherited `apiKey` (not an own property of the options object), `apiKey` beside `session`, `csrf`, `role`, `freshAuth` or `allowEnrollment` (a key route reads no session, so they could only mislead), `apiKey` on an auth whose `createAuth` has no `apiKeys` plugin, and `apiKey` on a Server Action. Without `apiKey`, `route` behaves as before. The compiler refuses the mixed options too.
+These throw an `AuthConfigError` where the route is defined: `apiKey` without a non-empty `scope`, a `scope` the `apiKeys` plugin does not list (it would refuse every request with `403`; an auth that does not expose `allowedScopes`, such as one built from an older core copy, is not checked at definition, and `requireScope` still refuses at request time), an inherited `apiKey` (not an own property of the options object), `apiKey` beside `session`, `csrf`, `role`, `freshAuth`, `allowEnrollment` or `allowActions` (a key route reads no session, so they could only mislead), `apiKey` on an auth whose `createAuth` has no `apiKeys` plugin, and `apiKey` on a Server Action. Without `apiKey`, `route` behaves as before. The compiler refuses the mixed options too.
 
 ## Client IP and trustedHops
 

@@ -82,6 +82,12 @@ export const troubleshooting = {
     cause: 'The new password was found in a known breach (`password.breachCheck`).',
     fix: 'Choose another password; see [A password is refused as breached](#breached-password).',
   },
+  password_unchanged: {
+    reasons: '`password_same_as_current`',
+    cause:
+      'The account owes a forced password change (`change-password`, see [Required actions](/auth/build/required-actions/)) and the new password is the current one.',
+    fix: 'Ask for a password the account does not use now.',
+  },
   password_not_set: {
     reasons: '`no_password`',
     cause:
@@ -155,6 +161,12 @@ export const troubleshooting = {
     cause:
       'The second-factor code or recovery code is wrong, already used, or the factor is locked after too many guesses; or the challenge is gone or was started by another client. A reason that starts with an action (`password_change_`, `email_change_`, and `reset_reset_` behind a password reset) answers the proof a hook asked for.',
     fix: 'Ask for a new code from the authenticator app; after a lock, wait or use a recovery code.',
+  },
+  action_required: {
+    reasons: '`actions_pending`',
+    cause:
+      'The account owes an action (`auth.accounts.requireAction`: a forced password change, a verified address, accepted terms) and this request does not serve it: an unmarked route, a flow outside the action, or a fresh-auth check for anything else.',
+    fix: 'Send the user to the page that finishes the action (the session lists it in `pendingActions`); see [Required actions](/auth/build/required-actions/).',
   },
   two_factor_enrollment_required: {
     reasons: '`enrollment_pending`, `enrollment_only`',

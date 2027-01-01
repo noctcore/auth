@@ -33,7 +33,12 @@ const STEPS: readonly Step[] = [
   {
     code: 'guard',
     notes: [],
-    refusals: ['two_factor_enrollment_required', 'forbidden', 'fresh_auth_required'],
+    refusals: [
+      'two_factor_enrollment_required',
+      'action_required',
+      'forbidden',
+      'fresh_auth_required',
+    ],
   },
 ];
 
@@ -100,8 +105,8 @@ const description =
   'One request to a wrapped entry first meets the proxy, which sends a browser with no session ' +
   `cookie to ${signIn} and reads no store, so it refuses nothing. Then csrfAllowed checks unsafe ` +
   'requests and refuses with forbidden; validateRequest checks the session through the core and ' +
-  'refuses with session_expired; the guards refuse with two_factor_enrollment_required, forbidden ' +
-  'or fresh_auth_required. Only then does your body run. A request that skipped the proxy is ' +
+  'refuses with session_expired; the guards refuse with two_factor_enrollment_required, ' +
+  'action_required, forbidden or fresh_auth_required. Only then does your body run. A request that skipped the proxy is ' +
   'refused at the session check all the same, with session_expired.';
 ---
 

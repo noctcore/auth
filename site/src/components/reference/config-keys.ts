@@ -159,6 +159,12 @@ export const password: readonly ConfigRow[] = [
     default: '`false`',
     does: "Also check a password that proved correct at login, off the response path: a breached one still signs in and writes `password.breached_at_login`; the first such login per stored password hash in a year runs the `onBreachedPassword` hooks and mails the owner. The only check that uses the checker's cache. Needs `breachCheck`.",
   },
+  {
+    key: 'password.requireChangeOnBreach',
+    type: 'boolean',
+    default: '`false`',
+    does: 'When the check at login finds the password breached, also require `change-password` on the account (actor `breach-check`), so its sessions reach only the routes marked for it until the password changes. Needs `breachCheckAtLogin` and a user store with the pending actions: see [Required actions](/auth/build/required-actions/).',
+  },
 ];
 
 export const pwnedPasswordsOptions: readonly ConfigRow[] = [
@@ -1199,7 +1205,7 @@ export const prismaStoresOptions: readonly ConfigRow[] = [
     key: 'fields',
     type: 'UserFields',
     default: '`id`, `email`, `emailVerified`, `passwordHash`, `deletedAt`',
-    does: 'Column names on your user model. `deletedAt: null` turns soft deletion off. `disabledAt` (off unless named) gives the store the disabled state, with `disabledReason` and `disabledBy` beside it; account deletion also needs `disabledRef` (off unless named): see [Closing accounts](/auth/build/closing-accounts/).',
+    does: 'Column names on your user model. `deletedAt: null` turns soft deletion off. `disabledAt` (off unless named) gives the store the disabled state, with `disabledReason` and `disabledBy` beside it; account deletion also needs `disabledRef` (off unless named): see [Closing accounts](/auth/build/closing-accounts/). `pendingActions` (off unless named) gives the store the actions a user must finish at sign-in: see [Required actions](/auth/build/required-actions/).',
   },
   {
     key: 'select',

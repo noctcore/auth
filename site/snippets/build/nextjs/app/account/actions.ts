@@ -13,6 +13,8 @@ export const signOut = nextAuth.action(
     await signOut();
     redirect('/login');
   },
+  // Open to a session that owes an action (Build, "Required actions").
+  { allowActions: ['*'] },
 );
 
 export const revokeSession = nextAuth.action(
