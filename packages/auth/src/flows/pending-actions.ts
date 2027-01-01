@@ -55,7 +55,12 @@ export const SELF_ACTION_ACTOR = 'self';
 /** The actor of a `change-password` the breach check at login required. */
 export const BREACH_CHECK_ACTOR = 'breach-check';
 
-/** The actors the library writes: an app's call may not name them, in any spelling. */
+/**
+ * The actors the library writes: an app's call may not name them, in any
+ * case, with spaces around them or in a compatibility form (NFKC). Lookalike
+ * letters from another script (a Cyrillic `\u0455`, a Unicode hyphen) are not
+ * caught: this keeps the library's own rows apart, it does not police names.
+ */
 const RESERVED_ACTORS: ReadonlySet<string> = new Set([SELF_ACTION_ACTOR, BREACH_CHECK_ACTOR]);
 
 /**
@@ -91,7 +96,8 @@ export interface RequireActionInput {
    * Who is asking (your admin's id, or a named system actor), for the audit
    * row. The row carries an actor only when you give one. Text without
    * control or format characters; `self` and `breach-check` (in any case,
-   * with spaces around them, or in a compatibility form) are the library's
+   * with spaces around them, or in a compatibility form; lookalike letters
+   * from another script are not caught) are the library's
    * own and refused.
    */
   readonly actor?: string;
