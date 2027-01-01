@@ -13,6 +13,7 @@
 import {
   AuthConfigError,
   clearsSessionCookie,
+  isActionName,
   sha256Hex,
   toMilliseconds,
   type AuthUser,
@@ -41,6 +42,7 @@ export type RefusalCode =
   | 'forbidden'
   | 'fresh_auth_required'
   | 'two_factor_enrollment_required'
+  | 'action_required'
   | 'internal';
 
 export interface Refusal {
@@ -65,6 +67,14 @@ export interface GuardOptions {
    * enroll a factor. Refused with `two_factor_enrollment_required` elsewhere.
    */
   readonly allowEnrollment?: boolean;
+  /**
+   * The pending actions (`auth.accounts.requireAction`) this page or action
+   * serves, or `['*']` for any: a session that owes an action reaches only
+   * a guard that lists one of them, and is refused with `action_required`
+   * everywhere else. A fresh-auth check on such a guard is checked for the
+   * action it serves.
+   */
+  readonly allowActions?: readonly string[];
 }
 
 /** What the adapter resolved about one request. */
@@ -143,6 +153,17 @@ export function assertGuardOptions(checks: GuardOptions, options: ResolvedOption
 
   if (checks.freshAuth !== undefined && !(windowMilliseconds(checks.freshAuth) > 0))
     throw new AuthConfigError('freshAuth must be true or a duration longer than zero');
+
+  if (checks.allowActions === undefined) return;
+
+  const list: unknown = checks.allowActions;
+
+  if (
+    !Array.isArray(list) ||
+    list.length === 0 ||
+    !list.every((action) => action === '*' || isActionName(action))
+  )
+    throw new AuthConfigError("allowActions must be a non-empty list of action names or '*'");
 }
 
 /** A fresh-auth window in milliseconds (`true` counts as open-ended), or NaN when it is not a duration. */
@@ -171,7 +192,10 @@ function hideId<A>(session: ValidatedSession<A>): ValidatedSession<A> {
   return view;
 }
 
-/** The guard's checks, in order: a session, enrollment-only, the role, then fresh auth. */
+/**
+ * The guard's checks, in order: a session, enrollment-only, pending
+ * actions, the role, then fresh auth.
+ */
 export async function guard<U extends AuthUser, A>(
   signedIn: SignedIn<U, A> | null,
   options: ResolvedOptions,
@@ -184,6 +208,12 @@ export async function guard<U extends AuthUser, A>(
   if (session.twoFactor?.state === 'enrollment-only' && checks.allowEnrollment !== true)
     return refuse('two_factor_enrollment_required');
 
+  const pending = session.pendingActions ?? [];
+  const allowed = checks.allowActions ?? [];
+  const serves = pending.find((action) => allowed.includes(action) || allowed.includes('*'));
+
+  if (pending.length > 0 && serves === undefined) return refuse('action_required');
+
   if (checks.role !== undefined) {
     const wanted = typeof checks.role === 'string' ? [checks.role] : checks.role;
     // Checked before the session is read (`assertGuardOptions`), so this is set.
@@ -194,7 +224,11 @@ export async function guard<U extends AuthUser, A>(
 
   if (checks.freshAuth !== undefined) {
     const { auth } = options;
-    const fresh = auth.requireFreshAuth(session);
+
+    const fresh = auth.requireFreshAuth(
+      session,
+      serves === undefined ? undefined : { action: serves },
+    );
 
     const withinMaxAge =
       auth.context.clock.now() - session.authenticatedAt <= windowMilliseconds(checks.freshAuth);

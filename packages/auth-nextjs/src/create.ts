@@ -73,7 +73,10 @@ export function createNextAuth<U extends AuthUser = AuthUser, A = unknown>(
     /**
      * The signed-in caller, or null when there is none, the core refused the
      * session, the user no longer exists, or the store could not be read
-     * (logged). `requireSession` tells these apart.
+     * (logged). `requireSession` tells these apart. It applies no guard: a
+     * session that owes an action (`session.pendingActions`) or is
+     * enrollment-only (`session.twoFactor`) is returned as it is, and only
+     * `requireSession` (or a guarded action or route) confines it.
      */
     async getSession(): Promise<SignedIn<U, A> | null> {
       return (await readState())?.signedIn ?? null;
@@ -81,7 +84,8 @@ export function createNextAuth<U extends AuthUser = AuthUser, A = unknown>(
 
     /**
      * The caller, or why not: `session_expired`, `forbidden`,
-     * `fresh_auth_required`, `two_factor_enrollment_required` or `internal`.
+     * `fresh_auth_required`, `two_factor_enrollment_required`,
+     * `action_required` or `internal`.
      * Never throws a refusal: the page decides, typically with
      * `if (!result.ok) redirect('/login')`.
      */

@@ -51,7 +51,10 @@ export interface NextAuthCore<U extends AuthUser = AuthUser, A = unknown> {
     token: string | null | undefined;
     meta?: RequestMeta;
   }): Promise<AuthResult<ValidatedSession<A>>>;
-  requireFreshAuth(session: StoredSession<A>): AuthResult<void>;
+  requireFreshAuth(
+    session: StoredSession<A>,
+    options?: { readonly action?: string },
+  ): AuthResult<void>;
   logout(input: { token: string | null | undefined; meta: RequestMeta }): Promise<{
     cookie: CookieSpec;
   }>;
