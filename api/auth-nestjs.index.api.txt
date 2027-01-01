@@ -113,6 +113,7 @@ SessionGuard [class]
     private checkRoles
     private readonly options
     private readonly reflector
+    private servedAction
 TouchRequest [interface]
     readonly headers: IncomingHttpHeaders
     readonly method: string
