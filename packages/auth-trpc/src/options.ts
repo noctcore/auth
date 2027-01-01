@@ -46,7 +46,10 @@ export interface TrpcAuth<U extends AuthUser = AuthUser, A = unknown> {
     meta?: RequestMeta;
     touch?: boolean;
   }): Promise<AuthResult<ValidatedSession<A>>>;
-  requireFreshAuth(session: StoredSession<A>): AuthResult<void>;
+  requireFreshAuth(
+    session: StoredSession<A>,
+    options?: { readonly action?: string },
+  ): AuthResult<void>;
   logout(input: { token: string | null | undefined; meta: RequestMeta }): Promise<{
     cookie: CookieSpec;
   }>;
@@ -160,8 +163,10 @@ export interface AuthContextOptions<U extends AuthUser = AuthUser, A = unknown> 
    * its session is validated once. Before an event leaves, when the last
    * check is older than this, the session is validated again (without
    * counting as activity) and its user loaded; when either is gone, or the
-   * session became enrollment-only, the stream ends with `session_expired`
-   * (or `two_factor_enrollment_required`) instead of the event. `0` checks
+   * session became enrollment-only or came to owe an action its procedure is
+   * not marked for, the stream ends with `session_expired` (or
+   * `two_factor_enrollment_required`, or `action_required`) instead of the
+   * event. `0` checks
    * before every event. `false` turns it off. Default `30s`.
    */
   readonly revalidateSubscriptions?: Duration | false;
