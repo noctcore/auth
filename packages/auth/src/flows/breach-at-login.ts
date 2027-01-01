@@ -30,7 +30,7 @@
  * sends no mail but still runs the hooks, so the app still hears of it.
  * With `password.requireChangeOnBreach`, a `breached` verdict also requires
  * `change-password` of the account, on every such login, while the account
- * still holds the hash that was checked (pending-actions.ts). The check runs
+ * still holds the password that was checked (pending-actions.ts). The check runs
  * after the answer, so the session this login minted is confined from the
  * first request after the check has written the action.
  * On `unavailable`: logged, counted and audited by the core, like the write
@@ -70,7 +70,7 @@ export function checkBreachAtLogin<U extends AuthUser, A>(
 
       const verdict = await core.breachVerdictAtLogin(password, owner.id, meta);
 
-      if (verdict === 'breached') await onBreached(core, owner, meta);
+      if (verdict === 'breached') await onBreached(core, owner, password, meta);
     },
     { userId: owner.id },
   );
@@ -84,6 +84,7 @@ function nextMacrotask(): Promise<void> {
 async function onBreached<U extends AuthUser, A>(
   core: AuthCore<U, A>,
   owner: BreachCheckOwner,
+  password: string,
   meta: RequestMeta,
 ): Promise<void> {
   core.auditInBackground({ type: 'password.breached_at_login', userId: owner.id }, meta);
@@ -91,7 +92,7 @@ async function onBreached<U extends AuthUser, A>(
   // On every breached login, not once a year: a `change-password` taken off
   // without a new password comes back with the next one. Never throws.
   if (core.requireChangeOnBreach)
-    await requireChangeAfterBreach(core, owner.id, owner.passwordHash, meta);
+    await requireChangeAfterBreach(core, owner.id, { hash: owner.passwordHash, password }, meta);
 
   const first = await firstNotice(core, owner);
 

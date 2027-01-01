@@ -185,8 +185,11 @@ export interface AuthConfig<U extends AuthUser, A, P extends readonly AuthPlugin
      * requires `change-password` of the account (`auth.accounts.requireAction`,
      * audited with actor `breach-check`), in the same check off the response
      * path, on every such login while the action is not pending, and only
-     * while the account still holds the password hash that was checked. The
-     * sign-in that found it goes ahead unrestricted and does not list the
+     * while the account still holds the password that was checked (the hash
+     * the login verified, or another login's rehash of it). That is read just
+     * before the write: a password change whose write lands between the read
+     * and the write still leaves the action, and the user changes once more.
+     * The sign-in that found it goes ahead unrestricted and does not list the
      * action; its session is confined from the first request after the check
      * has written the action, and every later sign-in lists it. Needs a user
      * store with the pending actions. Default false.
