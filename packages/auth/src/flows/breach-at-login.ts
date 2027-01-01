@@ -29,9 +29,10 @@
  * once a year at most per stored password hash. A marker the store refuses
  * sends no mail but still runs the hooks, so the app still hears of it.
  * With `password.requireChangeOnBreach`, a `breached` verdict also requires
- * `change-password` of the account, on every such login (pending-actions.ts):
- * the session this login minted is confined from its next request, since the
- * check runs after the answer.
+ * `change-password` of the account, on every such login, while the account
+ * still holds the hash that was checked (pending-actions.ts). The check runs
+ * after the answer, so the session this login minted is confined from the
+ * first request after the check has written the action.
  * On `unavailable`: logged, counted and audited by the core, like the write
  * path, and nothing else.
  */
@@ -89,7 +90,8 @@ async function onBreached<U extends AuthUser, A>(
 
   // On every breached login, not once a year: a `change-password` taken off
   // without a new password comes back with the next one. Never throws.
-  if (core.requireChangeOnBreach) await requireChangeAfterBreach(core, owner.id, meta);
+  if (core.requireChangeOnBreach)
+    await requireChangeAfterBreach(core, owner.id, owner.passwordHash, meta);
 
   const first = await firstNotice(core, owner);
 

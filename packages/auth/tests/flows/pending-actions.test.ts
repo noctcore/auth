@@ -752,14 +752,22 @@ describe('verify-email', () => {
 });
 
 describe('the breach check at login', () => {
-  async function app(requireChangeOnBreach: boolean, overrides: Parameters<typeof setup>[0] = {}) {
+  async function app(
+    requireChangeOnBreach: boolean,
+    overrides: Parameters<typeof setup>[0] = {},
+    duringLookup?: () => Promise<void>,
+  ) {
     let verdict: 'clean' | 'breached' = 'clean';
 
     const t = setup({
       ...overrides,
       password: {
         hasher: plainHasher(),
-        breachCheck: async () => verdict,
+        breachCheck: async () => {
+          if (verdict === 'breached') await duringLookup?.();
+
+          return verdict;
+        },
         breachCheckAtLogin: true,
         ...(requireChangeOnBreach ? { requireChangeOnBreach: true } : {}),
       },
@@ -804,6 +812,23 @@ describe('the breach check at login', () => {
     await t.auth.flush();
     // Still pending: a repeat writes no second row.
     expect(t.audit.events.filter((e) => e.type === 'account.action_required')).toHaveLength(1);
+  });
+
+  it('writes no action when the password changed while the lookup ran', async () => {
+    let changeNow = async (): Promise<void> => undefined;
+    const t = await app(true, {}, () => changeNow());
+
+    // A change that lands while the range API answers: the checked hash is gone.
+    changeNow = async () => {
+      await t.stores.users.setPasswordHash(t.userId, 'a hash written by another change');
+    };
+
+    await t.auth.login({ email: EMAIL, password: PASSWORD, meta: meta() });
+    await t.auth.flush();
+
+    expect(t.audit.events.some((e) => e.type === 'password.breached_at_login')).toBe(true);
+    expect(await t.auth.accounts.pendingActions(t.userId)).toEqual([]);
+    expect(t.audit.events.filter((e) => e.type === 'account.action_required')).toEqual([]);
   });
 
   it('requires nothing without requireChangeOnBreach', async () => {

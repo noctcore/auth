@@ -184,10 +184,12 @@ export interface AuthConfig<U extends AuthUser, A, P extends readonly AuthPlugin
      * With `breachCheckAtLogin`: a login whose password is on the list also
      * requires `change-password` of the account (`auth.accounts.requireAction`,
      * audited with actor `breach-check`), in the same check off the response
-     * path, on every such login while the action is not pending. The sign-in
-     * that found it goes ahead unrestricted and does not list the action; its
-     * session is confined from its next request, and every later sign-in
-     * lists it. Needs a user store with the pending actions. Default false.
+     * path, on every such login while the action is not pending, and only
+     * while the account still holds the password hash that was checked. The
+     * sign-in that found it goes ahead unrestricted and does not list the
+     * action; its session is confined from the first request after the check
+     * has written the action, and every later sign-in lists it. Needs a user
+     * store with the pending actions. Default false.
      */
     readonly requireChangeOnBreach?: boolean;
   };
