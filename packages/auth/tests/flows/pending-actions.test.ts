@@ -193,13 +193,48 @@ describe('accounts.requireAction and clearAction', () => {
       t.auth.accounts.requireAction({ userId: '', action: 'accept-terms' }),
     ).rejects.toThrow(AuthConfigError);
 
-    // The library's own actors cannot be claimed by an app's call.
-    for (const actor of ['self', 'breach-check'])
+    // The library's own actors cannot be claimed by an app's call, in any spelling.
+    for (const actor of [
+      'self',
+      'breach-check',
+      'Self',
+      'SELF',
+      ' self ',
+      '\u00a0self',
+      'Breach-Check',
+      '\uff53\uff45\uff4c\uff46',
+    ]) {
       await expect(
         t.auth.accounts.requireAction({ userId: t.userId, action: 'accept-terms', actor }),
       ).rejects.toThrow(/written only by the library/u);
 
+      await expect(
+        t.auth.accounts.clearAction({ userId: t.userId, action: 'accept-terms', actor }),
+      ).rejects.toThrow(/written only by the library/u);
+    }
+
+    // Format characters hide in an audit viewer: refused in any actor.
+    for (const actor of ['self\u200b', '\u200dself', 'admin\u200e', '\ufeffadmin-7', 'ad\u2060min'])
+      await expect(
+        t.auth.accounts.requireAction({ userId: t.userId, action: 'accept-terms', actor }),
+      ).rejects.toThrow(/format characters/u);
+
     expect(await t.auth.accounts.pendingActions(t.userId)).toEqual([]);
+
+    // An actor is written as given; a call without one writes a row without one.
+    await t.auth.accounts.requireAction({
+      userId: t.userId,
+      action: 'accept-terms',
+      actor: 'Admin-7',
+    });
+
+    await t.auth.accounts.clearAction({ userId: t.userId, action: 'accept-terms' });
+
+    expect(
+      t.audit.events
+        .filter((e) => e.type.startsWith('account.action_'))
+        .map((e) => (e as { data?: unknown }).data),
+    ).toEqual([{ action: 'accept-terms', actor: 'Admin-7' }, { action: 'accept-terms' }]);
   });
 
   it('names the two built-in actions', () => {
