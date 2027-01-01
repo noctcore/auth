@@ -91,6 +91,18 @@ export type AuthEventType =
   /** `auth.accounts.enable` opened the account again (`data.actor`: the admin, when named). */
   | 'account.enabled'
   /**
+   * An action the account must finish was added (`auth.accounts.requireAction`,
+   * or the breach check at login): `data.action` names it, `data.actor` who
+   * asked (the admin your call named, or `breach-check`), when known.
+   */
+  | 'account.action_required'
+  /**
+   * A pending action was taken off: `data.action` names it, `data.actor` who
+   * (`self` when the flow that finishes a built-in action succeeded, or the
+   * actor your `clearAction` call named).
+   */
+  | 'account.action_cleared'
+  /**
    * The user asked to delete their account and a grace period applies: the
    * account is disabled and the cancel link mailed. `data.deleteAt` is when
    * the deletion job may finish it (ms since the epoch, as text).

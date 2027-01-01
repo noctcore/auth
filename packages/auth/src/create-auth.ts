@@ -15,7 +15,7 @@ import {
   type AuthPlugin,
   type PasswordResetJob,
 } from './core/config';
-import { hookOwners, mergeHooks } from './core/hooks';
+import { hookOwners, mergeHooks, type ValidatedSession } from './core/hooks';
 import {
   auditPseudonym,
   cancelDeletion,
@@ -68,6 +68,13 @@ import {
   requestPasswordReset,
   type AdminPasswordResetInput,
 } from './flows/password-reset-request';
+import {
+  clearAction,
+  listPendingActions,
+  requireAction,
+  type ClearActionInput,
+  type RequireActionInput,
+} from './flows/pending-actions';
 import { register, type RegisterInput } from './flows/register';
 import { resolveSettings } from './flows/resolve-settings';
 import {
@@ -119,6 +126,31 @@ function assertRequiredConfig<U extends AuthUser, A, P extends readonly AuthPlug
 
   assertOptionalPorts(config);
   assertDisabledState(config);
+  assertPendingActions(config);
+}
+
+/**
+ * The pending actions are all three user store methods or none: a store that
+ * could write them but not read them would confine no session.
+ */
+function assertPendingActions<U extends AuthUser, A, P extends readonly AuthPlugin[]>(
+  config: AuthConfig<U, A, P>,
+): void {
+  const { users } = config.stores;
+
+  const present = (
+    ['findPendingActions', 'addPendingAction', 'removePendingAction'] as const
+  ).filter((method) => typeof users[method] === 'function').length;
+
+  if (present !== 0 && present !== 3)
+    throw new AuthConfigError(
+      'stores.users must have all of findPendingActions, addPendingAction and removePendingAction, or none',
+    );
+
+  if (config.password.requireChangeOnBreach === true && present === 0)
+    throw new AuthConfigError(
+      'password.requireChangeOnBreach needs a user store with the pending actions (findPendingActions, addPendingAction, removePendingAction)',
+    );
 }
 
 /**
@@ -171,6 +203,11 @@ function assertOptionalPorts<U extends AuthUser, A, P extends readonly AuthPlugi
 
   if (config.password.breachCheckAtLogin === true && !breachCheck)
     throw new AuthConfigError('password.breachCheckAtLogin needs password.breachCheck');
+
+  assertBoolean('password.requireChangeOnBreach', config.password.requireChangeOnBreach);
+
+  if (config.password.requireChangeOnBreach === true && config.password.breachCheckAtLogin !== true)
+    throw new AuthConfigError('password.requireChangeOnBreach needs password.breachCheckAtLogin');
 
   const captcha: unknown = config.captcha;
 
@@ -355,6 +392,7 @@ export function createAuth<
     policy,
     breachCheck: config.password.breachCheck || undefined,
     breachCheckAtLogin: config.password.breachCheckAtLogin === true,
+    requireChangeOnBreach: config.password.requireChangeOnBreach === true,
     captcha: config.captcha,
     mailer: config.mailer,
     audit: config.audit,
@@ -410,7 +448,15 @@ export function createAuth<
       meta?: RequestMeta;
       touch?: boolean;
     }) => validateRequest(core, input),
-    requireFreshAuth: (session: StoredSession<A>) => requireFreshAuth(core, settings, session),
+    /**
+     * Refuses (`fresh_auth_required`) a session whose last credential proof is
+     * older than `session.freshAuthAge`. A session with pending actions (the
+     * `pendingActions` `validateRequest` attached) answers `action_required`
+     * first, unless `options.action` names one of them: pass it only on a
+     * route that serves that action.
+     */
+    requireFreshAuth: (session: ValidatedSession<A>, options?: { readonly action?: string }) =>
+      requireFreshAuth(core, settings, session, options),
     reauthenticate: (input: { session: StoredSession<A>; password: string; meta: RequestMeta }) =>
       reauthenticate(core, input),
     requestEmailVerification: (input: { session: StoredSession<A>; meta: RequestMeta }) =>
@@ -538,6 +584,29 @@ export function createAuth<
       enable: (input: EnableAccountInput) => enableAccount(core, input),
       /** For a support page: enabled, or disabled since when, why and by whom. */
       status: (userId: string) => accountStatus(core, userId),
+      /**
+       * Adds an action the user must finish before the app opens:
+       * `change-password`, `verify-email`, or one of yours (`accept-terms`).
+       * Sessions of the account are confined from their next request to the
+       * routes marked for it (none is ended); every sign-in lists it in
+       * `pendingActions`. Answers `{ result }`: `required`, `already`,
+       * `missing`, `already_verified` (`verify-email` on a verified
+       * address) or `no_password` (`change-password` on an account without
+       * one). Needs a user store with the pending actions. Audits
+       * `account.action_required`.
+       */
+      requireAction: (input: RequireActionInput) => requireAction(core, input),
+      /**
+       * Takes an action off, from your own route once the user did it (decide
+       * from what your server recorded, never from a flag the client sent).
+       * The built-in actions clear themselves: `change-password` when
+       * `changePassword` succeeds, `verify-email` when the address is
+       * verified. Answers `{ result }`: `cleared`, `already` or `missing`.
+       * Audits `account.action_cleared`.
+       */
+      clearAction: (input: ClearActionInput) => clearAction(core, input),
+      /** The account's pending actions, sorted; empty when none. */
+      pendingActions: (userId: string) => listPendingActions(core, userId),
       /**
        * Erases the account now: its sessions, every link and code, what
        * plugins hold (`onAccountDeleted`), then the user row. Answers

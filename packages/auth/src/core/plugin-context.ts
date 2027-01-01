@@ -52,6 +52,13 @@ export interface IssuedSession<A> {
    * `sessionHandles`. Safe to send to a client.
    */
   readonly evictedHandles: readonly string[];
+  /**
+   * The actions the account must finish first (`auth.accounts.requireAction`),
+   * sorted, read after the session was minted; empty when none. Safe to send
+   * to a client, to route it to the right page: until they are done the
+   * session reaches only the routes marked for them.
+   */
+  readonly pendingActions: readonly string[];
 }
 
 export interface IssueOptions<A> {
@@ -241,8 +248,12 @@ export interface PluginContext<U extends AuthUser, A> {
    * it), and `deleted_account` when the user is no longer live (deleted, a
    * tombstone, or a row removed outside the flows); both only on a user store
    * with the disabled state, which it reads in one call (`findAccountState`)
-   * or two in parallel. With `fresh: true` it then refuses as
-   * `requireFreshAuth` does.
+   * or two in parallel. Then with `action_required` (reason
+   * `actions_pending`) when the account owes an action
+   * (`auth.accounts.requireAction`), read from the store in the same call on
+   * a store whose `findAccountState` holds them: a session that must finish
+   * something first acts for nothing here. With `fresh: true` it then
+   * refuses as `requireFreshAuth` does.
    * Writes nothing, and no audit row: the refusal is yours to record. A
    * request that read the account as open before the disabled state was
    * written can still write after it; a write a disable must not survive
@@ -252,6 +263,19 @@ export interface PluginContext<U extends AuthUser, A> {
     session: StoredSession<A>,
     options?: { readonly fresh?: boolean },
   ): Promise<AuthResult<StoredSession<A>>>;
+  /**
+   * The account's pending actions (`auth.accounts.requireAction`), read from
+   * the user store now, sorted; empty when none, for no live user, and on a
+   * store without them.
+   */
+  pendingActions(userId: string): Promise<readonly string[]>;
+  /**
+   * `action_required` (reason `actions_pending`) when the account owes an
+   * action and `allowed` is not one of them, read from the store now; null
+   * otherwise. `requireActingSession` already refuses every pending action;
+   * a plugin flow that acts for the user of a session without it asks this.
+   */
+  refusePendingActions(userId: string, allowed?: string): Promise<AuthFailure | null>;
   /**
    * Re-reads the session from the store: the stored copy if it is live
    * (unexpired, not idle, current epoch) and still the same user's, null

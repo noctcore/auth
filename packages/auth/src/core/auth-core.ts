@@ -5,6 +5,7 @@
 import type { Door } from './config';
 import type { CoreDependencies } from './dependencies';
 import {
+  ACTIONS_PENDING_REASON,
   DELETED_REASON,
   DISABLED_REASON,
   firstRefusal,
@@ -56,6 +57,41 @@ import type { Throttle } from '../throttle/throttle';
 import type { OneTimeTokens } from '../tokens/one-time-tokens';
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+
+const NO_ACTIONS: readonly string[] = Object.freeze([]);
+
+/**
+ * A store's answer as a frozen, sorted list of action names, each once:
+ * null (no live user) reads as none, and a value that is not a list of
+ * strings reads as none too, logged nowhere (the conformance suite checks
+ * the shape).
+ */
+function pendingList(found: readonly string[] | null | undefined): readonly string[] {
+  if (!Array.isArray(found) || found.length === 0) return NO_ACTIONS;
+
+  const names = new Set<string>();
+
+  for (const name of found as readonly unknown[]) if (typeof name === 'string') names.add(name);
+
+  return Object.freeze([...names].sort(byName));
+}
+
+function byName(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/**
+ * `action_required` when the account owes an action and `allowed` is not one
+ * of them; null when none is pending or the flow serves one that is.
+ */
+export function actionsRefusal(
+  pending: readonly string[],
+  allowed: string | undefined,
+): AuthFailure | null {
+  if (pending.length === 0 || (allowed !== undefined && pending.includes(allowed))) return null;
+
+  return fail('action_required', ACTIONS_PENDING_REASON);
+}
 
 /**
  * Vias that complete a sign-in: issued without `inherit`, they start the count
@@ -207,34 +243,65 @@ export class AuthCore<U extends AuthUser, A> implements PluginContext<U, A> {
     return (await this.users.findDisabled(userId)) !== null;
   }
 
+  /** Whether the user store holds pending actions (`findPendingActions` and the writes). */
+  get pendingActionsSupported(): boolean {
+    return typeof this.users.findPendingActions === 'function';
+  }
+
+  async pendingActions(userId: string): Promise<readonly string[]> {
+    if (!this.users.findPendingActions) return NO_ACTIONS;
+
+    return pendingList(await this.users.findPendingActions(userId));
+  }
+
+  async refusePendingActions(userId: string, allowed?: string): Promise<AuthFailure | null> {
+    return actionsRefusal(await this.pendingActions(userId), allowed);
+  }
+
   /**
-   * Why a session of `userId` may not act: `disabled` for a closed account,
-   * `deleted` for a user that is no longer live (deleted, a tombstone,
-   * soft-deleted), null for an open one. The audit reasons are
-   * `DISABLED_REASON` and `DELETED_REASON`. Only with the disabled
-   * state in the user store: the deletion flows need it, so without it no
-   * user was erased through them, and nothing is read. With it, one read per
-   * call (`findAccountState`), or `findById` and `findDisabled` side by side
-   * on a store without that method. A session can outlive its user when a
-   * sign-in raced the erasure or the epoch row went with the user row.
+   * Why a session of `userId` may not act, and the account's pending
+   * actions. `closed` is `disabled` for a closed account, `deleted` for a
+   * user that is no longer live (deleted, a tombstone, soft-deleted), null
+   * for an open one; the audit reasons are `DISABLED_REASON` and
+   * `DELETED_REASON`, and it is read only with the disabled state in the user
+   * store: the deletion flows need it, so without it no user was erased
+   * through them. With it, one read per call (`findAccountState`, which also
+   * holds the pending actions on a store that has them), or `findById` and
+   * `findDisabled` side by side on a store without that method. A session can
+   * outlive its user when a sign-in raced the erasure or the epoch row went
+   * with the user row. `pendingActions` is empty on a store without them.
    */
-  async accountRefusal(userId: string): Promise<'disabled' | 'deleted' | null> {
+  async accountStanding(userId: string): Promise<{
+    readonly closed: 'disabled' | 'deleted' | null;
+    readonly pendingActions: readonly string[];
+  }> {
     const users = this.users;
 
-    if (!users.findDisabled) return null;
+    if (!users.findDisabled)
+      return { closed: null, pendingActions: await this.pendingActions(userId) };
 
     if (users.findAccountState) {
       const state = await users.findAccountState(userId);
 
-      return state === null ? 'deleted' : state.disabled ? 'disabled' : null;
+      if (state === null) return { closed: 'deleted', pendingActions: NO_ACTIONS };
+
+      // A store that keeps the actions but does not put them in the state
+      // (written before they existed) is read beside it.
+      const pendingActions =
+        state.pendingActions === undefined
+          ? await this.pendingActions(userId)
+          : pendingList(state.pendingActions);
+
+      return { closed: state.disabled ? 'disabled' : null, pendingActions };
     }
 
-    const [user, disabled] = await Promise.all([
+    const [user, disabled, pendingActions] = await Promise.all([
       users.findById(userId),
       users.findDisabled(userId),
+      this.pendingActions(userId),
     ]);
 
-    return user === null ? 'deleted' : disabled ? 'disabled' : null;
+    return { closed: user === null ? 'deleted' : disabled ? 'disabled' : null, pendingActions };
   }
 
   /** Whether a sign-in of a disabled account, once every factor proved, answers `account_disabled`. */
@@ -306,10 +373,17 @@ export class AuthCore<U extends AuthUser, A> implements PluginContext<U, A> {
 
     if (!live.ok) return live;
 
-    const closed = await this.accountRefusal(live.value.userId);
+    const { closed, pendingActions } = await this.accountStanding(live.value.userId);
 
     if (closed !== null)
       return fail('session_expired', closed === 'deleted' ? DELETED_REASON : DISABLED_REASON);
+
+    // A session whose account owes an action acts for nothing here: the
+    // flows an action needs (a password change, an address verification)
+    // check it themselves.
+    const owed = actionsRefusal(pendingActions, undefined);
+
+    if (owed) return owed;
 
     if (options?.fresh !== true) return live;
 
@@ -606,6 +680,11 @@ export class AuthCore<U extends AuthUser, A> implements PluginContext<U, A> {
   /** Whether a correct password at login is checked against the breach list (`password.breachCheckAtLogin`). */
   get breachCheckAtLogin(): boolean {
     return this.#deps.breachCheckAtLogin;
+  }
+
+  /** Whether a breached password at login requires `change-password` (`password.requireChangeOnBreach`). */
+  get requireChangeOnBreach(): boolean {
+    return this.#deps.requireChangeOnBreach;
   }
 
   /**
@@ -1139,6 +1218,9 @@ export class AuthCore<U extends AuthUser, A> implements PluginContext<U, A> {
       deviceCookie: device,
       evicted: minted.evicted,
       evictedHandles: minted.evicted.map((id) => this.sessionHandle(id)),
+      // After the mint: the client routes by it, and validation reads the
+      // store again on every request whatever this said.
+      pendingActions: await this.pendingActions(user.id),
     });
   }
 

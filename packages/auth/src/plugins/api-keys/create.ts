@@ -248,6 +248,11 @@ export async function createFromGrant(
 
   if (owed) return enrollmentRefusal(r, owed, userId, meta);
 
+  // So does an action the owner came to owe since the approval.
+  const actions = await r.core.refusePendingActions(userId);
+
+  if (actions) return refused(r, actions.code, actions.reason, userId, meta);
+
   const scopes = data['scopes'] ? data['scopes'].split(' ') : [];
 
   if (

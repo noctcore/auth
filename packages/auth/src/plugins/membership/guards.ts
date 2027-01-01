@@ -183,6 +183,10 @@ async function authorize<A>(
   // it is not stopped here.
   const acting = await r.core.requireActingSession(input.session);
 
+  // A live session that owes an action is not signed out: its refusal stays.
+  if (!acting.ok && acting.code === 'action_required')
+    return refused(r, input, acting.code, acting.reason, action);
+
   if (!acting.ok)
     return refused(
       r,

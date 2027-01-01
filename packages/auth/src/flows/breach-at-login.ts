@@ -28,9 +28,14 @@
  * the login sets the account's breach marker (`Throttle.breachNoticeOnce`):
  * once a year at most per stored password hash. A marker the store refuses
  * sends no mail but still runs the hooks, so the app still hears of it.
+ * With `password.requireChangeOnBreach`, a `breached` verdict also requires
+ * `change-password` of the account, on every such login (pending-actions.ts):
+ * the session this login minted is confined from its next request, since the
+ * check runs after the answer.
  * On `unavailable`: logged, counted and audited by the core, like the write
  * path, and nothing else.
  */
+import { requireChangeAfterBreach } from './pending-actions';
 import type { AuthCore } from '../core/auth-core';
 import { mailMeta } from '../ports/mail';
 import type { AuthUser } from '../ports/stores';
@@ -81,6 +86,10 @@ async function onBreached<U extends AuthUser, A>(
   meta: RequestMeta,
 ): Promise<void> {
   core.auditInBackground({ type: 'password.breached_at_login', userId: owner.id }, meta);
+
+  // On every breached login, not once a year: a `change-password` taken off
+  // without a new password comes back with the next one. Never throws.
+  if (core.requireChangeOnBreach) await requireChangeAfterBreach(core, owner.id, meta);
 
   const first = await firstNotice(core, owner);
 

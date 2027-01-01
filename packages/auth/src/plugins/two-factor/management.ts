@@ -18,7 +18,7 @@ import { assessUser, isRequired } from './enforcement';
 import { issueRecoveryCodes } from './proofs';
 import { refused, type Runtime } from './runtime';
 import { requireStepUp } from './step-up';
-import { DISABLED_REASON, type TwoFactorStanding } from '../../core/hooks';
+import { ACTIONS_PENDING_REASON, DISABLED_REASON, type TwoFactorStanding } from '../../core/hooks';
 import { mailMeta } from '../../ports/mail';
 import type { StoredSession } from '../../ports/stores';
 import { fail, ok, type AuthResult } from '../../shared/errors';
@@ -94,6 +94,11 @@ export async function disable<A>(
   const user = await core.users.findById(session.userId);
 
   if (!user) return fail('session_expired', 'user_missing');
+
+  // Before any answer about the factor: an account that owes an action changes none.
+  const owed = await core.refusePendingActions(user.id);
+
+  if (owed) return refused(runtime, 'two_factor.refused', owed.code, owed.reason, user.id, meta);
 
   const factor = await store.findFactor(user.id);
 
@@ -193,6 +198,11 @@ export async function regenerateRecoveryCodes<A>(
   if (unnamed)
     return refused(runtime, 'two_factor.refused', unnamed.code, unnamed.reason, null, meta);
 
+  const owed = await runtime.core.refusePendingActions(session.userId);
+
+  if (owed)
+    return refused(runtime, 'two_factor.refused', owed.code, owed.reason, session.userId, meta);
+
   const factor = await runtime.store.findFactor(session.userId);
 
   if (factor?.confirmed !== true)
@@ -216,8 +226,8 @@ export async function regenerateRecoveryCodes<A>(
 /**
  * Forgets every trusted device of the user: each one faces the challenge
  * again. The session must be live and the same user's (`session_expired`
- * otherwise, nothing deleted). A live session of a disabled account may still
- * do it: it only takes devices away.
+ * otherwise, nothing deleted). A live session of a disabled account, or of
+ * one that owes an action, may still do it: it only takes devices away.
  */
 export async function revokeTrustedDevices<A>(
   runtime: Runtime,
@@ -225,9 +235,10 @@ export async function revokeTrustedDevices<A>(
 ): Promise<AuthResult<void>> {
   const acting = await runtime.core.requireActingSession(input.session);
 
-  // `disabled_account` comes only after the session was read live as this
-  // user's, so its user id is the one to act on.
-  if (!acting.ok && acting.reason !== DISABLED_REASON) return acting;
+  // `disabled_account` and `actions_pending` come only after the session was
+  // read live as this user's, so its user id is the one to act on.
+  if (!acting.ok && acting.reason !== DISABLED_REASON && acting.reason !== ACTIONS_PENDING_REASON)
+    return acting;
 
   const userId = acting.ok ? acting.value.userId : input.session.userId;
 

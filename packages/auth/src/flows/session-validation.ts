@@ -1,11 +1,12 @@
 /**
  * Checking a request's session: the token is valid and unexpired, every
  * `onSessionValidate` hook accepts it, every `sessionStanding` hook adds its
- * standing for this request, and (for high-privilege actions) its last
- * credential proof is recent enough.
+ * standing for this request, the account's pending actions are read from the
+ * user store, and (for high-privilege actions) its last credential proof is
+ * recent enough.
  */
 import type { FlowSettings } from './settings';
-import type { AuthCore } from '../core/auth-core';
+import { actionsRefusal, type AuthCore } from '../core/auth-core';
 import {
   DELETED_REASON,
   DISABLED_REASON,
@@ -39,7 +40,9 @@ export async function validateRequest<U extends AuthUser, A>(
   // user is gone (a sign-in that raced the erasure, or an epoch row deleted
   // with the user row). Only with the disabled state in the user store: one
   // read per request (`findAccountState`), or two in parallel without it.
-  const closed = await core.accountRefusal(result.session.userId);
+  // The same read brings the pending actions, read live on every request so
+  // an action required while the session is live confines it now.
+  const { closed, pendingActions } = await core.accountStanding(result.session.userId);
 
   if (closed !== null)
     return revokeRefused(
@@ -49,9 +52,11 @@ export async function validateRequest<U extends AuthUser, A>(
       input.meta,
     );
 
+  const owed = pendingActions.length > 0 ? { pendingActions } : null;
+
   // Without hooks, nothing to copy: this runs on every request.
   if (core.hooks.onSessionValidate.length === 0 && core.hooks.sessionStanding.length === 0)
-    return ok(result.session);
+    return ok(owed ? { ...result.session, ...owed } : result.session);
 
   // The hooks get a frozen view: none can change the session a later hook
   // checks (its user, its id) or the one this answers with. A session no view
@@ -70,7 +75,7 @@ export async function validateRequest<U extends AuthUser, A>(
 
   const standing = await standingOf(core, view.value, input.meta);
 
-  return ok(standing ? { ...result.session, ...standing } : result.session);
+  return ok(standing || owed ? { ...result.session, ...standing, ...owed } : result.session);
 }
 
 /** Ends a session validation refused, with its audit row and the revocation hooks. */
@@ -113,12 +118,12 @@ const TWO_FACTOR_RANK: Readonly<Record<TwoFactorStanding['state'], number>> = {
   'enrollment-only': 2,
 };
 
-/** Every `sessionStanding` hook's answer, merged; null when none added anything. */
+/** Every `sessionStanding` hook's `twoFactor`, merged; null when none added anything. */
 async function standingOf<U extends AuthUser, A>(
   core: AuthCore<U, A>,
   session: StoredSession<A>,
   meta: RequestMeta | undefined,
-): Promise<SessionStanding | null> {
+): Promise<Pick<SessionStanding, 'twoFactor'> | null> {
   let twoFactor: TwoFactorStanding | undefined;
 
   for (const hook of core.hooks.sessionStanding) {
@@ -131,13 +136,31 @@ async function standingOf<U extends AuthUser, A>(
   return twoFactor ? { twoFactor } : null;
 }
 
-/** Refuses when the session's last credential proof is older than `freshAuthAge`. */
+/**
+ * Refuses when the session's last credential proof is older than
+ * `freshAuthAge`. A session whose `pendingActions` (the standing
+ * `validateRequest` attached) lists an action is refused with
+ * `action_required` first, unless `options.action` is one of them: a route
+ * that serves that action passes its name, and no other check passes.
+ */
 export function requireFreshAuth<A>(
   core: { readonly clock: Clock },
   settings: FlowSettings,
-  session: StoredSession<A>,
+  session: StoredSession<A> & Pick<SessionStanding, 'pendingActions'>,
+  options?: { readonly action?: string },
 ): AuthResult<void> {
+  const owed = actionsRefusal(pendingOf(session), options?.action);
+
+  if (owed) return owed;
+
   return core.clock.now() - session.authenticatedAt <= settings.freshAuthAgeMs
     ? ok()
     : fail('fresh_auth_required', 'stale_authentication');
+}
+
+/** The pending actions a validated session carries; none for a value that is not a list. */
+function pendingOf(session: Pick<SessionStanding, 'pendingActions'>): readonly string[] {
+  const listed: unknown = session.pendingActions;
+
+  return Array.isArray(listed) ? (listed as readonly string[]) : [];
 }

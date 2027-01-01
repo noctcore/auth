@@ -112,7 +112,8 @@ export async function refused(
 /**
  * The acting session, checked by `requireActingSession`: null when it is
  * live and its account open, else the `session_expired` refusal (reason
- * `session_not_live` or `disabled_account`). `create`, `list` and `revoke`
+ * `session_not_live` or `disabled_account`), or `action_required` for an
+ * account that owes an action (`auth.accounts.requireAction`). `create`, `list` and `revoke`
  * call it before any throttle count or store write; `accept` calls it after
  * its per-IP count and the token and domain checks (a refused token writes
  * its audit row first), before it reads the account or spends anything. So a
@@ -128,6 +129,10 @@ export async function deadActor<A>(
   const acting = await r.core.requireActingSession(session);
 
   if (acting.ok) return null;
+
+  // A live session that owes an action is not signed out: its refusal stays.
+  if (acting.code === 'action_required')
+    return refused(r, acting.code, acting.reason, session.userId, meta);
 
   // The plugin's own reason for a session that is not live, kept as it was.
   const reason = acting.reason === DISABLED_REASON ? DISABLED_REASON : 'session_not_live';
