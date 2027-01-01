@@ -39,6 +39,8 @@ model User {
   disabledBy     String?
   // The id of a deletion request (Build, "Account deletion"): fields.disabledRef.
   disabledRef    String?
+  // Actions the user must finish at sign-in (Build, "Required actions"): fields.pendingActions.
+  pendingActions String?
   // The app's own records, for the dormant account job.
   lastSeenAt      DateTime?
   dormantNoticeAt DateTime?

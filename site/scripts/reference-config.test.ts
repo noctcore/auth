@@ -34,7 +34,9 @@ const minLength = Number(policyDefaults?.[1]);
 const maxLength = Number(policyDefaults?.[2]);
 const CREATE = 'auth/src/create-auth.ts';
 const minConfigurableLength = num(CREATE, /policy\.minLength < (\d+)\)/u);
-// Only `true` turns it on, so left out it is off.
+// Only `true` turns these on, so left out they are off.
+const requireChangeOnBreachOff =
+  /requireChangeOnBreach: config\.password\.requireChangeOnBreach === true,/u.test(source(CREATE));
 const revealDisabledOff = /revealDisabled: config\.accounts\?\.revealDisabled === true,/u.test(
   source(CREATE),
 );
@@ -236,6 +238,7 @@ const EXPECTED: Record<string, Record<string, string>> = {
     'password-policy-maxlength': lit(maxLength),
     'password-breachcheck': 'none',
     'password-breachcheckatlogin': lit(false),
+    'password-requirechangeonbreach': requireChangeOnBreachOff ? lit(false) : 'not read from the source',
   },
   pwnedPasswordsOptions: {
     'pwnedpasswords-timeoutms': lit(breachTimeout),

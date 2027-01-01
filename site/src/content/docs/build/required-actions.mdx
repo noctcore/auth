@@ -1,0 +1,125 @@
+---
+title: Required actions
+description: Making a user finish something before the app opens for them, a forced password change, a verified address or new terms, without signing them out.
+---
+
+import { Code } from '@astrojs/starlight/components';
+import authTs from '../../../../snippets/build/required-actions/auth.ts?raw';
+import adminTs from '../../../../snippets/build/required-actions/admin.ts?raw';
+import termsTs from '../../../../snippets/build/required-actions/terms.ts?raw';
+import controllerTs from '../../../../snippets/build/required-actions/account.controller.ts?raw';
+import trpcTs from '../../../../snippets/build/required-actions/trpc.ts?raw';
+import actionsTs from '../../../../snippets/build/required-actions/nextjs/actions.ts?raw';
+import pageTsx from '../../../../snippets/build/required-actions/nextjs/page.tsx?raw';
+import guardTs from '../../../../snippets/build/required-actions/nextjs/guard.ts?raw';
+
+`auth.accounts.requireAction` makes a user finish something before the app opens for them: change a password that leaked, verify the address, accept new terms. The account still signs in, and none of its sessions is ended; until the action is done, its sessions reach only the routes you mark for it, and every flow that acts for the user refuses them with `action_required`. This guide builds on [A Node server with Redis and Prisma](/auth/build/node-server/); the reasoning is in [Sessions and expiry](/auth/learn/sessions-and-expiry/#actions-a-user-must-finish-first).
+
+| Call | Answers |
+| --- | --- |
+| `accounts.requireAction({ userId, action, actor?, meta? })` | `{ result: 'required' }` when this call added it, `'already'` when it was pending, `'missing'` when there is no such live user, `'already_verified'` for `verify-email` on a verified address and `'no_password'` for `change-password` on an account without a password (nothing written for the last two: no flow could clear the action). |
+| `accounts.clearAction({ userId, action, actor?, meta? })` | `{ result: 'cleared' }`, `'already'` when it was not pending, or `'missing'`. |
+| `accounts.pendingActions(userId)` | The account's pending actions, sorted; empty when none. For a support page. |
+
+The calls are admin calls. They trust their caller, so run your own checks first and never put them on a public route. `action` is `change-password`, `verify-email`, or one of your own (`accept-terms`): lowercase letters and digits in words joined by single hyphens, starting with a letter, at most 64 characters. `actor` (your admin's id, or the user's own from your route) goes to the audit row, up to 255 characters; `self` and `breach-check` are written only by the library. Anything else throws `AuthConfigError`.
+
+## Turning it on
+
+The actions live in the user store, in one nullable text column: the names, sorted and joined by spaces. The column is off until you map it, so nothing changes for an app that does not migrate: the store never reads or writes it, and the three calls throw `AuthConfigError`.
+
+**Prisma.** Add the column to your user model, migrate, and name `fields.pendingActions`. Existing rows stay `NULL`, which reads as no action.
+
+```prisma
+model User {
+  // ...
+  pendingActions String?
+}
+```
+
+<Code code={authTs} lang="ts" title="src/auth.ts" />
+
+Each add or removal is a compare-and-set on the value the store read, tried again when another write changed the column first; a write that keeps losing throws, and the call can be repeated.
+
+**Drizzle.** Spread `authPendingActionsColumns()` (the `pending_actions` column) into your user table, generate the migration, and map `columns.pendingActions`. Each add or removal is one `UPDATE` that merges the name into the column, so concurrent writes never drop each other. See [Drizzle stores](/auth/build/drizzle/).
+
+**Your own store.** Implement `findPendingActions`, `addPendingAction` and `removePendingAction`, all three or none (`createAuth` refuses a store with some of them), return the list in `findAccountState` when the store has it, and run the user store conformance suite from `@noctcore/auth/testing`: it proves the sorted round trip, ten concurrent adds of one action with exactly one winner, concurrent writes of different actions, a missing or soft-deleted user, and a tombstone. See [Writing a store adapter](/auth/build/store-adapter/).
+
+With the disabled state also mapped ([Closing accounts](/auth/build/closing-accounts/)), the Prisma and Drizzle stores read the actions in the same query as the state (`findAccountState`), so they cost no extra read. Without it, validation reads `findPendingActions`: one more user store read on every validated request.
+
+## What a confined session can do
+
+Every validated session carries the account's actions as `pendingActions`, read from the store on that request, and so does the result of every sign-in (`login.value.session.pendingActions`), so your page can send the user where they must go. A session already open when the action is set is confined from its next request, in every process; clearing the action frees it just as soon.
+
+Open, so the user can finish the action or leave:
+
+- signing out, revoking the session's own handle, `sessions.revokeAll`, and listing the sessions;
+- `reauthenticate` (the new session is confined the same way);
+- `changePassword`, only while `change-password` is pending, and the verification flows (`requestEmailVerification`, `verifyEmailCode`, `verifyEmailLink`), only while `verify-email` is;
+- the plugin methods that only read or take away: listing and revoking API keys, looking up or denying a device code, listing provider links, forgetting trusted devices.
+
+Refused with `action_required`, whatever the session object says:
+
+- every route, procedure, page, Server Action and Route Handler not marked for one of the actions (below);
+- creating an API key (a grant approved before the action, redeemed after it, included), changing the address, enrolling, confirming or removing a second factor, new recovery codes, a step-up proof, linking or unlinking a provider, approving a device login, invitations and membership changes, revoking another device or every other one;
+- `requireFreshAuth(session)` for anything but the action a route serves.
+
+API keys that exist before the action keep working: only sessions are confined. Revoke them (`apiKeys.revokeAll`) when the action means the account is compromised.
+
+## Marking the routes
+
+A route the user needs while confined is marked for its action, or for any action with `'*'`. A mark opens nothing else: the route still needs a session, and its role and fresh-auth requirements still apply. A fresh-auth check on a marked route passes only for the action it serves. Mark the page that finishes each action, the page that lists what is owed, and the sign-out. A user who must also set up a second factor (the two-factor `enforcement`) needs both marks on a route: the enrolment mark and the action mark are checked one after the other.
+
+**NestJS.** `@PendingAction(...actions)` on a handler or its controller; marks on both add up, and `describeRoutes` lists them. A `@Public()` route is not checked, as for an enrollment-only session. A name that is not an action name throws `AuthConfigError` where the decorator is used.
+
+<Code code={controllerTs} lang="ts" title="src/account/required-actions.controller.ts" />
+
+**tRPC.** The meta `pendingActions` on a protected procedure, checked by `authed` and everything built on it (`role`, `freshAuth`, the nestjs-trpc `AuthGuardMiddleware`). A meta value that is not a list serves no action. An open subscription that is revalidated after the action was set ends with `action_required`. A public procedure is not checked.
+
+<Code code={trpcTs} lang="ts" title="src/trpc/actions.ts" />
+
+**Next.js.** `allowActions` on `requireSession`, `requireRole`, `action()` and `route()`. An entry with `session: 'optional'` refuses a confined session too, so mark the ones it still needs (the sign-out, the sign-in) with `['*']`. `allowActions` that is not a non-empty list of action names throws `AuthConfigError` where the entry is defined. `getSession()` applies no guard: it returns a confined session as it is, with its `pendingActions`, and only the guarded helpers confine it.
+
+<Code code={pageTsx} lang="tsx" title="app/account/password/page.tsx" />
+
+<Code code={guardTs} lang="ts" title="lib/require-open-session.ts" />
+
+<Code code={actionsTs} lang="ts" title="app/account/password/actions.ts" />
+
+## A forced password change
+
+An admin forces it after a leak, or the breach check does at sign-in. The change itself is `changePassword`, from a route marked `change-password`:
+
+- it asks for the current password first, so a thief holding the session but not the password cannot clear it;
+- it refuses the current password again with `password_unchanged`: typed the same, typed in another Unicode form, or one the stored hash accepts anyway;
+- the new password ends every other session and re-issues this one, and only then is the action taken off, audited with actor `self`.
+
+<Code code={adminTs} lang="ts" title="src/routes/admin-users.ts" />
+
+A password reset does not clear `change-password`. A reset proves the mailbox, not the old password, and does not refuse the current one, so it could set the breached password again: after a reset the user signs in with the new password and still changes it once through `changePassword`.
+
+**At sign-in, from the breach check.** With `password.breachCheckAtLogin` and `password.requireChangeOnBreach` both on, a sign-in whose password is on the breach list requires `change-password` of the account, with actor `breach-check`. The check runs after the sign-in answered, so that first session lists the action from its next request, not in the sign-in result. It runs on every such sign-in: an action an admin cleared without a new password comes back with the next one. A store that cannot write it is logged. `createAuth` refuses `requireChangeOnBreach` without `breachCheckAtLogin`, or without a user store that has the actions.
+
+## A verified address
+
+`requireAction({ userId, action: 'verify-email' })` confines an account until its address is verified: mail a code or link with `requestEmailVerification`, and a verified address takes the action off (actor `self`). An account whose address is verified already answers `already_verified`, and nothing is written.
+
+## New terms
+
+Your own action, cleared by your own route. Record who accepted which version in your own table, and clear the action from what your server recorded, never from a flag the client sent.
+
+<Code code={termsTs} lang="ts" title="src/terms.ts" />
+
+## Audit rows
+
+| Event | Written | Carries |
+| --- | --- | --- |
+| `account.action_required` | By the call that added it (not on `already`), and by the breach check at sign-in. | `userId`, `data.action`, `data.actor` when given (`breach-check` for the breach check). |
+| `account.action_cleared` | By the call or flow that took it off (not on `already`). | `userId`, `data.action`, `data.actor` when given (`self` when the user finished a built-in action). |
+
+A store write that throws may still have committed: the account is read again, and a write it shows landed goes on as if the store had answered, audit row included. One it does not show is thrown by the admin calls, and logged by the built-in steps (the action stays pending, so the user is asked again).
+
+## Check it works
+
+- A signed-in user whose account you flag gets `action_required` on their next request to an unmarked route, without a new sign-in, and the marked page still opens.
+- `changePassword` with the current password as the new one answers `password_unchanged`; with a new one it signs out the other devices and frees the session.
+- `accounts.pendingActions(userId)` is empty once the action is done, and your audit store has both rows.

@@ -96,6 +96,7 @@ Whenever a schema name comes from the environment or configuration (whether from
 - `writeWhere` is added through AND to the password, verified-mark and email-change writes. Reads, login and an email revert are left alone.
 - `authDisabledColumns()` adds `disabled_at`, `disabled_reason` and `disabled_by`. Map `columns.disabledAt` to give the store the disabled state that `auth.accounts.disable` writes (the two others are the table's columns of those keys unless you map them): see [Closing accounts](/auth/build/closing-accounts/). Off unless mapped.
 - `authDeletionColumns()` adds `disabled_ref`, the request id that [account deletion](/auth/build/account-deletion/) needs. Map `columns.disabledRef` to use it; off unless mapped, so a table without the column keeps working.
+- `authPendingActionsColumns()` adds `pending_actions`, the actions a user must finish at sign-in ([Required actions](/auth/build/required-actions/)): the names, sorted and joined by spaces. Map `columns.pendingActions` to use it; off unless mapped. Each add or removal is one `UPDATE` that merges the name into the column, so concurrent writes never drop each other, and a tombstone clears it.
 - Keep the email column on PostgreSQL's default, deterministic collation (not `citext`), so a lookup matches the address byte for byte.
 
 ### Columns to leave out of your own selects

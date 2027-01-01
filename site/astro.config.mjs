@@ -223,6 +223,7 @@ export default defineConfig({
             { label: 'Email domains', link: '/build/email-domains/' },
             { label: 'Membership guards', link: '/build/membership/' },
             { label: 'Closing accounts', link: '/build/closing-accounts/' },
+            { label: 'Required actions', link: '/build/required-actions/' },
             { label: 'Account deletion', link: '/build/account-deletion/' },
             { label: 'Support tools', link: '/build/support-tools/' },
             { label: 'Invitations', link: '/build/invitations/' },
