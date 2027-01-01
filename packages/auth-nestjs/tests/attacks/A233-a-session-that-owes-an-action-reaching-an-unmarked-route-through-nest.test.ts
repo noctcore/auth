@@ -11,12 +11,15 @@
 //   for one of them; anything else answers 403 `action_required`, read from
 //   the store by validation on this request, never from the request) and
 //   src/decorators.ts (the marker opens nothing else: roles and fresh-auth
-//   still apply, and a name that is not an action name throws).
+//   still apply, and a name that is not an action name throws). A
+//   `@Public()` route is not refused, but one not marked for the action
+//   gets no session: `@CurrentSession()` and `@CurrentUser()` are null.
 // Learn: Sessions and expiry (/auth/learn/sessions-and-expiry/)
 import { Body, Controller, Get, HttpException, Inject, Post, Res } from '@nestjs/common';
 import {
   AuthConfigError,
   toPublicError,
+  type AuthUser,
   type RequestMeta,
   type ValidatedSession,
 } from '@noctcore/auth';
@@ -25,8 +28,10 @@ import {
   AUTH,
   AuthMeta,
   CurrentSession,
+  CurrentUser,
   describeRoutes,
   PendingAction,
+  Public,
   RequireFreshAuth,
   RequireRole,
   SessionCookies,
@@ -100,6 +105,16 @@ class FlowController {
   other() {
     return { other: true };
   }
+
+  @Public()
+  @PendingAction('accept-terms')
+  @Get('public-terms')
+  publicTerms(
+    @CurrentSession() session: ValidatedSession<unknown> | null,
+    @CurrentUser() user: AuthUser | null,
+  ) {
+    return { pending: session?.pendingActions ?? null, user: user?.id ?? null };
+  }
 }
 
 let t: Booted;
@@ -172,6 +187,28 @@ describe('A233: a session that owes an action through Nest', () => {
       status: 403,
       body: { error: { code: 'fresh_auth_required' } },
     });
+  });
+
+  it('hands it to an unmarked public route as no session, and to a marked one as itself', async () => {
+    const browser = await signedIn();
+
+    expect(await browser.send('GET', '/api/whoami')).toMatchObject({ body: { user: t.userId } });
+
+    await owe('accept-terms');
+
+    expect(await browser.send('GET', '/api/whoami')).toMatchObject({
+      status: 200,
+      body: { user: null },
+    });
+
+    expect(await browser.send('GET', '/flow/public-terms')).toMatchObject({
+      status: 200,
+      body: { pending: ['accept-terms'], user: t.userId },
+    });
+
+    // A public sign-out reads the cookie, so it still ends the session.
+    expect((await browser.send('POST', '/api/logout', {})).status).toBe(201);
+    expect(await browser.send('GET', '/flow/terms')).toMatchObject({ status: 401 });
   });
 
   it('opens nothing for a header, a query or a body that claims the action is done', async () => {
