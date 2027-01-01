@@ -31,7 +31,11 @@
  * route: a session the request carries is resolved and its user loaded, so
  * `@CurrentSession()` and `@CurrentUser()` name the caller when there is one.
  * Flows that refuse another account's session (an email verification link, for
- * one) depend on that.
+ * one) depend on that. A session with pending actions is the exception: a
+ * public route not marked `@PendingAction()` for one of them is not refused
+ * (it is public) but gets no session, so `@CurrentSession()` and
+ * `@CurrentUser()` are null there, as for a visitor. `SessionCookies.signOut`
+ * reads the cookie, so a public sign-out still ends that session.
  *
  * Only HTTP is supported. A GraphQL resolver, a WebSocket gateway or a
  * microservice handler is refused unless it is `@Public()`, so a transport
@@ -144,9 +148,21 @@ export class SessionGuard implements CanActivate {
 
     const session = user ? state.session : null;
 
+    if (open) {
+      // Public, so never refused; but a session that owes an action the
+      // route does not serve reaches it as no session, as a visitor would.
+      const confined = session !== null && this.servedAction(targets, session) === null;
+
+      setPrincipal(
+        req,
+        confined ? { ...state, session: null, user: null } : { ...state, session, user },
+      );
+
+      return true;
+    }
+
     setPrincipal(req, { ...state, session, user });
 
-    if (open) return true;
     if (!session || !user) throw refuse(401, 'session_expired');
 
     this.checkEnrollmentOnly(targets, session);
@@ -170,16 +186,29 @@ export class SessionGuard implements CanActivate {
     targets: readonly Target[],
     session: ValidatedSession<unknown>,
   ): string | undefined {
+    const serves = this.servedAction(targets, session);
+
+    if (serves === null) throw refuse(403, 'action_required');
+
+    return serves;
+  }
+
+  /**
+   * The pending action a route marked `@PendingAction()` (on it or its
+   * controller) serves: undefined for a session that owes none, null for
+   * one whose actions the route does not serve.
+   */
+  private servedAction(
+    targets: readonly Target[],
+    session: ValidatedSession<unknown>,
+  ): string | null | undefined {
     const pending = session.pendingActions ?? [];
 
     if (pending.length === 0) return undefined;
 
     const marked = markedActions(this.reflector, targets);
-    const serves = pending.find((action) => marked.includes(action) || marked.includes('*'));
 
-    if (serves === undefined) throw refuse(403, 'action_required');
-
-    return serves;
+    return pending.find((action) => marked.includes(action) || marked.includes('*')) ?? null;
   }
 
   /** An enrollment-only session reaches only a route marked `@TwoFactorEnrollment()` (or its controller). */

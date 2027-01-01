@@ -70,11 +70,13 @@ export const TwoFactorEnrollment = (): CustomDecorator<string> =>
  * of `actions`: the page that finishes it (`change-password`, `verify-email`,
  * your `accept-terms`), and what a user needs on the way there (sign out,
  * re-authentication). `'*'` stands for any pending action. Every other route
- * refuses such a session with 403 `action_required`. It opens nothing else:
- * the route still needs a session, and its role and fresh-auth requirements
- * still apply (a fresh-auth check passes on it only for the action it
- * serves). Marks on a handler and on its controller add up. A name that is
- * not an action name throws `AuthConfigError` where the decorator is used.
+ * refuses such a session with 403 `action_required`, and a `@Public()` route
+ * without the mark gets no session (`@CurrentSession()` and `@CurrentUser()`
+ * are null). It opens nothing else: the route still needs a session unless
+ * it is public, and its role and fresh-auth requirements still apply (a
+ * fresh-auth check passes on it only for the action it serves). Marks on a
+ * handler and on its controller add up. A name that is not an action name
+ * throws `AuthConfigError` where the decorator is used.
  */
 export const PendingAction = (...actions: readonly string[]): CustomDecorator<string> => {
   if (actions.length === 0 || !actions.every((action) => action === '*' || isActionName(action)))
@@ -100,11 +102,16 @@ export const currentSession = (
 export const authMeta = (_data: unknown, context: ExecutionContext): RequestMeta | undefined =>
   principal(context)?.meta;
 
-/** The signed-in user, loaded from the store on this request; null on a public route without a session. */
+/**
+ * The signed-in user, loaded from the store on this request; null on a public
+ * route without a session, or whose session owes an action the route is not
+ * marked for (`@PendingAction()`).
+ */
 export const CurrentUser = createParamDecorator(currentUser);
 
 /**
- * The validated session; null on a public route without a session. Under the
+ * The validated session; null on a public route without a session, or whose
+ * session owes an action the route is not marked for. Under the
  * two-factor plugin's `enforcement` it carries `twoFactor` (grace or
  * enrollment-only) for this request, and `pendingActions` when the account
  * owes an action.
