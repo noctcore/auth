@@ -487,6 +487,188 @@ describe('PrismaUserStore account deletion state', () => {
   });
 });
 
+describe('PrismaUserStore pending actions', () => {
+  const fields = { disabledAt: 'disabledAt', pendingActions: 'pendingActions' } as const;
+
+  /** A user row whose `pendingActions` a write moves, with every call it got. */
+  function actionRow(initial: string | null) {
+    const state = { stored: initial as string | null, live: true };
+    const writes: { where: Record<string, unknown>; data: Record<string, unknown> }[] = [];
+
+    const store = new PrismaUserStore({
+      delegate: delegate({
+        findFirst: async () => {
+          return state.live
+            ? {
+                id: 'u1',
+                pendingActions: state.stored,
+                disabledAt: null,
+                disabledReason: null,
+                disabledBy: null,
+              }
+            : null;
+        },
+        updateMany: async (args: unknown) => {
+          const call = args as { where: Record<string, unknown>; data: Record<string, unknown> };
+
+          writes.push(call);
+
+          if ('pendingActions' in call.where && call.where['pendingActions'] !== state.stored)
+            return { count: 0 };
+
+          state.stored = call.data['pendingActions'] as string | null;
+
+          return { count: 1 };
+        },
+      }),
+      fields,
+    });
+
+    return { store, state, writes };
+  }
+
+  it('has none without fields.pendingActions, and then never reads or clears the column', async () => {
+    const writes: Record<string, unknown>[] = [];
+
+    const store = new PrismaUserStore({
+      delegate: delegate({
+        findFirst: async () => ({
+          id: 'u1',
+          disabledAt: null,
+          disabledReason: null,
+          disabledBy: null,
+        }),
+        updateMany: async (args: unknown) => {
+          writes.push((args as { data: Record<string, unknown> }).data);
+
+          return { count: 1 };
+        },
+      }),
+      fields: { disabledAt: 'disabledAt' },
+    });
+
+    expect(store.findPendingActions).toBeUndefined();
+    expect(store.addPendingAction).toBeUndefined();
+    expect(store.removePendingAction).toBeUndefined();
+    expect(await store.findAccountState?.('u1')).toEqual({ disabled: null });
+
+    await store.deleteUser('u1', { tombstone: { email: 'x', deletedAt: 1 } });
+    expect(writes[0]).not.toHaveProperty('pendingActions');
+  });
+
+  it('writes a compare-and-set on the value it read, sorted, and null once none is left', async () => {
+    const { store, state, writes } = actionRow('verify-email');
+
+    expect(await store.addPendingAction?.('u1', 'accept-terms')).toBe('added');
+
+    expect(writes[0]?.where).toMatchObject({
+      id: 'u1',
+      pendingActions: 'verify-email',
+      deletedAt: null,
+    });
+
+    expect(state.stored).toBe('accept-terms verify-email');
+
+    expect(await store.addPendingAction?.('u1', 'accept-terms')).toBe('already');
+    expect(await store.findPendingActions?.('u1')).toEqual(['accept-terms', 'verify-email']);
+
+    expect(await store.findAccountState?.('u1')).toEqual({
+      disabled: null,
+      pendingActions: ['accept-terms', 'verify-email'],
+    });
+
+    expect(await store.removePendingAction?.('u1', 'verify-email')).toBe('removed');
+    expect(await store.removePendingAction?.('u1', 'accept-terms')).toBe('removed');
+    expect(state.stored).toBeNull();
+    expect(await store.removePendingAction?.('u1', 'accept-terms')).toBe('already');
+    expect(writes).toHaveLength(3);
+
+    state.live = false;
+    expect(await store.addPendingAction?.('u1', 'accept-terms')).toBe('missing');
+    expect(await store.findPendingActions?.('u1')).toBeNull();
+  });
+
+  it('reads again and tries again when another write changed the column first, or a write conflict refused it', async () => {
+    const state = { stored: null as string | null };
+    const writes: { where: Record<string, unknown>; data: Record<string, unknown> }[] = [];
+    let conflicts = 1;
+
+    const racing = new PrismaUserStore({
+      delegate: delegate({
+        findFirst: async () => ({ id: 'u1', pendingActions: state.stored }),
+        updateMany: async (args: unknown) => {
+          const call = args as { where: Record<string, unknown>; data: Record<string, unknown> };
+
+          writes.push(call);
+
+          // The first try loses to another action written between the read and the write.
+          if (writes.length === 1) {
+            state.stored = 'verify-email';
+
+            return { count: 0 };
+          }
+
+          if (conflicts-- > 0) throw prismaError('P2034');
+
+          state.stored = call.data['pendingActions'] as string | null;
+
+          return { count: 1 };
+        },
+      }),
+      fields,
+    });
+
+    expect(await racing.addPendingAction?.('u1', 'accept-terms')).toBe('added');
+    expect(writes).toHaveLength(3);
+    expect(writes[1]?.where).toMatchObject({ pendingActions: 'verify-email' });
+    expect(state.stored).toBe('accept-terms verify-email');
+  });
+
+  it('throws after ten lost tries, and rethrows any error but a write conflict at once', async () => {
+    let tries = 0;
+
+    const losing = new PrismaUserStore({
+      delegate: delegate({
+        findFirst: async () => ({ id: 'u1', pendingActions: null }),
+        updateMany: async () => {
+          tries++;
+
+          return { count: 0 };
+        },
+      }),
+      fields,
+    });
+
+    await expect(losing.addPendingAction?.('u1', 'accept-terms')).rejects.toThrow(
+      'PrismaUserStore: the pending actions kept changing under the write',
+    );
+
+    expect(tries).toBe(10);
+
+    const down = new PrismaUserStore({
+      delegate: delegate({
+        findFirst: async () => ({ id: 'u1', pendingActions: 'accept-terms' }),
+        updateMany: async () => {
+          throw outage;
+        },
+      }),
+      fields,
+    });
+
+    await expect(down.removePendingAction?.('u1', 'accept-terms')).rejects.toBe(outage);
+  });
+
+  it('clears the column in a tombstone', async () => {
+    const { store, writes } = actionRow('accept-terms');
+
+    expect(await store.deleteUser('u1', { tombstone: { email: 'x', deletedAt: 1 } })).toBe(
+      'deleted',
+    );
+
+    expect(writes.at(-1)?.data).toMatchObject({ pendingActions: null });
+  });
+});
+
 describe('PrismaTwoFactorStore errors', () => {
   const unused = delegate({});
 

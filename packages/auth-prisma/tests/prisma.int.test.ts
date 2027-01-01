@@ -67,7 +67,11 @@ describe.skipIf(!url)('prisma stores on postgres', () => {
     userStoreConformance(
       new PrismaUserStore({
         delegate: prisma.user,
-        fields: { disabledAt: 'disabledAt', disabledRef: 'disabledRef' },
+        fields: {
+          disabledAt: 'disabledAt',
+          disabledRef: 'disabledRef',
+          pendingActions: 'pendingActions',
+        },
       }),
       {
         softDelete: async (id) => {
