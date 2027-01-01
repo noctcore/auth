@@ -17,6 +17,7 @@ import {
   userOutput,
   verifyEmailLinkInput,
   type AuthContextOf,
+  type AuthProcedureMeta,
 } from '@noctcore/auth-trpc';
 import { initTRPC } from '@trpc/server';
 import { z } from 'zod';
@@ -26,8 +27,12 @@ export type Context = AuthContextOf<AppAuth>;
 
 // The formatter keeps stacks, submitted values and internal messages out of
 // the errors tRPC and the adapter raise. Messages you throw yourself go out
-// as you wrote them.
-const t = initTRPC.context<Context>().create({ errorFormatter: authErrorFormatter });
+// as you wrote them. `.meta<AuthProcedureMeta>()` types the meta keys the
+// middlewares read.
+const t = initTRPC
+  .context<Context>()
+  .meta<AuthProcedureMeta>()
+  .create({ errorFormatter: authErrorFormatter });
 
 // Build every procedure on these two: assertProceduresGuarded fails on one
 // that uses neither.
@@ -97,7 +102,10 @@ export function createAppRouter(auth: AppAuth) {
     // mail links to, with the token from its URL fragment; never on page load,
     // so a mail scanner that fetches the link verifies nothing. ctx.auth.session
     // is resolved on public procedures too: a link for another account is refused.
+    // The meta keeps it for an account that owes `verify-email` (Build,
+    // "Required actions"): a public procedure without it gets no such session.
     verifyEmailLink: publicProcedure
+      .meta({ pendingActions: ['verify-email'] })
       .use(writesCookies)
       .input(verifyEmailLinkInput)
       .mutation(async ({ ctx, input }) => {
