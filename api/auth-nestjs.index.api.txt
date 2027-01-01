@@ -16,6 +16,7 @@ AuthModule
 CsrfMiddleware
 CurrentSession
 CurrentUser
+PendingAction
 Public
 RequireFreshAuth
 RequireRole
@@ -77,8 +78,9 @@ NestAuth [interface]<U extends AuthUser = AuthUser>
     readSessionToken(cookieHeader: string | null | undefined): string | null
     readonly context: { readonly users: { findById(id: string): Promise<U | null>; }; readonly clock: Clock; readonly logger: { error(message: string, context?: Record<string, unknown>): void; }; /** * The session cookie config. The CSRF, pre-session and blank session * cookies take their `SameSite` from it, per request `Origin`, exactly as * the session cookie does. Missing (a hand-made stand-in): `Lax`. */ readonly cookie?: SessionCookieConfig; }
     readonly cookieName: string
-    requireFreshAuth(session: StoredSession<unknown>): AuthResult<void>
+    requireFreshAuth(session: StoredSession<unknown>, options?: { readonly action?: string; }): AuthResult<void>
     validateRequest(input: { token: string | null | undefined; meta?: RequestMeta; touch?: boolean; }): Promise<AuthResult<ValidatedSession<unknown>>>
+PendingAction [const]: (...actions: readonly string[]) => CustomDecorator<string>
 Public [const]: () => CustomDecorator<string>
 RequireFreshAuth [const]: (maxAge?: Duration) => CustomDecorator<string>
 RequireRole [const]: (...roles: readonly string[]) => CustomDecorator<string>
@@ -91,6 +93,7 @@ RouteAccess [interface]
     readonly handler: string
     readonly method: string
     readonly path: string
+    readonly pendingActions: readonly string[]
     readonly public: boolean
     readonly roles: readonly (readonly string[])[]
     readonly twoFactorEnrollment: boolean
@@ -106,6 +109,7 @@ SessionGuard [class]
     private check
     private checkEnrollmentOnly
     private checkFreshness
+    private checkPendingActions
     private checkRoles
     private readonly options
     private readonly reflector

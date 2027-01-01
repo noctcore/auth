@@ -25,6 +25,7 @@ LIBRARY_TABLES
 authCounters
 authDeletionColumns
 authDisabledColumns
+authPendingActionsColumns
 authProviderAccountOwners
 authProviderAccounts
 authSessionEpochs
@@ -48,6 +49,7 @@ AuthDrizzleDatabase [interface]
     selectDistinct: PgDatabase<PgQueryResultHKT>
     transaction<T>(run: (tx: AuthDrizzleDatabase) => Promise<T>, config?: PgTransactionConfig): Promise<T>
     update: PgDatabase<PgQueryResultHKT>
+authPendingActionsColumns [function]: () => { pendingActions: drizzle_orm_pg_core.PgTextBuilderInitial<"pending_actions", [string, ...string[]]>; }
 authProviderAccountOwners [const]: drizzle_orm_pg_core.PgTableWithColumns<{ name: "auth_provider_account_owner"; schema: undefined; columns: { userId: drizzle_orm_pg_core.PgColumn<{ name: "user_id"; tableName: "auth_provider_account_owner"; dataType: "string"; columnType: "PgText"; data: string; driverParam: string; notNull: true; hasDefault: false; isPrimaryKey: true; isAutoincrement: false; hasRuntimeDefault: false; enumValues: [string, ...string[]]; baseColumn: never; identity: undefined; generated: undefined; }, {}, {}>; version: drizzle_orm_pg_core.PgColumn<{ name: "version"; tableName: "auth_provider_account_owner"; dataType: "number"; columnType: "PgInteger"; data: number; driverParam: string | number; notNull: true; hasDefault: true; isPrimaryKey: false; isAutoincrement: false; hasRuntimeDefault: false; enumValues: undefined; baseColumn: never; identity: undefined; generated: undefined; }, {}, {}>; }; dialect: "pg"; }>
 authProviderAccounts [const]: drizzle_orm_pg_core.PgTableWithColumns<{ name: "auth_provider_account"; schema: undefined; columns: { provider: drizzle_orm_pg_core.PgColumn<{ name: "provider"; tableName: "auth_provider_account"; dataType: "string"; columnType: "PgText"; data: string; driverParam: string; notNull: true; hasDefault: false; isPrimaryKey: false; isAutoincrement: false; hasRuntimeDefault: false; enumValues: [string, ...string[]]; baseColumn: never; identity: undefined; generated: undefined; }, {}, {}>; subject: drizzle_orm_pg_core.PgColumn<{ name: "subject"; tableName: "auth_provider_account"; dataType: "string"; columnType: "PgText"; data: string; driverParam: string; notNull: true; hasDefault: false; isPrimaryKey: false; isAutoincrement: false; hasRuntimeDefault: false; enumValues: [string, ...string[]]; baseColumn: never; identity: undefined; generated: undefined; }, {}, {}>; userId: drizzle_orm_pg_core.PgColumn<{ name: "user_id"; tableName: "auth_provider_account"; dataType: "string"; columnType: "PgText"; data: string; driverParam: string; notNull: true; hasDefault: false; isPrimaryKey: false; isAutoincrement: false; hasRuntimeDefault: false; enumValues: [string, ...string[]]; baseColumn: never; identity: undefined; generated: undefined; }, {}, {}>; issuer: drizzle_orm_pg_core.PgColumn<{ name: "issuer"; tableName: "auth_provider_account"; dataType: "string"; columnType: "PgText"; data: string; driverParam: string; notNull: false; hasDefault: false; isPrimaryKey: false; isAutoincrement: false; hasRuntimeDefault: false; enumValues: [string, ...string[]]; baseColumn: never; identity: undefined; generated: undefined; }, {}, {}>; createdAt: drizzle_orm_pg_core.PgColumn<{ name: "created_at"; tableName: "auth_provider_account"; dataType: "date"; columnType: "PgTimestamp"; data: Date; driverParam: string; notNull: true; hasDefault: false; isPrimaryKey: false; isAutoincrement: false; hasRuntimeDefault: false; enumValues: undefined; baseColumn: never; identity: undefined; generated: undefined; }, {}, {}>; accessToken: drizzle_orm_pg_core.PgColumn<{ name: "access_token"; tableName: "auth_provider_account"; dataType: "string"; columnType: "PgText"; data: string; driverParam: string; notNull: false; hasDefault: false; isPrimaryKey: false; isAutoincrement: false; hasRuntimeDefault: false; enumValues: [string, ...string[]]; baseColumn: never; identity: undefined; generated: undefined; }, {}, {}>; refreshToken: drizzle_orm_pg_core.PgColumn<{ name: "refresh_token"; tableName: "auth_provider_account"; dataType: "string"; columnType: "PgText"; data: string; driverParam: string; notNull: false; hasDefault: false; isPrimaryKey: false; isAutoincrement: false; hasRuntimeDefault: false; enumValues: [string, ...string[]]; baseColumn: never; identity: undefined; generated: undefined; }, {}, {}>; accessTokenExpiresAt: drizzle_orm_pg_core.PgColumn<{ name: "access_token_expires_at"; tableName: "auth_provider_account"; dataType: "date"; columnType: "PgTimestamp"; data: Date; driverParam: string; notNull: false; hasDefault: false; isPrimaryKey: false; isAutoincrement: false; hasRuntimeDefault: false; enumValues: undefined; baseColumn: never; identity: undefined; generated: undefined; }, {}, {}>; }; dialect: "pg"; }>
 authSessionEpochs [const]: drizzle_orm_pg_core.PgTableWithColumns<{ name: "auth_session_epoch"; schema: undefined; columns: { userId: drizzle_orm_pg_core.PgColumn<{ name: "user_id"; tableName: "auth_session_epoch"; dataType: "string"; columnType: "PgText"; data: string; driverParam: string; notNull: true; hasDefault: false; isPrimaryKey: true; isAutoincrement: false; hasRuntimeDefault: false; enumValues: [string, ...string[]]; baseColumn: never; identity: undefined; generated: undefined; }, {}, {}>; epoch: drizzle_orm_pg_core.PgColumn<{ name: "epoch"; tableName: "auth_session_epoch"; dataType: "number"; columnType: "PgInteger"; data: number; driverParam: string | number; notNull: true; hasDefault: true; isPrimaryKey: false; isAutoincrement: false; hasRuntimeDefault: false; enumValues: undefined; baseColumn: never; identity: undefined; generated: undefined; }, {}, {}>; }; dialect: "pg"; }>
@@ -131,6 +133,7 @@ DrizzleUserColumns [interface]
     readonly emailVerified: PgColumn
     readonly id: PgColumn
     readonly passwordHash: PgColumn
+    readonly pendingActions?: PgColumn
 DrizzleUserStore [class]<U extends AuthUser = AuthUser>
     (new) <U extends AuthUser = AuthUser>(options: DrizzleUserStoreOptions<U>): DrizzleUserStore<U>
     changeEmail(id: string, change: { readonly from: NormalizedEmail; readonly to: NormalizedEmail; readonly clearPassword?: boolean; }): Promise<EmailChangeResult>
@@ -141,6 +144,7 @@ DrizzleUserStore [class]<U extends AuthUser = AuthUser>
     findCredentialByEmail(email: NormalizedEmail): Promise<WithPasswordHash<U> | null>
     findCredentialById(id: string): Promise<WithPasswordHash<U> | null>
     markEmailVerified(id: string, email: NormalizedEmail): Promise<boolean>
+    private addAction
     private clearDisabled
     private disabledFields
     private disabledValues
@@ -149,6 +153,7 @@ DrizzleUserStore [class]<U extends AuthUser = AuthUser>
     private live
     private moveDisabled
     private readAccountState
+    private readActions
     private readDisabled
     private readonly c
     private readonly db
@@ -158,15 +163,19 @@ DrizzleUserStore [class]<U extends AuthUser = AuthUser>
     private readonly selectWithHash
     private readonly table
     private readonly writeWhere
+    private removeAction
     private toUser
     private update
     private withHash
     private writable
     private writeDisabled
+    readonly addPendingAction?: (id: string, action: string) => Promise<AddPendingActionResult>
     readonly disableAccount?: (id: string, state: DisabledAccount) => Promise<DisableAccountResult>
     readonly enableAccount?: (id: string) => Promise<EnableAccountResult>
     readonly findAccountState?: (id: string) => Promise<AccountState | null>
     readonly findDisabled?: (id: string) => Promise<DisabledAccount | null>
+    readonly findPendingActions?: (id: string) => Promise<readonly string[] | null>
+    readonly removePendingAction?: (id: string, action: string) => Promise<RemovePendingActionResult>
     readonly transitionDisabled?: (id: string, from: DisabledFrom | null, to: DisabledAccount | null) => Promise<DisabledTransitionResult>
     setPasswordHash(id: string, passwordHash: string, options?: { readonly expected?: string | null; readonly email?: NormalizedEmail; }): Promise<boolean>
 DrizzleUserStoreOptions [interface]<U extends AuthUser>

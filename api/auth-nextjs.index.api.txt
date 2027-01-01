@@ -37,6 +37,7 @@ EntryContext [interface]<U extends AuthUser, S extends 'required' | 'optional', 
     readonly signOut: () => Promise<{ csrfToken: string; }>
     readonly signedIn: S extends 'optional' ? SignedIn<U, A> | null : SignedIn<U, A>
 EntryOptions [interface]
+    readonly allowActions?: readonly string[]
     readonly allowEnrollment?: boolean
     readonly apiKey?: undefined
     readonly csrf?: CsrfMode
@@ -44,6 +45,7 @@ EntryOptions [interface]
     readonly role?: string | readonly string[]
     readonly session?: 'required' | 'optional'
 GuardOptions [interface]
+    readonly allowActions?: readonly string[]
     readonly allowEnrollment?: boolean
     readonly freshAuth?: true | Duration
     readonly role?: string | readonly string[]
@@ -63,7 +65,7 @@ NextAuthCore [interface]<U extends AuthUser = AuthUser, A = unknown>
     readonly cookieName: string
     readonly deviceCookieName?: string
     readonly twoFactor?: { readonly trustedDeviceCookieName?: string; }
-    requireFreshAuth(session: StoredSession<A>): AuthResult<void>
+    requireFreshAuth(session: StoredSession<A>, options?: { readonly action?: string; }): AuthResult<void>
     validateRequest(input: { token: string | null | undefined; meta?: RequestMeta; }): Promise<AuthResult<ValidatedSession<A>>>
 NextAuthOptions [interface]<U extends AuthUser = AuthUser, A = unknown>
     readonly auth: NextAuthCore<U, A>
@@ -88,7 +90,7 @@ PresenceProxyOptions [interface]
 Refusal [interface]
     readonly code: RefusalCode
     readonly ok: false
-RefusalCode [type] = 'session_expired' | 'forbidden' | 'fresh_auth_required' | 'two_factor_enrollment_required' | 'internal'
+RefusalCode [type] = 'session_expired' | 'forbidden' | 'fresh_auth_required' | 'two_factor_enrollment_required' | 'action_required' | 'internal'
 SessionExtras [interface]
     readonly trustedDevice?: TrustedDevice | null
 SessionMode [type]<O extends EntryOptions | undefined> = O extends { readonly session: 'optional'; } ? 'optional' : 'required'
