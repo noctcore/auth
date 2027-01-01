@@ -16,6 +16,8 @@ import {
   type ExecutionContext,
 } from '@nestjs/common';
 import {
+  AuthConfigError,
+  isActionName,
   toMilliseconds,
   type AuthUser,
   type Duration,
@@ -23,7 +25,13 @@ import {
   type ValidatedSession,
 } from '@noctcore/auth';
 import { principalOf, rawRequest, type Principal } from './request';
-import { FRESH_AUTH_KEY, PUBLIC_KEY, ROLES_KEY, TWO_FACTOR_ENROLLMENT_KEY } from './tokens';
+import {
+  FRESH_AUTH_KEY,
+  PENDING_ACTIONS_KEY,
+  PUBLIC_KEY,
+  ROLES_KEY,
+  TWO_FACTOR_ENROLLMENT_KEY,
+} from './tokens';
 
 /** Lets a route, or every route of a controller, through without a session. */
 export const Public = (): CustomDecorator<string> => SetMetadata(PUBLIC_KEY, true);
@@ -56,6 +64,27 @@ export const RequireFreshAuth = (maxAge?: Duration): CustomDecorator<string> =>
 export const TwoFactorEnrollment = (): CustomDecorator<string> =>
   SetMetadata(TWO_FACTOR_ENROLLMENT_KEY, true);
 
+/**
+ * Marks a route (or every route of a controller) as one a session with
+ * pending actions (`auth.accounts.requireAction`) may reach when it owes one
+ * of `actions`: the page that finishes it (`change-password`, `verify-email`,
+ * your `accept-terms`), and what a user needs on the way there (sign out,
+ * re-authentication). `'*'` stands for any pending action. Every other route
+ * refuses such a session with 403 `action_required`. It opens nothing else:
+ * the route still needs a session, and its role and fresh-auth requirements
+ * still apply (a fresh-auth check passes on it only for the action it
+ * serves). Marks on a handler and on its controller add up. A name that is
+ * not an action name throws `AuthConfigError` where the decorator is used.
+ */
+export const PendingAction = (...actions: readonly string[]): CustomDecorator<string> => {
+  if (actions.length === 0 || !actions.every((action) => action === '*' || isActionName(action)))
+    throw new AuthConfigError(
+      "@PendingAction() needs one or more action names (lowercase words joined by hyphens, such as 'accept-terms'), or '*'",
+    );
+
+  return SetMetadata(PENDING_ACTIONS_KEY, Object.freeze([...actions]));
+};
+
 function principal(context: ExecutionContext): Principal | undefined {
   return principalOf(rawRequest(context.switchToHttp().getRequest()));
 }
@@ -77,7 +106,8 @@ export const CurrentUser = createParamDecorator(currentUser);
 /**
  * The validated session; null on a public route without a session. Under the
  * two-factor plugin's `enforcement` it carries `twoFactor` (grace or
- * enrollment-only) for this request.
+ * enrollment-only) for this request, and `pendingActions` when the account
+ * owes an action.
  */
 export const CurrentSession = createParamDecorator(currentSession);
 

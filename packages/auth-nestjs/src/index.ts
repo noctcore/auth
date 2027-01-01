@@ -5,7 +5,9 @@
  *   `AUTH`, register `SessionGuard` globally (closed by default, `@Public()` to
  *   open a route) and run `CsrfMiddleware` before every route.
  * - `@CurrentUser()`, `@CurrentSession()` and `@AuthMeta()` read what the guard
- *   resolved; `@RequireRole()` and `@RequireFreshAuth()` narrow a route.
+ *   resolved; `@RequireRole()` and `@RequireFreshAuth()` narrow a route;
+ *   `@TwoFactorEnrollment()` and `@PendingAction()` mark the routes a confined
+ *   session may still reach.
  * - `csrfGate(app)` runs the same CSRF check as Express middleware in
  *   `main.ts`, ahead of the body parsers, so a refused request is never parsed.
  * - `SessionCookies` writes a new or ended session with its CSRF token.
@@ -25,6 +27,7 @@ export {
   AuthMeta,
   CurrentSession,
   CurrentUser,
+  PendingAction,
   Public,
   RequireFreshAuth,
   RequireRole,

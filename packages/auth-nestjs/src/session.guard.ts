@@ -16,11 +16,16 @@
  * 3. an `enrollment-only` session (the two-factor plugin's `enforcement`,
  *    past the grace window) only on a route marked `@TwoFactorEnrollment()`,
  *    refused elsewhere with 403 `two_factor_enrollment_required`;
- * 4. `@RequireRole()`, only after all of the above;
- * 5. `@RequireFreshAuth()`.
+ * 4. a session with pending actions (`auth.accounts.requireAction`, read
+ *    from the store on this request by validation) only on a route marked
+ *    `@PendingAction()` for one of them, refused elsewhere with 403
+ *    `action_required`;
+ * 5. `@RequireRole()`, only after all of the above;
+ * 6. `@RequireFreshAuth()`, passed by a session with pending actions only
+ *    for the action the route serves.
  *
  * `@Public()` lets a request through without a session, and skips steps 3
- * to 5, only on a route with no role or fresh-auth requirement; a route with
+ * to 6, only on a route with no role or fresh-auth requirement; a route with
  * one always needs a session (and `AuthModule` refuses to boot with such a
  * route, so the mistake is caught early). Steps 1 and 2 still run on a public
  * route: a session the request carries is resolved and its user loaded, so
@@ -57,6 +62,7 @@ import {
   type ValidatedSession,
 } from '@noctcore/auth';
 import type { ResolvedOptions } from './options';
+import { markedActions } from './routes';
 import {
   csrfPassed,
   noStoreForSession,
@@ -145,11 +151,35 @@ export class SessionGuard implements CanActivate {
 
     this.checkEnrollmentOnly(targets, session);
 
+    const serves = this.checkPendingActions(targets, session);
+
     for (const target of targets) await this.checkRoles(target, user);
 
-    for (const target of targets) this.checkFreshness(target, session);
+    for (const target of targets) this.checkFreshness(target, session, serves);
 
     return true;
+  }
+
+  /**
+   * A session with pending actions reaches only a route marked
+   * `@PendingAction()` (on it or its controller) for one of them. Returns the
+   * pending action the route serves, for the fresh-auth check; undefined for
+   * a session that owes none.
+   */
+  private checkPendingActions(
+    targets: readonly Target[],
+    session: ValidatedSession<unknown>,
+  ): string | undefined {
+    const pending = session.pendingActions ?? [];
+
+    if (pending.length === 0) return undefined;
+
+    const marked = markedActions(this.reflector, targets);
+    const serves = pending.find((action) => marked.includes(action) || marked.includes('*'));
+
+    if (serves === undefined) throw refuse(403, 'action_required');
+
+    return serves;
   }
 
   /** An enrollment-only session reaches only a route marked `@TwoFactorEnrollment()` (or its controller). */
@@ -179,13 +209,21 @@ export class SessionGuard implements CanActivate {
     if (!required.some((role) => roles.includes(role))) throw refuse(403, 'forbidden');
   }
 
-  private checkFreshness(target: Target, session: StoredSession<unknown>): void {
+  private checkFreshness(
+    target: Target,
+    session: StoredSession<unknown>,
+    serves: string | undefined,
+  ): void {
     const maxAge = this.reflector.get<number | true | undefined>(FRESH_AUTH_KEY, target);
 
     if (maxAge === undefined) return;
 
     const { auth } = this.options;
-    const fresh = auth.requireFreshAuth(session);
+
+    const fresh = auth.requireFreshAuth(
+      session,
+      serves === undefined ? undefined : { action: serves },
+    );
 
     const withinMaxAge =
       maxAge === true || auth.context.clock.now() - session.authenticatedAt <= maxAge;

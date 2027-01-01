@@ -37,7 +37,10 @@ export interface NestAuth<U extends AuthUser = AuthUser> {
     meta?: RequestMeta;
     touch?: boolean;
   }): Promise<AuthResult<ValidatedSession<unknown>>>;
-  requireFreshAuth(session: StoredSession<unknown>): AuthResult<void>;
+  requireFreshAuth(
+    session: StoredSession<unknown>,
+    options?: { readonly action?: string },
+  ): AuthResult<void>;
   /** Waits for background work (mail sends); the module calls it on shutdown, bounded. */
   flush?(options?: { readonly timeout?: Duration }): Promise<void>;
   logout(input: { token: string | null | undefined; meta: RequestMeta }): Promise<{

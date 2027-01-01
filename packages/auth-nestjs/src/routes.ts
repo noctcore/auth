@@ -7,7 +7,13 @@
  */
 import { RequestMethod, type INestApplication } from '@nestjs/common';
 import { DiscoveryService, Reflector } from '@nestjs/core';
-import { FRESH_AUTH_KEY, PUBLIC_KEY, ROLES_KEY, TWO_FACTOR_ENROLLMENT_KEY } from './tokens';
+import {
+  FRESH_AUTH_KEY,
+  PENDING_ACTIONS_KEY,
+  PUBLIC_KEY,
+  ROLES_KEY,
+  TWO_FACTOR_ENROLLMENT_KEY,
+} from './tokens';
 
 // Nest's own metadata keys (@nestjs/common/constants), stable since Nest 6.
 const PATH = 'path';
@@ -26,6 +32,12 @@ export interface RouteAccess {
   readonly freshAuth: boolean;
   /** Marked `@TwoFactorEnrollment()`: an enrollment-only session may reach it. */
   readonly twoFactorEnrollment: boolean;
+  /**
+   * The pending actions it is marked for (`@PendingAction()`, handler and
+   * controller together, `'*'` for any): a session that owes one may reach
+   * it. Empty when unmarked.
+   */
+  readonly pendingActions: readonly string[];
 }
 
 /** Nest keeps a path as a string, or a list of them; the first one names the route. */
@@ -77,6 +89,18 @@ function controllerMethods(prototype: object) {
   return methods;
 }
 
+/** The actions a route is marked for (`@PendingAction()`), handler and controller together, each once. */
+export function markedActions(
+  reflector: Reflector,
+  targets: readonly Parameters<Reflector['get']>[1][],
+): readonly string[] {
+  const marks = targets.flatMap(
+    (target) => reflector.get<readonly string[] | undefined>(PENDING_ACTIONS_KEY, target) ?? [],
+  );
+
+  return [...new Set(marks)];
+}
+
 /** Lists the routes of every controller in an initialised app (call after `app.init()`). */
 export function describeRoutes(app: INestApplication): RouteAccess[] {
   return collectRoutes(app.get(DiscoveryService), app.get(Reflector));
@@ -113,6 +137,7 @@ export function collectRoutes(discovery: DiscoveryService, reflector: Reflector)
         twoFactorEnrollment: targets.some(
           (target) => reflector.get(TWO_FACTOR_ENROLLMENT_KEY, target) === true,
         ),
+        pendingActions: markedActions(reflector, targets),
       });
     }
   }
