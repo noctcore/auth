@@ -8,12 +8,15 @@
 // and route; if it reads them from the request, the client clears them.
 //
 // Stopped by: auth-nextjs src/state.ts (`guard`, behind `requireSession`,
-//   `requireRole`, `action()` and `route()`, optional sessions included,
-//   refuses a session with pending actions with `action_required` unless
-//   its `allowActions` names one of them or `'*'`; the actions come from
-//   validation on this request, never from the request; `allowActions` that
-//   is not a list of action names throws where the guard is defined), and
-//   src/route.ts (403 for `action_required`).
+//   `requireRole`, `action()` and `route()`, refuses a session with pending
+//   actions with `action_required` unless its `allowActions` names one of
+//   them or `'*'`; the actions come from validation on this request, never
+//   from the request; `allowActions` that is not a list of action names
+//   throws where the guard is defined), src/action.ts (an `optional` action
+//   or route is not refused, but one whose `allowActions` does not name the
+//   actions gets `signedIn: null`, as for a visitor), and src/route.ts (403
+//   for `action_required`). `getSession()` applies no guard: a page that
+//   reads it gets the session with its `pendingActions`.
 // Learn: Sessions and expiry (/auth/learn/sessions-and-expiry/)
 import { AuthConfigError } from '@noctcore/auth';
 import { describe, expect, it } from 'vitest';
@@ -53,15 +56,6 @@ describe('A235: a session that owes an action through Next.js', () => {
       return new Response('ok');
     });
 
-    const optional = next.route(
-      () => {
-        ran.push('optional');
-
-        return new Response('ok');
-      },
-      { session: 'optional' },
-    );
-
     const terms = next.route(
       () => {
         ran.push('terms');
@@ -85,7 +79,7 @@ describe('A235: a session that owes an action through Next.js', () => {
       await browser.render(() => next.requireSession({ allowActions: ['accept-terms'] })),
     ).toEqual(REFUSED);
 
-    for (const handler of [route, optional, terms]) {
+    for (const handler of [route, terms]) {
       const response = await browser.fetch(handler);
 
       expect(response.status).toBe(403);
@@ -137,6 +131,49 @@ describe('A235: a session that owes an action through Next.js', () => {
     ).toEqual({ ok: false, code: 'fresh_auth_required' });
 
     roles.delete(userId);
+  });
+
+  it('hands it to an optional entry as nobody signed in, and to a marked one as itself', async () => {
+    const { next, userId, browser, owe } = await signedIn();
+
+    const caller = next.route(
+      (_request, { signedIn }) => Response.json({ user: signedIn?.user.id ?? null }),
+      { session: 'optional' },
+    );
+
+    const terms = next.route(
+      (_request, { signedIn }) => Response.json({ user: signedIn?.user.id ?? null }),
+      { session: 'optional', allowActions: ['accept-terms'] },
+    );
+
+    const action = next.action(async ({ signedIn }, _form: FormData) => signedIn?.user.id ?? null, {
+      session: 'optional',
+    });
+
+    const signOut = next.action(
+      async ({ signOut: end }, _form: FormData) => {
+        await end();
+
+        return 'signed out';
+      },
+      { session: 'optional' },
+    );
+
+    expect(await (await browser.fetch(caller)).json()).toEqual({ user: userId });
+
+    await owe('accept-terms');
+
+    const visitor = await browser.fetch(caller);
+
+    expect(visitor.status).toBe(200);
+    expect(await visitor.json()).toEqual({ user: null });
+    expect(await (await browser.fetch(terms)).json()).toEqual({ user: userId });
+    expect(await browser.act(action, [browser.form()] as const)).toBeNull();
+
+    // signOut reads the session cookie, so it still ends that session.
+    expect(await browser.act(signOut, [browser.form()] as const)).toBe('signed out');
+    expect(await (await browser.fetch(terms)).json()).toEqual({ user: null });
+    expect(await browser.render(() => next.getSession())).toBeNull();
   });
 
   it('opens nothing for a header, a cookie or a form field that claims the action is done', async () => {
