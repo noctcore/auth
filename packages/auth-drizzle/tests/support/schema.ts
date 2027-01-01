@@ -4,12 +4,18 @@
 // it after the package's migration.
 import { randomUUID } from 'node:crypto';
 import { boolean, pgTable, text, timestamp } from 'drizzle-orm/pg-core';
-import { authDeletionColumns, authDisabledColumns, authUserColumns } from '../../src';
+import {
+  authDeletionColumns,
+  authDisabledColumns,
+  authPendingActionsColumns,
+  authUserColumns,
+} from '../../src';
 
 export const users = pgTable('users', {
   ...authUserColumns(),
   ...authDisabledColumns(),
   ...authDeletionColumns(),
+  ...authPendingActionsColumns(),
   displayName: text('display_name'),
   closedAt: timestamp('closed_at', { withTimezone: true }),
 });
@@ -46,6 +52,7 @@ CREATE TABLE users (
   disabled_reason text,
   disabled_by text,
   disabled_ref text,
+  pending_actions text,
   display_name text,
   closed_at timestamp with time zone
 );
