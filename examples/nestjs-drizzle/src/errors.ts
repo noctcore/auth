@@ -11,6 +11,7 @@ const STATUS: Record<string, number> = {
   fresh_auth_required: 403,
   forbidden: 403,
   email_unverified: 403,
+  action_required: 403,
   captcha_unavailable: 503,
   // The OAuth plugin's codes for a link or unlink.
   oauth_link_required: 409,

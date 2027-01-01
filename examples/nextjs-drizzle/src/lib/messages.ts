@@ -10,6 +10,7 @@ type AdapterCode =
   | 'forbidden'
   | 'fresh_auth_required'
   | 'two_factor_enrollment_required'
+  | 'action_required'
   | 'internal';
 
 export const MESSAGES: Readonly<Record<AuthErrorCode | AdapterCode, string>> = {
@@ -23,6 +24,7 @@ export const MESSAGES: Readonly<Record<AuthErrorCode | AdapterCode, string>> = {
   password_too_long: 'That password is too long.',
   breached_password: 'This password appears in known data breaches. Choose another one.',
   password_not_set: 'This account has no password yet.',
+  password_unchanged: 'Choose a new password, different from your current one.',
   email_in_use: 'An account already uses this address.',
   email_unverified:
     'Confirm your email address in the Email address section above, then try again.',
@@ -36,6 +38,7 @@ export const MESSAGES: Readonly<Record<AuthErrorCode | AdapterCode, string>> = {
   second_factor_required: 'This account asks for a second factor, which this app does not offer.',
   invalid_second_factor: 'That code is not valid.',
   two_factor_enrollment_required: 'Set up two-step sign-in before you continue.',
+  action_required: 'Finish the steps your account needs before you continue.',
   forbidden: 'This request was refused. Reload the page and try again.',
   self_target: 'You cannot do that to your own account.',
   last_admin: 'The last admin cannot be removed.',

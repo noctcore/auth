@@ -28,6 +28,7 @@ const STATUS: Record<string, number> = {
   second_factor_required: 403,
   invalid_second_factor: 403,
   two_factor_enrollment_required: 403,
+  action_required: 403,
 };
 
 export function failure(res: ServerResponse, result: AuthFailure) {
