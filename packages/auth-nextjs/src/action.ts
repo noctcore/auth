@@ -29,6 +29,7 @@ import {
   guard,
   refuse,
   resolveState,
+  servedAction,
   type GuardOptions,
   type Refusal,
   type RequestState,
@@ -40,7 +41,9 @@ export interface EntryOptions extends GuardOptions {
   /**
    * `required` (the default) refuses a caller without a session with
    * `session_expired`; `optional` lets one through with `signedIn: null`
-   * (sign-in, registration, a password reset). The CSRF check runs either way.
+   * (sign-in, registration, a password reset), and hands a session that
+   * owes an action `allowActions` does not name on as `signedIn: null` too.
+   * The CSRF check runs either way.
    */
   readonly session?: 'required' | 'optional';
   /**
@@ -62,7 +65,10 @@ export interface EntryContext<
   S extends 'required' | 'optional',
   A = unknown,
 > extends SessionWriter {
-  /** The caller. Null only on an `optional` entry with nobody signed in. */
+  /**
+   * The caller. Null only on an `optional` entry with nobody signed in, or
+   * whose session owes an action the entry's `allowActions` does not name.
+   */
   readonly signedIn: S extends 'optional' ? SignedIn<U, A> | null : SignedIn<U, A>;
   /** Client IP through the trusted hops, user agent and origin: pass it to the flows. */
   readonly meta: RequestMeta;
@@ -110,9 +116,15 @@ export async function checkEntry<U extends AuthUser, A>(
 
     state = await resolveState<U, A>(scope, options);
 
-    const optional = entry.session === 'optional';
+    // An optional entry is public: a session that owes an action the entry
+    // does not allow reaches it as nobody signed in, never refused, as a
+    // public Nest route or tRPC procedure does. `signOut` reads the cookie.
+    const optional =
+      entry.session === 'optional' &&
+      (state.signedIn === null ||
+        servedAction(state.signedIn.session, entry.allowActions) === null);
 
-    if (optional && state.signedIn === null) return { ok: true, state, signedIn: null };
+    if (optional) return { ok: true, state, signedIn: null };
 
     const verdict = await guard(state.signedIn, options, entry);
 

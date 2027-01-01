@@ -71,8 +71,9 @@ export interface GuardOptions {
    * The pending actions (`auth.accounts.requireAction`) this page or action
    * serves, or `['*']` for any: a session that owes an action reaches only
    * a guard that lists one of them, and is refused with `action_required`
-   * everywhere else. A fresh-auth check on such a guard is checked for the
-   * action it serves.
+   * everywhere else, except on an `optional` action or route, which gets it
+   * as `signedIn: null`. A fresh-auth check on such a guard is checked for
+   * the action it serves.
    */
   readonly allowActions?: readonly string[];
 }
@@ -193,6 +194,23 @@ function hideId<A>(session: ValidatedSession<A>): ValidatedSession<A> {
 }
 
 /**
+ * The pending action an entry's `allowActions` serves: undefined for a
+ * session that owes none, null for one whose actions it does not serve.
+ */
+export function servedAction(
+  session: ValidatedSession<unknown>,
+  allowActions: readonly string[] | undefined,
+): string | null | undefined {
+  const pending = session.pendingActions ?? [];
+
+  if (pending.length === 0) return undefined;
+
+  const allowed = allowActions ?? [];
+
+  return pending.find((action) => allowed.includes(action) || allowed.includes('*')) ?? null;
+}
+
+/**
  * The guard's checks, in order: a session, enrollment-only, pending
  * actions, the role, then fresh auth.
  */
@@ -208,11 +226,9 @@ export async function guard<U extends AuthUser, A>(
   if (session.twoFactor?.state === 'enrollment-only' && checks.allowEnrollment !== true)
     return refuse('two_factor_enrollment_required');
 
-  const pending = session.pendingActions ?? [];
-  const allowed = checks.allowActions ?? [];
-  const serves = pending.find((action) => allowed.includes(action) || allowed.includes('*'));
+  const serves = servedAction(session, checks.allowActions);
 
-  if (pending.length > 0 && serves === undefined) return refuse('action_required');
+  if (serves === null) return refuse('action_required');
 
   if (checks.role !== undefined) {
     const wanted = typeof checks.role === 'string' ? [checks.role] : checks.role;
