@@ -351,21 +351,28 @@ export async function clearFinishedAction<U extends AuthUser, A>(
   await emitCleared(core, userId, action, SELF_ACTION_ACTOR, meta);
 }
 
+/** The password the breach check at login looked up, and the hash the login verified it against. */
+export interface CheckedPassword {
+  readonly hash: string | null;
+  readonly password: string;
+}
+
 /**
  * `change-password` for an account whose password the breach check at login
  * found on the list (`password.requireChangeOnBreach`). Runs off the
  * response path; a store that cannot write it is logged.
  *
  * Bound to the password that was checked: the account is read just before
- * the write, and nothing is written unless it still holds `checkedHash` (the
- * hash the login verified), so a password changed while the lookup ran gets
+ * the write, and nothing is written unless it still holds that password,
+ * either as the hash the login verified or as one that accepts the password
+ * (another login's rehash). So a password changed while the lookup ran gets
  * no stale action. A change whose write lands between that read and this
  * write still leaves it, and the user changes the password once more.
  */
 export async function requireChangeAfterBreach<U extends AuthUser, A>(
   core: AuthCore<U, A>,
   userId: string,
-  checkedHash: string | null,
+  checked: CheckedPassword,
   meta: RequestMeta,
 ): Promise<void> {
   const add = core.users.addPendingAction?.bind(core.users);
@@ -377,8 +384,7 @@ export async function requireChangeAfterBreach<U extends AuthUser, A>(
   try {
     const current = await core.users.findCredentialById(userId);
 
-    if (!checkedHash || !current?.passwordHash || !secretsEqual(current.passwordHash, checkedHash))
-      return;
+    if (!(await stillHolds(core, current?.passwordHash, checked))) return;
 
     const added = await settleActionWrite(core, userId, action, 'added', () => add(userId, action));
 
@@ -396,4 +402,20 @@ export async function requireChangeAfterBreach<U extends AuthUser, A>(
     { type: 'account.action_required', userId, data: { action, actor: BREACH_CHECK_ACTOR } },
     meta,
   );
+}
+
+/**
+ * Whether the stored hash is still the checked password: the same hash, or
+ * a new one that accepts the password (a rehash by another login). A hash
+ * that differs costs one verify, off the response path.
+ */
+async function stillHolds<U extends AuthUser, A>(
+  core: AuthCore<U, A>,
+  current: string | null | undefined,
+  checked: CheckedPassword,
+): Promise<boolean> {
+  if (!current) return false;
+  if (checked.hash && secretsEqual(current, checked.hash)) return true;
+
+  return core.verifyPassword(current, checked.password);
 }

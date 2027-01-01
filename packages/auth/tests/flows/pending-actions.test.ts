@@ -820,7 +820,7 @@ describe('the breach check at login', () => {
 
     // A change that lands while the range API answers: the checked hash is gone.
     changeNow = async () => {
-      await t.stores.users.setPasswordHash(t.userId, 'a hash written by another change');
+      await t.stores.users.setPasswordHash(t.userId, await plainHasher().hash('a new password'));
     };
 
     await t.auth.login({ email: EMAIL, password: PASSWORD, meta: meta() });
@@ -829,6 +829,21 @@ describe('the breach check at login', () => {
     expect(t.audit.events.some((e) => e.type === 'password.breached_at_login')).toBe(true);
     expect(await t.auth.accounts.pendingActions(t.userId)).toEqual([]);
     expect(t.audit.events.filter((e) => e.type === 'account.action_required')).toEqual([]);
+  });
+
+  it('still writes it when another login rehashed the same password while the lookup ran', async () => {
+    let rehashNow = async (): Promise<void> => undefined;
+    const t = await app(true, {}, () => rehashNow());
+
+    // Another sign-in upgrades the stored hash: a new hash of the same password.
+    rehashNow = async () => {
+      await t.stores.users.setPasswordHash(t.userId, await plainHasher(2).hash(PASSWORD));
+    };
+
+    await t.auth.login({ email: EMAIL, password: PASSWORD, meta: meta() });
+    await t.auth.flush();
+
+    expect(await t.auth.accounts.pendingActions(t.userId)).toEqual(['change-password']);
   });
 
   it('requires nothing without requireChangeOnBreach', async () => {
