@@ -17,6 +17,8 @@ export const signOut = nextAuth.action(
     await end();
     redirect('/login?notice=signed-out');
   },
+  // Open to a session whose account owes an action, so the user can always sign out.
+  { allowActions: ['*'] },
 );
 
 export const revokeSession = nextAuth.action(
