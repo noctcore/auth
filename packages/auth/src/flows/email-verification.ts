@@ -17,7 +17,12 @@
  * epoch, so every session of the account ends, a squatter's included; and no
  * session is issued, so the link alone never signs anyone in. Nothing is
  * required of the epoch on the way in: there is no session to check it against.
+ *
+ * A session whose account owes an action (`auth.accounts.requireAction`) may
+ * verify only when `verify-email` is among them (`action_required`
+ * otherwise); a verified address takes that action off.
  */
+import { BUILT_IN_ACTIONS, clearFinishedAction } from './pending-actions';
 import { permanentLockRefusal } from './permanent-lock';
 import { settleThrownWrite } from './read-back';
 import { PURPOSE, type FlowSettings } from './settings';
@@ -157,7 +162,18 @@ export async function requestEmailVerification<U extends AuthUser, A>(
 
   if (!user) return fail('session_expired', 'user_missing');
   if (await core.isAccountDisabled(user.id)) return fail('session_expired', DISABLED_REASON);
-  if (user.emailVerified) return ok({ sent: false });
+
+  const owed = await core.refusePendingActions(user.id, BUILT_IN_ACTIONS.verifyEmail);
+
+  if (owed) return owed;
+
+  if (user.emailVerified) {
+    // A `verify-email` left on a verified address (an email revert that
+    // restored a verified one) has nothing left to do.
+    await clearFinishedAction(core, user.id, BUILT_IN_ACTIONS.verifyEmail, input.meta);
+
+    return ok({ sent: false });
+  }
 
   mailVerification(core, settings, user, input.meta);
 
@@ -186,6 +202,10 @@ export async function verifyEmailCode<U extends AuthUser, A>(
   const locked = await permanentLockRefusal(core, input.session.userId, 'session');
 
   if (locked) return locked;
+
+  const owed = await core.refusePendingActions(input.session.userId, BUILT_IN_ACTIONS.verifyEmail);
+
+  if (owed) return owed;
 
   // In `link` mode the row holds the link's hash, so no code can match it, and
   // a code check must not count an attempt against it (at the cap the row, and
@@ -241,6 +261,13 @@ export async function verifyEmailLink<U extends AuthUser, A>(
     : null;
 
   if (locked) return locked;
+
+  // Left unspent for a session that owes another action.
+  const owed = input.session
+    ? await core.refusePendingActions(input.session.userId, BUILT_IN_ACTIONS.verifyEmail)
+    : null;
+
+  if (owed) return owed;
 
   const redemption = await core.tokens.redeemLink(PURPOSE.emailVerification, input.token);
 
@@ -314,6 +341,9 @@ async function finish<U extends AuthUser, A>(
 
   await core.revokeAllSessions(user.id, 'email-verified');
   await core.emit({ type: 'email.verified', userId: user.id }, meta);
+
+  // Before the re-issue, so the new session no longer lists it. Never throws.
+  await clearFinishedAction(core, user.id, BUILT_IN_ACTIONS.verifyEmail, meta);
 
   if (!live) return ok({ session: null });
 

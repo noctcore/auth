@@ -30,8 +30,12 @@ const PKG_DIR = PACKAGE_DIR;
 const PACKAGE_JSON = join(PKG_DIR, 'package.json');
 const SRC_ENTRY = join(PKG_DIR, 'src', 'messages.ts');
 
-/** Minified ESM byte budget for `@noctcore/auth/messages`: text, mostly. */
-const MAX_MINIFIED_BYTES = 16_384;
+/**
+ * Minified ESM byte budget for `@noctcore/auth/messages`: text, mostly.
+ * Raised from 16 384 to 17 408 for the pending actions (`action_required`,
+ * `password_unchanged`): 16 379 bytes before them, 16 904 after.
+ */
+const MAX_MINIFIED_BYTES = 17_408;
 
 const SERVER_INPUT_PATTERN =
   /(?:^|\/)(?:crypto|session|flows|core|http|throttle|tokens|plugins|testing|password|create-auth)(?:\.|\/|$)/u;

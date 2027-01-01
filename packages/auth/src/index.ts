@@ -163,6 +163,7 @@ export {
 } from './http/ip-ranges';
 export type {
   AccountState,
+  AddPendingActionResult,
   AuthUser,
   CounterStore,
   CounterWindow,
@@ -174,6 +175,7 @@ export type {
   DisabledTransitionResult,
   EmailChangeResult,
   EnableAccountResult,
+  RemovePendingActionResult,
   SessionCreateOptions,
   SessionCreateResult,
   SessionStore,
@@ -305,6 +307,15 @@ export type {
   EnableAccountInput,
   EnableResult,
 } from './flows/accounts';
+export {
+  BUILT_IN_ACTIONS,
+  isActionName,
+  type BuiltInAction,
+  type ClearActionInput,
+  type ClearActionResult,
+  type RequireActionInput,
+  type RequireActionResult,
+} from './flows/pending-actions';
 export type {
   DeleteAccountInput,
   DeleteAccountResult,

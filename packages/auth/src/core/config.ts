@@ -180,6 +180,16 @@ export interface AuthConfig<U extends AuthUser, A, P extends readonly AuthPlugin
      * uses the checker's cache. Needs `breachCheck`. Default false.
      */
     readonly breachCheckAtLogin?: boolean;
+    /**
+     * With `breachCheckAtLogin`: a login whose password is on the list also
+     * requires `change-password` of the account (`auth.accounts.requireAction`,
+     * audited with actor `breach-check`), in the same check off the response
+     * path, on every such login while the action is not pending. The sign-in
+     * that found it goes ahead unrestricted and does not list the action; its
+     * session is confined from its next request, and every later sign-in
+     * lists it. Needs a user store with the pending actions. Default false.
+     */
+    readonly requireChangeOnBreach?: boolean;
   };
   readonly session?: SessionOptions<A> & {
     readonly cookie?: SessionCookieConfig;

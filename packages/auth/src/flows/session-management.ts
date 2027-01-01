@@ -9,6 +9,10 @@
  * the door then still needs a live session of the same user. Signing out of
  * the current device, or everywhere including it, needs none.
  * Signing out of other devices or everywhere also voids a pending email change.
+ * A session whose account owes an action (`auth.accounts.requireAction`) may
+ * end only itself (`logout`, revoking its own handle) or every session
+ * (`revokeAll`); revoking another device or every other one answers
+ * `action_required`. `list` reads the session as it is handed in.
  *
  * A client only ever sees a session's public handle (`AuthCore.sessionHandle`),
  * never its store key: the list shows handles and revoke takes one.
@@ -93,6 +97,11 @@ export async function revokeSession<U extends AuthUser, A>(
       : await core.requireLiveSession(input.session);
 
     if (!live.ok) return live;
+
+    // A session whose account owes an action ends only itself.
+    const owed = await core.refusePendingActions(live.value.userId);
+
+    if (owed) return owed;
   }
 
   // Only the caller's own sessions are searched: a handle is never resolved
@@ -129,6 +138,10 @@ export async function revokeOtherSessions<U extends AuthUser, A>(
   const live = await core.confirmLiveSession(input.session);
 
   if (!live) return fail('session_expired', 'session_not_active');
+
+  const owed = await core.refusePendingActions(live.userId);
+
+  if (owed) return owed;
 
   // High privilege, like revoking one device: a stolen session must not be
   // able to sign the owner out everywhere. Freshness is read from the live

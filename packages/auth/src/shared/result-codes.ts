@@ -147,6 +147,13 @@ export const RESULT_CODES = Object.freeze({
     message: 'This password has appeared in a data breach. Choose a different one.',
     enumerationSafe: false,
   },
+  password_unchanged: {
+    meaning:
+      'A password change the account owes (`change-password`) names the current password as the new one.',
+    flows: [CHANGE_PASSWORD],
+    message: 'Choose a new password, different from your current one.',
+    enumerationSafe: false,
+  },
   password_not_set: {
     meaning: 'The signed-in account has no password to check (for example a social-only account).',
     flows: ['reauthenticate', CHANGE_PASSWORD],
@@ -271,6 +278,13 @@ export const RESULT_CODES = Object.freeze({
     ],
     message: 'The code is incorrect or has expired.',
     enumerationSafe: true,
+  },
+  action_required: {
+    meaning:
+      'The account must finish an action first (`auth.accounts.requireAction`): the session lists them in `pendingActions` and reaches only what serves one of them.',
+    flows: ['requireFreshAuth', SESSION_FLOWS],
+    message: 'Finish the steps your account needs before you continue.',
+    enumerationSafe: false,
   },
   two_factor_enrollment_required: {
     meaning:

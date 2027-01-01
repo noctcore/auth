@@ -8,14 +8,23 @@
  * passwords at these two doors (`proveAtDoor`). Wrong second-factor codes at a
  * step-up are another budget: they still lock the factor and count toward the
  * permanent tier.
+ *
+ * Both take a session whose account owes an action (`auth.accounts.requireAction`):
+ * re-authenticating proves the password and re-issues a session that is
+ * confined the same way, so it widens nothing. A change is refused with
+ * `action_required` unless `change-password` is among the actions; then it
+ * also refuses the current password as the new one (`password_unchanged`),
+ * and a written password takes the action off.
  */
 import { sendLockNotice } from './lock-notice';
 import { gateRefusal } from './login';
 import { permanentLockRefusal } from './permanent-lock';
 import { closeAfterWrite, writePasswordHash } from './password-write';
+import { BUILT_IN_ACTIONS, clearFinishedAction } from './pending-actions';
 import { publicUser } from './settings';
-import type { AuthCore } from '../core/auth-core';
+import { actionsRefusal, type AuthCore } from '../core/auth-core';
 import { DISABLED_REASON, firstRefusal } from '../core/hooks';
+import { normalizePassword } from '../password/policy';
 import type { IssuedSession } from '../core/plugin-context';
 import { mailMeta } from '../ports/mail';
 import type { AuthUser, StoredSession, WithPasswordHash } from '../ports/stores';
@@ -89,6 +98,13 @@ export async function changePassword<U extends AuthUser, A>(
 
   if (!session) return fail('session_expired', 'session_not_active');
 
+  // Before the password is proved: an account that owes another action
+  // spends no attempt here.
+  const pending = await core.pendingActions(session.userId);
+  const owed = actionsRefusal(pending, BUILT_IN_ACTIONS.changePassword);
+
+  if (owed) return changeRefused(core, session.userId, owed, meta);
+
   const proved = await proveCurrentPassword(
     core,
     session,
@@ -98,6 +114,18 @@ export async function changePassword<U extends AuthUser, A>(
   );
 
   if (!proved.ok) return proved;
+
+  // A change the account owes must change it. Checked once the current
+  // password proved correct, so this tells the caller nothing new.
+  const forced = pending.includes(BUILT_IN_ACTIONS.changePassword);
+
+  if (forced && (await sameAsCurrent(core, proved.value.passwordHash, input)))
+    return changeRefused(
+      core,
+      session.userId,
+      fail('password_unchanged', 'password_same_as_current'),
+      meta,
+    );
 
   // Frozen views, id and email pinned: no hook can steer a later hook's
   // check (a step-up on the session, a factor of the user) or the write
@@ -194,9 +222,29 @@ export async function changePassword<U extends AuthUser, A>(
     ...mailMeta(meta),
   });
 
+  // The new password is written, so the change the account owed is done,
+  // even when the close failed. Never throws: a failure leaves it pending.
+  await clearFinishedAction(core, user.id, BUILT_IN_ACTIONS.changePassword, meta);
+
   if (closed.failed) throw closed.error;
 
   return core.issueSession(user, { via: 'password-change', meta, inherit: session });
+}
+
+/**
+ * Whether the new password is the current one: the same text once
+ * normalised, or any password the current hash accepts (a legacy hash that
+ * reads only part of it, say).
+ */
+async function sameAsCurrent<U extends AuthUser, A>(
+  core: AuthCore<U, A>,
+  currentHash: string,
+  input: { readonly currentPassword: string; readonly newPassword: string },
+): Promise<boolean> {
+  if (normalizePassword(input.newPassword) === normalizePassword(input.currentPassword))
+    return true;
+
+  return core.verifyPassword(currentHash, input.newPassword);
 }
 
 /** The audit row of a password change refused before its hooks, and the refusal. */

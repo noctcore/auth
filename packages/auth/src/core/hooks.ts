@@ -85,6 +85,12 @@ export const DISABLED_REASON = 'disabled_account';
  */
 export const DELETED_REASON = 'deleted_account';
 
+/**
+ * The audit reason of anything refused because the account owes an action
+ * (`auth.accounts.requireAction`): the client gets `action_required`.
+ */
+export const ACTIONS_PENDING_REASON = 'actions_pending';
+
 /** The disabled reason of an account whose owner asked to delete it and whose grace period runs. */
 export const DELETION_REQUESTED_REASON = 'deletion_requested';
 
@@ -151,9 +157,23 @@ export type TwoFactorStanding =
    */
   | { readonly state: 'enrollment-only' };
 
-/** What `sessionStanding` hooks add to a validated session, for this request only. */
+/**
+ * Where a validated session stands on this request: what `sessionStanding`
+ * hooks add (`twoFactor`), and the account's pending actions, which the
+ * core reads from the user store itself (a hook's `pendingActions` is not
+ * read).
+ */
 export interface SessionStanding {
   readonly twoFactor?: TwoFactorStanding;
+  /**
+   * The actions the account must finish first (`auth.accounts.requireAction`),
+   * sorted; set only when at least one is pending. Read from the user store
+   * on every validation, never stored in the session, so an action required
+   * while the session is live confines it from its next request. The
+   * adapters then let it reach only the routes marked for one of them;
+   * everything else answers `action_required`.
+   */
+  readonly pendingActions?: readonly string[];
 }
 
 /** A session `validateRequest` accepted, with its standing on this request. */
@@ -255,11 +275,12 @@ export interface AuthHooks<U extends AuthUser, A> {
    * session: a standing to attach to it for this request (the two-factor
    * plugin's grace or enrollment-only state). A standing never widens access:
    * an `enrollment-only` from any hook wins over a `grace`. Keep it cheap.
+   * Only `twoFactor` is read: the pending actions come from the user store.
    */
   sessionStanding: (context: {
     readonly session: StoredSession<Readonly<A>>;
     readonly meta: RequestMeta | undefined;
-  }) => MaybePromise<SessionStanding | undefined | void>;
+  }) => MaybePromise<Pick<SessionStanding, 'twoFactor'> | undefined | void>;
   /**
    * After a correct password, before a session: return a challenge to finish
    * the login with a second factor instead. The first hook that returns one

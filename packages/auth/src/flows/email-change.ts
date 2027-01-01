@@ -125,6 +125,11 @@ export async function requestEmailChange<U extends AuthUser, A>(
   if (!checked.ok) return changeFailed(core, input.session.userId, checked, meta);
 
   const session = checked.value;
+  // An account that owes an action (`auth.accounts.requireAction`) changes no address.
+  const owed = await core.refusePendingActions(session.userId);
+
+  if (owed) return changeFailed(core, session.userId, owed, meta);
+
   const locked = await permanentLockRefusal(core, session.userId, 'email-change');
 
   if (locked) return changeFailed(core, session.userId, locked, meta);
@@ -288,7 +293,12 @@ export async function confirmEmailChangeCode<U extends AuthUser, A>(
       input.meta,
     );
 
-  // A permanently locked account cannot finish a change either; the code is left unspent.
+  // Nor can an account that owes an action, or a permanently locked one;
+  // the code is left unspent.
+  const owed = await core.refusePendingActions(live.userId);
+
+  if (owed) return changeFailed(core, live.userId, owed, input.meta);
+
   const locked = await permanentLockRefusal(core, live.userId, 'email-change');
 
   if (locked) return changeFailed(core, live.userId, locked, input.meta);
@@ -346,6 +356,11 @@ export async function confirmEmailChangeLink<U extends AuthUser, A>(
 
     return fail('session_expired', 'email_change_session_required');
   }
+
+  // The link is left unspent for an account that owes an action.
+  const owed = await core.refusePendingActions(live.userId);
+
+  if (owed) return changeFailed(core, live.userId, owed, input.meta);
 
   const locked = await permanentLockRefusal(core, live.userId, 'email-change');
 
