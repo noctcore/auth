@@ -232,6 +232,18 @@ describe('A234: a session that owes an action through tRPC', () => {
     await expect((await caller()).sensitive()).rejects.toThrow('fresh_auth_required');
   });
 
+  it('leaves a session that owes nothing on the marked procedures to their own requirements', async () => {
+    const { env, caller } = await signedIn();
+
+    await expect((await caller()).status()).resolves.toEqual([]);
+    await expect((await caller()).sensitive()).resolves.toBe('changed');
+    await expect((await caller()).admin()).rejects.toThrow('forbidden');
+
+    env.clock.advance(11 * MINUTE);
+
+    await expect((await caller()).sensitive()).rejects.toThrow('fresh_auth_required');
+  });
+
   it('opens nothing for an input or a header that claims the action is done', async () => {
     const { owe, caller } = await signedIn();
 
