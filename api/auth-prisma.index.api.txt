@@ -199,9 +199,12 @@ PrismaUserStore [class]<U extends AuthUser = AuthUser>
     private exists
     private guardedUpdate
     private live
+    private moveAction
     private moveDisabled
     private readAccountState
+    private readActions
     private readDisabled
+    private readonly actionsColumn
     private readonly disabledColumns
     private readonly f
     private readonly options
@@ -213,10 +216,13 @@ PrismaUserStore [class]<U extends AuthUser = AuthUser>
     private withHash
     private writable
     private writeDisabled
+    readonly addPendingAction?: (id: string, action: string) => Promise<AddPendingActionResult>
     readonly disableAccount?: (id: string, state: DisabledAccount) => Promise<DisableAccountResult>
     readonly enableAccount?: (id: string) => Promise<EnableAccountResult>
     readonly findAccountState?: (id: string) => Promise<AccountState | null>
     readonly findDisabled?: (id: string) => Promise<DisabledAccount | null>
+    readonly findPendingActions?: (id: string) => Promise<readonly string[] | null>
+    readonly removePendingAction?: (id: string, action: string) => Promise<RemovePendingActionResult>
     readonly transitionDisabled?: (id: string, from: DisabledFrom | null, to: DisabledAccount | null) => Promise<DisabledTransitionResult>
     setPasswordHash(id: string, passwordHash: string, options?: { readonly expected?: string | null; readonly email?: NormalizedEmail; }): Promise<boolean>
 PrismaUserStoreOptions [interface]<U extends AuthUser>
@@ -237,5 +243,6 @@ UserFields [interface]
     readonly emailVerified?: string
     readonly id?: string
     readonly passwordHash?: string
+    readonly pendingActions?: string
 
 ## types reached through the exports (not exported by name)
