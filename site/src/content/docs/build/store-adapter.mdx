@@ -116,7 +116,7 @@ Old sessions are not listed in `auth.sessions.list` until they are first used, a
 
 ## In-memory stores
 
-`memoryStores()` from `@noctcore/auth/testing` returns all four stores in memory. They pass the same suite and are meant for unit tests and prototypes: nothing survives a restart and nothing is shared between processes. The fakes beside them (`manualClock`, `plainHasher`, `recordingMailer`, `recordingAudit`) let a unit test drive `createAuth` without Redis, a database or Argon2.
+`memoryStores()` from `@noctcore/auth/testing` returns all four stores in memory. They pass the same suite and are meant for unit tests and prototypes: nothing survives a restart and nothing is shared between processes. The fakes beside them (`manualClock`, `plainHasher`, `recordingMailer`, `recordingAudit`) let a unit test drive `createAuth` without Redis, a database or Argon2. A `createAuth` in a process that loaded them needs `allowTestHelpers: true` in its config, and under `NODE_ENV=production` none starts: see [Testing your app](/auth/build/testing-your-app/).
 
 ## Go live and fix problems
 

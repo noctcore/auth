@@ -361,6 +361,12 @@ const EXPECTED: Record<string, Record<string, string>> = {
       fallback('random') === 'cryptoRandom'
         ? '`crypto.getRandomValues`'
         : '',
+    // Only `true` turns it on.
+    allowtesthelpers: lit(
+      !/const allowed = config\.allowTestHelpers === true;/u.test(
+        source('auth/src/shared/test-helpers.ts'),
+      ),
+    ),
   },
   apiKeysOptions: {
     'apikeys-store': 'required',

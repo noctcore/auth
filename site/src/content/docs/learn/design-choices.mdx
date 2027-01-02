@@ -97,6 +97,16 @@ The reasons:
 
 **Migration.** An existing app must find stored addresses with non-ASCII characters before adopting, since those users can no longer sign in or reset by them, or set `email.normalize` to `unicode` or a function matching what it stores.
 
+### Test helpers
+
+The guide has nothing on tests. The package ships what an app's suite signs in with (memory stores, fakes, `testSession`, `testUser`, a test captcha and a test identity provider) in `@noctcore/auth/testing`, and keeps it out of production by refusing to start rather than by documentation alone:
+
+- **Loading it is recorded.** The entry point, and each of its stores and fakes when one is made, write a record on `globalThis` under a `Symbol.for` key that cannot be deleted or rewritten, so a second copy of the package sees the first one's record.
+- **`createAuth` checks it first.** Under `NODE_ENV=production` (in any letter case, with whitespace around it or not), a process with the record, a config holding a test helper, or `allowTestHelpers: true` is refused. Outside production, the record or a helper without `allowTestHelpers: true` is refused, so a server that never sets `NODE_ENV` and ships the import does not start either ([A244](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A244-test-helpers-in-a-production-process.test.ts)).
+- **The helpers check it again.** Each refuses to run under production, and `testSession` and `testUser` refuse an auth made without the flag, a spread copy of one made with it included. The test identity provider refuses to be made or called under production and never opens a socket, and the oauth plugin that holds its provider carries its mark into the check above ([A246](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A246-the-test-identity-provider-in-a-production-config.test.ts)).
+
+[Testing your app](/auth/build/testing-your-app/) shows the suite this is for.
+
 ## Attack tests
 
 <div class="nc-attacks">
@@ -104,5 +114,7 @@ The reasons:
 | Test                                                                                                             | Attack                                      | Stopped by                                    |
 | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------- | --------------------------------------------- |
 | [A016](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A016-plugin-mints-session.test.ts) | A plugin minting a session outside the seam | `core/plugin-context.ts`, `core/auth-core.ts` |
+| [A244](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A244-test-helpers-in-a-production-process.test.ts) | Running the test helpers in a production process | `shared/test-helpers.ts`, `create-auth.ts`, `testing/index.ts` |
+| [A246](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A246-the-test-identity-provider-in-a-production-config.test.ts) | Registering the test identity provider in a production config | `app-testing/oidc-provider.ts`, `plugins/oauth/index.ts`, `shared/test-helpers.ts` |
 
 </div>
