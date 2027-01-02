@@ -53,6 +53,7 @@ test('the next sign-in rewrites an old hash as Argon2id, and a wrong password le
     secret: 'test-auth-secret-that-is-32-bytes-or-more',
     urls: { resetPassword: (token) => `http://localhost/reset#${token}` },
     mailer: recordingMailer(),
+    allowTestHelpers: true,
   });
   const stored = oldHash(password);
   const email = auth.normalizeEmail('ada@example.com');

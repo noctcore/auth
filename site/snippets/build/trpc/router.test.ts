@@ -20,6 +20,8 @@ const auth = createAuth({
   secret: 'test-auth-secret-that-is-32-bytes-or-more',
   urls: { resetPassword: (token) => `${ORIGIN}/reset-password#${token}` },
   mailer: recordingMailer(),
+  // The test loads @noctcore/auth/testing, so createAuth asks for this flag.
+  allowTestHelpers: true,
 }) as unknown as AppAuth;
 
 test('every procedure has an access rule, and no query carries a secret', () => {

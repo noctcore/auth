@@ -21,6 +21,7 @@ function setup() {
     mailer,
     stores,
     secret: 'one-secret-for-the-user-base-at-least-32-bytes',
+    allowTestHelpers: true,
   });
 
   const factory = {
@@ -217,6 +218,7 @@ test('stores split per host, with one shared user store, leave a session alive a
       mailer: recordingMailer(),
       stores: perHost.get(key)!,
       secret: 'one-secret-for-the-user-base-at-least-32-bytes',
+      allowTestHelpers: true,
     });
   };
 
