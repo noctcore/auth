@@ -16,7 +16,10 @@
 //   and both confirms), flows/session-management.ts (revoking another device
 //   or every other one), flows/password-change.ts (a change only for
 //   `change-password`), flows/email-verification.ts (a verification only for
-//   `verify-email`), plugins/two-factor/management.ts (`disable` and
+//   `verify-email`), flows/account-deletion.ts and flows/account-export.ts
+//   (a deletion request and an export of the account's data read the
+//   session through `requireActingSession`),
+//   plugins/two-factor/management.ts (`disable` and
 //   `regenerateRecoveryCodes` refuse before their early answers),
 //   flows/session-validation.ts (`requireFreshAuth` refuses for any check
 //   that does not serve a pending action). What stays open, on purpose:
@@ -365,6 +368,22 @@ describe('A237: acting through another door with a session that owes an action',
 
       expect(await t.auth.accounts.requestDeletion({ session, meta: meta() })).toEqual(REFUSED);
       expect(t.jobs).toEqual([]);
+    });
+
+    it('refuses an export of the account data, and reads nothing out', async () => {
+      const t = setup();
+      const { session } = await t.signedInUser(EMAIL);
+
+      await t.auth.accounts.requireAction({ userId: session.userId, action: ACTION });
+
+      expect(await t.auth.accounts.exportOwnData({ session, meta: meta() })).toEqual(REFUSED);
+
+      expect(t.audit.events.at(-1)).toMatchObject({
+        type: 'account.export_refused',
+        reason: 'actions_pending',
+      });
+
+      expect(t.audit.types()).not.toContain('account.exported');
     });
 
     it('refuses any fresh-auth check that serves none of the actions', async () => {
