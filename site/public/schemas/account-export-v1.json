@@ -1,0 +1,211 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://noctcore.github.io/auth/schemas/account-export-v1.json",
+  "title": "Account export, version 1",
+  "description": "What @noctcore/auth holds about one account, as auth.accounts.exportData and exportOwnData answer it (the AccountExport type). Times are milliseconds since the epoch. A plugin section is null when the plugin is not installed.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "version",
+    "exportedAt",
+    "userId",
+    "profile",
+    "pendingActions",
+    "sessions",
+    "lock",
+    "twoFactor",
+    "providerAccounts",
+    "apiKeys",
+    "memberships",
+    "invitations",
+    "audit"
+  ],
+  "properties": {
+    "format": { "const": "noctcore-auth-account-export" },
+    "version": { "const": 1 },
+    "exportedAt": { "type": "number" },
+    "userId": { "type": "string" },
+    "profile": { "$ref": "#/$defs/profile" },
+    "pendingActions": { "type": "array", "items": { "type": "string" } },
+    "sessions": { "type": "array", "items": { "$ref": "#/$defs/session" } },
+    "lock": { "$ref": "#/$defs/lock" },
+    "twoFactor": { "anyOf": [{ "$ref": "#/$defs/twoFactor" }, { "type": "null" }] },
+    "providerAccounts": {
+      "anyOf": [
+        { "type": "array", "items": { "$ref": "#/$defs/providerAccount" } },
+        { "type": "null" }
+      ]
+    },
+    "apiKeys": {
+      "anyOf": [{ "type": "array", "items": { "$ref": "#/$defs/apiKey" } }, { "type": "null" }]
+    },
+    "memberships": {
+      "anyOf": [{ "type": "array", "items": { "$ref": "#/$defs/membership" } }, { "type": "null" }]
+    },
+    "invitations": { "anyOf": [{ "$ref": "#/$defs/invitations" }, { "type": "null" }] },
+    "audit": { "anyOf": [{ "$ref": "#/$defs/audit" }, { "type": "null" }] }
+  },
+  "$defs": {
+    "profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["email", "emailVerified"],
+      "properties": {
+        "email": {
+          "description": "Null when the user store holds no live user for the id.",
+          "type": ["string", "null"]
+        },
+        "emailVerified": { "type": "boolean" }
+      }
+    },
+    "session": {
+      "description": "A live session, by its public handle, never its store key.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["handle", "createdAt", "lastActiveAt", "expiresAt", "ip", "userAgent"],
+      "properties": {
+        "handle": { "type": "string" },
+        "createdAt": { "type": "number" },
+        "lastActiveAt": { "type": "number" },
+        "expiresAt": { "type": "number" },
+        "ip": { "type": "string" },
+        "userAgent": { "type": "string" }
+      }
+    },
+    "lock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["locked", "permanent", "until"],
+      "properties": {
+        "locked": { "type": "boolean" },
+        "permanent": { "type": "boolean" },
+        "until": { "type": ["number", "null"] }
+      }
+    },
+    "trustedDevice": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["createdAt", "expiresAt"],
+      "properties": {
+        "createdAt": { "type": "number" },
+        "expiresAt": { "type": "number" }
+      }
+    },
+    "twoFactor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enrolled", "method", "createdAt", "recoveryCodesLeft", "trustedDevices"],
+      "properties": {
+        "enrolled": { "type": "boolean" },
+        "method": { "enum": ["totp", null] },
+        "createdAt": { "type": ["number", "null"] },
+        "recoveryCodesLeft": { "type": "number" },
+        "trustedDevices": { "type": "array", "items": { "$ref": "#/$defs/trustedDevice" } }
+      }
+    },
+    "providerTokenState": {
+      "description": "Whether the app keeps provider tokens for the link: metadata only, never a token.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["accessTokenKept", "refreshTokenKept", "accessTokenExpiresAt"],
+      "properties": {
+        "accessTokenKept": { "type": "boolean" },
+        "refreshTokenKept": { "type": "boolean" },
+        "accessTokenExpiresAt": { "type": ["number", "null"] }
+      }
+    },
+    "providerAccount": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["provider", "subject", "issuer", "linkedAt", "tokenState"],
+      "properties": {
+        "provider": { "type": "string" },
+        "subject": { "type": "string" },
+        "issuer": { "type": ["string", "null"] },
+        "linkedAt": { "type": "number" },
+        "tokenState": { "$ref": "#/$defs/providerTokenState" }
+      }
+    },
+    "apiKey": {
+      "description": "An API key: its public start, name and dates only.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["prefix", "name", "createdAt", "expiresAt", "lastUsedAt"],
+      "properties": {
+        "prefix": { "type": "string" },
+        "name": { "type": "string" },
+        "createdAt": { "type": "number" },
+        "expiresAt": { "type": ["number", "null"] },
+        "lastUsedAt": { "type": ["number", "null"] }
+      }
+    },
+    "membership": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["scope", "role"],
+      "properties": {
+        "scope": { "type": "string" },
+        "role": { "type": "string" }
+      }
+    },
+    "sentInvitation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["scope", "email", "createdAt", "expiresAt"],
+      "properties": {
+        "scope": { "type": "string" },
+        "email": { "type": "string" },
+        "createdAt": { "type": "number" },
+        "expiresAt": { "type": "number" }
+      }
+    },
+    "receivedInvitation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["scope", "inviterId", "createdAt", "expiresAt"],
+      "properties": {
+        "scope": { "type": "string" },
+        "inviterId": { "type": "string" },
+        "createdAt": { "type": "number" },
+        "expiresAt": { "type": "number" }
+      }
+    },
+    "invitations": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sent", "received"],
+      "properties": {
+        "sent": { "type": "array", "items": { "$ref": "#/$defs/sentInvitation" } },
+        "received": { "type": "array", "items": { "$ref": "#/$defs/receivedInvitation" } }
+      }
+    },
+    "auditEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "at", "ip", "userAgent"],
+      "properties": {
+        "type": { "type": "string" },
+        "at": { "type": "number" },
+        "ip": { "type": ["string", "null"] },
+        "userAgent": { "type": ["string", "null"] }
+      }
+    },
+    "audit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["events", "complete"],
+      "properties": {
+        "events": {
+          "description": "Newest first.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/auditEvent" }
+        },
+        "complete": {
+          "description": "False when the account has more audit rows than one export reads.",
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}
