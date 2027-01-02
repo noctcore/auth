@@ -228,6 +228,7 @@ TestCaptcha [interface]
     verify(token: string | undefined, context: { ip?: string; door: CaptchaDoor; }): Promise<CaptchaVerdict>
 TestCaptchaOptions [interface]
     readonly token?: string
+TestOidcAlgorithm [type] = 'RS256' | 'ES256'
 testOidcProvider [function]: (options?: TestOidcProviderOptions) => TestOidcProvider
 TestOidcProvider [interface]
     approve(authorizationUrl: string | URL, user?: TestOidcUser): URL
@@ -244,6 +245,7 @@ TestOidcProviderInput [interface]
     readonly redirectUri: string
     readonly scopes?: readonly string[]
 TestOidcProviderOptions [interface]
+    readonly algorithm?: TestOidcAlgorithm
     readonly clientId?: string
     readonly clientSecret?: string | null
     readonly issuer?: string
