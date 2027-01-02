@@ -10,8 +10,10 @@ MemorySessionStore
 MemoryTokenStore
 MemoryTwoFactorStore
 MemoryUserStore
+TEST_CAPTCHA_TOKEN
 apiKeyStoreConformance
 auditSinkConformance
+authenticatorCode
 counterStoreConformance
 deviceCodeStoreConformance
 invitationStoreConformance
@@ -25,6 +27,10 @@ recordingMailer
 runConformance
 sessionStoreConformance
 sleep
+testCaptcha
+testOidcProvider
+testSession
+testUser
 tokenStoreConformance
 twoFactorStoreConformance
 uniqueId
@@ -33,6 +39,7 @@ userStoreConformance
 ## declarations
 apiKeyStoreConformance [function]: (store: ApiKeyStore) => ConformanceCase[]
 auditSinkConformance [function]: (sink: AuditSink) => ConformanceCase[]
+authenticatorCode [function]: (secret: string, at?: number) => string
 ConformanceCase [interface]
     readonly name: string
     run(): Promise<void>
@@ -53,7 +60,7 @@ MemoryApiKeyStore [class]
     find(id: string): Promise<StoredApiKey | null>
     listByUser(userId: string): Promise<StoredApiKey[]>
     private readonly keys
-    readonly [NOT_FOR_PRODUCTION] = "in-memory: nothing survives a restart or is shared between processes"
+    readonly [NOT_FOR_PRODUCTION]: "in-memory: nothing survives a restart or is shared between processes"
     revoke(userId: string, id: string): Promise<boolean>
     revokeAll(userId: string): Promise<string[]>
     touchLastUsed(id: string, at: number, staleBefore: number): Promise<boolean>
@@ -65,7 +72,7 @@ MemoryCounterStore [class]
     private live
     private readonly clock
     private readonly counters
-    readonly [NOT_FOR_PRODUCTION] = "in-memory: nothing survives a restart or is shared between processes"
+    readonly [NOT_FOR_PRODUCTION]: "in-memory: nothing survives a restart or is shared between processes"
     reset(key: string): Promise<void>
     set(key: string, count: number, windowMs: number): Promise<void>
 MemoryInvitationStore [class]
@@ -79,7 +86,7 @@ MemoryInvitationStore [class]
     listByInviter(inviterId: string): Promise<StoredInvitation[]>
     listByScope(scope: string, now: number): Promise<StoredInvitation[]>
     private readonly invitations
-    readonly [NOT_FOR_PRODUCTION] = "in-memory: nothing survives a restart or is shared between processes"
+    readonly [NOT_FOR_PRODUCTION]: "in-memory: nothing survives a restart or is shared between processes"
     revoke(scope: string, id: string): Promise<boolean>
 MemoryMembershipStore [class]
     (new) (): MemoryMembershipStore
@@ -90,7 +97,7 @@ MemoryMembershipStore [class]
     listMembers(scope: string): Promise<StoredMember[]>
     private guard
     private readonly scopes
-    readonly [NOT_FOR_PRODUCTION] = "in-memory: nothing survives a restart or is shared between processes"
+    readonly [NOT_FOR_PRODUCTION]: "in-memory: nothing survives a restart or is shared between processes"
     removeMember(input: { scope: string; userId: string; from: string; adminRoles: readonly string[]; }): Promise<MemberWrite>
 MemoryProviderAccountStore [class]
     (new) (): MemoryProviderAccountStore
@@ -99,7 +106,7 @@ MemoryProviderAccountStore [class]
     listByUser(userId: string): Promise<StoredProviderAccount[]>
     private ofUser
     private readonly accounts
-    readonly [NOT_FOR_PRODUCTION] = "in-memory: nothing survives a restart or is shared between processes"
+    readonly [NOT_FOR_PRODUCTION]: "in-memory: nothing survives a restart or is shared between processes"
     replaceTokens(input: ReplaceTokensInput): Promise<boolean>
     setTokens(provider: string, subject: string, tokens: StoredProviderTokens): Promise<void>
     unlink(input: { userId: string; provider: string; requireAnother: boolean; subject?: string; }): Promise<UnlinkResult>
@@ -117,7 +124,7 @@ MemorySessionStore [class]
     private readonly clock
     private readonly epochs
     private readonly sessions
-    readonly [NOT_FOR_PRODUCTION] = "in-memory: nothing survives a restart or is shared between processes"
+    readonly [NOT_FOR_PRODUCTION]: "in-memory: nothing survives a restart or is shared between processes"
     touch(session: StoredSession): Promise<boolean>
 memoryStores [function]: (clock?: Clock) => MemoryStores
 MemoryStores [interface]
@@ -138,7 +145,7 @@ MemoryTokenStore [class]
     private readonly tokens
     private removeByUser
     put(token: StoredToken): Promise<void>
-    readonly [NOT_FOR_PRODUCTION] = "in-memory: nothing survives a restart or is shared between processes"
+    readonly [NOT_FOR_PRODUCTION]: "in-memory: nothing survives a restart or is shared between processes"
 MemoryTwoFactorStore [class]
     (new) (): MemoryTwoFactorStore
     addTrustedDevice(device: StoredTrustedDevice, maxPerUser: number): Promise<void>
@@ -158,7 +165,7 @@ MemoryTwoFactorStore [class]
     private readonly stepUps
     putPendingFactor(factor: { userId: string; secret: string; createdAt: number; }): Promise<boolean>
     putStepUp(stepUp: StoredStepUp): Promise<void>
-    readonly [NOT_FOR_PRODUCTION] = "in-memory: nothing survives a restart or is shared between processes"
+    readonly [NOT_FOR_PRODUCTION]: "in-memory: nothing survives a restart or is shared between processes"
     replaceRecoveryCodes(userId: string, hashes: readonly string[]): Promise<void>
 MemoryUserStore [class]
     (new) (clock?: Clock): MemoryUserStore
@@ -182,7 +189,7 @@ MemoryUserStore [class]
     private readonly clock
     private sequence
     private view
-    readonly [NOT_FOR_PRODUCTION] = "in-memory: nothing survives a restart or is shared between processes"
+    readonly [NOT_FOR_PRODUCTION]: "in-memory: nothing survives a restart or is shared between processes"
     removePendingAction(id: string, action: string): Promise<RemovePendingActionResult>
     setEmail(id: string, email: NormalizedEmail): Promise<void>
     setPasswordHash(id: string, passwordHash: string, options?: { readonly expected?: string | null; readonly email?: NormalizedEmail; }): Promise<boolean>
@@ -209,9 +216,91 @@ SessionStoreConformanceOptions [interface]
     readonly epochTtlMs?: (userId: string) => Promise<number>
     readonly secondary?: SessionStore
 sleep [const]: (ms: number) => Promise<void>
+TEST_CAPTCHA_TOKEN [const]: "noctcore-test-captcha-pass"
 TestApi [interface]
     describe(name: string, body: () => void): void
     it(name: string, body: () => Promise<void>, timeout?: number): void
+TestAuth [type]<U extends AuthUser, A> = Pick<Auth<U, A>, 'context' | 'register' | 'login' | 'logout' | 'verifyEmailLink' | 'flush' | 'normalizeEmail'>
+testCaptcha [function]: (options?: TestCaptchaOptions) => TestCaptcha
+TestCaptcha [interface]
+    readonly checks: ReadonlyArray<{ readonly door: CaptchaDoor; readonly verdict: CaptchaVerdict; }>
+    readonly token: string
+    verify(token: string | undefined, context: { ip?: string; door: CaptchaDoor; }): Promise<CaptchaVerdict>
+TestCaptchaOptions [interface]
+    readonly token?: string
+testOidcProvider [function]: (options?: TestOidcProviderOptions) => TestOidcProvider
+TestOidcProvider [interface]
+    approve(authorizationUrl: string | URL, user?: TestOidcUser): URL
+    handle(request: Request): Promise<Response>
+    jwks(): Promise<{ readonly keys: readonly Jwk[]; }>
+    provider(input: TestOidcProviderInput): OAuthProvider
+    readonly clientId: string
+    readonly clientSecret: string | null
+    readonly fetch: typeof globalThis.fetch
+    readonly issuer: string
+    setUser(user: TestOidcUser): void
+TestOidcProviderInput [interface]
+    readonly id?: string
+    readonly redirectUri: string
+    readonly scopes?: readonly string[]
+TestOidcProviderOptions [interface]
+    readonly clientId?: string
+    readonly clientSecret?: string | null
+    readonly issuer?: string
+    readonly now?: () => number
+    readonly seed?: string
+    readonly user?: TestOidcUser
+TestOidcUser [interface]
+    readonly claims?: Readonly<Record<string, unknown>>
+    readonly email?: string | null
+    readonly emailVerified?: boolean
+    readonly sub: string
+TestSecondFactor [type] = 'none' | 'verified' | 'pending'
+testSession [function]: <U extends AuthUser, A>(input: TestSessionInput<U, A>) => Promise<TestSession<A>>
+TestSession [interface]<A>
+    readonly cookieHeader: string
+    readonly cookies: readonly CookieSpec[]
+    readonly csrfToken: string | null
+    readonly enrollment: { readonly secret: string; readonly uri: string; } | null
+    readonly session: StoredSession<A>
+    readonly token: string
+    storageState(origin: string): TestStorageState
+TestSessionInput [interface]<U extends AuthUser, A>
+    readonly attributes?: Partial<A>
+    readonly auth: TestAuth<U, A>
+    readonly csrf?: CsrfSettingsInput
+    readonly meta?: Partial<RequestMeta>
+    readonly rememberMe?: boolean
+    readonly secondFactor?: TestSecondFactor
+    readonly userId: string
+TestStorageCookie [interface]
+    readonly domain: string
+    readonly expires: number
+    readonly httpOnly: boolean
+    readonly name: string
+    readonly path: string
+    readonly sameSite: 'Strict' | 'Lax' | 'None'
+    readonly secure: boolean
+    readonly value: string
+TestStorageState [interface]
+    readonly cookies: TestStorageCookie[]
+    readonly origins: []
+testUser [function]: <U extends AuthUser, A>(input: TestUserInput<U, A>) => Promise<TestUser<U>>
+TestUser [interface]<U extends AuthUser>
+    readonly email: string
+    readonly id: string
+    readonly password: string
+    readonly recoveryCodes: readonly string[] | null
+    readonly totpSecret: string | null
+    readonly user: U
+TestUserInput [interface]<U extends AuthUser, A>
+    readonly auth: TestAuth<U, A>
+    readonly captchaToken?: string
+    readonly email: string
+    readonly meta?: Partial<RequestMeta>
+    readonly password?: string
+    readonly twoFactor?: boolean
+    readonly verified?: boolean
 tokenStoreConformance [function]: (store: TokenStore) => ConformanceCase[]
 twoFactorStoreConformance [function]: (store: TwoFactorStore) => ConformanceCase[]
 uniqueId [function]: (prefix: string) => string
@@ -222,6 +311,12 @@ UserStoreConformanceOptions [interface]
     readonly tombstone?: boolean
 
 ## types reached through the exports (not exported by name)
+AccountExportSections [interface]
+    readonly apiKeys?: readonly ExportedApiKey[]
+    readonly invitations?: ExportedInvitations
+    readonly memberships?: readonly ExportedMembership[]
+    readonly providerAccounts?: readonly ExportedProviderAccount[]
+    readonly twoFactor?: ExportedTwoFactor
 AccountState [interface]
     readonly disabled: DisabledAccount | null
     readonly pendingActions?: readonly string[]
@@ -233,6 +328,8 @@ ApiKeyStore [interface]
     revoke(userId: string, id: string): Promise<boolean>
     revokeAll(userId: string): Promise<string[]>
     touchLastUsed(id: string, at: number, staleBefore: number): Promise<boolean>
+AttributeSchema [interface]<A>
+    parse(value: unknown): A
 AuditPage [interface]
     readonly next: string | null
     readonly records: readonly AuditRecord[]
@@ -251,19 +348,77 @@ AuditRecord [interface]
 AuditSink [interface]
     emit(event: AuthEvent, meta: RequestMeta | undefined): Promise<void>
     forUser?(query: AuditQuery): Promise<AuditPage>
+Auth [type]<U extends AuthUser, A, P extends readonly AuthPlugin[] = []> = ReturnType<typeof createAuth<U, A, P>>
+AuthErrorCode [type] = keyof typeof RESULT_CODES
 AuthEvent [interface]
     readonly data?: Readonly<Record<string, string | number | boolean>>
     readonly reason?: string
     readonly type: AuthEventType
     readonly userId?: string
 AuthEventType [type] = 'register.created' | 'register.existing' | 'register.refused' | 'login.success' | 'login.failure' | 'login.challenge' | 'logout' | 'session.created' | 'session.revoked' | 'sessions.revoked' /** * Your support staff listed a user's sessions (`auth.admin.sessions.list`): * `userId` is the user, `data.actor` who listed them, `data.count` how many. */ | 'admin.sessions_listed' | 'email.verification_sent' /** Someone with no session asked for a verification mail; uniform for every address, so it names no account. */ | 'email.verification_requested' /** That request mailed nothing; `reason` says why. */ | 'email.verification_request_ignored' | 'email.verified' | 'email.verification_failed' /** Email change: a request (uniform whether or not the new address is taken), a refusal, a confirmed change. */ | 'email.change_requested' /** * A confirm whose address write threw and whose account could not be read * back carries reason `email_change_unconfirmed` and `review: true` (and * `revertible: false` when the old address was not verified): look at the * account, the address may have been changed. */ | 'email.change_failed' /** Carries `revertible: false` when the old address was not verified, so nothing can undo it. */ | 'email.changed' /** A revert link restored the old address. Carries `review: true`: look at the account. */ | 'email.change_reverted' | 'email.change_revert_failed' /** Support ended an account's lockout after a revert that could not finish. Carries `review: true`. */ | 'email.revert_lockout_cleared' | 'password.reset_requested' | 'password.reset_request_ignored' /** A reset link or code was stored for the account, and its mail is handed over next; `data.kind` is `link` or `code`. */ | 'password.reset_issued' /** A reset page checked a live link or ticket without spending it (`inspectPasswordReset`). */ | 'password.reset_inspected' /** The link or ticket a reset page checked is unknown, expired or spent; nothing was spent. */ | 'password.reset_inspect_failed' /** `auth.revokePasswordResets` voided at least one live reset link, code or ticket of the account. */ | 'password.reset_revoked' | 'password.reset_code_verified' | 'password.reset_code_failed' | 'password.reset' | 'password.reset_failed' | 'password.changed' | 'password.change_failed' | 'password.rehashed' /** * The breached-password check could not answer; the password was accepted * unchecked. At login (`data.at: 'login'`) it carries the user id. */ | 'password.breach_check_unavailable' /** * A login's password is on the breach list (`password.breachCheckAtLogin`): * written after a correct password, before any second factor, for every * such login; the sign-in went ahead. Carries the user id, never the * password, its hash or its hash prefix. */ | 'password.breached_at_login' | 'account.locked' /** The opt-in permanent tier locked the account; only an admin clears it. */ | 'account.locked_permanently' /** An admin cleared the account's lock (`auth.lockout.clear`). */ | 'account.lock_cleared' /** * `auth.accounts.disable` closed the account. `data.reason` is the app's * reason code and `data.actor` the admin, when named: admin data, written * here and never in an answer. */ | 'account.disabled' /** `auth.accounts.enable` opened the account again (`data.actor`: the admin, when named). */ | 'account.enabled' /** * An action the account must finish was added (`auth.accounts.requireAction`, * or the breach check at login): `data.action` names it, `data.actor` who * asked (the admin your call named, or `breach-check`), when known. */ | 'account.action_required' /** * A pending action was taken off: `data.action` names it, `data.actor` who * (`self` when the flow that finishes a built-in action succeeded, or the * actor your `clearAction` call named). */ | 'account.action_cleared' /** * The user asked to delete their account and a grace period applies: the * account is disabled and the cancel link mailed. `data.deleteAt` is when * the deletion job may finish it (ms since the epoch, as text). */ | 'account.deletion_requested' /** A deletion was refused before anything was written (`reason`: why, such as the last admin of a scope). */ | 'account.deletion_refused' /** The cancel link was used during the grace period: the account is open again. */ | 'account.deletion_cancelled' /** A cancel link that is unknown, expired or spent, or for an account with no pending deletion. */ | 'account.deletion_cancel_failed' /** * An erasure began: the account is disabled and its credentials are * being deleted. `data.actor` names who asked (`self` for the user's own * request, otherwise the support actor given). */ | 'account.deletion_started' /** * The account is erased: the user row is gone (or a tombstone). Carries * `data.actor` and `data.pseudonym`, the keyed hash of the user id an app * that pseudonymises its audit rows writes in place of it. */ | 'account.deleted' /** * The auth data held for the account was exported: by its owner * (`accounts.exportOwnData`, `data.via: 'self'`) or by support * (`accounts.exportData`, `data.via: 'support'`, `data.actor` when named). */ | 'account.exported' /** The owner's export was refused (`reason`: why); nothing was read. */ | 'account.export_refused' | 'rate_limit.exceeded' /** * A door in log mode (`throttle.doors`, `mode: 'log'`) would have refused: * nothing was refused. One row per window; `reason` is the door. */ | 'rate_limit.logged' /** The two-factor plugin's events. */ | 'two_factor.enrollment_started' | 'two_factor.enabled' | 'two_factor.disabled' | 'two_factor.verified' | 'two_factor.failed' | 'two_factor.refused' | 'two_factor.step_up' | 'two_factor.recovery_code_used' | 'two_factor.recovery_codes_generated' | 'two_factor.trusted_device_added' | 'two_factor.trusted_devices_revoked' /** An admin reset the user's factor (`userId`: the user; `data.actor`: the admin, when named). */ | 'two_factor.reset' /** The membership plugin's events. `userId` is the acting admin, `data.target` the member. */ | 'membership.added' | 'membership.role_changed' | 'membership.removed' | 'membership.refused' | 'invitation.created' | 'invitation.deduplicated' | 'invitation.revoked' | 'invitation.accepted' | 'invitation.refused' /** The OAuth plugin's events: a refused authorization request or callback, a link refused by the linking rules, a link, an unlink. */ | 'oauth.failed' | 'oauth.link_refused' | 'oauth.linked' | 'oauth.unlinked' /** The API keys plugin's events. Never the secret: `data.key` is the public key id. */ | 'api_key.created' | 'api_key.grant_issued' | 'api_key.revoked' | 'api_key.refused' /** A key that did not match: `data.cause` is `unknown_key` or `wrong_secret`, the answer is the same. */ | 'api_key.verify_failed' /** * The device-code plugin's events. Never a code or a credential: * `data.login` is the login's public id, `data.client` its client id. */ | 'device_code.started' | 'device_code.approved' | 'device_code.denied' | 'device_code.redeemed' | 'device_code.refused'
+AuthFailure [interface]
+    readonly code: AuthErrorCode
+    readonly ok: false
+    readonly reason: string
+    readonly retryAfterSeconds?: number
+AuthHooks [interface]<U extends AuthUser, A>
+    accountExport: (context: { readonly userId: string; readonly email: string | null; }) => MaybePromise<AccountExportSections | undefined | void>
+    afterAccountDeleted: (context: { readonly userId: string; readonly email: string; }) => MaybePromise<void>
+    afterRegister: (context: { user: U; meta: RequestMeta; }) => MaybePromise<void>
+    beforeAccountDeletion: (context: { readonly userId: string; readonly scopes: ScopeDecisions; }) => MaybePromise<{ readonly lastAdminOf: readonly string[]; } | undefined | void>
+    beforeEmailChange: (context: { user: U; readonly session: StoredSession<Readonly<A>>; newEmail: string; secondFactor: string | undefined; meta: RequestMeta; }) => MaybePromise<HookResult>
+    beforePasswordChange: (context: { user: U; readonly session: StoredSession<Readonly<A>>; secondFactor: string | undefined; meta: RequestMeta; }) => MaybePromise<HookResult>
+    beforePasswordReset: (context: { user: U; secondFactor: string | undefined; meta: RequestMeta; }) => MaybePromise<HookResult>
+    beforePasswordResetRequest: (context: { user: U; }) => MaybePromise<HookResult>
+    beforeSensitiveAction: (context: { user: U; readonly session: StoredSession<Readonly<A>>; action: string; secondFactor: string | undefined; meta: RequestMeta; }) => MaybePromise<HookResult>
+    beforeSessionCreate: (context: { readonly user: U; readonly via: IssueVia; readonly attributes: Readonly<A>; readonly meta: RequestMeta; /** * The live session this issue replaces, as the core read it from the * store for this user: set for the core's re-issues, and for an app's own * via whose `inherit` is a live session of this user (an issue whose * `inherit` is not is refused before the hooks, as `session_expired`). * A frozen copy, not the object the flow passed. */ readonly reissueOf?: StoredSession<Readonly<A>>; /** Set when this runs after a correct password, before any second-factor challenge, not before a session. */ readonly beforeChallenge?: true; /** * An empty object made for this one issue and handed to its * `sessionAttributes` hooks too, so a hook can key what it computed for * the issue on it (a `WeakMap`) and find exactly that here, even with * other issues of the same user in flight. Each run of the hooks gets a * new one: the run before a challenge and the issue after it are two. */ readonly issue: object; }) => MaybePromise<HookResult>
+    loginChallenge: (context: { user: U; rememberMe: boolean; epoch: number; meta: RequestMeta; }) => MaybePromise<{ challenge: string; methods: readonly string[]; } | null | undefined>
+    onAccountDeleted: (context: { readonly userId: string; readonly email: string; readonly scopes: ScopeDecisions; }) => MaybePromise<void>
+    onAccountDisabled: (context: { userId: string; }) => MaybePromise<void>
+    onBreachedPassword: (context: { userId: string; email: string; meta: RequestMeta; }) => MaybePromise<void>
+    onPermanentLock: (context: { userId: string; email: string; meta: RequestMeta; }) => MaybePromise<void>
+    onSessionValidate: (context: { readonly session: StoredSession<Readonly<A>>; readonly meta: RequestMeta | undefined; }) => MaybePromise<HookResult>
+    onSessionsRevoked: (context: { userId: string; /** The internal store keys of the ended sessions. Server-side only: never send them to a client. */ sessionIds: readonly string[]; /** * The public handles of the same sessions, in the same order: what * `sessions.list` showed for them, so a client's list can drop them. */ sessionHandles: readonly string[]; reason: RevocationReason; /** The scope a scoped change concerns (a membership change in that scope); absent otherwise. */ scope?: string; }) => MaybePromise<void>
+    passwordResetRequirements: (context: { user: U; }) => MaybePromise<PasswordResetRequirements | Refusal | undefined | void>
+    secondFactorActive: (context: { user: U; }) => MaybePromise<boolean>
+    secureAccount: (context: { userId: string; reason: SecuringReason; }) => MaybePromise<void>
+    sessionAttributes: (context: { user: U; via: IssueVia; inherited: A | undefined; /** This issue: the same object in its `beforeSessionCreate` hooks (see there). */ issue: object; }) => MaybePromise<Partial<A>>
+    sessionStanding: (context: { readonly session: StoredSession<Readonly<A>>; readonly meta: RequestMeta | undefined; }) => MaybePromise<Pick<SessionStanding, 'twoFactor'> | undefined | void>
 AuthMailEvent [type] = VerifyEmailMail | { readonly type: 'password-reset'; readonly to: string; readonly userId: string; readonly url: string; readonly expiresAt: Date; readonly meta?: MailRequestMeta; readonly dedupeKey: string; } | { readonly type: 'password-reset-code'; readonly to: string; readonly userId: string; readonly code: string; readonly expiresAt: Date; readonly meta?: MailRequestMeta; readonly dedupeKey: string; } | { readonly type: 'password-changed'; readonly to: string; readonly userId: string; readonly at: Date; readonly meta?: MailRequestMeta; readonly dedupeKey: string; } /** * Registration of an address that already has an account: the uniform * answer's mail, to that account. `meta` is the sign-up request's, so the * holder sees where the attempt came from. */ | { readonly type: 'account-exists'; readonly to: string; readonly userId: string; readonly meta?: MailRequestMeta; readonly dedupeKey: string; } /** * A new lock on the account. With `permanent` (the opt-in permanent tier) * it holds until an admin clears it and `until` is only the far-future * expiry it is stored with: say so instead of printing the date. */ | { readonly type: 'lockout'; readonly to: string; readonly userId: string; readonly until: Date; readonly permanent?: true; readonly meta?: MailRequestMeta; readonly dedupeKey: string; } /** * A correct password at login is on the breach list * (`password.breachCheckAtLogin`): ask the owner to choose a new one. Sent * once a year at most per stored password hash. */ | { readonly type: 'password-breached'; readonly to: string; readonly userId: string; readonly meta?: MailRequestMeta; readonly dedupeKey: string; } /** An email change: the code or link that proves the new address, sent to that address. */ | { readonly type: 'email-change-confirm'; readonly to: string; readonly userId: string; /** Set for link confirmation. */ readonly url?: string; /** Set for code confirmation. */ readonly code?: string; readonly expiresAt: Date; readonly dedupeKey: string; } /** * An email change to an address that already has an account: the uniform * answer's mail, sent to that address. `userId` is the account that holds the address. */ | { readonly type: 'email-change-in-use'; readonly to: string; readonly userId: string; readonly dedupeKey: string; } /** * An email change was confirmed: sent to the address it replaced, when that * was verified. `revertUrl` undoes it until `revertExpiresAt`. `uncertain` * is set when the store did not confirm the move (its write threw and the * account, read again, did not show the new address or could not be read): * the address may have been changed, and the link undoes it if it was. */ | { readonly type: 'email-changed'; readonly to: string; readonly userId: string; readonly newEmail: string; readonly at: Date; readonly revertUrl: string; readonly revertExpiresAt: Date; readonly uncertain?: true; readonly meta?: MailRequestMeta; readonly dedupeKey: string; } /** A revert link was used: the address is back, every session ended and the password must be reset. */ | { readonly type: 'email-change-reverted'; readonly to: string; readonly userId: string; readonly at: Date; readonly meta?: MailRequestMeta; readonly dedupeKey: string; } /** The two-factor plugin: a second factor was turned on for the account. */ | { readonly type: 'two-factor-enabled'; readonly to: string; readonly userId: string; readonly at: Date; readonly meta?: MailRequestMeta; readonly dedupeKey: string; } /** * The two-factor plugin: the second factor was turned off. `reset` is set * when an admin reset it (`twoFactor.reset`), not the owner. */ | { readonly type: 'two-factor-disabled'; readonly to: string; readonly userId: string; readonly at: Date; readonly reset?: true; readonly meta?: MailRequestMeta; readonly dedupeKey: string; } /** * The two-factor plugin: a recovery code was spent; `remaining` codes are * left, or null when the count could not be read (the store failed after a * login with an imported code had already issued its session). */ | { readonly type: 'recovery-code-used'; readonly to: string; readonly userId: string; readonly remaining: number | null; readonly at: Date; readonly meta?: MailRequestMeta; readonly dedupeKey: string; } /** * The OAuth plugin: an identity provider was linked to an account that * already had a sign-in method (a password or another provider), from a * session or automatically at a provider sign-in. `meta` is the request * that linked it. Tell the owner what to do if it was not them: reset the * password, or change it and sign out everywhere (either removes every * link); without a password, remove the provider with `unlink`. */ | { readonly type: 'provider-linked'; readonly to: string; readonly userId: string; readonly provider: string; readonly at: Date; readonly meta?: MailRequestMeta; readonly dedupeKey: string; } /** * The invitations plugin: an invitation to `scope`. No `userId`: the address * may have no account, and the mail is the same whether it has one or not. */ | { readonly type: 'invitation'; readonly to: string; readonly scope: string; readonly inviterId: string; readonly url: string; readonly expiresAt: Date; readonly dedupeKey: string; } /** * The user asked to delete their account (`auth.accounts.requestDeletion`) * and a grace period applies: the account is closed now and is deleted at * `deleteAt` unless `cancelUrl` is used first. `meta` is the request that * asked. */ | { readonly type: 'account-deletion-requested'; readonly to: string; readonly userId: string; readonly cancelUrl: string; readonly deleteAt: Date; readonly meta?: MailRequestMeta; readonly dedupeKey: string; }
+AuthorizationUrlInput [interface]
+    readonly codeVerifier: string
+    readonly nonce: string
+    readonly state: string
+AuthPlugin [interface]<Id extends string = string, F extends object = object>
+    readonly flows?: (context: PluginContext<any, any>) => F
+    readonly hooks?: HookInput<any, any>
+    readonly id: Id
+    readonly requires?: ReadonlyArray<'captcha'>
+    readonly stores?: Readonly<Record<string, unknown>>
+AuthResult [type]<T> = AuthSuccess<T> | AuthFailure
+AuthSuccess [interface]<T>
+    readonly ok: true
+    readonly value: T
 AuthUser [interface]
     readonly email: string
     readonly emailVerified: boolean
     readonly id: string
+CaptchaDoor [type] = 'login' | 'register' | 'password-reset' | 'email-verification'
+CaptchaVerdict [type] = 'pass' | 'reject' | 'unavailable'
+CaptchaVerifier [interface]
+    verify(token: string | undefined, context: { ip?: string; door: CaptchaDoor; }): Promise<CaptchaVerdict>
 Clock [interface]
     now(): number
+CookieAttributes [interface]
+    readonly httpOnly: boolean
+    readonly maxAge?: number
+    readonly path: string
+    readonly sameSite: SameSite
+    readonly secure: boolean
+CookieSpec [interface]
+    readonly attributes: CookieAttributes
+    readonly name: string
+    readonly value: string
 CounterStore [interface]
     decrement(key: string): Promise<void>
     get(key: string): Promise<CounterWindow | null>
@@ -273,6 +428,12 @@ CounterStore [interface]
 CounterWindow [interface]
     readonly count: number
     readonly resetAt: number
+CsrfSettingsInput [interface]
+    readonly allowSameSite?: boolean | undefined
+    readonly allowedOrigins: readonly string[]
+    readonly crossSiteOrigins?: readonly string[] | undefined
+    readonly headerName?: string | undefined
+    readonly secrets: readonly (string | Uint8Array)[]
 DeleteUserOptions [interface]
     readonly tombstone?: { readonly email: string; readonly deletedAt: number; }
 DeleteUserResult [type] = 'deleted' | 'missing'
@@ -286,8 +447,70 @@ DisabledFrom [interface]
     readonly reason: string
     readonly ref: string | null
 DisabledTransitionResult [type] = 'done' | 'stale' | 'missing'
+DistributiveOmit [type]<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never
+Door [type] = 'login' | 'register' | 'password-reset-request' /** Per user: reset mails one account can receive. */ | 'password-reset-mail' | 'password-reset' | 'password-reset-code' | 'email-verification' /** Per user: verification mails one account can request. */ | 'email-verification-request' /** Asking for a verification mail with no session (`resendEmailVerification`). */ | 'email-verification-resend' /** * Per address: verification mails asked for with no session, for one email, * known or not, from all IPs. Spent, nothing is mailed and the answer stays * the same. Trade-off: anyone who knows an address can spend it; the * account's own `email-verification-request` budget is separate. */ | 'email-verification-address' /** Per user. */ | 'password-change' /** Per user: re-entering the password for a sensitive action. */ | 'reauthenticate' /** * Per address: reset-code guesses for one email, known or not, from all IPs. * Trade-off: anyone who knows an address can spend this budget and block * that address's code-mode reset for 15 minutes. Link-mode reset (the * default) does not use this door and is unaffected. */ | 'password-reset-code-address' /** Per user: email change requests one account can make. */ | 'email-change-request' /** * Per address: email change requests naming one new address, from every * account. Keyed like the lockout, on a hash of the normalised address. */ | 'email-change-address' /** Confirming an email change with a code or a link. */ | 'email-change' /** Using a revert link. */ | 'email-change-revert' /** Checking or using the link that cancels a pending account deletion. */ | 'account-deletion-cancel' /** * Per user: exports the owner makes of their own account * (`accounts.exportOwnData`), spent once every check passed, before the * stores are read. */ | 'account-export' /** * Failed sign-ins from one client IP across every account, over a long * window (24 h by default). Only failures spend it: a correct password * hands its slot back. When it refuses, login answers exactly as for a * wrong password. Everyone behind one shared address shares it: raise * `limit`, name the address in `perAddress`, or set `mode: 'log'`. */ | 'login-daily' /** Sign-up attempts from one client IP over a long window (24 h by default), taken address or new. */ | 'register-daily'
+Duration [type] = number | `${number}${'ms' | 's' | 'm' | 'h' | 'd'}`
 EmailChangeResult [type] = 'changed' | 'taken' | 'stale'
 EnableAccountResult [type] = 'enabled' | 'already' | 'missing'
+EndedSession [interface]
+    readonly ended: readonly string[]
+    readonly fenced: boolean
+    readonly session: StoredSession
+ExchangeInput [interface]
+    readonly code: string
+    readonly codeVerifier: string
+    readonly issuer: string | null
+    readonly nonce: string
+ExportedApiKey [interface]
+    readonly createdAt: number
+    readonly expiresAt: number | null
+    readonly lastUsedAt: number | null
+    readonly name: string
+    readonly prefix: string
+ExportedInvitations [interface]
+    readonly received: readonly ExportedReceivedInvitation[]
+    readonly sent: readonly ExportedSentInvitation[]
+ExportedMembership [interface]
+    readonly role: string
+    readonly scope: string
+ExportedProviderAccount [interface]
+    readonly issuer: string | null
+    readonly linkedAt: number
+    readonly provider: string
+    readonly subject: string
+    readonly tokenState: ExportedProviderTokenState
+ExportedProviderTokenState [interface]
+    readonly accessTokenExpiresAt: number | null
+    readonly accessTokenKept: boolean
+    readonly refreshTokenKept: boolean
+ExportedReceivedInvitation [interface]
+    readonly createdAt: number
+    readonly expiresAt: number
+    readonly inviterId: string
+    readonly scope: string
+ExportedSentInvitation [interface]
+    readonly createdAt: number
+    readonly email: string
+    readonly expiresAt: number
+    readonly scope: string
+ExportedTrustedDevice [interface]
+    readonly createdAt: number
+    readonly expiresAt: number
+ExportedTwoFactor [interface]
+    readonly createdAt: number | null
+    readonly enrolled: boolean
+    readonly method: 'totp' | null
+    readonly recoveryCodesLeft: number
+    readonly trustedDevices: readonly ExportedTrustedDevice[]
+FactorGate [type] = { readonly allowed: true; } | { readonly allowed: false; readonly newLock?: NewLock; }
+Hit [interface]
+    readonly allowed: boolean
+    readonly count: number
+    readonly firstRefusal: boolean
+    readonly retryAfterSeconds: number
+HookInput [type]<U extends AuthUser, A> = { readonly [K in keyof AuthHooks<U, A>]?: AuthHooks<U, A>[K] | ReadonlyArray<AuthHooks<U, A>[K]>; }
+HookLists [type]<U extends AuthUser, A> = { readonly [K in keyof AuthHooks<U, A>]: ReadonlyArray<AuthHooks<U, A>[K]>; }
+HookResult [type] = void | undefined | Refusal
 InvitationStore [interface]
     consume(hash: string): Promise<StoredInvitation | null>
     create(invitation: StoredInvitation, now: number): Promise<boolean>
@@ -298,14 +521,62 @@ InvitationStore [interface]
     listByInviter?(inviterId: string): Promise<StoredInvitation[]>
     listByScope(scope: string, now: number): Promise<StoredInvitation[]>
     revoke(scope: string, id: string): Promise<boolean>
+IssuedSession [interface]<A>
+    readonly cookie: CookieSpec
+    readonly deviceCookie: CookieSpec
+    readonly evicted: readonly string[]
+    readonly evictedHandles: readonly string[]
+    readonly pendingActions: readonly string[]
+    readonly session: StoredSession<A>
+    readonly token: string
+IssueOptions [interface]<A>
+    readonly attributes?: Partial<A>
+    readonly authenticatedAt?: number
+    readonly epoch?: number
+    readonly inherit?: StoredSession<A>
+    readonly meta: RequestMeta
+    readonly persistentCookie?: boolean
+    readonly rememberMe?: boolean
+    readonly via: IssueVia
+IssueVia [type] = 'password' | 'register' | 'second-factor' | 'password-change' | 'email-verified' | 'email-changed' | 'revoke-others' | 'reauthenticate' /** The OAuth plugin's sign-in through an identity provider. */ | 'oauth' /** The device-code plugin's session for a CLI, a re-issue of the approving session. */ | 'device-code' | (string & {})
+Jwk [interface]
+    readonly alg?: unknown
+    readonly crv?: unknown
+    readonly e?: unknown
+    readonly kid?: unknown
+    readonly kty?: unknown
+    readonly n?: unknown
+    readonly use?: unknown
+    readonly x?: unknown
+    readonly y?: unknown
+LockoutOptions [interface]
+    readonly baseLock?: Duration
+    readonly countSuccesses?: boolean
+    readonly deviceMaxAge?: Duration
+    readonly durations?: readonly Duration[]
+    readonly maxLock?: Duration
+    readonly perAccount?: RateLimitRule
+    readonly perAccountIp?: RateLimitRule
+    readonly perDevice?: RateLimitRule
+    readonly permanent?: PermanentLockOptions
+    readonly quietPeriod?: Duration
+    readonly revealLocked?: boolean
+    readonly sessionProofs?: 'lockout' | 'door'
+LockState [interface]
+    readonly locked: boolean
+    readonly permanent: boolean
+    readonly until: Date | null
+LockTarget [type] = { readonly email: string; } | { readonly userId: string; }
 Logger [interface]
     error(message: string, context?: Record<string, unknown>): void
     warn(message: string, context?: Record<string, unknown>): void
+LoginGate [type] = { readonly allowed: true; readonly viaDevice?: true; } | { readonly allowed: false; readonly reason: 'locked' | 'permanently_locked' | 'account_ip_budget' | 'device_budget'; readonly newLock?: NewLock; /** * Set (only with `revealLocked`) when the refusal is the account's lock, * not one source's budget: `permanent` for the permanent tier, else * `until`, when the temporary lock ends. */ readonly lock?: { readonly until: number; } | { readonly permanent: true; }; }
 Mailer [interface]
     send(event: AuthMailEvent): Promise<void>
 MailRequestMeta [interface]
     readonly ip: string
     readonly userAgent?: string
+MaybePromise [type]<T> = T | Promise<T>
 MembershipStore [interface]
     addMember(member: StoredMember): Promise<boolean>
     changeRole(input: { readonly scope: string; readonly userId: string; readonly from: string; readonly to: string; readonly adminRoles: readonly string[]; }): Promise<MemberWrite>
@@ -314,13 +585,117 @@ MembershipStore [interface]
     listMembers(scope: string): Promise<StoredMember[]>
     removeMember(input: { readonly scope: string; readonly userId: string; readonly from: string; readonly adminRoles: readonly string[]; }): Promise<MemberWrite>
 MemberWrite [type] = 'done' | 'missing' | 'stale' | 'last_admin'
+Metrics [interface]
+    count(name: string, labels?: Readonly<Record<string, string>>): void
+MintInput [interface]<A>
+    readonly attributes: A
+    readonly authenticatedAt: number
+    readonly epoch?: number
+    readonly meta: RequestMeta
+    readonly persistentCookie: boolean
+    readonly rememberMe: boolean
+    readonly userId: string
+MintResult [type]<A> = { readonly ok: true; readonly token: string; readonly session: StoredSession<A>; /** * Store keys of the user's older sessions this mint deleted to stay * within `maxPerUser`, oldest first. Server-side only: the core maps them * to public handles (`IssuedSession.evictedHandles`). */ readonly evicted: readonly string[]; } | { readonly ok: false; readonly reason: 'epoch_fence'; /** * Sessions a store that caps in its own write deleted before the fence * refused this login: still evictions, reported once like any other. * Usually empty. */ readonly evicted: readonly string[]; }
+NewLock [interface]
+    readonly permanent?: true
+    readonly until: number
 NormalizedEmail [type] = string & { readonly __normalizedEmail: true; }
+OAuthHttp [interface]
+    getJson(url: string, headers?: Readonly<Record<string, string>>): Promise<Record<string, unknown>>
+    getJsonList(url: string, headers?: Readonly<Record<string, string>>): Promise<unknown[]>
+    postForm(url: string, form: URLSearchParams, headers?: Readonly<Record<string, string>>): Promise<Record<string, unknown>>
+OAuthProvider [interface]
+    authorizationUrl(input: AuthorizationUrlInput, context: ProviderContext): Promise<URL>
+    exchange(input: ExchangeInput, context: ProviderContext): Promise<ProviderIdentity>
+    readonly id: string
+    readonly issuer?: string
+    readonly pkce?: boolean
+    readonly redirectUri: string
+    refresh?(input: RefreshInput, context: ProviderContext): Promise<ProviderTokens>
+OneTimeTokens [class]
+    (new) (store: TokenStore, clock: Clock, random: RandomSource, secret: Uint8Array | readonly Uint8Array[] | undefined): OneTimeTokens
+    extendLink(purpose: string, token: unknown, expiresAt: number): Promise<void>
+    findKeyed(purpose: string, key: string): Promise<{ readonly userId: string; readonly data: Readonly<Record<string, string>>; } | null>
+    findLive(purpose: string, userId: string): Promise<{ readonly data: Readonly<Record<string, string>>; readonly expiresAt: number; } | null>
+    issueCode(purpose: string, userId: string, ttlMs: number, digits: number, data?: Record<string, string>): Promise<{ code: string; expiresAt: number; }>
+    issueCodeAndLink(purpose: string, userId: string, ttlMs: number, digits: number, data?: Record<string, string>): Promise<{ code: string; token: string; expiresAt: number; }>
+    issueLink(purpose: string, userId: string, ttlMs: number, data?: Record<string, string>): Promise<{ token: string; expiresAt: number; }>
+    issueLinkToHash(purpose: string, userId: string, ttlMs: number, hash: string, data?: Record<string, string>): Promise<{ expiresAt: number; }>
+    over(store: TokenStore): OneTimeTokens
+    peekLink(purpose: string, token: unknown): Promise<TokenRedemption>
+    private classify
+    private codeHash
+    private countAttempt
+    private readonly clock
+    private readonly keys
+    private readonly random
+    private readonly store
+    putKeyed(purpose: string, userId: string, key: string, ttlMs: number, data?: Record<string, string>): Promise<void>
+    redeemCode(purpose: string, userId: string | null, code: unknown, maxAttempts: number): Promise<TokenRedemption>
+    redeemLink(purpose: string, token: unknown): Promise<TokenRedemption>
+    revokeAll(userId: string, purposes: readonly string[]): Promise<void>
+    revokeEvery(userId: string): Promise<void>
+    voidLinkByHash(purpose: string, hash: string): Promise<void>
 PasswordHasher [interface]
     admit?(hash: string, options?: { readonly trusted?: boolean; }): VerifyAdmission | null | undefined
     hash(password: string): Promise<string>
     needsRehash(hash: string): boolean
     useLogger?(logger: Logger): void
     verify(hash: string, password: string): Promise<boolean>
+PasswordPolicy [interface]
+    readonly maxLength: number
+    readonly minLength: number
+PasswordResetRequirements [interface]
+    readonly secondFactor?: boolean
+PermanentLockOptions [interface]
+    readonly afterLocks: number
+    readonly trustedDevices?: boolean
+PluginContext [interface]<U extends AuthUser, A>
+    admitsDomain(email: NormalizedEmail): boolean
+    checkCaptcha(door: CaptchaDoor, token: string | undefined, meta: RequestMeta): Promise<AuthFailure | null>
+    confirmLiveSession(session: StoredSession<A>): Promise<StoredSession<A> | null>
+    emit(event: AuthEvent, meta: RequestMeta | undefined): Promise<void>
+    escalateLock(input: { readonly userId: string; readonly meta: RequestMeta; }): Promise<{ newLock?: NewLock; }>
+    findCredentialByEmail(email: NormalizedEmail): Promise<WithPasswordHash<U> | null>
+    hashNewPassword(password: string, meta: RequestMeta | undefined): Promise<AuthResult<string>>
+    isAccountDisabled(userId: string): Promise<boolean>
+    isAddressHeld(email: NormalizedEmail): Promise<boolean>
+    issueSession(user: U, options: IssueOptions<A>): Promise<AuthResult<IssuedSession<A>>>
+    keyedHash(purpose: string, message: string): string
+    keyedHashes(purpose: string, message: string): readonly [string, ...string[]]
+    mail(event: DistributiveOmit<AuthMailEvent, 'dedupeKey'>): void
+    matchesSessionHandle(sessionId: string, handle: string): boolean
+    normalizeEmail(input: unknown): NormalizedEmail | null
+    notifyRevoked(userId: string, sessionIds: readonly string[], reason: RevocationReason, options?: { scope?: string; }): Promise<void>
+    parseEmail(input: unknown): AuthResult<NormalizedEmail>
+    parseNewEmail(input: unknown): AuthResult<NormalizedEmail>
+    parseSessionAttributes(value: unknown): { readonly ok: true; readonly value: unknown; } | { readonly ok: false; }
+    pendingActions(userId: string): Promise<readonly string[]>
+    rateLimit(door: Door, key: string, meta: RequestMeta | undefined): Promise<AuthFailure | null>
+    readOnlyUser(user: U, context: string): AuthResult<U>
+    readonly clock: Clock
+    readonly cookie: SessionCookieConfig
+    readonly hasher: PasswordHasher
+    readonly hooks: HookLists<U, A>
+    readonly logger: Logger
+    readonly metrics: Metrics
+    readonly policy: PasswordPolicy
+    readonly random: RandomSource
+    readonly revealDisabled: boolean
+    readonly sessions: SessionAccess<A>
+    readonly throttle: Throttle
+    readonly tokens: OneTimeTokens
+    readonly users: UserStore<U>
+    recordFailedProof(input: LockTarget & { readonly meta: RequestMeta; }): Promise<{ newLock?: NewLock; }>
+    refuseBeforeChallenge(user: U, options: IssueOptions<A>): Promise<AuthFailure | null>
+    refusePendingActions(userId: string, allowed?: string): Promise<AuthFailure | null>
+    requireActingSession(session: StoredSession<A>, options?: { readonly fresh?: boolean; }): Promise<AuthResult<StoredSession<A>>>
+    requireFreshAuth(session: StoredSession<A>): AuthResult<void>
+    requireFreshLiveSession(session: StoredSession<A>): Promise<AuthResult<StoredSession<A>>>
+    revokeAllSessions(userId: string, reason: RevocationReason, options?: { scope?: string; }): Promise<void>
+    sessionHandle(sessionId: string): string
+    storeAndMail(label: string, store: () => Promise<DistributiveOmit<AuthMailEvent, 'dedupeKey'> | null>, details?: Readonly<Record<string, string>>): Promise<StoreAndMailOutcome>
+    verifyPassword(passwordHash: string | null | undefined, password: string): Promise<boolean>
 ProviderAccountStore [interface]
     find(provider: string, subject: string): Promise<StoredProviderAccount | null>
     link(account: StoredProviderAccount): Promise<boolean>
@@ -329,6 +704,22 @@ ProviderAccountStore [interface]
     setTokens(provider: string, subject: string, tokens: StoredProviderTokens): Promise<void>
     unlink(input: { readonly userId: string; readonly provider: string; readonly requireAnother: boolean; /** Remove the account only when it is this subject's. */ readonly subject?: string; }): Promise<UnlinkResult>
     unlinkAll(userId: string): Promise<string[]>
+ProviderContext [interface]
+    readonly http: OAuthHttp
+    readonly now: () => number
+ProviderIdentity [interface]
+    readonly email: string | null
+    readonly emailVerified: boolean
+    readonly subject: string
+    readonly tokens: ProviderTokens
+ProviderTokens [interface]
+    readonly accessToken: string
+    readonly accessTokenExpiresAt: number | null
+    readonly refreshToken: string | null
+RandomSource [type] = (bytes: Uint8Array) => void
+RateLimitRule [interface]
+    readonly limit: number
+    readonly window: Duration
 RecognisingHasher [interface]
     admit?(hash: string, options?: { readonly trusted?: boolean; }): VerifyAdmission | null | undefined
     hash(password: string): Promise<string>
@@ -336,6 +727,12 @@ RecognisingHasher [interface]
     recognises(hash: string): boolean
     useLogger?(logger: Logger): void
     verify(hash: string, password: string): Promise<boolean>
+RefreshInput [interface]
+    readonly refreshToken: string
+Refusal [interface]
+    readonly code: AuthErrorCode
+    readonly reason: string
+    readonly refuse: true
 RemovePendingActionResult [type] = 'removed' | 'already' | 'missing'
 ReplaceTokensInput [interface]
     readonly expected: StoredProviderTokens
@@ -347,11 +744,63 @@ RequestMeta [interface]
     readonly ip: string
     readonly origin?: string | undefined
     readonly userAgent?: string | undefined
+RevocationReason [type] = 'logout' | 'revoke-one' | 'revoke-others' | 'revoke-all' | 'password-reset' | 'password-change' /** A step-up ended the caller's session before issuing a fresh one. */ | 'reauthenticate' | 'email-verified' | 'email-changed' | 'email-reverted' | 'evicted' /** The opt-in permanent lockout tier locked the account. */ | 'locked-permanently' /** The two-factor plugin's sweep: a factor is required, the grace window is over and none is set up. */ | 'two-factor-required' /** `auth.accounts.disable` closed the account. */ | 'account-disabled' /** Your support staff ended the sessions: `auth.admin.sessions.revoke` or `revokeAll`. */ | 'admin' /** `auth.accounts.delete` (or a deletion the user asked for) is erasing the account. */ | 'account-deleted' | (string & {})
+SameSite [type] = 'lax' | 'strict' | 'none'
+ScopeDecision [type] = { readonly action: 'transfer'; readonly to: string; } | { readonly action: 'delete-scope'; }
+ScopeDecisions [type] = ReadonlyMap<string, ScopeDecision>
+SecuringReason [type] = 'password-reset' | 'email-reverted' | 'password-change' | 'revoke-all'
+SessionAccess [type]<A> = Pick<SessionManager<A>, 'absoluteTtlMs' | 'rememberMeTtlMs' | 'epochTtlMs' | 'readEpoch' | 'validate' | 'findActive' | 'listActive' | 'revoke' | 'revokeToken' | 'endToken' | 'revokeAll'>
+SessionCookieConfig [interface]
+    readonly name?: string
+    readonly sameSite?: SameSite | ((origin: string | undefined) => SameSite)
+    readonly secure?: boolean
 SessionCreateOptions [interface]
     readonly maxPerUser: number | null
 SessionCreateResult [interface]
     readonly evicted: readonly string[]
     readonly fenced?: boolean
+SessionManager [class]<A>
+    (new) <A>(store: SessionStore, options: SessionOptions<A>, clock: Clock, random: RandomSource, logger: Logger): SessionManager<A>
+    endToken(token: unknown): Promise<EndedSession | null>
+    findActive(id: string): Promise<StoredSession<A> | null>
+    listActive(userId: string): Promise<StoredSession<A>[]>
+    mint(input: MintInput<A>): Promise<MintResult<A>>
+    private deleteAndReport
+    private epochMoved
+    private evictOverCap
+    private fenceAfterFailedDelete
+    private idleTimeoutMs
+    private lostFence
+    private parse
+    private readonly clock
+    private readonly logger
+    private readonly options
+    private readonly random
+    private readonly store
+    private reap
+    private reclaimFenced
+    private refusalFor
+    readEpoch(userId: string): Promise<number>
+    readonly absoluteTtlMs: number
+    readonly epochTtlMs: number | undefined
+    readonly maxPerUser: number | null
+    readonly rememberMeTtlMs: number
+    readonly touchIntervalMs: number
+    revoke(userId: string, ids: readonly string[]): Promise<string[]>
+    revokeAll(userId: string): Promise<string[]>
+    revokeToken(token: unknown): Promise<StoredSession | null>
+    validate(token: unknown, options?: { touch?: boolean; }): Promise<ValidateResult<A>>
+SessionOptions [interface]<A>
+    readonly absoluteTtl?: Duration
+    readonly attributes?: AttributeSchema<A>
+    readonly idleTimeout?: Duration | ((context: { rememberMe: boolean; attributes: A; }) => Duration)
+    readonly maxPerUser?: number | null
+    readonly rememberMeTtl?: Duration
+    readonly touchInterval?: Duration
+SessionRefusal [type] = 'malformed' | 'unknown' | 'adopting' | 'expired' | 'idle' | 'epoch' | 'corrupt' | 'revoked'
+SessionStanding [interface]
+    readonly pendingActions?: readonly string[]
+    readonly twoFactor?: TwoFactorStanding
 SessionStore [interface]
     bumpEpoch(userId: string): Promise<number>
     create(session: StoredSession, ttlMs: number, options?: SessionCreateOptions): Promise<void | SessionCreateResult>
@@ -362,6 +811,7 @@ SessionStore [interface]
     readonly epochTtlMs?: number
     readonly maxSessionTtlMs?: number
     touch(session: StoredSession): Promise<boolean>
+StoreAndMailOutcome [type] = 'handed-over' | 'nothing-to-mail' | 'dropped'
 StoredApiKey [interface]
     readonly createdAt: number
     readonly expiresAt: number | null
@@ -431,6 +881,68 @@ StoredTrustedDevice [interface]
     readonly expiresAt: number
     readonly hash: string
     readonly userId: string
+Throttle [class]
+    (new) (counters: CounterStore, clock: Clock, lockout?: LockoutOptions | null, ipv6Prefix?: number | null): Throttle
+    addressSignedUp(account: string): Promise<void>
+    breachNoticeOnce(userId: string, passwordHash: string | null): Promise<boolean>
+    claimEmailChange(userId: string): Promise<{ readonly claimed: boolean; readonly until: number; }>
+    claimProviderRefresh(account: string, windowMs: number): Promise<{ readonly claimed: boolean; readonly until: number; }>
+    claimRecoveryCodeRotation(userId: string, windowMs: number): Promise<boolean>
+    clearAccount(account: string): Promise<void>
+    clearPermanent(account: string, owner?: string | null): Promise<LockState>
+    deviceFailed(account: string, owner?: string | null): Promise<{ newLock?: NewLock; }>
+    escalate(account: string, owner?: string | null): Promise<{ newLock?: NewLock; }>
+    factorSucceeded(account: string): Promise<void>
+    gateFactor(account: string, rule: RateLimitRule): Promise<FactorGate>
+    gateLogin(account: string, ip: string, deviceId?: string | null, owner?: string | null): Promise<LoginGate>
+    hit(scope: string, rule: RateLimitRule): Promise<Hit>
+    ipKey(ip: string): string
+    isPermanentlyLocked(userId: string): Promise<boolean>
+    isSessionEnded(sessionId: string): Promise<boolean>
+    lockState(account: string, owner?: string | null): Promise<LockState>
+    loginSucceeded(account: string, ip: string, deviceId?: string | null): Promise<void>
+    markProviderTokenFresh(account: string, windowMs: number): Promise<void>
+    markSessionEnded(sessionId: string, until: number): Promise<void>
+    noticeOnce(scope: string, resetAt: number): Promise<boolean>
+    peek(scope: string, rule: RateLimitRule): Promise<{ readonly allowed: boolean; readonly retryAfterSeconds: number; }>
+    permanentTier: boolean
+    private countAttempt
+    private countTowardPermanent
+    private forgetOwed
+    private held
+    private lock
+    private lockDuration
+    private msUntil
+    private owe
+    private permanentKey
+    private racingRefusal
+    private readonly baseLockMs
+    private readonly clock
+    private readonly counters
+    private readonly lockLadderMs
+    private readonly maxLockMs
+    private readonly perAccount
+    private readonly perAccountIp
+    private readonly perDevice
+    private readonly permanentAfter
+    private readonly quietPeriodMs
+    private runningLock
+    providerRefreshHeld(account: string): Promise<boolean>
+    providerTokenFresh(account: string): Promise<boolean>
+    readonly countSuccesses: boolean
+    readonly deviceMaxAgeMs: number
+    readonly ipv6Prefix: number
+    readonly permanentDevices: boolean
+    readonly revealLocked: boolean
+    readonly sessionProofs: 'lockout' | 'door'
+    recordFailure(account: string, owner?: string | null): Promise<{ newLock?: NewLock; }>
+    refund(scope: string, rule: RateLimitRule, reserved: number): Promise<void>
+    refundSuccess(account: string): Promise<void>
+    releaseEmailChange(userId: string, until: number): Promise<void>
+    releaseProviderRefresh(account: string, until: number): Promise<void>
+    signInCompleted(account: string): Promise<void>
+    windowHit(scope: string, rule: RateLimitRule): Promise<WindowHit>
+TokenRedemption [type] = { readonly status: 'valid'; readonly userId: string; readonly data: Readonly<Record<string, string>>; /** When the token stops working, in ms since the epoch. */ readonly expiresAt: number; } | { readonly status: 'expired' | 'consumed' | 'exhausted' | 'mismatch'; readonly namedUserId: string; } | { readonly status: 'unknown'; }
 TokenStore [interface]
     consume(purpose: string, hash: string): Promise<StoredToken | null>
     deleteByUser(userId: string, purposes?: readonly string[]): Promise<void>
@@ -440,6 +952,7 @@ TokenStore [interface]
     incrementAttempts(purpose: string, userId: string, max: number): Promise<number | null>
     incrementAttemptsByHash?(purpose: string, hash: string, max: number): Promise<number | null>
     put(token: StoredToken): Promise<void>
+TwoFactorStanding [type] = { readonly state: 'grace'; readonly graceEndsAt: number; } /** * A factor is required, none is set up and the grace window is over (or * the app's policy failed): the session may reach only the routes marked * for enrollment. Everything else answers `two_factor_enrollment_required`. */ | { readonly state: 'enrollment-only'; }
 TwoFactorStore [interface]
     addTrustedDevice(device: StoredTrustedDevice, maxPerUser: number): Promise<void>
     advanceStep(userId: string, step: number): Promise<boolean>
@@ -474,8 +987,15 @@ UserStore [interface]<U extends AuthUser = AuthUser>
     removePendingAction?(id: string, action: string): Promise<RemovePendingActionResult>
     setPasswordHash(id: string, passwordHash: string, options?: { readonly expected?: string | null; readonly email?: NormalizedEmail; }): Promise<boolean>
     transitionDisabled?(id: string, from: DisabledFrom | null, to: DisabledAccount | null): Promise<DisabledTransitionResult>
+ValidateResult [type]<A> = { readonly ok: true; readonly session: StoredSession<A>; } | { readonly ok: false; readonly reason: SessionRefusal; }
 VerifyAdmission [interface]
     cancel(): void
     verify(password: string): Promise<boolean>
 VerifyEmailMail [type] = { readonly type: 'verify-email'; readonly to: string; readonly userId: string; readonly expiresAt: Date; readonly dedupeKey: string; } & ({ /** `code`: the digits to type. */ readonly code: string; readonly url?: never; } | { /** `link`: the link to open. */ readonly url: string; readonly code?: never; } | { /** `both`: the digits to type, the same verification as `url`. */ readonly code: string; /** `both`: the link to open, the same verification as `code`. */ readonly url: string; })
+WindowHit [interface]
+    readonly allowed: boolean
+    readonly count: number
+    readonly firstRefusal: boolean
+    readonly resetAt: number
+    readonly retryAfterSeconds: number
 WithPasswordHash [type]<U> = U & { readonly passwordHash: string | null; }

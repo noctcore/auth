@@ -251,6 +251,7 @@ IssuedSession [interface]<A>
     readonly session: StoredSession<A>
     readonly token: string
 IssueOptions [interface]<A>
+    readonly attributes?: Partial<A>
     readonly authenticatedAt?: number
     readonly epoch?: number
     readonly inherit?: StoredSession<A>
