@@ -240,10 +240,11 @@ export async function startApp(
   const stamp = Date.now();
   const emails: string[] = [];
 
-  const { server } = createApp({
+  const { server, auth } = createApp({
     prisma,
     redis,
     mailer,
+    allowTestHelpers: true,
     origin,
     secret: 'flows-secret-that-is-at-least-32-bytes!',
     csrfSecret: 'flows-csrf-secret-at-least-32-bytes-long',
@@ -316,7 +317,7 @@ export async function startApp(
     await prisma.$disconnect();
   }
 
-  return { base, origin, prisma, redis, mailer, clock, newEmail, signUp, stop };
+  return { base, origin, auth, prisma, redis, mailer, clock, newEmail, signUp, stop };
 }
 
 export type TestApp = Awaited<ReturnType<typeof startApp>>;

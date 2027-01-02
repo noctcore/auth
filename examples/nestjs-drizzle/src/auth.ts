@@ -72,6 +72,7 @@ export function buildAuth(
     urls: { resetPassword: (token) => `${config.origin}/reset-password#${token}` },
     mailer,
     plugins: githubSignIn ? [githubSignIn] : [],
+    ...(config.allowTestHelpers ? { allowTestHelpers: true } : {}),
   });
 }
 

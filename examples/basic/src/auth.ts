@@ -103,6 +103,8 @@ export function buildAuth(options: AppOptions) {
     session: { cookie: { secure: options.secureCookies } },
     secret,
     ...(options.clock ? { clock: options.clock } : {}),
+    // Set only by the tests, which load `@noctcore/auth/testing`.
+    ...(options.allowTestHelpers ? { allowTestHelpers: true } : {}),
     // An 8-digit code (default), a link, or both in one mail: either one
     // verifies, and spending one spends the other.
     ...(options.emailVerification

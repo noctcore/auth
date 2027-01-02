@@ -78,6 +78,7 @@ describe.skipIf(!databaseUrl || !redisUrl)('example app: sign-in through an OIDC
 
   beforeAll(async () => {
     const { server } = createApp({
+      allowTestHelpers: true,
       prisma,
       redis,
       mailer,

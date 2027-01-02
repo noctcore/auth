@@ -24,6 +24,12 @@ export interface AppConfig {
   readonly secureCookies: boolean;
   /** Sign-in through GitHub, on when both GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET are set. */
   readonly github: GitHubApp | null;
+  /**
+   * Tests only, never read from the environment: the test suite loads
+   * `@noctcore/auth/testing`, and `createAuth` refuses to start in a process
+   * that loaded it without this flag (and with it, under NODE_ENV=production).
+   */
+  readonly allowTestHelpers?: boolean;
 }
 
 export const CONFIG = Symbol('config');

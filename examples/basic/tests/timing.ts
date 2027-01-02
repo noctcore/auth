@@ -50,6 +50,7 @@ const { users, tokens } = prismaStores({
 const { sessions, counters } = redisStores(redis, { prefix });
 
 const auth = createAuth({
+  allowTestHelpers: true,
   stores: { users, tokens, sessions, counters },
   password: { hasher: argon2id(), breachCheck: false },
   secret: 'timing-benchmark-secret-at-least-32-bytes',
