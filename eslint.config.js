@@ -102,6 +102,25 @@ const LAYERS = {
   plugins: ['shared', 'crypto', 'ports', 'http', 'core'],
   // The test kit builds on the stores and primitives, never on the flows.
   testing: ['shared', 'crypto', 'ports', 'password', 'session'],
+  // The helpers an app's own end-to-end suite signs in with (`testSession`,
+  // `testUser`, the test captcha and identity provider). They drive a
+  // `createAuth` result through its flows and the plugins' own, so they sit
+  // above every layer, like the public barrel: no layer imports them, and
+  // only the testing entry point (src/testing-entry.ts) publishes them.
+  'app-testing': [
+    'shared',
+    'crypto',
+    'ports',
+    'http',
+    'password',
+    'session',
+    'tokens',
+    'throttle',
+    'core',
+    'flows',
+    'plugins',
+    'create-auth',
+  ],
   // Data only, its own entry point: nothing else imports it, so the core stays small.
   'disposable-domains': [],
   // The shipped SecretCipher, its own entry point (`@noctcore/auth/cipher`):
