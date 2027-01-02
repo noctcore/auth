@@ -25,6 +25,7 @@ async function twoDevices() {
     secret: 'test-auth-secret-that-is-32-bytes-or-more',
     urls: { resetPassword: (token) => `https://app.example/reset#${token}` },
     mailer: recordingMailer(),
+    allowTestHelpers: true,
   });
 
   await auth.register({ email: EMAIL, password: PASSWORD, meta });

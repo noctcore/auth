@@ -21,6 +21,8 @@ export interface HostDependencies {
   readonly stores: Stores;
   /** The secret of that user base: keyed hashes made on one host must verify on the others. */
   readonly secret: string;
+  /** Tests only, with stores from `@noctcore/auth/testing`: `createAuth` asks for it then, and refuses it in production. */
+  readonly allowTestHelpers?: boolean;
 }
 
 function buildAuth(settings: HostSettings, deps: HostDependencies) {
@@ -34,6 +36,7 @@ function buildAuth(settings: HostSettings, deps: HostDependencies) {
       resetPassword: (token) => `${settings.origin}/reset-password#${token}`,
     },
     mailer: deps.mailer,
+    ...(deps.allowTestHelpers ? { allowTestHelpers: true } : {}),
   });
 }
 
