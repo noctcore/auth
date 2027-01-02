@@ -225,7 +225,8 @@ export interface AuditSink {
    * page at a time: at most `limit` rows, then the cursor of the next page
    * (null after the last). Rows of another user never appear, and walking
    * every page from the first answers each row once. Optional: the account
-   * export reads it for its audit section, which is null without it.
+   * export reads it for its audit section, which is null without it. It is
+   * the read the planned audit store builds on.
    */
   forUser?(query: AuditQuery): Promise<AuditPage>;
 }

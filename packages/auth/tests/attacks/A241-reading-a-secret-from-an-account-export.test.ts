@@ -210,8 +210,8 @@ describe('A241: reading a secret from an account export', () => {
     ]);
   });
 
-  it('audit rows reach the export without their reason or data', async () => {
-    const t = setup();
+  it('audit rows reach the export without their reason or data, even with their request data', async () => {
+    const t = setup({ accounts: { export: { auditRequestMeta: 'all' } } });
     const { session } = await t.signedInUser();
 
     await t.audit.emit(

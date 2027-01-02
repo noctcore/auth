@@ -68,6 +68,12 @@ export type Door =
   /** Checking or using the link that cancels a pending account deletion. */
   | 'account-deletion-cancel'
   /**
+   * Per user: exports the owner makes of their own account
+   * (`accounts.exportOwnData`), spent once every check passed, before the
+   * stores are read.
+   */
+  | 'account-export'
+  /**
    * Failed sign-ins from one client IP across every account, over a long
    * window (24 h by default). Only failures spend it: a correct password
    * hands its slot back. When it refuses, login answers exactly as for a
@@ -97,6 +103,7 @@ export const DEFAULT_DOOR_LIMITS: Readonly<Record<Door, DoorRule>> = {
   'email-change': { limit: 10, window: '1m' },
   'email-change-revert': { limit: 10, window: '1m' },
   'account-deletion-cancel': { limit: 10, window: '1m' },
+  'account-export': { limit: 3, window: '1h' },
   'login-daily': { limit: 100, window: '24h' },
   'register-daily': { limit: 50, window: '24h' },
 };
@@ -381,6 +388,19 @@ export interface AuthConfig<U extends AuthUser, A, P extends readonly AuthPlugin
        * is deleted.
        */
       readonly tombstone?: boolean;
+    };
+    /** Exporting accounts (`auth.accounts.exportData`, `exportOwnData`). */
+    readonly export?: {
+      /**
+       * What the audit section keeps of each row's request: `'none'` (the
+       * default) keeps the row's type and time only, `'all'` its IP address
+       * and user agent too. Not every row filed under the user is the user's
+       * own request: a support agent's (a support export, an admin listing
+       * the user's sessions) and an attacker's (a failed sign-in or a
+       * sign-up naming the address) carry that caller's address, so with
+       * `'all'` the export hands those addresses to the user.
+       */
+      readonly auditRequestMeta?: 'none' | 'all';
     };
   };
   readonly throttle?: {
