@@ -746,6 +746,12 @@ export const collaborators: readonly ConfigRow[] = [
     default: '`crypto.getRandomValues`',
     does: 'Injectable for tests.',
   },
+  {
+    key: 'allowTestHelpers',
+    type: 'boolean',
+    default: '`false`',
+    does: 'Tests only. A process that loaded `@noctcore/auth/testing` needs it, and it is refused under `NODE_ENV` production. See [Testing your app](/auth/build/testing-your-app/).',
+  },
 ];
 
 export const turnstileOptions: readonly ConfigRow[] = [

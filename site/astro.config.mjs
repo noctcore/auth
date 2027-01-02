@@ -218,6 +218,7 @@ export default defineConfig({
             { label: 'A browser app on tRPC', link: '/build/trpc-spa/' },
             { label: 'One app on several hostnames', link: '/build/several-hostnames/' },
             { label: 'Writing a store adapter', link: '/build/store-adapter/' },
+            { label: 'Testing your app', link: '/build/testing-your-app/' },
             { label: 'Two-factor', link: '/build/two-factor/' },
             { label: 'Email change', link: '/build/email-change/' },
             { label: 'Email domains', link: '/build/email-domains/' },

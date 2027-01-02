@@ -109,6 +109,10 @@ The `unavailable` reasons are a shared type, `UnavailableReason`, meant for ever
   captcha configured.
 </Aside>
 
+### The test captcha passes one token
+
+An app's own end-to-end suite needs to get past the captcha without a widget or a provider call. `testCaptcha()` from `@noctcore/auth/testing` is a verifier that passes one fixed token and refuses every other: it compares the token as a string, in constant time, so a token in another letter case, with whitespace around it, a prefix of it, a lookalike letter or a value that only turns into it as a string is refused, and the doors answer `captcha_failed` as for any rejected token. Once `NODE_ENV` says production it refuses every token, and `createAuth` refuses a config holding it in production or without `allowTestHelpers: true` ([A245](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A245-the-test-captcha-passing-another-token.test.ts)). [Testing your app](/auth/build/testing-your-app/) wires it in.
+
 ### What it does not do
 
 A captcha raises the price of a request; it does not stop people or paid solving services from solving challenges, so the rate limits and the lockout still do the counting. The verifier does not track tokens itself: it relies on siteverify to refuse a token that expired or was already used.
@@ -130,6 +134,7 @@ The guide has no page on captchas. Its passwords page warns against strict IP-ba
 | Test | Attack | Stopped by |
 | ---- | ------ | ---------- |
 | [A077](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A077-captcha-token-from-elsewhere-or-an-outage.test.ts) | Passing a captcha with a token solved elsewhere, or while the provider is down | `http/turnstile.ts`, `core/auth-core.ts` |
+| [A245](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A245-the-test-captcha-passing-another-token.test.ts) | Getting past the test captcha with a token other than its fixed one | `app-testing/captcha.ts`, `core/auth-core.ts`, `shared/test-helpers.ts` |
 
 </div>
 

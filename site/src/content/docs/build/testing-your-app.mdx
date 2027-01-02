@@ -1,0 +1,140 @@
+---
+title: Testing your app
+description: Sign users in from your own tests the way the app does, with fakes and memory stores in unit and integration tests, your real stores end to end, and a Playwright browser that starts signed in from a global setup.
+---
+
+import { Aside, Code, Steps } from '@astrojs/starlight/components';
+import GuideSummary from '../../../components/docs/GuideSummary.astro';
+import KitCode from '../../../components/docs/KitCode.astro';
+import authTs from '../../../../snippets/build/testing-your-app/auth.ts?raw';
+import authTestTs from '../../../../snippets/build/testing-your-app/auth.test.ts?raw';
+
+<GuideSummary>
+  <Fragment slot="build">
+    A test suite that makes its users and sessions through the same flows, hooks and stores as the
+    app: fakes and memory stores in unit and integration tests, your own stores end to end, and a
+    Playwright browser that starts signed in.
+  </Fragment>
+  <Fragment slot="needs">
+    An app that builds its auth in one function, as in [A Node server](/auth/build/node-server/),
+    and for the end-to-end tests the services your app runs on (Postgres and Redis in the kits).
+  </Fragment>
+  <Fragment slot="check">
+    `auth.test.ts` passes on memory stores, and the starter kits' suites pass on Postgres and Redis:
+    a browser opened from the storage state is signed in, and a test user's code passes the login
+    challenge.
+  </Fragment>
+</GuideSummary>
+
+`@noctcore/auth/testing` is the package's test kit: memory stores that pass the same conformance suite as the real adapters, fakes (`manualClock`, `plainHasher`, `recordingMailer`, `recordingAudit`), and the helpers an app's own suite signs in with. `testUser` makes an account through the real sign-up, `testSession` signs it in, `authenticatorCode` computes the code an authenticator app would show, `testCaptcha` passes one fixed token, and `testOidcProvider` is an OpenID Connect provider in memory. None of them adds a route to your app.
+
+None of it may reach production, and `createAuth` enforces that. In a process that loaded `@noctcore/auth/testing` it starts only when its config says `allowTestHelpers: true`, and under `NODE_ENV=production` it never starts with the entry point loaded, a test helper in the config, or the flag set. [Startup checks](/auth/reference/configuration/#startup-checks) lists the refusals, and [Design choices](/auth/learn/design-choices/#test-helpers) says why they are there.
+
+| Level | Runs on | Shows |
+| --- | --- | --- |
+| Unit | Memory stores and fakes | Your own code around the auth: what it sends and what it answers |
+| Integration | Memory stores, the real flows | A user made by the real sign-up, with a session your routes take |
+| End to end | Your real stores, the app as a server, a browser | The app as it is deployed: its pages, cookies and second factor |
+
+## Build it
+
+<Steps>
+
+1. ### One function that builds the auth
+
+   Build the auth in one place and take what it runs on as arguments. A test then builds the same auth, with the same hooks, attribute schema and plugins, on memory stores, and the end-to-end setup builds it on the app's own stores.
+
+   <Code code={authTs} lang="ts" title="auth.ts" />
+
+   - **The flag comes from the test.** Production never passes `allowTestHelpers`. A test process that builds an auth without it is refused with a message that names the flag.
+   - **The captcha and the providers are arguments too**, so a test passes `testCaptcha()` and the provider of `testOidcProvider()` where production passes `turnstile()` and `google()`.
+
+   <Aside type="caution" title="Never read allowTestHelpers from the environment">
+     Pass it in the code your tests run. Under `NODE_ENV=production` it is refused anyway, but a
+     server that never sets `NODE_ENV` and inherits a variable that turns it on would start with the
+     test helpers.
+   </Aside>
+
+2. ### Unit and integration tests on memory stores
+
+   One file with both levels, run with `node --test`. The auth is the app's own, built on memory stores, fakes, the test captcha and the test identity provider.
+
+   <Code code={authTestTs} lang="ts" title="auth.test.ts" />
+
+   - **Unit tests need only fakes.** `memoryStores(clock)`, `plainHasher()`, `recordingMailer()` and `manualClock()` need no service. The mailer keeps what the flows handed it in `sent`, and `await auth.flush()` waits for the mail sent off the response path.
+   - **`testUser` signs up through `auth.register`**, so the email rules, the password policy, the captcha (pass `captchaToken`), the limits and the hooks apply. `verified` signs in and redeems a verification link through `auth.verifyEmailLink`, the flow a click on the mailed link runs. `twoFactor` enrolls a TOTP factor through the plugin's own flows and returns `totpSecret` and `recoveryCodes`. Every session it made is signed out before it returns.
+   - **`testSession` mints the session through the core's issue path**, the one every sign-in uses: the epoch fence, the `sessionAttributes` hooks and your attribute schema, the `beforeSessionCreate` hooks (the two-factor plugin's enforcement among them), the disabled-account check, the session cap and the audit row. A hook that refuses makes it throw with the refusal.
+   - **`authenticatorCode(secret, at)`** is the code at `at`: pass the auth's clock in a test that moves time. `testUser` spends the previous 30-second step when it confirms the factor, so the current one is free for the sign-in.
+   - **The test identity provider answers from memory.** It serves discovery, a key set and a token endpoint; `approve(url)` plays the person who signs in and consents, and returns the callback URL. The plugin's own discovery, code exchange and ID token check run against it, and no request leaves the process. Give it the auth's clock (`now`), so the ID token's times agree with it.
+
+3. ### The global setup
+
+   End to end, the app runs as a server and the browser must start signed in. A Playwright global setup runs once in Playwright's own process, before the first test: it builds the same auth on the app's stores, makes the users, and writes a storage state. The server gains nothing: no route signs anyone in.
+
+   <KitCode kit="nextjs-prisma" file="e2e/global-setup.ts" />
+
+   - **The same stores and settings as the server.** The setup and the web server read one environment (`e2e/app-env.ts` in the kit): with another database, Redis key prefix or `secret`, the server does not find the session.
+   - **`storageState(origin)`** turns the cookies into the shape of a Playwright storage state, for the origin the browser opens. With `csrf` (the options your adapter takes), the CSRF cookie bound to the session is in it too.
+   - **What the specs need goes through the environment.** Playwright hands what the setup set on `process.env` to the tests.
+
+   <Aside type="caution" title="No sign-in route for tests">
+     Never add a route that signs a test user in, even behind a flag: it is a route an attacker can
+     call if the flag is ever on in production. The setup signs in from the test process, with an
+     auth of its own on the same stores.
+   </Aside>
+
+4. ### The Playwright config
+
+   <KitCode kit="nextjs-prisma" file="playwright.config.ts" region="global-setup" />
+
+   Playwright runs the file's default export once, before the first test.
+
+5. ### A spec that starts signed in
+
+   <KitCode kit="nextjs-prisma" file="e2e/test-helpers.spec.ts" />
+
+   - **`test.use({ storageState })`** opens every test of the block with the setup's cookies.
+   - **A second factor from the test user's key.** The second test signs in with the form and answers the challenge with `authenticatorCode(secret)`.
+
+</Steps>
+
+## Without a browser
+
+A suite that calls the app over HTTP (supertest, or `fetch` against a test server) sends what `testSession` answered: `cookieHeader` as the `Cookie` header and, on an unsafe request, `csrfToken` in the CSRF header. Pass `testSession` the same CSRF options your adapter takes (`secrets` and `allowedOrigins`), and the token is bound to the session as after a real sign-in. The Node kit runs it against Postgres and Redis:
+
+<KitCode kit="basic" file="tests/test-helpers.int.test.ts" region="send" />
+
+<KitCode kit="basic" file="tests/test-helpers.int.test.ts" region="signed-session" />
+
+## What each helper takes
+
+| Helper | Does | Throws when |
+| --- | --- | --- |
+| `testUser({ auth, email, password?, verified?, twoFactor?, captchaToken?, meta? })` | Signs up, then with `verified` confirms the address and with `twoFactor` enrolls a TOTP factor. Answers `id`, `email`, `password` (a random one unless given), `user`, `totpSecret` and `recoveryCodes`. | The address already has an account, a step is refused (the message names the code and the reason), or `twoFactor` is asked without the two-factor plugin. |
+| `testSession({ auth, userId, attributes?, secondFactor?, rememberMe?, csrf?, meta? })` | Issues a session. Answers `token`, `session`, `cookies`, `cookieHeader`, `csrfToken` (null without `csrf`), `enrollment` and `storageState(origin)`. | No user has the id, a hook or the attribute schema refuses the session, or `secondFactor` does not fit the user (below). |
+| `authenticatorCode(secret, at?)` | The TOTP code of a base32 secret at `at` (the system clock by default). | |
+| `testCaptcha({ token? })` | A captcha verifier that passes `token` (`TEST_CAPTCHA_TOKEN` by default) and refuses every other; `checks` lists each door and verdict, never the token. | The token given is empty or not a string. |
+| `testOidcProvider({ issuer?, clientId?, clientSecret?, seed?, user?, now? })` | A provider in memory: `provider({ redirectUri, id?, scopes? })` for `oauth({ providers })`, `approve(url, user?)`, `setUser(user)`, `handle(request)`, `fetch` and `jwks()`. The key comes from `seed`, so two processes with one seed agree. | An option is malformed: an issuer that is not `https`, a user without a `sub`, or a claim the protocol fixes (`iss`, `sub`, `aud`, `iat`, `exp`, `nonce`, `email`, `email_verified`). |
+
+`secondFactor` says where the session stands on the second factor:
+
+- **`'none'`** (the default) is a password sign-in, which the two-factor plugin refuses for a user with a confirmed factor.
+- **`'verified'`** is the sign-in a passed challenge issues, for a user with a confirmed factor (make one with `testUser({ twoFactor: true })`). No step-up is open on it.
+- **`'pending'`** is a `'none'` session whose user then started to enroll; `enrollment` holds the secret and the URI of the QR code. It needs the two-factor plugin.
+
+Each helper refuses to run under `NODE_ENV=production`, and `testUser` and `testSession` refuse an auth made without `allowTestHelpers: true`, or a copy of one that was.
+
+## Check it works
+
+`node --test auth.test.ts` runs the first two levels with no service. The end-to-end ones need Postgres and Redis: `npm run test:integration` in a copy of [`examples/basic`](https://github.com/noctcore/auth/tree/main/examples/basic) or [`examples/nextjs-prisma`](https://github.com/noctcore/auth/tree/main/examples/nextjs-prisma), with `DATABASE_URL` and `REDIS_URL` set.
+
+| Test | Passes when |
+| --- | --- |
+| `auth.test.ts`: the unit test | A sign-up hands the mailer one verification mail, to the address that signed up. |
+| `auth.test.ts`: the signed-in test user | The cookie value `testSession` answered validates as the user `testUser` made, with the address verified. |
+| `auth.test.ts`: the second factor | The password sign-in of a `twoFactor` user answers a challenge, and `authenticatorCode` passes it. |
+| `auth.test.ts`: the test captcha | Another token is refused with `captcha_failed`, and the fixed one signs up. |
+| `auth.test.ts`: the test identity provider | A sign-in through it ends with a session. |
+| `examples/basic/tests/test-helpers.int.test.ts` | On Postgres and Redis: the test user signs in with its password, the session's cookies reach `/api/me`, an unsafe route refuses the request without the CSRF token and takes it with it, a code passes the challenge, and a browser from the storage state is signed in. |
+| `examples/nextjs-prisma/e2e/test-helpers.spec.ts` | Against `next start`: the account page opens signed in from the setup's storage state and signs out, and the two-step user's code passes the challenge. |
+| [A244](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A244-test-helpers-in-a-production-process.test.ts) to [A247](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A247-a-test-provider-token-at-a-real-provider.test.ts) | The refusals in production and without the flag hold, the test captcha passes only its token, and a token the test provider signed fails at a real provider setup. |

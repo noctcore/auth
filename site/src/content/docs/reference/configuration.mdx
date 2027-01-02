@@ -580,6 +580,7 @@ Source: `plugins/device-code/options.ts`. Guide: [Device-code login](/auth/build
 
 `createAuth` throws an `AuthConfigError` when:
 
+- (checked before everything else) `allowTestHelpers` is not `true` or `false`; `@noctcore/auth/testing` is loaded in the process (its entry point, or one of its stores or fakes) or the config holds one of its test helpers (`testCaptcha()` as `captcha`, or an `oauth` plugin with the provider of `testOidcProvider()`), and `allowTestHelpers` is not `true`; or `NODE_ENV` is `production` (in any letter case, with or without whitespace around it) and the entry point is loaded, the config holds a test helper, or `allowTestHelpers` is `true`. See [Testing your app](/auth/build/testing-your-app/);
 - a store, `password.hasher` or `mailer` is missing, or `secret` is missing or neither a string nor bytes;
 - `password.breachCheck` is neither a breach checker (a function, such as `pwnedPasswords()`) nor `false`, or `captcha` is not a verifier with a `verify` function (a string such as `"false"` from the environment used to count as configured and throw on the first sign-up or login);
 - `password.policy.minLength` is below 8 or not a whole number, or `password.policy.maxLength` is not a whole number of at least `minLength`;
@@ -619,7 +620,7 @@ Source: `plugins/device-code/options.ts`. Guide: [Device-code login](/auth/build
 - a plugin requires `captcha` and none is configured;
 - `background.timeout` is zero, `background.maxPending` is not a whole number of at least 1, or `background.waitUntil` is not a function.
 
-Sources: `create-auth.ts`, `plugins/two-factor/index.ts`, `core/background.ts`, `flows/resolve-settings.ts`, `session/session-manager.ts`, `http/cookie.ts`, `shared/email.ts`, `shared/config-checks.ts`, `throttle/throttle.ts`, `throttle/rules.ts`, `core/plugins.ts`, `crypto/keys.ts`; for the plugins, their `options.ts`; for the factories, `password/argon2.ts`, `password/breach.ts` and `http/turnstile.ts`.
+Sources: `create-auth.ts`, `shared/test-helpers.ts`, `plugins/two-factor/index.ts`, `core/background.ts`, `flows/resolve-settings.ts`, `session/session-manager.ts`, `http/cookie.ts`, `shared/email.ts`, `shared/config-checks.ts`, `throttle/throttle.ts`, `throttle/rules.ts`, `core/plugins.ts`, `crypto/keys.ts`; for the plugins, their `options.ts`; for the factories, `password/argon2.ts`, `password/breach.ts` and `http/turnstile.ts`.
 
 A list option has to be a real list with no empty slot: a single string would be read character by character, and an empty slot (`[, '/x']`) is skipped by the checks that walk a list but read as `undefined` later. A boolean option has to be a real `true` or `false`, and a count a real number: a value read from the environment as the string `"false"`, or as `Number(undefined)` (`NaN`), is refused rather than read as on or as no limit. Convert it first, for example `process.env.REVEAL_EXISTING === 'true'`. Leaving a key out, or passing `undefined` or `null`, still gives its default, also for `password.policy.minLength` and `maxLength`.
 
