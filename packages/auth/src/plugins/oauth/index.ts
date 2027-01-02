@@ -71,6 +71,7 @@ import type { Context, Runtime } from './runtime';
 import { stateCookieName } from './state';
 import type { SecuringReason } from '../../core/hooks';
 import { definePlugin } from '../../core/plugins';
+import { markTestHelper, testHelperName } from '../../shared/test-helpers';
 import type { ExportedProviderAccount } from '../../ports/account-export';
 import type { StoredProviderAccount } from '../../ports/provider-accounts';
 import type { StoredSession } from '../../ports/stores';
@@ -218,7 +219,7 @@ export function oauth<A = Record<string, never>>(options: OAuthOptions) {
   const settings = resolveSettings(options);
   let runtime: Runtime | null = null;
 
-  return definePlugin({
+  const plugin = definePlugin({
     id: 'oauth',
     stores: {
       store: options.store,
@@ -271,4 +272,11 @@ export function oauth<A = Record<string, never>>(options: OAuthOptions) {
       };
     },
   });
+
+  // A provider from `@noctcore/auth/testing` (testOidcProvider) marks the
+  // plugin too, so `createAuth` sees it among the plugins and refuses it in
+  // production or without `allowTestHelpers: true`.
+  const helper = [...settings.providers.values()].map(testHelperName).find(Boolean);
+
+  return helper === undefined ? plugin : markTestHelper(plugin, helper);
 }

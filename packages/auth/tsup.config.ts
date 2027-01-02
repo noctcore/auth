@@ -20,7 +20,7 @@ export default defineConfig({
     cipher: 'src/cipher/aes-gcm.ts',
     // Verify-only readers of imported hashes: only apps that migrate carry them.
     'legacy-hashes': 'src/legacy-hashes/index.ts',
-    testing: 'src/testing/index.ts',
+    testing: 'src/testing-entry.ts',
     'two-factor': 'src/plugins/two-factor/index.ts',
     membership: 'src/plugins/membership/index.ts',
     invitations: 'src/plugins/invitations/index.ts',
