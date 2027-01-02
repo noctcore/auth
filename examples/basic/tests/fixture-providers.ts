@@ -1,12 +1,13 @@
 // Google, GitHub and Discord for the end-to-end test, served through the
 // `fetch` the app hands the plugin, so the test never calls a real provider.
-// Google is the local OpenID Connect fixture at Google's issuer. GitHub and
+// Google is the test identity provider from @noctcore/auth/testing at
+// Google's issuer, signing RS256 as Google does. GitHub and
 // Discord are plain OAuth 2 servers: a token endpoint that checks the code,
 // the redirect_uri, the PKCE verifier and the Basic client credentials, and
 // the user APIs the providers read, each answering only to the access token
 // it issued. `approve` stands in for the person consenting at the provider.
 import { createHash } from 'node:crypto';
-import { fixtureIdp } from './fixture-idp';
+import { testOidcProvider, type TestOidcUser } from '@noctcore/auth/testing';
 
 export const NAMED_CLIENT_ID = 'example-named-client';
 export const NAMED_CLIENT_SECRET = 'example-named-client-secret';
@@ -40,11 +41,14 @@ const ENDPOINTS = {
 
 /** `now` is ms since the epoch, the clock Google's ID tokens are stamped with. */
 export function fixtureProviders(now: () => number) {
-  const google = fixtureIdp(now, {
+  const google = testOidcProvider({
     issuer: 'https://accounts.google.com',
     clientId: NAMED_CLIENT_ID,
     clientSecret: NAMED_CLIENT_SECRET,
+    now,
   });
+
+  const googlePeople = new Map<string, TestOidcUser>();
 
   const people = { github: new Map<string, Person>(), discord: new Map<string, Person>() };
   const codes = new Map<string, Pending & { provider: 'github' | 'discord' }>();
@@ -128,7 +132,9 @@ export function fixtureProviders(now: () => number) {
 
   /** The person signs in at `provider` as `subject` and consents: the callback query. */
   function approve(provider: Named, authorizationUrl: string, subject: string): URLSearchParams {
-    if (provider === 'google') return google.approve(authorizationUrl, subject);
+    if (provider === 'google')
+      return google.approve(authorizationUrl, googlePeople.get(subject) ?? { sub: subject })
+        .searchParams;
 
     const url = new URL(authorizationUrl);
 
@@ -157,7 +163,8 @@ export function fixtureProviders(now: () => number) {
     approve,
     /** A person at `provider`; GitHub and Discord subjects are numeric ids. */
     person(provider: Named, subject: string, email: string, verified = true) {
-      if (provider === 'google') google.person(subject, email, verified);
+      if (provider === 'google')
+        googlePeople.set(subject, { sub: subject, email, emailVerified: verified });
       else people[provider].set(subject, { email, verified });
     },
   };
