@@ -21,7 +21,8 @@ export interface ExportDelivery {
  * POST /account/export { secondFactor? }, from the user's own session. A
  * session older than `session.freshAuthAge` answers `fresh_auth_required`:
  * ask for the password (`auth.reauthenticate`) and try again. An account
- * with a second factor needs a step-up in the session or a code.
+ * with a second factor needs a step-up in the session or a code. The owner's
+ * exports are rate limited (`rate_limited`, with `retryAfterSeconds`).
  */
 export async function exportOwnData(
   auth: AppAuth,
@@ -36,14 +37,16 @@ export async function exportOwnData(
     meta,
   });
 
-  if (!result.ok) return { status: 403, body: { code: result.code } };
+  if (!result.ok)
+    return { status: result.code === 'rate_limited' ? 429 : 403, body: { code: result.code } };
 
   return { status: 200, body: await delivery.put(session.userId, result.value) };
 }
 
 /**
  * Support answers an access request for a user. An admin call: run your own
- * admin check before it, and name the agent for the audit row.
+ * admin check before it, throttle the route (the call has no rate limit),
+ * and name the agent for the audit row.
  */
 export async function exportForSupport(
   auth: AppAuth,

@@ -170,12 +170,19 @@ A person can ask for the data an app holds about them. The auth part comes from 
 
 | Call | Who | Answers |
 | --- | --- | --- |
-| `accounts.exportData({ userId, actor?, meta? })` | Support, answering a request. An admin call: it trusts its caller, so run your own admin check first. | `{ result: 'exported', data }`, or `{ result: 'missing' }` when there is no such live user. |
-| `accounts.exportOwnData({ session, secondFactor?, meta })` | The owner, from their session. | `{ ok: true, value }`. Refusals: `fresh_auth_required`, `session_expired`, `action_required`, `second_factor_required`, `invalid_second_factor`, `forbidden` (a user or session that cannot be frozen for the hooks), or your `beforeSensitiveAction` hook's code. |
+| `accounts.exportData({ userId, actor?, meta? })` | Support, answering a request. An admin call: it trusts its caller, so run your own admin check first, and it has no rate limit, so throttle the support route yourself. | `{ result: 'exported', data }`, or `{ result: 'missing' }` when there is no such live user. |
+| `accounts.exportOwnData({ session, secondFactor?, meta })` | The owner, from their session. | `{ ok: true, value }`. Refusals: `fresh_auth_required`, `session_expired`, `action_required`, `two_factor_enrollment_required`, `second_factor_required`, `invalid_second_factor`, `rate_limited`, `forbidden` (a user or session that cannot be frozen for the hooks), or your `beforeSensitiveAction` hook's code. |
 
 `userId` and `actor` take the same text as in `accounts.delete`; anything else throws `AuthConfigError`.
 
-**The owner proves they are there.** `exportOwnData` asks what `requestDeletion` asks: a live session, signed in or re-entered within `session.freshAuthAge`, of an account that owes no action, then the `beforeSensitiveAction` hooks with action `account_export` (with the two-factor plugin, a step-up in the session or a code in `secondFactor`) ([attack A243](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A243-exporting-an-account-without-fresh-proof.test.ts), [attack A237](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A237-acting-through-another-door-with-a-session-that-owes-an-action.test.ts)). A session object naming another user, or nobody, gets the refusal a signed-out session gets. A live session whose user row is gone (a store without the disabled state, a row removed by hand) gets the document of an empty account: every key, nothing in them ([attack A242](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A242-learning-whether-an-account-exists-from-an-export.test.ts)).
+| Key | Default | Does |
+| --- | --- | --- |
+| `accounts.export.auditRequestMeta` | `'none'` | What the audit section keeps of each row's request: `'none'` its type and time only, `'all'` its IP address and user agent too (below). |
+| `throttle.doors['account-export']` | 3 per hour | Per user: the owner's exports, spent once every check passed. |
+
+**The owner proves they are there.** `exportOwnData` asks what `requestDeletion` asks: a live session, signed in or re-entered within `session.freshAuthAge`, of an account that owes no action, then the `beforeSensitiveAction` hooks with action `account_export` (with the two-factor plugin, a step-up in the session or a code in `secondFactor`). A session the two-factor enforcement confines to enrolling a factor is refused with `two_factor_enrollment_required`, as the flows that mint a credential refuse it: the account has no factor yet, so its password alone would pass those hooks ([attack A243](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A243-exporting-an-account-without-fresh-proof.test.ts), [attack A237](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A237-acting-through-another-door-with-a-session-that-owes-an-action.test.ts)). A session object naming another user, or nobody, gets the refusal a signed-out session gets. A live session whose user row is gone (a store without the disabled state, a row removed by hand) gets the document of an empty account: every key, nothing in them ([attack A242](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A242-learning-whether-an-account-exists-from-an-export.test.ts)).
+
+**The owner's exports are rate limited.** Once every check passed, `exportOwnData` spends the per-user `account-export` door (3 per hour by default), so one session cannot make the stores walk over and over: each export reads every store, the Redis invitation store with `SCAN`. A caller without the proofs spends nothing. Support's `exportData` has no limit of its own: throttle your support route.
 
 **Deliver it as a file.** Put the document in private storage and answer a signed link that expires within minutes. Never send it inline on a page: another script on the page could read it.
 
@@ -194,11 +201,13 @@ A person can ask for the data an app holds about them. The auth part comes from 
 | `apiKeys` | Each key: its public prefix (the part before the secret), name, creation, expiry and last use. | The secret and its hash, and the scopes. |
 | `memberships` | Each scope and role. | |
 | `invitations` | The invitations the account sent (scope, address, dates) and those to its address (scope, inviter, dates). | The token, its hash and the payload. |
-| `audit` | The account's audit rows, newest first: type, time, IP and user agent. At most 10 000: an account with more gets the newest, and `complete` false. | Each row's reason and data. |
+| `audit` | The account's audit rows, newest first: type and time, and with `accounts.export.auditRequestMeta: 'all'` the IP address and user agent (null otherwise). At most 10 000: an account with more gets the newest, and `complete` false. | Each row's reason and data, and by default its IP address and user agent. |
 
 A plugin's section is `null` when the plugin is not installed, and `audit` is `null` when the audit sink cannot read rows back. Dates are milliseconds since the epoch.
 
-**Secrets stay out by construction.** The core copies each section field by field from the names the type declares, whatever a store, a plugin or your own `accountExport` hook hands over, and a test walks both the type and the export of an account with every feature enrolled against a deny list of secret names and value shapes ([attack A241](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A241-reading-a-secret-from-an-account-export.test.ts)).
+**The addresses on audit rows are not all the user's.** A row is filed under the account it is about, not under whoever made the request: a support export and an admin listing the user's sessions carry your support agent's IP address and user agent, and a failed sign-in or a sign-up naming the address carries the attacker's. So by default the export leaves every row's IP address and user agent out. Set `accounts.export.auditRequestMeta: 'all'` only if handing those addresses to the user is what you want, or filter the rows in your sink's `forUser` first.
+
+**Secrets stay out by construction.** The core copies each section field by field from the names the type declares, whatever a store, a plugin or your own `accountExport` hook hands over, so no other field reaches the document. What a hook puts in a declared text field (an API key's `name`, a provider `subject`) reaches it as it is: the shipped plugins put no secret there, and your own hook must not either. A test walks both the type and the export of an account with every feature enrolled against a deny list of secret names and value shapes ([attack A241](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A241-reading-a-secret-from-an-account-export.test.ts)).
 
 ### The stores it reads
 
@@ -210,8 +219,8 @@ The audit section needs `forUser({ userId, limit, cursor? })` on your `AuditSink
 
 | Event | Written | Carries |
 | --- | --- | --- |
-| `account.exported` | An export answered, except the empty document a session whose user row is gone gets: that one names no account the store holds, and a row under an erased id would undo a pseudonymised trail. | `userId`, `data.via` (`self` or `support`), `data.actor` when support named one |
-| `account.export_refused` | The owner's export refused. | `userId` when known, the refusal's reason |
+| `account.exported` | An export answered, except the empty document a session whose user row is gone gets, and an export during which an erasure of the account got under way or took its row: a row under an erased id would undo a pseudonymised trail. | `userId`, `data.via` (`self` or `support`), `data.actor` when support named one |
+| `account.export_refused` | The owner's export refused (a spent `account-export` door writes `rate_limit.exceeded` instead). | `userId` when known, the refusal's reason |
 
 ## Plugins of your own
 
