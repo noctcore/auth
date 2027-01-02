@@ -257,6 +257,7 @@ describe('a store without the pending actions', () => {
   }
 
   const config = (stores: ReturnType<typeof memoryStores>, password = {}) => ({
+    allowTestHelpers: true,
     stores,
     secret: SECRET,
     password: { hasher: plainHasher(), breachCheck: false as const, ...password },

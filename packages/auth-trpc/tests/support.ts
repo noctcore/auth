@@ -71,6 +71,7 @@ export function makeAuth(
   const mailer = recordingMailer();
 
   const auth = createAuth({
+    allowTestHelpers: true,
     stores,
     clock,
     password: { hasher: plainHasher(), breachCheck: false },

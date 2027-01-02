@@ -240,6 +240,7 @@ describe('A204: overwriting auth cookies or injecting Set-Cookie attributes thro
     const stores = memoryStores(clock);
 
     const auth = createAuth({
+      allowTestHelpers: true,
       stores,
       clock,
       password: { hasher: plainHasher(), breachCheck: false },

@@ -12,7 +12,7 @@ import type {
   UnlinkResult,
 } from '../../ports/provider-accounts';
 import { NOT_FOR_PRODUCTION } from '../../ports/production';
-import { IN_MEMORY } from './in-memory';
+import { inMemory } from './in-memory';
 
 const key = (provider: string, subject: string) => JSON.stringify([provider, subject]);
 
@@ -23,7 +23,7 @@ const holds = (account: StoredProviderAccount, tokens: StoredProviderTokens) =>
   account.accessTokenExpiresAt === tokens.accessTokenExpiresAt;
 
 export class MemoryProviderAccountStore implements ProviderAccountStore {
-  readonly [NOT_FOR_PRODUCTION] = IN_MEMORY;
+  readonly [NOT_FOR_PRODUCTION] = inMemory();
 
   /** [provider, subject] -> account */
   private readonly accounts = new Map<string, StoredProviderAccount>();

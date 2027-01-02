@@ -619,6 +619,7 @@ describe('configuration', () => {
     const plugin = twoFactor({ store, cipher, issuer: 'Acme' });
 
     const config = {
+      allowTestHelpers: true,
       stores: memoryStores(),
       password: { hasher: plainHasher() },
       secret: SECRET,
@@ -638,6 +639,7 @@ describe('configuration', () => {
     const sessions = Object.assign(stores.sessions, { epochTtlMs: epoch });
 
     const config = (trustedDevices: { ttl: Duration } | false) => ({
+      allowTestHelpers: true,
       stores: { ...stores, sessions },
       password: { hasher: plainHasher() },
       secret: SECRET,

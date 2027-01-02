@@ -1,7 +1,15 @@
 /**
- * @noctcore/auth/testing: the conformance suite every store adapter must pass,
- * in-memory stores that pass it, and fakes for unit tests.
+ * The test kit: the conformance suite every store adapter must pass,
+ * in-memory stores that pass it, and fakes for unit tests. Published with the
+ * helpers of src/app-testing as `@noctcore/auth/testing` (src/testing-entry.ts).
+ * Never for production: loading it is recorded, and `createAuth` then refuses
+ * to start without `allowTestHelpers: true`, and refuses under `NODE_ENV`
+ * production (shared/test-helpers.ts).
  */
+import { markTestHelpersLoaded } from '../shared/test-helpers';
+
+markTestHelpersLoaded();
+
 export { apiKeyStoreConformance } from './conformance/api-key-store';
 export { auditSinkConformance } from './conformance/audit-sink';
 export { counterStoreConformance } from './conformance/counter-store';

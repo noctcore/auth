@@ -863,6 +863,7 @@ describe('invitations accept', () => {
     });
 
     const rotated = createAuth({
+      allowTestHelpers: true,
       stores: t.stores,
       password: { hasher: plainHasher(), breachCheck: false },
       secret: 'a-rotated-secret-that-is-also-32-bytes-or-more',
@@ -956,6 +957,7 @@ describe('invitations accept', () => {
     );
 
     const rotated = createAuth({
+      allowTestHelpers: true,
       stores: t.stores,
       password: { hasher: plainHasher(), breachCheck: false },
       secret: 'a-rotated-secret-that-is-also-32-bytes-or-more',

@@ -755,6 +755,7 @@ describe('device code: secret rotation', () => {
 describe('device code: configuration', () => {
   const plugins = (options: DeviceCodeOptions, ahead: readonly object[] = []) =>
     createAuth({
+      allowTestHelpers: true,
       stores: memoryStores(),
       password: { hasher: plainHasher(), breachCheck: false },
       secret: 'test-secret-that-is-at-least-32-bytes-long',
@@ -871,6 +872,7 @@ describe('device code: configuration', () => {
     const plugin = deviceCode(base());
 
     const config = {
+      allowTestHelpers: true,
       stores: memoryStores(),
       password: { hasher: plainHasher(), breachCheck: false },
       secret: 'test-secret-that-is-at-least-32-bytes-long',

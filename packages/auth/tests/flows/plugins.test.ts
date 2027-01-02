@@ -70,6 +70,7 @@ describe('plugins', () => {
     const clock = manualClock();
 
     const auth = createAuth({
+      allowTestHelpers: true,
       stores: memoryStores(clock),
       password: { hasher: plainHasher() },
       secret: SECRET,
@@ -164,6 +165,7 @@ describe('plugins', () => {
 
 describe('createAuth configuration', () => {
   const base = () => ({
+    allowTestHelpers: true,
     stores: memoryStores(),
     password: { hasher: plainHasher() },
     mailer: recordingMailer(),

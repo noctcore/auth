@@ -110,6 +110,7 @@ describe.skipIf(!url)('prisma stores on postgres', () => {
   describe('oauth sign-ins with a token table that has a foreign key to the users', () => {
     const app = (separate: boolean) =>
       createAuth({
+        allowTestHelpers: true,
         stores: { ...memoryStores(), tokens: new PrismaTokenStore(prisma.authTokenOfUser) },
         secret: 'an-integration-test-secret-of-32-bytes',
         password: { hasher: plainHasher(), breachCheck: false },
@@ -522,6 +523,7 @@ describe.skipIf(!url)('prisma stores on postgres', () => {
       const jobs: PasswordResetJob[] = [];
 
       const auth = createAuth({
+        allowTestHelpers: true,
         stores: {
           users: options.store ?? users,
           tokens: new PrismaTokenStore(prisma.authToken),

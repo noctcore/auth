@@ -420,6 +420,7 @@ describe('through createAuth', () => {
     const r = recorder();
 
     const auth = createAuth({
+      allowTestHelpers: true,
       stores: memoryStores(),
       password: { hasher: plainHasher(), breachCheck: false },
       secret: 'test-secret-that-is-at-least-32-bytes-long',

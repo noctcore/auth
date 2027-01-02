@@ -202,6 +202,7 @@ describe('createAuthContext boot checks', () => {
     const clock = manualClock();
 
     const auth = createAuth({
+      allowTestHelpers: true,
       stores: memoryStores(clock),
       clock,
       password: { hasher: plainHasher(), breachCheck: false },
@@ -866,6 +867,7 @@ async function racingInstances() {
 
   const instance = () =>
     createAuth({
+      allowTestHelpers: true,
       stores: { ...stores, sessions: adoptLegacySessions(slow, { take, maxTtl: '30d', clock }) },
       clock,
       password: { hasher: plainHasher(), breachCheck: false },

@@ -4,7 +4,8 @@
 // boots; `true` or an accept list refuses a production start on an
 // error-level finding not accepted by id; `false` skips it. The test auth
 // runs on the in-memory stores, the recording mailer and the plain hasher,
-// which the check reports.
+// which the check reports. It is made before NODE_ENV is set to production:
+// made after, createAuth refuses it, as the testing entry point is loaded.
 import { AuthConfigError, type ProductionCheckId } from '@noctcore/auth';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createNextAuth, type NextAuthOptions } from '../src';
@@ -56,9 +57,9 @@ describe('the production check at boot', () => {
   });
 
   it('logs the findings in production by default, and boots', () => {
-    vi.stubEnv('NODE_ENV', 'production');
-
     const { auth } = makeAuth();
+
+    vi.stubEnv('NODE_ENV', 'production');
     const error = vi.spyOn(auth.context.logger, 'error');
 
     expect(() => boot(auth, {})).not.toThrow();
@@ -70,9 +71,9 @@ describe('the production check at boot', () => {
   });
 
   it('refuses a production start with true, naming each finding', () => {
-    vi.stubEnv('NODE_ENV', 'production');
-
     const { auth } = makeAuth();
+
+    vi.stubEnv('NODE_ENV', 'production');
     const start = () => boot(auth, { productionCheck: true });
 
     expect(start).toThrow(AuthConfigError);
@@ -81,18 +82,18 @@ describe('the production check at boot', () => {
   });
 
   it('boots in production when every error-level finding is accepted by id', () => {
+    const { auth } = makeAuth();
+
     vi.stubEnv('NODE_ENV', 'production');
 
-    expect(() =>
-      boot(makeAuth().auth, { productionCheck: { accept: TEST_AUTH_ERRORS } }),
-    ).not.toThrow();
+    expect(() => boot(auth, { productionCheck: { accept: TEST_AUTH_ERRORS } })).not.toThrow();
   });
 
   it('passes its own CSRF settings to the check', () => {
-    vi.stubEnv('NODE_ENV', 'production');
-
-    const accept = { productionCheck: { accept: TEST_AUTH_ERRORS } };
     const { auth } = makeAuth();
+    const accept = { productionCheck: { accept: TEST_AUTH_ERRORS } };
+
+    vi.stubEnv('NODE_ENV', 'production');
 
     expect(() => boot(auth, { ...accept, csrf: [AUTH_SECRET, ['https://app.example']] })).toThrow(
       /- secret-distinct: /u,
@@ -104,9 +105,9 @@ describe('the production check at boot', () => {
   });
 
   it('skips the check with false, and refuses a setting it cannot read anywhere', () => {
-    vi.stubEnv('NODE_ENV', 'production');
-
     const { auth } = makeAuth();
+
+    vi.stubEnv('NODE_ENV', 'production');
 
     expect(() => boot(auth, { productionCheck: false })).not.toThrow();
 

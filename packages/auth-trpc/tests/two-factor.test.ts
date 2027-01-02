@@ -82,6 +82,7 @@ function makeTwoFactorAuth(secure: boolean) {
   const clock = manualClock();
 
   const auth = createAuth({
+    allowTestHelpers: true,
     stores: memoryStores(clock),
     clock,
     password: { hasher: plainHasher(), breachCheck: false },

@@ -15,6 +15,7 @@ function restarted(t: ReturnType<typeof twoFactorApp>, secret: string, previousS
   const plugin = twoFactor({ store: t.store, cipher: t.cipher, issuer: 'Acme' });
 
   const auth = createAuth({
+    allowTestHelpers: true,
     stores: t.stores,
     password: { hasher: plainHasher(), breachCheck: false },
     secret,

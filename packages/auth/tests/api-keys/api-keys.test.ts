@@ -61,6 +61,7 @@ describe('api keys: startup checks', () => {
     const t = apiKeyApp();
 
     const config = {
+      allowTestHelpers: true,
       stores: t.stores,
       password: { hasher: { hash: async () => 'h', verify: async () => false } },
       secret: 'test-secret-that-is-at-least-32-bytes-long',

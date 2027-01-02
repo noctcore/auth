@@ -70,6 +70,7 @@ describe('A087: reading a session store key through the session list', () => {
 
     // A second server: its own createAuth over the same stores and secret.
     const peer = createAuth({
+      allowTestHelpers: true,
       stores: t.stores,
       password: { hasher: plainHasher(), breachCheck: false },
       secret: SECRET,

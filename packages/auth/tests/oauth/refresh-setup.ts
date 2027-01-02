@@ -114,6 +114,7 @@ export async function refreshApp(options: OAuthAppOptions = {}) {
    */
   function otherProcess(plugin: Partial<OAuthOptions> = {}, logger?: Config['logger']) {
     const other = createAuth({
+      allowTestHelpers: true,
       stores: app.stores,
       password: { hasher: plainHasher(), breachCheck: false },
       secret: SECRET,

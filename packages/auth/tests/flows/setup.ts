@@ -51,6 +51,7 @@ export function setup(overrides: Overrides = {}) {
     mailer,
     audit,
     clock,
+    allowTestHelpers: true,
     ...overrides,
   } as AuthConfig<AuthUser, Record<string, never>, readonly AuthPlugin[]>);
 

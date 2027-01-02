@@ -78,6 +78,7 @@ function setup() {
   const clock = manualClock();
 
   const auth = createAuth({
+    allowTestHelpers: true,
     stores: memoryStores(clock),
     clock,
     password: { hasher: plainHasher(), breachCheck: false },
