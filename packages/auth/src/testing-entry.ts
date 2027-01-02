@@ -23,6 +23,7 @@ export {
 } from './app-testing/captcha';
 export {
   testOidcProvider,
+  type TestOidcAlgorithm,
   type TestOidcProvider,
   type TestOidcProviderInput,
   type TestOidcProviderOptions,

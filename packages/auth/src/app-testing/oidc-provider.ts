@@ -3,25 +3,33 @@
  * tests of "Sign in with ...": discovery, a key set, an authorization
  * endpoint that signs the configured person in and consents at once, and a
  * token endpoint that checks the code, the `redirect_uri`, the PKCE verifier
- * and the client, then answers with an ES256 ID token.
+ * and the client, then answers with an ID token: RS256 by default, the one
+ * algorithm `oidc()` accepts unless told otherwise, or ES256 with
+ * `algorithm: 'ES256'`.
  *
  * - It answers `Request`s (`handle`, `fetch`) and never opens a socket. Its
  *   `provider()` is the plugin's generic `oidc()` over a client of its own
  *   whose `fetch` is `handle`, so the discovery, the code exchange and the ID
  *   token check are the real ones, and no request leaves the process.
+ * - It also answers through its `fetch` alone, for an app that builds its
+ *   provider with `oidc()` from an issuer, a client and a `fetch`: the
+ *   discovery document names this provider's endpoints and the algorithm it
+ *   signs with.
  * - The authorization endpoint is `approve`: given the authorization URL the
  *   app sent the browser to, it checks the request and returns the callback
  *   URL the provider would send the browser back to. A browser test answers
  *   the request to `/authorize` with a redirect there (a Playwright route),
  *   a test without a browser calls the app's callback with it.
- * - The signing key comes from `seed`, so two processes with the same seed
- *   agree: the app's server exchanges a code that a Playwright route (in the
- *   test process) answered the browser's authorization request with. A code
- *   carries what the token endpoint checks, under an HMAC from the seed; it
- *   is good for one minute, and the process that redeems it spends it.
- * - The key is public (anyone can derive it from the seed), so a token it
- *   signs proves nothing to a real provider setup: there the key set is the
- *   real provider's, and the signature fails.
+ * - The code exchange runs in the auth the test process builds, with
+ *   `allowTestHelpers: true` (an app started in the test process, as the
+ *   starter kits' suites do): a server started on its own would have to read
+ *   the flag from its environment, and under production it refuses the
+ *   provider. A code carries what the token endpoint checks, under an HMAC
+ *   from the seed; it is good for one minute, and the provider spends it.
+ * - The keys are public: the RS256 key is a fixed RSA key published in
+ *   test-rsa-key.ts, the ES256 key comes from `seed`. So a token it signs
+ *   proves nothing to a real provider setup: there the key set is the real
+ *   provider's, and the signature fails.
  * - It is a test helper (shared/test-helpers.ts): made under `NODE_ENV`
  *   production it throws, as does each of its requests and its provider's
  *   calls once `NODE_ENV` says production; `createAuth` refuses a config whose
@@ -47,6 +55,7 @@ import type { OAuthProvider, ProviderContext } from '../plugins/oauth/provider';
 import { codeChallenge } from '../plugins/oauth/token';
 import { systemClock } from '../ports/clock';
 import { AuthConfigError } from '../shared/errors';
+import { TEST_OIDC_RSA_KEY } from './test-rsa-key';
 
 const HELPER = 'testOidcProvider';
 
@@ -66,6 +75,9 @@ export interface TestOidcUser {
   readonly claims?: Readonly<Record<string, unknown>>;
 }
 
+/** The ID token signatures the test provider can make. */
+export type TestOidcAlgorithm = 'RS256' | 'ES256';
+
 export interface TestOidcProviderOptions {
   /** An https URL. Default `https://oidc.test`. */
   readonly issuer?: string;
@@ -73,7 +85,14 @@ export interface TestOidcProviderOptions {
   readonly clientId?: string;
   /** Default `test-client-secret`; null for a public client (PKCE alone). */
   readonly clientSecret?: string | null;
-  /** Derives the signing key and the code key: the same seed, the same keys. Default `noctcore-test-oidc`. */
+  /**
+   * How the ID token is signed. Default `RS256`, with the fixed test RSA key,
+   * which an app's unchanged `oidc()` accepts; `ES256` with the P-256 key
+   * `seed` derives, for a setup that allows ES256 (`algorithms` of `oidc()`).
+   * The discovery document names the one in use.
+   */
+  readonly algorithm?: TestOidcAlgorithm;
+  /** Derives the code key, and the ES256 signing key: the same seed, the same keys. Default `noctcore-test-oidc`. */
   readonly seed?: string;
   /** Who signs in until `setUser` says otherwise. Default `{ sub: 'test-user', email: 'test-user@example.test' }`. */
   readonly user?: TestOidcUser;
@@ -130,7 +149,7 @@ interface CodeClaims {
 
 interface SigningKey {
   readonly privateKey: CryptoKey;
-  readonly jwk: Jwk & { readonly kid: string };
+  readonly jwk: Jwk & { readonly kid: string; readonly alg: TestOidcAlgorithm };
 }
 
 const encoder = new TextEncoder();
@@ -155,6 +174,40 @@ function scalarOf(seed: string): Uint8Array {
 }
 
 /**
+ * The RFC 7638 thumbprint of a public key: SHA-256 of its required members,
+ * in lexicographic order, as JSON with no whitespace, base64url.
+ */
+export function jwkThumbprint(members: Readonly<Record<string, string>>): string {
+  const json = `{${Object.keys(members)
+    .sort()
+    .map((name) => `${JSON.stringify(name)}:${JSON.stringify(members[name])}`)
+    .join(',')}}`;
+
+  return encodeBase64urlNoPadding(sha256(encoder.encode(json)));
+}
+
+/**
+ * The fixed RSA key (test-rsa-key.ts), with its public JWK and a `kid` that
+ * is the key's RFC 7638 thumbprint. Not a secret: tests may sign with it.
+ */
+export async function testOidcRsaKey(): Promise<SigningKey> {
+  const { kty, n, e } = TEST_OIDC_RSA_KEY;
+
+  const privateKey = await crypto.subtle.importKey(
+    'jwk',
+    { ...TEST_OIDC_RSA_KEY },
+    { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  );
+
+  return {
+    privateKey,
+    jwk: { kty, n, e, kid: jwkThumbprint({ e, kty, n }), use: 'sig', alg: 'RS256' },
+  };
+}
+
+/**
  * The ES256 key `seed` derives, with its public JWK and a `kid` that is the
  * key's RFC 7638 thumbprint. Not a secret: tests may sign with it.
  */
@@ -169,9 +222,10 @@ export async function testOidcKey(seed: string): Promise<SigningKey> {
     ['sign'],
   );
 
-  const { x, y } = await crypto.subtle.exportKey('jwk', privateKey);
-  const thumbprint = `{"crv":"P-256","kty":"EC","x":"${String(x)}","y":"${String(y)}"}`;
-  const kid = encodeBase64urlNoPadding(sha256(encoder.encode(thumbprint)));
+  const exported = await crypto.subtle.exportKey('jwk', privateKey);
+  const x = String(exported.x);
+  const y = String(exported.y);
+  const kid = jwkThumbprint({ crv: 'P-256', kty: 'EC', x, y });
 
   return {
     privateKey,
@@ -181,16 +235,26 @@ export async function testOidcKey(seed: string): Promise<SigningKey> {
 
 const segment = (value: unknown) => encodeBase64urlNoPadding(encoder.encode(JSON.stringify(value)));
 
-/** Signs `claims` as an ES256 JWT with `key`. */
+/** The WebCrypto parameters that sign with each algorithm's key. */
+const SIGN_AS: Record<TestOidcAlgorithm, AlgorithmIdentifier | EcdsaParams> = {
+  RS256: { name: 'RSASSA-PKCS1-v1_5' },
+  ES256: { name: 'ECDSA', hash: 'SHA-256' },
+};
+
+/**
+ * Signs `claims` as a JWT with `key`, by the key's algorithm. The header
+ * defaults to the key's `alg` and `kid`; a test that forges one may name
+ * others, and the signature is still the key's.
+ */
 export async function signTestIdToken(
   key: SigningKey,
   claims: Readonly<Record<string, unknown>>,
-  header: Readonly<Record<string, unknown>> = { alg: 'ES256', kid: key.jwk.kid, typ: 'JWT' },
+  header: Readonly<Record<string, unknown>> = { alg: key.jwk.alg, kid: key.jwk.kid, typ: 'JWT' },
 ): Promise<string> {
   const data = `${segment(header)}.${segment(claims)}`;
 
   const signature = await crypto.subtle.sign(
-    { name: 'ECDSA', hash: 'SHA-256' },
+    SIGN_AS[key.jwk.alg],
     key.privateKey,
     encoder.encode(data),
   );
@@ -231,6 +295,7 @@ function checkOptions(options: TestOidcProviderOptions) {
     options.clientSecret === undefined ? 'test-client-secret' : options.clientSecret;
 
   const seed: unknown = options.seed ?? 'noctcore-test-oidc';
+  const algorithm: unknown = options.algorithm ?? 'RS256';
 
   if (typeof issuer !== 'string' || !URL.canParse(issuer) || new URL(issuer).protocol !== 'https:')
     throw new AuthConfigError(`${HELPER}: issuer must be an https URL`);
@@ -244,6 +309,11 @@ function checkOptions(options: TestOidcProviderOptions) {
   if (typeof seed !== 'string' || seed.length === 0)
     throw new AuthConfigError(`${HELPER}: seed must be a non-empty string`);
 
+  if (algorithm !== 'RS256' && algorithm !== 'ES256')
+    throw new AuthConfigError(`${HELPER}: algorithm must be RS256 or ES256`);
+
+  const signWith: TestOidcAlgorithm = algorithm;
+
   if (options.now !== undefined && typeof options.now !== 'function')
     throw new AuthConfigError(`${HELPER}: now must be a function`);
 
@@ -252,6 +322,7 @@ function checkOptions(options: TestOidcProviderOptions) {
     clientId,
     clientSecret,
     seed,
+    algorithm: signWith,
     user: checkUser(
       'user',
       options.user === undefined
@@ -275,7 +346,7 @@ export function testOidcProvider(options: TestOidcProviderOptions = {}): TestOid
   assertHelperRuns(HELPER);
 
   const settings = checkOptions(options);
-  const { issuer, clientId, clientSecret, now } = settings;
+  const { issuer, clientId, clientSecret, algorithm, now } = settings;
   const codeKey = sha256(encoder.encode(`code:${settings.seed}`));
 
   const endpoints = {
@@ -290,7 +361,8 @@ export function testOidcProvider(options: TestOidcProviderOptions = {}): TestOid
   /** Codes this process redeemed, to when they expire: each is good once. */
   const spent = new Map<string, number>();
 
-  const signingKey = () => (key ??= testOidcKey(settings.seed));
+  const signingKey = () =>
+    (key ??= algorithm === 'RS256' ? testOidcRsaKey() : testOidcKey(settings.seed));
 
   function sealCode(claims: CodeClaims): string {
     const payload = segment(claims);
@@ -421,7 +493,7 @@ export function testOidcProvider(options: TestOidcProviderOptions = {}): TestOid
     response_types_supported: ['code'],
     grant_types_supported: ['authorization_code'],
     subject_types_supported: ['public'],
-    id_token_signing_alg_values_supported: ['ES256'],
+    id_token_signing_alg_values_supported: [algorithm],
     code_challenge_methods_supported: ['S256'],
     token_endpoint_auth_methods_supported: [clientSecret === null ? 'none' : 'client_secret_basic'],
     scopes_supported: ['openid', 'email'],
@@ -459,7 +531,7 @@ export function testOidcProvider(options: TestOidcProviderOptions = {}): TestOid
       clientSecret,
       redirectUri: input.redirectUri,
       ...(input.scopes === undefined ? {} : { scopes: input.scopes }),
-      algorithms: ['ES256'],
+      algorithms: [algorithm],
     });
 
     const wrapped: OAuthProvider = {

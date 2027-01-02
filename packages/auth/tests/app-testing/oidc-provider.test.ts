@@ -1,12 +1,14 @@
+import { createHash, createPublicKey } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { AuthConfigError } from '../../src';
-import { oauth } from '../../src/plugins/oauth';
+import { oauth, oidc, type OAuthFlows } from '../../src/plugins/oauth';
 import { unverifiedClaims } from '../../src/plugins/oauth/jwt';
 import { codeChallenge } from '../../src/plugins/oauth/token';
 import { MemoryProviderAccountStore } from '../../src/testing';
 import { testCaptcha, testOidcProvider, type TestOidcProvider } from '../../src/testing-entry';
 import { testHelperName } from '../../src/shared/test-helpers';
+import { TEST_OIDC_RSA_KEY } from '../../src/app-testing/test-rsa-key';
 import { meta, setup } from '../flows/setup';
 
 afterEach(() => {
@@ -84,7 +86,7 @@ describe('testOidcProvider', () => {
       authorization_endpoint: 'https://oidc.test/authorize',
       token_endpoint: 'https://oidc.test/token',
       jwks_uri: 'https://oidc.test/jwks',
-      id_token_signing_alg_values_supported: ['ES256'],
+      id_token_signing_alg_values_supported: ['RS256'],
       code_challenge_methods_supported: ['S256'],
       token_endpoint_auth_methods_supported: ['client_secret_basic'],
       authorization_response_iss_parameter_supported: true,
@@ -103,14 +105,54 @@ describe('testOidcProvider', () => {
       expect((await idp.fetch(`${idp.issuer}${path}`, { method })).status).toBe(404);
   });
 
-  it('derives its key from the seed: the same seed the same key set, another seed another', async () => {
+  it('signs RS256 by default with the fixed RSA-2048 key, whatever the seed, under its RFC 7638 thumbprint', async () => {
     const one = await testOidcProvider().jwks();
-    const same = await testOidcProvider({ seed: 'noctcore-test-oidc' }).jwks();
     const other = await testOidcProvider({ seed: 'another seed' }).jwks();
+    const [key] = one.keys;
+
+    expect(other).toEqual(one);
+    expect(one.keys).toHaveLength(1);
+
+    expect(key).toEqual({
+      kty: 'RSA',
+      n: TEST_OIDC_RSA_KEY.n,
+      e: 'AQAB',
+      kid: createHash('sha256')
+        .update(`{"e":"${TEST_OIDC_RSA_KEY.e}","kty":"RSA","n":"${TEST_OIDC_RSA_KEY.n}"}`)
+        .digest('base64url'),
+      use: 'sig',
+      alg: 'RS256',
+    });
+
+    // The public half of the published key, 2048 bits.
+    const publicKey = createPublicKey({ key: { ...TEST_OIDC_RSA_KEY }, format: 'jwk' });
+
+    expect(publicKey.asymmetricKeyDetails).toMatchObject({ modulusLength: 2048 });
+  });
+
+  it('with algorithm ES256 derives its key from the seed: the same seed the same key set, another seed another', async () => {
+    const one = await testOidcProvider({ algorithm: 'ES256' }).jwks();
+    const same = await testOidcProvider({ algorithm: 'ES256', seed: 'noctcore-test-oidc' }).jwks();
+    const other = await testOidcProvider({ algorithm: 'ES256', seed: 'another seed' }).jwks();
+    const [key] = one.keys;
 
     expect(same).toEqual(one);
-    expect(other.keys[0]?.kid).not.toBe(one.keys[0]?.kid);
-    expect(one.keys[0]).toMatchObject({ kty: 'EC', crv: 'P-256', use: 'sig', alg: 'ES256' });
+    expect(other.keys[0]?.kid).not.toBe(key?.kid);
+    expect(key).toMatchObject({ kty: 'EC', crv: 'P-256', use: 'sig', alg: 'ES256' });
+
+    expect(key?.kid).toBe(
+      createHash('sha256')
+        .update(`{"crv":"P-256","kty":"EC","x":"${String(key?.x)}","y":"${String(key?.y)}"}`)
+        .digest('base64url'),
+    );
+
+    const discovery: unknown = await (
+      await testOidcProvider({ algorithm: 'ES256' }).fetch(
+        'https://oidc.test/.well-known/openid-configuration',
+      )
+    ).json();
+
+    expect(discovery).toMatchObject({ id_token_signing_alg_values_supported: ['ES256'] });
   });
 
   it('signs in through the oauth plugin: discovery, the code exchange and the ID token check are the real ones', async () => {
@@ -168,6 +210,69 @@ describe('testOidcProvider', () => {
         meta: meta(),
       }),
     ).toMatchObject({ ok: false });
+  });
+
+  it("signs in through an app's own oidc() given only its issuer, client and fetch, which takes RS256 unless told otherwise", async () => {
+    /** A sign-in through `oidc()` as an app configures it, with the plugin's requests sent to `idp`. */
+    async function signIn(idp: TestOidcProvider, env: ReturnType<typeof setup>) {
+      const flows = (env.auth as unknown as { oauth: OAuthFlows }).oauth;
+      const started = await flows.authorize({ provider: 'sso', meta: meta() });
+
+      if (!started.ok) throw new Error(started.reason);
+
+      return flows.callback({
+        provider: 'sso',
+        params: Object.fromEntries(idp.approve(started.value.url).searchParams),
+        cookieHeader: `${started.value.cookie.name}=${started.value.cookie.value}`,
+        session: null,
+        meta: meta(),
+      });
+    }
+
+    // The default signs what an unchanged oidc() accepts; ES256 needs the app to allow it.
+    for (const [algorithm, allowed, answer] of [
+      [undefined, undefined, { ok: true, value: { kind: 'session' } }],
+      ['ES256', undefined, { ok: false, code: 'oauth_failed' }],
+      ['ES256', ['ES256'], { ok: true, value: { kind: 'session' } }],
+    ] as const) {
+      let now = () => 0;
+
+      const email =
+        `${algorithm ?? 'default'}-${allowed ? 'allowed' : 'unchanged'}@example.com`.toLowerCase();
+
+      const idp = testOidcProvider({
+        ...(algorithm ? { algorithm } : {}),
+        now: () => now(),
+        user: { sub: `u-${email}`, email },
+      });
+
+      const env = setup({
+        plugins: [
+          oauth({
+            store: new MemoryProviderAccountStore(),
+            providers: [
+              oidc({
+                id: 'sso',
+                issuer: idp.issuer,
+                clientId: idp.clientId,
+                clientSecret: idp.clientSecret,
+                redirectUri: REDIRECT,
+                ...(allowed ? { algorithms: allowed } : {}),
+              }),
+            ],
+            http: { fetch: idp.fetch },
+          }),
+        ],
+      });
+
+      now = () => env.clock.now();
+
+      const done = await signIn(idp, env);
+      const user = await env.stores.users.findCredentialByEmail(email as never);
+
+      expect(done).toMatchObject(answer);
+      expect(user?.emailVerified ?? null).toBe(answer.ok ? true : null);
+    }
   });
 
   it('answers the code exchange with an ID token for the approved person, once', async () => {
@@ -357,6 +462,8 @@ describe('testOidcProvider', () => {
       [{ clientSecret: '' }, 'clientSecret must be a non-empty string or null'],
       [{ clientSecret: 7 }, 'clientSecret must be a non-empty string or null'],
       [{ seed: '' }, 'seed must be a non-empty string'],
+      [{ algorithm: 'HS256' }, 'algorithm must be RS256 or ES256'],
+      [{ algorithm: 'rs256' }, 'algorithm must be RS256 or ES256'],
       [{ now: 5 }, 'now must be a function'],
       [{ user: null }, 'user must be an object with a sub'],
       [{ user: { sub: '' } }, 'user.sub must be a string of 1 to 255 characters'],
