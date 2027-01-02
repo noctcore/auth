@@ -106,7 +106,7 @@ An owner or admin invites an address with `POST /api/orgs/:org/invitations { ema
 
 ### Sign-in through a provider
 
-Sign-in through an OpenID Connect provider (`@noctcore/auth/oauth`) is on when `createApp` gets `oidc` (issuer, client id and secret, and the `redirect_uri` registered with the provider). The routes are under `/api/oauth/idp/`, listed at the top of `src/routes/oauth.ts`. `tests/oauth.int.test.ts` runs sign-up, sign-in, linking and unlinking against a provider in the test process (`tests/fixture-idp.ts`), so no real provider is called.
+Sign-in through an OpenID Connect provider (`@noctcore/auth/oauth`) is on when `createApp` gets `oidc` (issuer, client id and secret, and the `redirect_uri` registered with the provider). The routes are under `/api/oauth/idp/`, listed at the top of `src/routes/oauth.ts`. `tests/oauth.int.test.ts` runs sign-up, sign-in, linking and unlinking against `testOidcProvider` from `@noctcore/auth/testing`, a provider in the test process that the unchanged `oidc` settings reach through their `fetch`, so no real provider is called.
 
 Google, GitHub and Discord are on when `createApp` gets their credentials in `providers` (`npm start` reads `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, and the same for `GITHUB_` and `DISCORD_`), with the routes under `/api/oauth/google/`, `/api/oauth/github/` and `/api/oauth/discord/`; register `<APP_ORIGIN>/api/oauth/<id>/callback` as the redirect URI at each. `tests/providers.int.test.ts` signs up and signs in through all three against fakes in the test process (`tests/fixture-providers.ts`).
 
