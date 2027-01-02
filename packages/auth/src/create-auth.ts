@@ -648,19 +648,22 @@ export function createAuth<
       /**
        * Support exports what the auth layer holds for an account, as one
        * typed, versioned document (`AccountExport`) with no secret in it.
-       * Admin-only: it trusts the caller. Answers `{ result: 'exported',
-       * data }` or `'missing'`. Audits `account.exported`.
+       * Admin-only: it trusts the caller, and has no rate limit, so
+       * throttle the support route. Answers `{ result: 'exported', data }`
+       * or `'missing'`. Audits `account.exported`.
        */
-      exportData: (input: ExportDataInput) => exportAccountData(core, input),
+      exportData: (input: ExportDataInput) => exportAccountData(core, settings, input),
       /**
        * The user exports their own account, from a fresh session that
        * passes the `beforeSensitiveAction` hooks (action `account_export`:
        * with the two-factor plugin, a step-up or a code for a user with a
-       * factor); a session whose account owes an action is refused.
+       * factor); a session whose account owes an action, or that the
+       * two-factor enforcement confines to enrolling a factor, is refused.
+       * Spends the per-user `account-export` door (3 per hour by default).
        * Answers the same document. Deliver it through a signed, short-lived
        * download.
        */
-      exportOwnData: (input: ExportOwnDataInput<A>) => exportOwnData(core, input),
+      exportOwnData: (input: ExportOwnDataInput<A>) => exportOwnData(core, settings, input),
     },
     /**
      * Support tools: another user's sessions, and a reset sent on their

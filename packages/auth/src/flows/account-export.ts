@@ -14,11 +14,16 @@
  * - the plugins, through their `accountExport` hooks (the same plugins that
  *   erase their rows in `onAccountDeleted`): the second factor, provider
  *   links, API keys, memberships and invitations;
- * - the audit sink, when it can read rows back (`AuditSink.forUser`).
+ * - the audit sink, when it can read rows back (`AuditSink.forUser`): each
+ *   row's type and time, and its IP address and user agent only with
+ *   `accounts.export.auditRequestMeta: 'all'` (rows filed under the user
+ *   carry support's and attackers' addresses too).
  *
  * Secrets are left out by construction: every section is copied field by
  * field from the names the document type declares, whatever a store or a
- * hook hands over, so nothing else reaches the document.
+ * hook hands over, so no other field reaches the document. What a hook
+ * puts in a declared text field (an API key's name, a provider subject) is
+ * the hook's to keep free of secrets.
  *
  * Nothing here decides who may ask: `exportData` trusts its caller (run your
  * own admin check first), and `exportOwnData` answers only the session's own
@@ -27,8 +32,9 @@
  *
  * Guide: Build, "Account deletion", "Access requests".
  */
+import type { FlowSettings } from './settings';
 import type { AuthCore } from '../core/auth-core';
-import { firstRefusal } from '../core/hooks';
+import { DELETION_REASON, firstRefusal } from '../core/hooks';
 import {
   ACCOUNT_EXPORT_FORMAT,
   ACCOUNT_EXPORT_VERSION,
@@ -65,6 +71,9 @@ export const ACCOUNT_EXPORT_AUDIT_LIMIT = 10_000;
 /** How many audit rows one `forUser` call asks for. */
 const AUDIT_PAGE_SIZE = 500;
 
+/** The per-user door the owner's exports spend (`throttle.doors['account-export']`). */
+const EXPORT_DOOR = 'account-export';
+
 export interface ExportDataInput {
   readonly userId: string;
   /** Who is exporting it (your support user's id), for the audit row. */
@@ -88,10 +97,13 @@ export interface ExportOwnDataInput<A> {
  * Support exports an account by its user id. An admin call: it trusts its
  * caller. Answers `{ result: 'exported', data }`, or `'missing'` when there
  * is no such live user (nothing read beyond the user row). Audits
- * `account.exported` (`data.via: 'support'`).
+ * `account.exported` (`data.via: 'support'`), unless an erasure of the
+ * account got under way meanwhile. No rate limit: throttle your support
+ * route yourself.
  */
 export async function exportAccountData<U extends AuthUser, A>(
   core: AuthCore<U, A>,
+  settings: FlowSettings,
   input: ExportDataInput,
 ): Promise<ExportDataResult> {
   assertAdminText('accounts.exportData', 'userId', input.userId, true);
@@ -102,16 +114,17 @@ export async function exportAccountData<U extends AuthUser, A>(
 
   if (!user) return { result: 'missing' };
 
-  const data = await collect(core, userId, user);
+  const data = await collect(core, settings, userId, user);
 
-  await core.emit(
-    {
-      type: 'account.exported',
-      userId,
-      data: { via: 'support', ...(input.actor === undefined ? {} : { actor: input.actor }) },
-    },
-    input.meta,
-  );
+  if (!(await erasing(core, userId)))
+    await core.emit(
+      {
+        type: 'account.exported',
+        userId,
+        data: { via: 'support', ...(input.actor === undefined ? {} : { actor: input.actor }) },
+      },
+      input.meta,
+    );
 
   return { result: 'exported', data };
 }
@@ -138,17 +151,22 @@ async function exportRefused<U extends AuthUser, A>(
 /**
  * The owner exports their own account. Needs a live session of an open
  * account that owes no action, whose last credential proof is within
- * `session.freshAuthAge`, and passes the `beforeSensitiveAction` hooks
- * (action `account_export`: the two-factor plugin demands its step-up or a
- * code for a user with a factor). A session whose user row is gone (a store
- * without the disabled state, a row removed outside the flows) gets the
- * document of an empty account: the same keys, nothing in them, and no
- * audit row (it names no account the store holds, and a row under an
- * erased id would undo a pseudonymised trail). Otherwise audits
- * `account.exported` (`data.via: 'self'`), or `account.export_refused`.
+ * `session.freshAuthAge`, that the two-factor enforcement does not confine
+ * to enrolling a factor (`two_factor_enrollment_required`), and passes the
+ * `beforeSensitiveAction` hooks (action `account_export`: the two-factor
+ * plugin demands its step-up or a code for a user with a factor). Then it
+ * spends the per-user `account-export` door (`rate_limited` when spent). A
+ * session whose user row is gone (a store without the disabled state, a row
+ * removed outside the flows) gets, past the door, the document of an empty
+ * account: the same keys, nothing in them, and no audit row (it names no
+ * account the store holds, and a row under an erased id would undo a
+ * pseudonymised trail). Otherwise audits `account.exported`
+ * (`data.via: 'self'`, unless an erasure got under way meanwhile), or
+ * `account.export_refused`.
  */
 export async function exportOwnData<U extends AuthUser, A>(
   core: AuthCore<U, A>,
+  settings: FlowSettings,
   input: ExportOwnDataInput<A>,
 ): Promise<AuthResult<AccountExport>> {
   const { meta } = input;
@@ -159,7 +177,11 @@ export async function exportOwnData<U extends AuthUser, A>(
   const live = acting.value;
   const found = await core.users.findById(live.userId);
 
-  if (!found) return ok(await emptyExport(core, live.userId));
+  if (!found) {
+    const limited = await core.rateLimit(EXPORT_DOOR, live.userId, meta);
+
+    return limited ?? ok(await emptyExport(core, live.userId));
+  }
 
   // Frozen views, id and email pinned: no hook can point the proof at
   // another account or session.
@@ -171,6 +193,10 @@ export async function exportOwnData<U extends AuthUser, A>(
 
   if (!session.ok) return exportRefused(core, live.userId, session, meta);
 
+  const confined = await enrollmentOnly(core, session.value, meta);
+
+  if (confined) return exportRefused(core, live.userId, confined, meta);
+
   const refusal = await firstRefusal(core.hooks.beforeSensitiveAction, {
     user: user.value,
     session: session.value,
@@ -181,11 +207,58 @@ export async function exportOwnData<U extends AuthUser, A>(
 
   if (refusal) return exportRefused(core, live.userId, fail(refusal.code, refusal.reason), meta);
 
-  const data = await collect(core, live.userId, user.value);
+  // Spent once every proof passed: a caller without them cannot spend the owner's budget.
+  const limited = await core.rateLimit(EXPORT_DOOR, live.userId, meta);
 
-  await core.emit({ type: 'account.exported', userId: live.userId, data: { via: 'self' } }, meta);
+  if (limited) return limited;
+
+  const data = await collect(core, settings, live.userId, user.value);
+
+  if (!(await erasing(core, live.userId)))
+    await core.emit({ type: 'account.exported', userId: live.userId, data: { via: 'self' } }, meta);
 
   return ok(data);
+}
+
+/**
+ * `two_factor_enrollment_required` for a session the two-factor enforcement
+ * confines to enrolling a factor (a `sessionStanding` hook answers
+ * `enrollment-only`), as the flows that mint a credential refuse it: the
+ * account has no factor yet, so its password alone would pass the
+ * `beforeSensitiveAction` hooks. A session in its grace window exports.
+ */
+async function enrollmentOnly<U extends AuthUser, A>(
+  core: AuthCore<U, A>,
+  session: StoredSession<A>,
+  meta: RequestMeta,
+): Promise<AuthFailure | null> {
+  for (const hook of core.hooks.sessionStanding) {
+    const standing = await hook({ session, meta });
+
+    if (standing?.twoFactor?.state === 'enrollment-only')
+      return fail('two_factor_enrollment_required', 'enrollment_only');
+  }
+
+  return null;
+}
+
+/**
+ * Whether an erasure of the account got under way, or took its row, while
+ * the stores were read: an audit row written then would name an id the
+ * erasure pseudonymises, or already has, so none is written. Read only on a
+ * store with the disabled state, which every erasure needs.
+ */
+async function erasing<U extends AuthUser, A>(
+  core: AuthCore<U, A>,
+  userId: string,
+): Promise<boolean> {
+  const { users } = core;
+
+  if (!users.findDisabled) return false;
+
+  const [user, state] = await Promise.all([users.findById(userId), users.findDisabled(userId)]);
+
+  return user === null || state?.reason === DELETION_REASON;
 }
 
 /** What the core reads for every account, with the plugins' sections not yet filled in. */
@@ -233,6 +306,7 @@ async function emptyExport<U extends AuthUser, A>(
 /** Reads every store for the account and builds the document. */
 async function collect<U extends AuthUser, A>(
   core: AuthCore<U, A>,
+  settings: FlowSettings,
   userId: string,
   user: AuthUser,
 ): Promise<AccountExport> {
@@ -241,7 +315,7 @@ async function collect<U extends AuthUser, A>(
     core.pendingActions(userId),
     lockOf(core, userId),
     pluginSections(core, userId, user.email),
-    auditOf(core, userId),
+    auditOf(core, userId, settings.export.auditRequestMeta === 'all'),
   ]);
 
   const sessions = active
@@ -314,10 +388,15 @@ async function pluginSections<U extends AuthUser, A>(
   return sections;
 }
 
-/** The account's audit rows, newest first, up to `ACCOUNT_EXPORT_AUDIT_LIMIT`; null without a reader. */
+/**
+ * The account's audit rows, newest first, up to `ACCOUNT_EXPORT_AUDIT_LIMIT`
+ * (with `complete` false when the sink holds more); null without a reader.
+ * `requestMeta`: keep each row's IP address and user agent.
+ */
 async function auditOf<U extends AuthUser, A>(
   core: AuthCore<U, A>,
   userId: string,
+  requestMeta: boolean,
 ): Promise<ExportedAudit | null> {
   const read = core.auditReader;
 
@@ -335,10 +414,13 @@ async function auditOf<U extends AuthUser, A>(
     });
 
     // A row of another user never reaches this user's document.
-    for (const row of answer.records) if (row.userId === userId) events.push(auditEvent(row));
+    for (const row of answer.records)
+      if (row.userId === userId) events.push(auditEvent(row, requestMeta));
 
+    // A sink that answers more than it was asked for is cut to the limit.
+    if (events.length > ACCOUNT_EXPORT_AUDIT_LIMIT) break;
     if (answer.next === null) return { events, complete: true };
-    if (events.length >= ACCOUNT_EXPORT_AUDIT_LIMIT) break;
+    if (events.length === ACCOUNT_EXPORT_AUDIT_LIMIT) break;
 
     cursor = answer.next;
   }
@@ -346,13 +428,16 @@ async function auditOf<U extends AuthUser, A>(
   return { events: events.slice(0, ACCOUNT_EXPORT_AUDIT_LIMIT), complete: false };
 }
 
-/** An audit row without its reason or data: those are support's, never the export's. */
-function auditEvent(row: AuditRecord): ExportedAuditEvent {
+/**
+ * An audit row without its reason or data, which are support's, never the
+ * export's; its IP address and user agent only with `requestMeta`.
+ */
+function auditEvent(row: AuditRecord, requestMeta: boolean): ExportedAuditEvent {
   return {
     type: text(row.type, 'audit.type'),
     at: time(row.at, 'audit.at'),
-    ip: typeof row.ip === 'string' ? row.ip : null,
-    userAgent: typeof row.userAgent === 'string' ? row.userAgent : null,
+    ip: requestMeta && typeof row.ip === 'string' ? row.ip : null,
+    userAgent: requestMeta && typeof row.userAgent === 'string' ? row.userAgent : null,
   };
 }
 

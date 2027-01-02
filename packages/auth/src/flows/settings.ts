@@ -83,6 +83,10 @@ export interface FlowSettings {
     readonly schedule: ((job: AccountDeletionJob) => Promise<void>) | undefined;
     readonly tombstone: boolean;
   };
+  readonly export: {
+    /** Whether the audit section keeps each row's IP address and user agent. */
+    readonly auditRequestMeta: 'none' | 'all';
+  };
   readonly freshAuthAgeMs: number;
   /** Which session management doors check `freshAuthAgeMs`. */
   readonly requireFreshAuth: {

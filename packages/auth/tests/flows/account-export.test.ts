@@ -666,8 +666,8 @@ describe('the audit section', () => {
     return { audit, queries };
   }
 
-  it('walks every page of the recording sink, newest first, with the request data', async () => {
-    const t = setup();
+  it('walks every page of the recording sink, newest first, with the request data when asked', async () => {
+    const t = setup({ accounts: { export: { auditRequestMeta: 'all' } } });
     const { session } = await t.signedInUser();
 
     await t.signedInUser('grace@example.com');
@@ -692,7 +692,7 @@ describe('the audit section', () => {
     expect(events.at(-1)).toMatchObject({ ip: '203.0.113.7', userAgent: 'vitest' });
   });
 
-  it('drops a row of another user a sink answers, and never a reason or data', async () => {
+  it('drops a row of another user a sink answers, and never a reason, data or address by default', async () => {
     const { audit } = sink(async ({ userId }) => ({
       records: [
         { type: 'login.success', userId: 'someone-else', at: 1 },
@@ -712,7 +712,7 @@ describe('the audit section', () => {
     const { session } = await t.signedInUser();
 
     expect((await exported(t, session.userId)).audit).toEqual({
-      events: [{ type: 'login.failure', at: 2, ip: '192.0.2.1', userAgent: null }],
+      events: [{ type: 'login.failure', at: 2, ip: null, userAgent: null }],
       complete: true,
     });
   });

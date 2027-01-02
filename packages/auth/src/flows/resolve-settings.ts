@@ -94,6 +94,7 @@ export function resolveSettings<U extends AuthUser, A, P extends readonly AuthPl
       schedule: config.accounts?.deletion?.schedule,
       tombstone: config.accounts?.deletion?.tombstone ?? false,
     },
+    export: { auditRequestMeta: config.accounts?.export?.auditRequestMeta ?? 'none' },
     freshAuthAgeMs: configMilliseconds('session.freshAuthAge', config.session?.freshAuthAge, '10m'),
     requireFreshAuth: {
       revokeSession: config.session?.requireFreshAuth?.revokeSession ?? true,
@@ -128,6 +129,12 @@ function assertOptionTypes<U extends AuthUser, A, P extends readonly AuthPlugin[
   assertFunction('passwordReset.enqueue', config.passwordReset?.enqueue);
   assertFunction('accounts.deletion.schedule', config.accounts?.deletion?.schedule);
   assertBoolean('accounts.deletion.tombstone', config.accounts?.deletion?.tombstone);
+
+  assertOneOf('accounts.export.auditRequestMeta', config.accounts?.export?.auditRequestMeta, [
+    'none',
+    'all',
+  ]);
+
   assertFreshAuthDoors(config.session?.requireFreshAuth);
 
   for (const key of [

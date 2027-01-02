@@ -132,7 +132,12 @@ export interface ExportedInvitations {
   readonly received: readonly ExportedReceivedInvitation[];
 }
 
-/** One audit row about the account: its type, time and request only. */
+/**
+ * One audit row about the account, without its reason or data. `ip` and
+ * `userAgent` are the request's, null unless
+ * `accounts.export.auditRequestMeta` is `'all'`: a row filed under the user
+ * can carry a support agent's or an attacker's.
+ */
 export interface ExportedAuditEvent {
   readonly type: string;
   readonly at: number;
