@@ -224,6 +224,14 @@ export class PrismaTwoFactorStore implements TwoFactorStore {
     return row?.userId === userId ? toDevice(row) : null;
   }
 
+  async listTrustedDevices(userId: string): Promise<StoredTrustedDevice[]> {
+    const rows = (await this.delegates.trustedDevice.findMany({
+      where: { userId },
+    })) as DeviceRow[];
+
+    return rows.map(toDevice);
+  }
+
   async deleteTrustedDevices(userId: string): Promise<void> {
     await this.delegates.trustedDevice.deleteMany({ where: { userId } });
   }
