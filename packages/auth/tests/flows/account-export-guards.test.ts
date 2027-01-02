@@ -73,7 +73,9 @@ describe('the request data on the audit rows', () => {
 
     const own = await t.auth.accounts.exportOwnData({ session, meta: meta() });
 
-    expect(own.ok && own.value.audit?.events.every((e) => e.ip === null)).toBe(true);
+    expect(
+      own.ok && own.value.audit?.events.every((e) => e.ip === null && e.userAgent === null),
+    ).toBe(true);
   });
 
   it("keeps each row's address and user agent with auditRequestMeta 'all', other people's too", async () => {
