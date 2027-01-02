@@ -16,3 +16,5 @@ export const GITHUB_CLIENT_ID = 'e2e-github-client';
 export const GITHUB_CLIENT_SECRET = 'e2e-github-client-secret';
 /** The JSON-lines file the app's mailer appends to in the suite. */
 export const OUTBOX = fileURLToPath(new URL('../.e2e/outbox.jsonl', import.meta.url));
+/** The storage state e2e/global-setup.ts writes: a browser signed in as a test user. */
+export const SIGNED_IN_STATE = fileURLToPath(new URL('../.e2e/signed-in.json', import.meta.url));

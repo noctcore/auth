@@ -1,8 +1,8 @@
-import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfig, devices } from '@playwright/test';
+import { appEnv } from './e2e/app-env';
 import {
   APP_ORIGIN,
   FOREIGN_ORIGIN,
@@ -21,31 +21,8 @@ const here = fileURLToPath(new URL('.', import.meta.url));
 
 mkdirSync(dirname(OUTBOX), { recursive: true });
 
-// The app as production runs it (`next build`, then `next start`), on plain
-// HTTP on localhost, against the Postgres and Redis in DATABASE_URL and
-// REDIS_URL. The secrets are test values: never reuse them.
-const appEnv = {
-  AUTH_SECRET: 'e2e-auth-secret-that-is-at-least-32-bytes-long',
-  CSRF_SECRET: 'e2e-csrf-secret-that-is-at-least-32-bytes-long',
-  // 32 distinct bytes: aesGcmCipher refuses a key of repeated or printable text.
-  TOTP_KEY: Buffer.from(Array.from({ length: 32 }, (_, i) => (i * 73 + 19) % 256)).toString(
-    'base64',
-  ),
-  APP_ORIGIN,
-  APP_ENV: 'test',
-  // One proxy that sets X-Forwarded-For: the suite plays it (e2e/fixtures.ts).
-  TRUST_PROXY: '1',
-  SECURE_COOKIES: 'false',
-  REDIS_PREFIX: `example-nextjs-prisma-e2e:${randomUUID()}:`,
-  MAIL_OUTBOX: OUTBOX,
-  E2E_FOREIGN_ORIGIN: FOREIGN_ORIGIN,
-  // GitHub sign-in on, against the stand-in instead of github.com.
-  GITHUB_CLIENT_ID,
-  GITHUB_CLIENT_SECRET,
-  E2E_GITHUB_ORIGIN: GITHUB_ORIGIN,
-  DATABASE_URL: process.env['DATABASE_URL'] ?? 'postgresql://auth:auth@localhost:5440/auth',
-  REDIS_URL: process.env['REDIS_URL'] ?? 'redis://localhost:6390',
-};
+// The app as production runs it (`next build`, then `next start`): e2e/app-env.ts.
+const env = appEnv();
 
 export default defineConfig({
   testDir: './e2e',
@@ -54,6 +31,11 @@ export default defineConfig({
   forbidOnly: process.env['CI'] !== undefined,
   retries: 0,
   reporter: process.env['CI'] === undefined ? 'list' : [['list'], ['github']],
+  // #region global-setup
+  // A user and a signed-in browser for the specs, made on the app's stores
+  // with @noctcore/auth/testing before any test runs (never by a route of the app).
+  globalSetup: './e2e/global-setup.ts',
+  // #endregion global-setup
   use: { baseURL: APP_ORIGIN, trace: 'retain-on-failure' },
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
   webServer: [
@@ -63,7 +45,7 @@ export default defineConfig({
       command: 'next build && next start -H 127.0.0.1 --port 3100',
       cwd: here,
       url: `${APP_ORIGIN}/login`,
-      env: appEnv,
+      env,
       timeout: 240_000,
       reuseExistingServer: false,
       stdout: 'pipe',
@@ -75,7 +57,7 @@ export default defineConfig({
       cwd: here,
       url: `${LINK_ORIGIN}/login`,
       env: {
-        ...appEnv,
+        ...env,
         APP_ORIGIN: LINK_ORIGIN,
         EMAIL_VERIFICATION: 'link',
         FRESH_AUTH_AGE: `${SHORT_FRESH_AUTH_SECONDS}s`,
