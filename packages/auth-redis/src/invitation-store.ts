@@ -7,8 +7,9 @@
  * - `inv:s:<scope>` and `inv:u:<inviterId>`  sets of hashes, to list a scope
  *   and to delete an inviter's invitations; they expire with their newest entry.
  *
- * `deleteByEmail` (account deletion) walks every `inv:h:*` key with SCAN: there
- * is no per-address index, so it is linear in the live invitations.
+ * `deleteByEmail` (account deletion) and `listByEmail` (account export) walk
+ * every `inv:h:*` key with SCAN: there is no per-address index, so they are
+ * linear in the live invitations.
  *
  * Every TTL is the invitation's remaining lifetime, so Redis drops expired
  * invitations itself. `create` and `consume` are each one Lua script: of many
@@ -92,16 +93,21 @@ export class RedisInvitationStore implements InvitationStore {
     );
   }
 
-  async listByScope(scope: string, now: number): Promise<StoredInvitation[]> {
-    const hashes = await this.redis.smembers(this.scopeKey(scope));
+  /** The invitations an index names that are still stored (a row past its TTL is gone). */
+  private async rowsOf(index: string): Promise<StoredInvitation[]> {
+    const hashes = await this.redis.smembers(index);
 
     if (hashes.length === 0) return [];
 
     const rows = await this.redis.mget(...hashes.map((hash) => this.rowKey(hash)));
 
-    return rows
-      .map(parse)
-      .filter((i): i is StoredInvitation => i !== null && i.scope === scope && i.expiresAt > now);
+    return rows.map(parse).filter((i): i is StoredInvitation => i !== null);
+  }
+
+  async listByScope(scope: string, now: number): Promise<StoredInvitation[]> {
+    return (await this.rowsOf(this.scopeKey(scope))).filter(
+      (i) => i.scope === scope && i.expiresAt > now,
+    );
   }
 
   async revoke(scope: string, id: string): Promise<boolean> {
@@ -127,18 +133,32 @@ export class RedisInvitationStore implements InvitationStore {
   }
 
   /**
-   * A SCAN of every invitation row, matching the normalised address exactly:
-   * an invitation created during the walk may be missed (see the port).
+   * Revokes what `listByEmail` finds: an invitation created during the walk
+   * may be missed (see the port).
    */
   async deleteByEmail(email: string): Promise<void> {
-    const matching: StoredInvitation[] = [];
+    for (const row of await this.listByEmail(email)) await this.revoke(row.scope, row.id);
+  }
+
+  async listByInviter(inviterId: string): Promise<StoredInvitation[]> {
+    return (await this.rowsOf(`${this.prefix}u:${inviterId}`)).filter(
+      (i) => i.inviterId === inviterId,
+    );
+  }
+
+  /**
+   * A SCAN of every invitation row, matching the normalised address exactly.
+   * SCAN may name a key twice: each row is answered once.
+   */
+  async listByEmail(email: string): Promise<StoredInvitation[]> {
+    const matching = new Map<string, StoredInvitation>();
 
     await scanPrefix(this.redis, `${this.prefix}h:`, async (keys) => {
       for (const row of (await this.redis.mget(...keys)).map(parse))
-        if (row !== null && row.email === email) matching.push(row);
+        if (row !== null && row.email === email) matching.set(row.hash, row);
     });
 
-    for (const row of matching) await this.revoke(row.scope, row.id);
+    return [...matching.values()];
   }
 }
 

@@ -1,9 +1,9 @@
 /**
  * Walks the key names under one prefix with SCAN, a batch at a time, so a
- * large keyspace is never read in one reply. Only account deletion reads this
- * way (`listByUser`, `deleteByEmail`): it is linear in the keys under the
- * prefix, which is fine for a rare call and avoids a per-user index that
- * existing data would lack.
+ * large keyspace is never read in one reply. Only account deletion and
+ * account export read this way (`listByUser`, `deleteByEmail`,
+ * `listByEmail`): it is linear in the keys under the prefix, which is fine
+ * for a rare call and avoids a per-user index that existing data would lack.
  */
 import type { Redis } from 'ioredis';
 
