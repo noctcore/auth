@@ -60,6 +60,7 @@ const OAUTH_AUTHORIZE_LINK = 'oauth.authorizeLink';
 const OAUTH_REFRESH_PROVIDER_TOKENS = 'oauth.refreshProviderTokens';
 const API_KEYS_AUTHORIZE_CREATION = 'apiKeys.authorizeCreation';
 const REQUEST_DELETION = 'accounts.requestDeletion';
+const EXPORT_OWN_DATA = 'accounts.exportOwnData';
 
 export const RESULT_CODES = Object.freeze({
   invalid_credentials: {
@@ -239,6 +240,7 @@ export const RESULT_CODES = Object.freeze({
       OAUTH_CALLBACK,
       'oauth.unlink',
       REQUEST_DELETION,
+      EXPORT_OWN_DATA,
     ],
     message: 'For your security, confirm your password to continue.',
     enumerationSafe: false,
@@ -257,6 +259,7 @@ export const RESULT_CODES = Object.freeze({
       API_KEYS_AUTHORIZE_CREATION,
       DEVICE_APPROVE,
       REQUEST_DELETION,
+      EXPORT_OWN_DATA,
     ],
     message: 'Enter the code from your authenticator app to continue.',
     enumerationSafe: false,
@@ -275,6 +278,7 @@ export const RESULT_CODES = Object.freeze({
       API_KEYS_AUTHORIZE_CREATION,
       DEVICE_APPROVE,
       REQUEST_DELETION,
+      EXPORT_OWN_DATA,
     ],
     message: 'The code is incorrect or has expired.',
     enumerationSafe: true,
@@ -289,7 +293,7 @@ export const RESULT_CODES = Object.freeze({
   two_factor_enrollment_required: {
     meaning:
       'The two-factor plugin enforcement: the user must set up a second factor and the grace window is over, so this session reaches only enrollment.',
-    flows: ['apiKeys.create', API_KEYS_AUTHORIZE_CREATION, DEVICE_APPROVE],
+    flows: ['apiKeys.create', API_KEYS_AUTHORIZE_CREATION, DEVICE_APPROVE, EXPORT_OWN_DATA],
     message: 'Set up two-step verification to continue.',
     enumerationSafe: false,
   },
