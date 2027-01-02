@@ -363,6 +363,12 @@ export const accounts: readonly ConfigRow[] = [
     default: '`false`',
     does: 'Keep the user row as a soft-deleted tombstone, its address replaced by a keyed hash and its password hash cleared, instead of deleting it. Needs a user store that soft-deletes.',
   },
+  {
+    key: 'accounts.export.auditRequestMeta',
+    type: "'none' | 'all'",
+    default: "`'none'`",
+    does: "What an account export keeps of each audit row's request: `'none'` its type and time only, `'all'` its IP address and user agent too. A row is filed under the account it is about, so a support agent's request and an attacker's failed sign-in carry their own address: `'all'` hands those to the user. See [Access requests](/auth/build/account-deletion/#access-requests).",
+  },
 ];
 
 export const emailVerification: readonly ConfigRow[] = [
@@ -655,6 +661,11 @@ export const doors: readonly ConfigRow[] = [
     key: 'account-deletion-cancel',
     default: "10 per `'1m'`",
     does: 'IP: opening or using a deletion cancel link.',
+  },
+  {
+    key: 'account-export',
+    default: "3 per `'1h'`",
+    does: "User: the owner's exports of their own account (`accounts.exportOwnData`), spent once every check passed. Support's `accounts.exportData` has no limit: throttle that route yourself.",
   },
   {
     key: 'login-daily',

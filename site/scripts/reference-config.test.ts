@@ -278,6 +278,9 @@ const EXPECTED: Record<string, Record<string, string>> = {
     'accounts-deletion-tombstone': lit(
       setting('tombstone: config\\.accounts\\?\\.deletion\\?\\.tombstone \\?\\? (\\w+)'),
     ),
+    'accounts-export-auditrequestmeta': str(
+      setting("auditRequestMeta: config\\.accounts\\?\\.export\\?\\.auditRequestMeta \\?\\? '(\\w+)'"),
+    ),
   },
   registration: {
     'registration-revealexisting': lit(setting('revealExisting \\?\\? (\\w+)')),

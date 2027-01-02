@@ -187,8 +187,14 @@
       "properties": {
         "type": { "type": "string" },
         "at": { "type": "number" },
-        "ip": { "type": ["string", "null"] },
-        "userAgent": { "type": ["string", "null"] }
+        "ip": {
+          "description": "The request's IP address; null unless accounts.export.auditRequestMeta is 'all'.",
+          "type": ["string", "null"]
+        },
+        "userAgent": {
+          "description": "The request's user agent; null unless accounts.export.auditRequestMeta is 'all'.",
+          "type": ["string", "null"]
+        }
       }
     },
     "audit": {
