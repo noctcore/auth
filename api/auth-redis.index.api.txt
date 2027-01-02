@@ -42,10 +42,13 @@ RedisInvitationStore [class]
     deleteByEmail(email: string): Promise<void>
     deleteByInviter(inviterId: string, scope?: string): Promise<void>
     findByHash(hash: string): Promise<StoredInvitation | null>
+    listByEmail(email: string): Promise<StoredInvitation[]>
+    listByInviter(inviterId: string): Promise<StoredInvitation[]>
     listByScope(scope: string, now: number): Promise<StoredInvitation[]>
     private readonly prefix
     private readonly redis
     private rowKey
+    private rowsOf
     private scopeKey
     revoke(scope: string, id: string): Promise<boolean>
 RedisMembershipStore [class]
@@ -99,6 +102,7 @@ RedisTwoFactorStore [class]
     findFactor(userId: string): Promise<StoredTotpFactor | null>
     findStepUp(sessionId: string): Promise<StoredStepUp | null>
     findTrustedDevice(userId: string, hash: string): Promise<StoredTrustedDevice | null>
+    listTrustedDevices(userId: string): Promise<StoredTrustedDevice[]>
     private codesKey
     private devicesKey
     private factorKey

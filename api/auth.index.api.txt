@@ -146,6 +146,9 @@
 }
 
 ## runtime exports
+ACCOUNT_EXPORT_AUDIT_LIMIT
+ACCOUNT_EXPORT_FORMAT
+ACCOUNT_EXPORT_VERSION
 AccountStepError
 AuthConfigError
 BACKGROUND_METRIC
@@ -243,11 +246,35 @@ verifyFetchSite
 verifyRequestOrigin
 
 ## declarations
+ACCOUNT_EXPORT_AUDIT_LIMIT [const]: 10000
+ACCOUNT_EXPORT_FORMAT [const]: "noctcore-auth-account-export"
+ACCOUNT_EXPORT_VERSION [const]: 1
 AccountDeletionJob [interface]
     readonly deleteAt: number
     readonly requestId: string
     readonly scopes?: Readonly<Record<string, ScopeDecision>>
     readonly userId: string
+AccountExport [interface]
+    readonly apiKeys: readonly ExportedApiKey[] | null
+    readonly audit: ExportedAudit | null
+    readonly exportedAt: number
+    readonly format: typeof ACCOUNT_EXPORT_FORMAT
+    readonly invitations: ExportedInvitations | null
+    readonly lock: ExportedLock
+    readonly memberships: readonly ExportedMembership[] | null
+    readonly pendingActions: readonly string[]
+    readonly profile: ExportedProfile
+    readonly providerAccounts: readonly ExportedProviderAccount[] | null
+    readonly sessions: readonly ExportedSession[]
+    readonly twoFactor: ExportedTwoFactor | null
+    readonly userId: string
+    readonly version: typeof ACCOUNT_EXPORT_VERSION
+AccountExportSections [interface]
+    readonly apiKeys?: readonly ExportedApiKey[]
+    readonly invitations?: ExportedInvitations
+    readonly memberships?: readonly ExportedMembership[]
+    readonly providerAccounts?: readonly ExportedProviderAccount[]
+    readonly twoFactor?: ExportedTwoFactor
 accountKey [function]: (normalizedEmail: string) => string
 AccountState [interface]
     readonly disabled: DisabledAccount | null
@@ -299,8 +326,24 @@ assertExactOrigins [function]: (origins: readonly string[], option: string) => r
 assertProductionReady [function]: (source: ProductionSource, options?: ProductionAssertOptions) => readonly ProductionFinding[]
 AttributeSchema [interface]<A>
     parse(value: unknown): A
+AuditPage [interface]
+    readonly next: string | null
+    readonly records: readonly AuditRecord[]
+AuditQuery [interface]
+    readonly cursor?: string
+    readonly limit: number
+    readonly userId: string
+AuditRecord [interface]
+    readonly at: number
+    readonly data?: Readonly<Record<string, string | number | boolean>>
+    readonly ip?: string
+    readonly reason?: string
+    readonly type: AuthEventType
+    readonly userAgent?: string
+    readonly userId?: string
 AuditSink [interface]
     emit(event: AuthEvent, meta: RequestMeta | undefined): Promise<void>
+    forUser?(query: AuditQuery): Promise<AuditPage>
 Auth [type]<U extends AuthUser, A, P extends readonly AuthPlugin[] = []> = ReturnType<typeof createAuth<U, A, P>>
 AuthConfig [interface]<U extends AuthUser, A, P extends readonly AuthPlugin[]>
     readonly accounts?: { /** * Answer `account_disabled` to a sign-in of a disabled account, but only * after its password (and second factor, with the two-factor plugin) * proved correct, the way `throttle.lockout.revealLocked` answers * `account_locked`. Off by default: a disabled account then answers * exactly like a wrong password, with the same work and the same * lockout counting. */ readonly revealDisabled?: boolean; /** * Deleting accounts (`auth.accounts.delete`, `requestDeletion`). Needs a * user store with the disabled state and `deleteUser`. */ readonly deletion?: { /** * Off by default: `requestDeletion` erases the account at once. With a * period (at least 1 hour) it closes the account at once, mails the * account's address a link that cancels the deletion until the period * ends, and hands `schedule` a job that finishes the deletion after it. * Needs `schedule` and `urls.cancelAccountDeletion`. */ readonly gracePeriod?: Duration; /** * Puts the deletion job on your queue, delayed until `job.deleteAt`; * the worker calls `auth.jobs.processAccountDeletion(job)`. Required * with `gracePeriod`. A throw fails the request before anything is * written. */ readonly schedule?: (job: AccountDeletionJob) => Promise<void>; /** * Keep the user row as a tombstone instead of deleting it: the store * soft-deletes it with the address replaced by a keyed hash and the * password cleared (`UserStore.deleteUser` with `tombstone`). For an * app whose own tables point at the user row. Default false: the row * is deleted. */ readonly tombstone?: boolean; }; }
@@ -342,13 +385,14 @@ AuthEvent [interface]
     readonly reason?: string
     readonly type: AuthEventType
     readonly userId?: string
-AuthEventType [type] = 'register.created' | 'register.existing' | 'register.refused' | 'login.success' | 'login.failure' | 'login.challenge' | 'logout' | 'session.created' | 'session.revoked' | 'sessions.revoked' /** * Your support staff listed a user's sessions (`auth.admin.sessions.list`): * `userId` is the user, `data.actor` who listed them, `data.count` how many. */ | 'admin.sessions_listed' | 'email.verification_sent' /** Someone with no session asked for a verification mail; uniform for every address, so it names no account. */ | 'email.verification_requested' /** That request mailed nothing; `reason` says why. */ | 'email.verification_request_ignored' | 'email.verified' | 'email.verification_failed' /** Email change: a request (uniform whether or not the new address is taken), a refusal, a confirmed change. */ | 'email.change_requested' /** * A confirm whose address write threw and whose account could not be read * back carries reason `email_change_unconfirmed` and `review: true` (and * `revertible: false` when the old address was not verified): look at the * account, the address may have been changed. */ | 'email.change_failed' /** Carries `revertible: false` when the old address was not verified, so nothing can undo it. */ | 'email.changed' /** A revert link restored the old address. Carries `review: true`: look at the account. */ | 'email.change_reverted' | 'email.change_revert_failed' /** Support ended an account's lockout after a revert that could not finish. Carries `review: true`. */ | 'email.revert_lockout_cleared' | 'password.reset_requested' | 'password.reset_request_ignored' /** A reset link or code was stored for the account, and its mail is handed over next; `data.kind` is `link` or `code`. */ | 'password.reset_issued' /** A reset page checked a live link or ticket without spending it (`inspectPasswordReset`). */ | 'password.reset_inspected' /** The link or ticket a reset page checked is unknown, expired or spent; nothing was spent. */ | 'password.reset_inspect_failed' /** `auth.revokePasswordResets` voided at least one live reset link, code or ticket of the account. */ | 'password.reset_revoked' | 'password.reset_code_verified' | 'password.reset_code_failed' | 'password.reset' | 'password.reset_failed' | 'password.changed' | 'password.change_failed' | 'password.rehashed' /** * The breached-password check could not answer; the password was accepted * unchecked. At login (`data.at: 'login'`) it carries the user id. */ | 'password.breach_check_unavailable' /** * A login's password is on the breach list (`password.breachCheckAtLogin`): * written after a correct password, before any second factor, for every * such login; the sign-in went ahead. Carries the user id, never the * password, its hash or its hash prefix. */ | 'password.breached_at_login' | 'account.locked' /** The opt-in permanent tier locked the account; only an admin clears it. */ | 'account.locked_permanently' /** An admin cleared the account's lock (`auth.lockout.clear`). */ | 'account.lock_cleared' /** * `auth.accounts.disable` closed the account. `data.reason` is the app's * reason code and `data.actor` the admin, when named: admin data, written * here and never in an answer. */ | 'account.disabled' /** `auth.accounts.enable` opened the account again (`data.actor`: the admin, when named). */ | 'account.enabled' /** * An action the account must finish was added (`auth.accounts.requireAction`, * or the breach check at login): `data.action` names it, `data.actor` who * asked (the admin your call named, or `breach-check`), when known. */ | 'account.action_required' /** * A pending action was taken off: `data.action` names it, `data.actor` who * (`self` when the flow that finishes a built-in action succeeded, or the * actor your `clearAction` call named). */ | 'account.action_cleared' /** * The user asked to delete their account and a grace period applies: the * account is disabled and the cancel link mailed. `data.deleteAt` is when * the deletion job may finish it (ms since the epoch, as text). */ | 'account.deletion_requested' /** A deletion was refused before anything was written (`reason`: why, such as the last admin of a scope). */ | 'account.deletion_refused' /** The cancel link was used during the grace period: the account is open again. */ | 'account.deletion_cancelled' /** A cancel link that is unknown, expired or spent, or for an account with no pending deletion. */ | 'account.deletion_cancel_failed' /** * An erasure began: the account is disabled and its credentials are * being deleted. `data.actor` names who asked (`self` for the user's own * request, otherwise the support actor given). */ | 'account.deletion_started' /** * The account is erased: the user row is gone (or a tombstone). Carries * `data.actor` and `data.pseudonym`, the keyed hash of the user id an app * that pseudonymises its audit rows writes in place of it. */ | 'account.deleted' | 'rate_limit.exceeded' /** * A door in log mode (`throttle.doors`, `mode: 'log'`) would have refused: * nothing was refused. One row per window; `reason` is the door. */ | 'rate_limit.logged' /** The two-factor plugin's events. */ | 'two_factor.enrollment_started' | 'two_factor.enabled' | 'two_factor.disabled' | 'two_factor.verified' | 'two_factor.failed' | 'two_factor.refused' | 'two_factor.step_up' | 'two_factor.recovery_code_used' | 'two_factor.recovery_codes_generated' | 'two_factor.trusted_device_added' | 'two_factor.trusted_devices_revoked' /** An admin reset the user's factor (`userId`: the user; `data.actor`: the admin, when named). */ | 'two_factor.reset' /** The membership plugin's events. `userId` is the acting admin, `data.target` the member. */ | 'membership.added' | 'membership.role_changed' | 'membership.removed' | 'membership.refused' | 'invitation.created' | 'invitation.deduplicated' | 'invitation.revoked' | 'invitation.accepted' | 'invitation.refused' /** The OAuth plugin's events: a refused authorization request or callback, a link refused by the linking rules, a link, an unlink. */ | 'oauth.failed' | 'oauth.link_refused' | 'oauth.linked' | 'oauth.unlinked' /** The API keys plugin's events. Never the secret: `data.key` is the public key id. */ | 'api_key.created' | 'api_key.grant_issued' | 'api_key.revoked' | 'api_key.refused' /** A key that did not match: `data.cause` is `unknown_key` or `wrong_secret`, the answer is the same. */ | 'api_key.verify_failed' /** * The device-code plugin's events. Never a code or a credential: * `data.login` is the login's public id, `data.client` its client id. */ | 'device_code.started' | 'device_code.approved' | 'device_code.denied' | 'device_code.redeemed' | 'device_code.refused'
+AuthEventType [type] = 'register.created' | 'register.existing' | 'register.refused' | 'login.success' | 'login.failure' | 'login.challenge' | 'logout' | 'session.created' | 'session.revoked' | 'sessions.revoked' /** * Your support staff listed a user's sessions (`auth.admin.sessions.list`): * `userId` is the user, `data.actor` who listed them, `data.count` how many. */ | 'admin.sessions_listed' | 'email.verification_sent' /** Someone with no session asked for a verification mail; uniform for every address, so it names no account. */ | 'email.verification_requested' /** That request mailed nothing; `reason` says why. */ | 'email.verification_request_ignored' | 'email.verified' | 'email.verification_failed' /** Email change: a request (uniform whether or not the new address is taken), a refusal, a confirmed change. */ | 'email.change_requested' /** * A confirm whose address write threw and whose account could not be read * back carries reason `email_change_unconfirmed` and `review: true` (and * `revertible: false` when the old address was not verified): look at the * account, the address may have been changed. */ | 'email.change_failed' /** Carries `revertible: false` when the old address was not verified, so nothing can undo it. */ | 'email.changed' /** A revert link restored the old address. Carries `review: true`: look at the account. */ | 'email.change_reverted' | 'email.change_revert_failed' /** Support ended an account's lockout after a revert that could not finish. Carries `review: true`. */ | 'email.revert_lockout_cleared' | 'password.reset_requested' | 'password.reset_request_ignored' /** A reset link or code was stored for the account, and its mail is handed over next; `data.kind` is `link` or `code`. */ | 'password.reset_issued' /** A reset page checked a live link or ticket without spending it (`inspectPasswordReset`). */ | 'password.reset_inspected' /** The link or ticket a reset page checked is unknown, expired or spent; nothing was spent. */ | 'password.reset_inspect_failed' /** `auth.revokePasswordResets` voided at least one live reset link, code or ticket of the account. */ | 'password.reset_revoked' | 'password.reset_code_verified' | 'password.reset_code_failed' | 'password.reset' | 'password.reset_failed' | 'password.changed' | 'password.change_failed' | 'password.rehashed' /** * The breached-password check could not answer; the password was accepted * unchecked. At login (`data.at: 'login'`) it carries the user id. */ | 'password.breach_check_unavailable' /** * A login's password is on the breach list (`password.breachCheckAtLogin`): * written after a correct password, before any second factor, for every * such login; the sign-in went ahead. Carries the user id, never the * password, its hash or its hash prefix. */ | 'password.breached_at_login' | 'account.locked' /** The opt-in permanent tier locked the account; only an admin clears it. */ | 'account.locked_permanently' /** An admin cleared the account's lock (`auth.lockout.clear`). */ | 'account.lock_cleared' /** * `auth.accounts.disable` closed the account. `data.reason` is the app's * reason code and `data.actor` the admin, when named: admin data, written * here and never in an answer. */ | 'account.disabled' /** `auth.accounts.enable` opened the account again (`data.actor`: the admin, when named). */ | 'account.enabled' /** * An action the account must finish was added (`auth.accounts.requireAction`, * or the breach check at login): `data.action` names it, `data.actor` who * asked (the admin your call named, or `breach-check`), when known. */ | 'account.action_required' /** * A pending action was taken off: `data.action` names it, `data.actor` who * (`self` when the flow that finishes a built-in action succeeded, or the * actor your `clearAction` call named). */ | 'account.action_cleared' /** * The user asked to delete their account and a grace period applies: the * account is disabled and the cancel link mailed. `data.deleteAt` is when * the deletion job may finish it (ms since the epoch, as text). */ | 'account.deletion_requested' /** A deletion was refused before anything was written (`reason`: why, such as the last admin of a scope). */ | 'account.deletion_refused' /** The cancel link was used during the grace period: the account is open again. */ | 'account.deletion_cancelled' /** A cancel link that is unknown, expired or spent, or for an account with no pending deletion. */ | 'account.deletion_cancel_failed' /** * An erasure began: the account is disabled and its credentials are * being deleted. `data.actor` names who asked (`self` for the user's own * request, otherwise the support actor given). */ | 'account.deletion_started' /** * The account is erased: the user row is gone (or a tombstone). Carries * `data.actor` and `data.pseudonym`, the keyed hash of the user id an app * that pseudonymises its audit rows writes in place of it. */ | 'account.deleted' /** * The auth data held for the account was exported: by its owner * (`accounts.exportOwnData`, `data.via: 'self'`) or by support * (`accounts.exportData`, `data.via: 'support'`, `data.actor` when named). */ | 'account.exported' /** The owner's export was refused (`reason`: why); nothing was read. */ | 'account.export_refused' | 'rate_limit.exceeded' /** * A door in log mode (`throttle.doors`, `mode: 'log'`) would have refused: * nothing was refused. One row per window; `reason` is the door. */ | 'rate_limit.logged' /** The two-factor plugin's events. */ | 'two_factor.enrollment_started' | 'two_factor.enabled' | 'two_factor.disabled' | 'two_factor.verified' | 'two_factor.failed' | 'two_factor.refused' | 'two_factor.step_up' | 'two_factor.recovery_code_used' | 'two_factor.recovery_codes_generated' | 'two_factor.trusted_device_added' | 'two_factor.trusted_devices_revoked' /** An admin reset the user's factor (`userId`: the user; `data.actor`: the admin, when named). */ | 'two_factor.reset' /** The membership plugin's events. `userId` is the acting admin, `data.target` the member. */ | 'membership.added' | 'membership.role_changed' | 'membership.removed' | 'membership.refused' | 'invitation.created' | 'invitation.deduplicated' | 'invitation.revoked' | 'invitation.accepted' | 'invitation.refused' /** The OAuth plugin's events: a refused authorization request or callback, a link refused by the linking rules, a link, an unlink. */ | 'oauth.failed' | 'oauth.link_refused' | 'oauth.linked' | 'oauth.unlinked' /** The API keys plugin's events. Never the secret: `data.key` is the public key id. */ | 'api_key.created' | 'api_key.grant_issued' | 'api_key.revoked' | 'api_key.refused' /** A key that did not match: `data.cause` is `unknown_key` or `wrong_secret`, the answer is the same. */ | 'api_key.verify_failed' /** * The device-code plugin's events. Never a code or a credential: * `data.login` is the login's public id, `data.client` its client id. */ | 'device_code.started' | 'device_code.approved' | 'device_code.denied' | 'device_code.redeemed' | 'device_code.refused'
 AuthFailure [interface]
     readonly code: AuthErrorCode
     readonly ok: false
     readonly reason: string
     readonly retryAfterSeconds?: number
 AuthHooks [interface]<U extends AuthUser, A>
+    accountExport: (context: { readonly userId: string; readonly email: string | null; }) => MaybePromise<AccountExportSections | undefined | void>
     afterAccountDeleted: (context: { readonly userId: string; readonly email: string; }) => MaybePromise<void>
     afterRegister: (context: { user: U; meta: RequestMeta; }) => MaybePromise<void>
     beforeAccountDeletion: (context: { readonly userId: string; readonly scopes: ScopeDecisions; }) => MaybePromise<{ readonly lastAdminOf: readonly string[]; } | undefined | void>
@@ -436,7 +480,7 @@ CounterStore [interface]
 CounterWindow [interface]
     readonly count: number
     readonly resetAt: number
-createAuth [function]: <U extends AuthUser, A = Record<string, never>, const P extends readonly AuthPlugin[] = []>(config: AuthConfig<U, A, P>) => { cookieName: string; readSessionToken: (cookieHeader: string | null | undefined) => string | null; deviceCookieName: string; readDeviceToken: (cookieHeader: string | null | undefined) => string | null; register: (input: RegisterInput) => Promise<AuthResult<RegisterOutcome<A>>>; login: (input: LoginInput) => Promise<AuthResult<LoginOutcome<A>>>; logout: (input: { token: string | null | undefined; meta: RequestMeta; }) => Promise<{ cookie: CookieSpec; }>; validateRequest: (input: { token: string | null | undefined; meta?: RequestMeta; touch?: boolean; }) => Promise<AuthResult<ValidatedSession<A>>>; requireFreshAuth: (session: ValidatedSession<A>, options?: { readonly action?: string; }) => AuthResult<void>; reauthenticate: (input: { session: StoredSession<A>; password: string; meta: RequestMeta; }) => Promise<AuthResult<IssuedSession<A>>>; requestEmailVerification: (input: { session: StoredSession<A>; meta: RequestMeta; }) => Promise<AuthResult<{ sent: boolean; }>>; resendEmailVerification: (input: { email: string; captchaToken?: string; meta: RequestMeta; }) => Promise<AuthResult<void>>; verifyEmailCode: (input: { session: StoredSession<A>; code: string; meta: RequestMeta; }) => Promise<AuthResult<VerifiedEmail<A>>>; verifyEmailLink: (input: { token: string; session: StoredSession<A> | null; meta: RequestMeta; }) => Promise<AuthResult<VerifiedEmail<A>>>; requestPasswordReset: (input: { email: string; captchaToken?: string; meta: RequestMeta; }) => Promise<AuthResult<void>>; verifyPasswordResetCode: (input: { email: string; code: string; meta: RequestMeta; }) => Promise<AuthResult<{ ticket: string; expiresAt: number; }>>; inspectPasswordReset: (input: { token: string; meta: RequestMeta; }) => Promise<AuthResult<PasswordResetInspection>>; resetPassword: (input: { token: string; password: string; secondFactor?: string; meta: RequestMeta; }) => Promise<AuthResult<void>>; revokePasswordResets: (input: { userId: string; meta?: RequestMeta; }) => Promise<{ revoked: boolean; }>; changePassword: (input: { session: StoredSession<A>; currentPassword: string; newPassword: string; secondFactor?: string; meta: RequestMeta; }) => Promise<AuthResult<IssuedSession<A>>>; requestEmailChange: (input: RequestEmailChangeInput<A>) => Promise<AuthResult<EmailChangeRequested>>; confirmEmailChangeCode: (input: { session: StoredSession<A>; code: string; meta: RequestMeta; }) => Promise<AuthResult<ChangedEmail<A>>>; confirmEmailChangeLink: (input: { token: string; session: StoredSession<A> | null; meta: RequestMeta; }) => Promise<AuthResult<ChangedEmail<A>>>; revertEmailChange: (input: { token: string; meta: RequestMeta; }) => Promise<AuthResult<void>>; isAddressHeld: (email: string) => Promise<boolean>; normalizeEmail: (email: unknown) => NormalizedEmail | null; admitsEmail: (email: unknown) => boolean; clearEmailRevertLockout: (input: { userId: string; meta: RequestMeta; }) => Promise<void>; lockout: { inspect: (target: LockTarget) => Promise<LockState>; clear: (input: LockTarget & { meta: RequestMeta; }) => Promise<LockState>; }; accounts: { disable: (input: DisableAccountInput) => Promise<{ readonly result: DisableResult; }>; enable: (input: EnableAccountInput) => Promise<{ readonly result: EnableResult; }>; status: (userId: string) => Promise<AccountStatus>; requireAction: (input: RequireActionInput) => Promise<{ readonly result: RequireActionResult; }>; clearAction: (input: ClearActionInput) => Promise<{ readonly result: ClearActionResult; }>; pendingActions: (userId: string) => Promise<readonly string[]>; delete: (input: DeleteAccountInput) => Promise<DeleteAccountResult>; requestDeletion: (input: RequestDeletionInput<A>) => Promise<AuthResult<DeletionRequested>>; inspectDeletionCancel: (input: { token: string; meta: RequestMeta; }) => Promise<AuthResult<{ readonly deleteAt: number; }>>; cancelDeletion: (input: { token: string; meta: RequestMeta; }) => Promise<AuthResult<void>>; auditPseudonym: (userId: string) => string; }; admin: { sessions: { list: (input: AdminSessionsListInput) => Promise<SessionSummary[]>; revoke: (input: AdminSessionRevokeInput) => Promise<{ readonly revoked: boolean; }>; revokeAll: (input: AdminSessionsRevokeAllInput) => Promise<{ readonly revoked: number; }>; }; sendPasswordReset: (input: AdminPasswordResetInput) => Promise<AdminPasswordResetOutcome>; }; sessions: { list: (session: StoredSession<A>) => Promise<SessionSummary[]>; revoke: (input: { session: StoredSession<A>; handle: string; meta: RequestMeta; }) => Promise<AuthResult<RevokeSessionOutcome>>; handle: (sessionId: string) => string; revokeOthers: (input: { session: StoredSession<A>; meta: RequestMeta; }) => Promise<AuthResult<IssuedSession<A>>>; revokeAll: (input: { session: StoredSession<A>; meta: RequestMeta; }) => Promise<{ cookie: CookieSpec; }>; }; flush: (options?: { readonly timeout?: Duration; }) => Promise<void>; jobs: { processPasswordReset: (job: PasswordResetJob) => Promise<void>; processAccountDeletion: (job: AccountDeletionJob) => Promise<ProcessDeletionResult>; }; context: PluginContext<U, A>; } & PluginFlows<P>
+createAuth [function]: <U extends AuthUser, A = Record<string, never>, const P extends readonly AuthPlugin[] = []>(config: AuthConfig<U, A, P>) => { cookieName: string; readSessionToken: (cookieHeader: string | null | undefined) => string | null; deviceCookieName: string; readDeviceToken: (cookieHeader: string | null | undefined) => string | null; register: (input: RegisterInput) => Promise<AuthResult<RegisterOutcome<A>>>; login: (input: LoginInput) => Promise<AuthResult<LoginOutcome<A>>>; logout: (input: { token: string | null | undefined; meta: RequestMeta; }) => Promise<{ cookie: CookieSpec; }>; validateRequest: (input: { token: string | null | undefined; meta?: RequestMeta; touch?: boolean; }) => Promise<AuthResult<ValidatedSession<A>>>; requireFreshAuth: (session: ValidatedSession<A>, options?: { readonly action?: string; }) => AuthResult<void>; reauthenticate: (input: { session: StoredSession<A>; password: string; meta: RequestMeta; }) => Promise<AuthResult<IssuedSession<A>>>; requestEmailVerification: (input: { session: StoredSession<A>; meta: RequestMeta; }) => Promise<AuthResult<{ sent: boolean; }>>; resendEmailVerification: (input: { email: string; captchaToken?: string; meta: RequestMeta; }) => Promise<AuthResult<void>>; verifyEmailCode: (input: { session: StoredSession<A>; code: string; meta: RequestMeta; }) => Promise<AuthResult<VerifiedEmail<A>>>; verifyEmailLink: (input: { token: string; session: StoredSession<A> | null; meta: RequestMeta; }) => Promise<AuthResult<VerifiedEmail<A>>>; requestPasswordReset: (input: { email: string; captchaToken?: string; meta: RequestMeta; }) => Promise<AuthResult<void>>; verifyPasswordResetCode: (input: { email: string; code: string; meta: RequestMeta; }) => Promise<AuthResult<{ ticket: string; expiresAt: number; }>>; inspectPasswordReset: (input: { token: string; meta: RequestMeta; }) => Promise<AuthResult<PasswordResetInspection>>; resetPassword: (input: { token: string; password: string; secondFactor?: string; meta: RequestMeta; }) => Promise<AuthResult<void>>; revokePasswordResets: (input: { userId: string; meta?: RequestMeta; }) => Promise<{ revoked: boolean; }>; changePassword: (input: { session: StoredSession<A>; currentPassword: string; newPassword: string; secondFactor?: string; meta: RequestMeta; }) => Promise<AuthResult<IssuedSession<A>>>; requestEmailChange: (input: RequestEmailChangeInput<A>) => Promise<AuthResult<EmailChangeRequested>>; confirmEmailChangeCode: (input: { session: StoredSession<A>; code: string; meta: RequestMeta; }) => Promise<AuthResult<ChangedEmail<A>>>; confirmEmailChangeLink: (input: { token: string; session: StoredSession<A> | null; meta: RequestMeta; }) => Promise<AuthResult<ChangedEmail<A>>>; revertEmailChange: (input: { token: string; meta: RequestMeta; }) => Promise<AuthResult<void>>; isAddressHeld: (email: string) => Promise<boolean>; normalizeEmail: (email: unknown) => NormalizedEmail | null; admitsEmail: (email: unknown) => boolean; clearEmailRevertLockout: (input: { userId: string; meta: RequestMeta; }) => Promise<void>; lockout: { inspect: (target: LockTarget) => Promise<LockState>; clear: (input: LockTarget & { meta: RequestMeta; }) => Promise<LockState>; }; accounts: { disable: (input: DisableAccountInput) => Promise<{ readonly result: DisableResult; }>; enable: (input: EnableAccountInput) => Promise<{ readonly result: EnableResult; }>; status: (userId: string) => Promise<AccountStatus>; requireAction: (input: RequireActionInput) => Promise<{ readonly result: RequireActionResult; }>; clearAction: (input: ClearActionInput) => Promise<{ readonly result: ClearActionResult; }>; pendingActions: (userId: string) => Promise<readonly string[]>; delete: (input: DeleteAccountInput) => Promise<DeleteAccountResult>; requestDeletion: (input: RequestDeletionInput<A>) => Promise<AuthResult<DeletionRequested>>; inspectDeletionCancel: (input: { token: string; meta: RequestMeta; }) => Promise<AuthResult<{ readonly deleteAt: number; }>>; cancelDeletion: (input: { token: string; meta: RequestMeta; }) => Promise<AuthResult<void>>; auditPseudonym: (userId: string) => string; exportData: (input: ExportDataInput) => Promise<ExportDataResult>; exportOwnData: (input: ExportOwnDataInput<A>) => Promise<AuthResult<AccountExport>>; }; admin: { sessions: { list: (input: AdminSessionsListInput) => Promise<SessionSummary[]>; revoke: (input: AdminSessionRevokeInput) => Promise<{ readonly revoked: boolean; }>; revokeAll: (input: AdminSessionsRevokeAllInput) => Promise<{ readonly revoked: number; }>; }; sendPasswordReset: (input: AdminPasswordResetInput) => Promise<AdminPasswordResetOutcome>; }; sessions: { list: (session: StoredSession<A>) => Promise<SessionSummary[]>; revoke: (input: { session: StoredSession<A>; handle: string; meta: RequestMeta; }) => Promise<AuthResult<RevokeSessionOutcome>>; handle: (sessionId: string) => string; revokeOthers: (input: { session: StoredSession<A>; meta: RequestMeta; }) => Promise<AuthResult<IssuedSession<A>>>; revokeAll: (input: { session: StoredSession<A>; meta: RequestMeta; }) => Promise<{ cookie: CookieSpec; }>; }; flush: (options?: { readonly timeout?: Duration; }) => Promise<void>; jobs: { processPasswordReset: (job: PasswordResetJob) => Promise<void>; processAccountDeletion: (job: AccountDeletionJob) => Promise<ProcessDeletionResult>; }; context: PluginContext<U, A>; } & PluginFlows<P>
 createBlankSessionCookie [function]: (config: SessionCookieConfig, origin?: string) => CookieSpec
 createCsrfToken [function]: (secret: Uint8Array, binding: string, random?: RandomSource) => string
 createDeviceToken [function]: (key: Uint8Array, claims: DeviceClaims, random?: RandomSource) => string
@@ -542,6 +586,78 @@ EndedSession [interface]
     readonly session: StoredSession
 enforceNoStore [function]: (res: NoStoreTarget) => void
 EraseResult [type] = { readonly result: 'deleted' | 'missing'; } | { readonly result: 'last_admin'; readonly scopes: readonly string[]; }
+ExportDataInput [interface]
+    readonly actor?: string
+    readonly meta?: RequestMeta
+    readonly userId: string
+ExportDataResult [type] = { readonly result: 'exported'; readonly data: AccountExport; } | { readonly result: 'missing'; }
+ExportedApiKey [interface]
+    readonly createdAt: number
+    readonly expiresAt: number | null
+    readonly lastUsedAt: number | null
+    readonly name: string
+    readonly prefix: string
+ExportedAudit [interface]
+    readonly complete: boolean
+    readonly events: readonly ExportedAuditEvent[]
+ExportedAuditEvent [interface]
+    readonly at: number
+    readonly ip: string | null
+    readonly type: string
+    readonly userAgent: string | null
+ExportedInvitations [interface]
+    readonly received: readonly ExportedReceivedInvitation[]
+    readonly sent: readonly ExportedSentInvitation[]
+ExportedLock [interface]
+    readonly locked: boolean
+    readonly permanent: boolean
+    readonly until: number | null
+ExportedMembership [interface]
+    readonly role: string
+    readonly scope: string
+ExportedProfile [interface]
+    readonly email: string | null
+    readonly emailVerified: boolean
+ExportedProviderAccount [interface]
+    readonly issuer: string | null
+    readonly linkedAt: number
+    readonly provider: string
+    readonly subject: string
+    readonly tokenState: ExportedProviderTokenState
+ExportedProviderTokenState [interface]
+    readonly accessTokenExpiresAt: number | null
+    readonly accessTokenKept: boolean
+    readonly refreshTokenKept: boolean
+ExportedReceivedInvitation [interface]
+    readonly createdAt: number
+    readonly expiresAt: number
+    readonly inviterId: string
+    readonly scope: string
+ExportedSentInvitation [interface]
+    readonly createdAt: number
+    readonly email: string
+    readonly expiresAt: number
+    readonly scope: string
+ExportedSession [interface]
+    readonly createdAt: number
+    readonly expiresAt: number
+    readonly handle: string
+    readonly ip: string
+    readonly lastActiveAt: number
+    readonly userAgent: string
+ExportedTrustedDevice [interface]
+    readonly createdAt: number
+    readonly expiresAt: number
+ExportedTwoFactor [interface]
+    readonly createdAt: number | null
+    readonly enrolled: boolean
+    readonly method: 'totp' | null
+    readonly recoveryCodesLeft: number
+    readonly trustedDevices: readonly ExportedTrustedDevice[]
+ExportOwnDataInput [interface]<A>
+    readonly meta: RequestMeta
+    readonly secondFactor?: string
+    readonly session: StoredSession<A>
 FactorGate [type] = { readonly allowed: true; } | { readonly allowed: false; readonly newLock?: NewLock; }
 fail [function]: (code: AuthErrorCode, reason: string, extra?: { retryAfterSeconds?: number; }) => AuthFailure
 generateNumericCode [function]: (digits: number, random?: RandomSource) => string
@@ -563,6 +679,8 @@ InvitationStore [interface]
     deleteByEmail?(email: string): Promise<void>
     deleteByInviter(inviterId: string, scope?: string): Promise<void>
     findByHash(hash: string): Promise<StoredInvitation | null>
+    listByEmail?(email: string): Promise<StoredInvitation[]>
+    listByInviter?(inviterId: string): Promise<StoredInvitation[]>
     listByScope(scope: string, now: number): Promise<StoredInvitation[]>
     revoke(scope: string, id: string): Promise<boolean>
 isActionName [function]: (value: unknown) => value is string
@@ -1195,6 +1313,7 @@ TwoFactorStore [interface]
     findFactor(userId: string): Promise<StoredTotpFactor | null>
     findStepUp(sessionId: string): Promise<StoredStepUp | null>
     findTrustedDevice(userId: string, hash: string): Promise<StoredTrustedDevice | null>
+    listTrustedDevices?(userId: string): Promise<StoredTrustedDevice[]>
     putPendingFactor(factor: { readonly userId: string; readonly secret: string; readonly createdAt: number; }): Promise<boolean>
     putStepUp(stepUp: StoredStepUp): Promise<void>
     replaceRecoveryCodes(userId: string, hashes: readonly string[]): Promise<void>

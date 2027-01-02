@@ -81,6 +81,8 @@ PrismaInvitationStore [class]
     deleteByEmail(email: string): Promise<void>
     deleteByInviter(inviterId: string, scope?: string): Promise<void>
     findByHash(hash: string): Promise<StoredInvitation | null>
+    listByEmail(email: string): Promise<StoredInvitation[]>
+    listByInviter(inviterId: string): Promise<StoredInvitation[]>
     listByScope(scope: string, now: number): Promise<StoredInvitation[]>
     private readonly delegates
     revoke(scope: string, id: string): Promise<boolean>
@@ -170,6 +172,7 @@ PrismaTwoFactorStore [class]
     findFactor(userId: string): Promise<StoredTotpFactor | null>
     findStepUp(sessionId: string): Promise<StoredStepUp | null>
     findTrustedDevice(userId: string, hash: string): Promise<StoredTrustedDevice | null>
+    listTrustedDevices(userId: string): Promise<StoredTrustedDevice[]>
     private readonly delegates
     putPendingFactor(factor: { readonly userId: string; readonly secret: string; readonly createdAt: number; }): Promise<boolean>
     putStepUp(stepUp: StoredStepUp): Promise<void>
