@@ -1,11 +1,10 @@
 import type { AddressInfo } from 'node:net';
 import { Redis } from 'ioredis';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { recordingMailer } from '@noctcore/auth/testing';
+import { recordingMailer, testOidcProvider, type TestOidcUser } from '@noctcore/auth/testing';
 import { createApp } from '../src/app';
 import { createPrisma } from '../src/db';
 import { TEST_TWO_FACTOR_KEY, totp } from './support';
-import { CLIENT_ID, CLIENT_SECRET, fixtureIdp, ISSUER } from './fixture-idp';
 
 const databaseUrl = process.env['DATABASE_URL'];
 const redisUrl = process.env['REDIS_URL'];
@@ -13,6 +12,10 @@ const redisUrl = process.env['REDIS_URL'];
 if ((!databaseUrl || !redisUrl) && process.env['AUTH_REQUIRE_SERVICES'] === '1') {
   throw new Error('DATABASE_URL and REDIS_URL are required when AUTH_REQUIRE_SERVICES=1');
 }
+
+const ISSUER = 'https://idp.example';
+const CLIENT_ID = 'example-client';
+const CLIENT_SECRET = 'example-client-secret';
 
 /** A browser that keeps cookies and does not follow redirects, so the test sees each hop. */
 class Browser {
@@ -62,7 +65,26 @@ describe.skipIf(!databaseUrl || !redisUrl)('example app: sign-in through an OIDC
   const prisma = createPrisma(databaseUrl ?? '');
   const redis = new Redis(redisUrl ?? '');
   const mailer = recordingMailer();
-  const idp = fixtureIdp(() => Date.now());
+
+  // The test identity provider from @noctcore/auth/testing, at the issuer the
+  // app is configured with: discovery, the key set and the token endpoint
+  // answer through its `fetch`, which the app hands its unchanged oidc(), so
+  // no real provider is called. It signs RS256, as a real provider does.
+  const idp = testOidcProvider({
+    issuer: ISSUER,
+    clientId: CLIENT_ID,
+    clientSecret: CLIENT_SECRET,
+  });
+
+  const people = new Map<string, TestOidcUser>();
+
+  const person = (sub: string, email: string, emailVerified = true) =>
+    people.set(sub, { sub, email, emailVerified });
+
+  /** The person signs in at the provider as `sub` and consents: the callback's query. */
+  const approve = (authorizationUrl: string, sub: string) =>
+    idp.approve(authorizationUrl, people.get(sub) ?? { sub }).searchParams;
+
   const prefix = `oauth-${Date.now()}:`;
   const origin = 'http://app.test';
   const stamp = Date.now();
@@ -135,7 +157,7 @@ describe.skipIf(!databaseUrl || !redisUrl)('example app: sign-in through an OIDC
     expect(start.location).toMatch(/^https:\/\/idp\.example\/authorize\?/u);
     expect(browser.cookies.has('oauth-state')).toBe(true);
 
-    const params = idp.approve(start.location ?? '', subject);
+    const params = approve(start.location ?? '', subject);
 
     return browser.request('GET', `/api/oauth/idp/callback?${params}`);
   }
@@ -144,7 +166,7 @@ describe.skipIf(!databaseUrl || !redisUrl)('example app: sign-in through an OIDC
     const browser = new Browser(base, origin);
     const email = emails[0] ?? '';
 
-    idp.person(`sub-new-${stamp}`, email);
+    person(`sub-new-${stamp}`, email);
 
     const done = await signIn(browser, `sub-new-${stamp}`);
 
@@ -171,10 +193,10 @@ describe.skipIf(!databaseUrl || !redisUrl)('example app: sign-in through an OIDC
     const attacker = new Browser(base, origin);
     const victim = new Browser(base, origin);
 
-    idp.person(`sub-mallory-${stamp}`, `mallory-${stamp}@example.com`);
+    person(`sub-mallory-${stamp}`, `mallory-${stamp}@example.com`);
 
     const start = await attacker.request('GET', '/api/oauth/idp/authorize');
-    const params = idp.approve(start.location ?? '', `sub-mallory-${stamp}`);
+    const params = approve(start.location ?? '', `sub-mallory-${stamp}`);
     const answer = await victim.request('GET', `/api/oauth/idp/callback?${params}`);
 
     expect(answer).toMatchObject({ status: 302, location: '/sign-in?error=oauth_failed' });
@@ -205,9 +227,9 @@ describe.skipIf(!databaseUrl || !redisUrl)('example app: sign-in through an OIDC
     expect(started.status).toBe(200);
 
     // The provider gives another address: linking from a session never reads it.
-    idp.person(`sub-ada-${stamp}`, `elsewhere-${stamp}@example.com`, false);
+    person(`sub-ada-${stamp}`, `elsewhere-${stamp}@example.com`, false);
 
-    const params = idp.approve(String(started.json['url']), `sub-ada-${stamp}`);
+    const params = approve(String(started.json['url']), `sub-ada-${stamp}`);
 
     expect(await browser.request('GET', `/api/oauth/idp/callback?${params}`)).toMatchObject({
       status: 302,
@@ -227,7 +249,7 @@ describe.skipIf(!databaseUrl || !redisUrl)('example app: sign-in through an OIDC
     const email = emails[2] ?? '';
     const subject = `sub-guarded-${stamp}`;
 
-    idp.person(subject, email);
+    person(subject, email);
 
     expect((await signIn(browser, subject)).status).toBe(302);
 
