@@ -78,7 +78,7 @@ To call the API with a key: make one on the account page, then run `API_KEY=nxk_
 
 | Feature | File | Docs page |
 | --- | --- | --- |
-| The core on Prisma and Redis, its plugins, and the adapter on top (`createNextAuth`) | `src/lib/auth.ts` | [Use with Next.js](https://noctcore.github.io/auth/build/nextjs/) |
+| The core on Prisma and Redis, its plugins, and the adapter on top (`createNextAuth`) | `src/lib/build-auth.ts`, `src/lib/auth.ts` | [Use with Next.js](https://noctcore.github.io/auth/build/nextjs/) |
 | Register and sign in through Server Actions, with the two-step challenge | `src/app/login/actions.ts` | [Use with Next.js](https://noctcore.github.io/auth/build/nextjs/) |
 | Email verification by a typed code (`EMAIL_VERIFICATION=code`, the default) | `src/app/account/actions.ts` | [Email verification](https://noctcore.github.io/auth/learn/email-verification/) |
 | Email verification by a link that confirms only on a button press (`EMAIL_VERIFICATION=link`) | `src/app/verify-email/actions.ts` | [Email verification](https://noctcore.github.io/auth/learn/email-verification/) |
@@ -93,12 +93,14 @@ To call the API with a key: make one on the account page, then run `API_KEY=nxk_
 | A password reset through a mailed link, with a code for a two-step user | `src/app/reset/actions.ts` | [Password reset](https://noctcore.github.io/auth/learn/password-reset/) |
 | The presence-only proxy, and a nonce CSP on every page | `src/proxy.ts` | [Use with Next.js](https://noctcore.github.io/auth/build/nextjs/) |
 | Each flow and the adapter's attacks in a real browser | `e2e/flows.spec.ts` | [Testing](https://noctcore.github.io/auth/security/testing/) |
+| A signed-in browser and a two-step test user, made with `@noctcore/auth/testing` in a Playwright global setup | `e2e/global-setup.ts` | [Testing your app](https://noctcore.github.io/auth/build/testing-your-app/) |
 
 ### Every file
 
 - `src/lib/config.ts`: every setting, read and checked once at startup.
-- `src/lib/auth.ts`: the core, its stores (Prisma for users, tokens and the plugins' tables, Redis for sessions and counters), the two-step, API key and GitHub plugins, and `createNextAuth`.
-- `src/lib/auth.ts`: `aesGcmCipher` from `@noctcore/auth/cipher` encrypts the TOTP secrets at rest, under `TOTP_KEY`.
+- `src/lib/build-auth.ts`: the core, its stores (Prisma for users, tokens and the plugins' tables, Redis for sessions and counters) and the two-step, API key and GitHub plugins, in `buildAuth`, which imports nothing from Next.js so the suite's global setup can build the same auth.
+- `src/lib/build-auth.ts`: `aesGcmCipher` from `@noctcore/auth/cipher` encrypts the TOTP secrets at rest, under `TOTP_KEY`.
+- `src/lib/auth.ts`: the app's auth from the settings, its one database pool and Redis connection, and `createNextAuth`.
 - `src/lib/proof.ts`: the password-then-code proof one request carries before a sensitive change (`withProof`).
 - `src/lib/two-factor.ts`: passing a sign-in challenge with this browser's remembered-device cookie.
 - `src/lib/csp.ts`, `src/proxy.ts`: the per-response nonce CSP, and the proxy that redirects a cookieless browser and hands out the CSRF cookie.
@@ -110,7 +112,7 @@ To call the API with a key: make one on the account page, then run `API_KEY=nxk_
 - `src/app/api/me/route.ts`, `src/app/api/v1/account/route.ts`: a session route and an API key route.
 - `src/app/ui/`: the screen frame, the form that opens the proof prompt in place, fields, the QR code and the top bar.
 - `scripts/whoami.ts`: the API key in use, from outside the browser.
-- `e2e/`: the Playwright suite, a stand-in for GitHub (`fake-github.ts`, given to `github()` as `baseUrl` and `apiUrl` through `E2E_GITHUB_ORIGIN`; accounts the suite makes store its address as their issuer) and a page on another origin (`foreign-server.ts`).
+- `e2e/`: the Playwright suite, a stand-in for GitHub (`fake-github.ts`, given to `github()` as `baseUrl` and `apiUrl` through `E2E_GITHUB_ORIGIN`; accounts the suite makes store its address as their issuer) and a page on another origin (`foreign-server.ts`). `global-setup.ts` builds `buildAuth` on the same stores with `allowTestHelpers: true`, makes two users with `testUser` and writes a storage state signed in as the first with `testSession`; `test-helpers.spec.ts` starts from that state and answers the second one's challenge with `authenticatorCode`.
 
 ## Walkthrough
 
@@ -145,7 +147,7 @@ To call the API with a key: make one on the account page, then run `API_KEY=nxk_
 ## Tests and updating
 
 - `npm test` runs the unit tests (the settings in `src/lib/config.ts`).
-- `npm run test:integration` creates the tables, downloads Chromium for Playwright, builds the app with `next build` and runs the Playwright suite against `next start`. It starts the build twice: on port 3100 as configured (verification by code) and on port 3102 with `EMAIL_VERIFICATION=link`, a short `FRESH_AUTH_AGE` and GitHub off. A stand-in for GitHub listens on 3103 and a page on another origin on 3101. The specs: `e2e/flows.spec.ts` (sign-in, sessions, reset), `e2e/email.spec.ts`, `e2e/two-factor.spec.ts`, `e2e/github.spec.ts`, `e2e/api-keys.spec.ts` (it runs `scripts/whoami.ts`), and the adapter's attacks A123 to A126 plus the CSP checks in `e2e/attacks.spec.ts`. It uses the services in `DATABASE_URL` and `REDIS_URL`, or the ports `docker compose` publishes when they are unset.
+- `npm run test:integration` creates the tables, downloads Chromium for Playwright, builds the app with `next build` and runs the Playwright suite against `next start`. It starts the build twice: on port 3100 as configured (verification by code) and on port 3102 with `EMAIL_VERIFICATION=link`, a short `FRESH_AUTH_AGE` and GitHub off. A stand-in for GitHub listens on 3103 and a page on another origin on 3101. The specs: `e2e/flows.spec.ts` (sign-in, sessions, reset), `e2e/email.spec.ts`, `e2e/two-factor.spec.ts`, `e2e/github.spec.ts`, `e2e/api-keys.spec.ts` (it runs `scripts/whoami.ts`), `e2e/test-helpers.spec.ts` (the users and the signed-in browser `e2e/global-setup.ts` makes before the specs), and the adapter's attacks A123 to A126 plus the CSP checks in `e2e/attacks.spec.ts`. It uses the services in `DATABASE_URL` and `REDIS_URL`, or the ports `docker compose` publishes when they are unset.
 - `npm run test:e2e` runs the suite again once the tables and Chromium are there.
 
 The kit depends on `@noctcore/*` through caret ranges (`^<version>`) of the version named in the header line above. To update, bump those ranges and the pinned dependencies in `package.json` together, then run `npm install` and `npm test`.
