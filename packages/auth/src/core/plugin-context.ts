@@ -88,6 +88,15 @@ export interface IssueOptions<A> {
   readonly inherit?: StoredSession<A>;
   /** When the credential was proved. Default now; a re-issue that proved nothing passes the old value. */
   readonly authenticatedAt?: number;
+  /**
+   * Attributes the session starts from, over the ones `inherit` carries: the
+   * `sessionAttributes` hooks then add theirs (and win on a key both set),
+   * and the app's schema checks the result, as for any issue. For a flow
+   * that decides an attribute itself (the `testSession` helper of
+   * `@noctcore/auth/testing`); the `beforeSessionCreate` hooks see the
+   * result, never this object.
+   */
+  readonly attributes?: Partial<A>;
 }
 
 /** Session reads and revocations. Deliberately without `mint`: sessions are only created by `issueSession`. */

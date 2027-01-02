@@ -1,6 +1,7 @@
 /**
  * The attributes a new session is stamped with: the ones it inherits (on a
- * step-up), merged with what every `sessionAttributes` hook adds, in order,
+ * step-up) and the ones the issue starts from (`IssueOptions.attributes`),
+ * merged with what every `sessionAttributes` hook adds, in order,
  * then checked against the app's schema, and copied so no hook holds a
  * reference into what is minted.
  */
@@ -25,7 +26,11 @@ export async function resolveSessionAttributes<U extends AuthUser, A>(
   issue: object,
 ): Promise<AuthResult<A>> {
   const inherited = options.inherit?.attributes;
-  let merged: Record<string, unknown> = { ...(inherited as Record<string, unknown> | undefined) };
+
+  let merged: Record<string, unknown> = {
+    ...(inherited as Record<string, unknown> | undefined),
+    ...(options.attributes as Record<string, unknown> | undefined),
+  };
 
   for (const hook of sources.hooks.sessionAttributes) {
     const added = await hook({ user, via: options.via, inherited, issue });
