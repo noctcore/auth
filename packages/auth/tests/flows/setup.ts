@@ -36,7 +36,7 @@ export function setup(overrides: Overrides = {}) {
   const clock = manualClock(Date.UTC(2026, 0, 1));
   const stores = memoryStores(clock);
   const mailer = recordingMailer();
-  const audit = recordingAudit();
+  const audit = recordingAudit({ clock });
 
   const auth = createAuth({
     stores,

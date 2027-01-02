@@ -31,7 +31,7 @@ import {
   type RemoveMemberInput,
   type Runtime,
 } from './guards';
-import { lastAdminScopes, removeMemberships } from './deletion';
+import { exportMemberships, lastAdminScopes, removeMemberships } from './deletion';
 import { resolveSettings, type MembershipOptions } from './options';
 import { definePlugin } from '../../core/plugins';
 import { AuthConfigError } from '../../shared/errors';
@@ -73,6 +73,7 @@ export function membership<A = Record<string, never>>(options: MembershipOptions
       // A membership an admin added while the erasure ran, after the walk
       // above: removed with the plain guarded write, no decision applied.
       afterAccountDeleted: ({ userId }) => removeMemberships(bound(), userId, new Map()),
+      accountExport: ({ userId }) => exportMemberships(bound(), userId),
     },
     flows: (context) => {
       if (runtime) throw new AuthConfigError('membership: one plugin instance per createAuth');

@@ -189,7 +189,40 @@ export { NO_SUCH_USER_ID } from './ports/stores';
 export { createDeviceToken, verifyDeviceToken } from './throttle/device-token';
 export { DEVICE_CLOCK_SKEW_MS } from './shared/clock-skew';
 export type { AuthMailEvent, Mailer, MailRequestMeta, VerifyEmailMail } from './ports/mail';
-export type { AuditSink, AuthEvent, AuthEventType } from './ports/audit';
+export type {
+  AuditPage,
+  AuditQuery,
+  AuditRecord,
+  AuditSink,
+  AuthEvent,
+  AuthEventType,
+} from './ports/audit';
+export {
+  ACCOUNT_EXPORT_FORMAT,
+  ACCOUNT_EXPORT_VERSION,
+  type AccountExport,
+  type AccountExportSections,
+  type ExportedApiKey,
+  type ExportedAudit,
+  type ExportedAuditEvent,
+  type ExportedInvitations,
+  type ExportedLock,
+  type ExportedMembership,
+  type ExportedProfile,
+  type ExportedProviderAccount,
+  type ExportedProviderTokenState,
+  type ExportedReceivedInvitation,
+  type ExportedSentInvitation,
+  type ExportedSession,
+  type ExportedTrustedDevice,
+  type ExportedTwoFactor,
+} from './ports/account-export';
+export {
+  ACCOUNT_EXPORT_AUDIT_LIMIT,
+  type ExportDataInput,
+  type ExportDataResult,
+  type ExportOwnDataInput,
+} from './flows/account-export';
 export type {
   SecretCipher,
   SecretCipherContext,

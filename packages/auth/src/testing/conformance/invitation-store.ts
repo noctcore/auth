@@ -215,5 +215,42 @@ export function invitationStoreConformance(
       },
     });
 
+  const listByInviter = store.listByInviter?.bind(store);
+  const listByEmail = store.listByEmail?.bind(store);
+
+  if (listByInviter && listByEmail)
+    cases.push({
+      name: 'lists every invitation an inviter sent and every one to an address, in every scope, and nobody else',
+      async run() {
+        const inviterId = uniqueId('inviter');
+        const email = `${uniqueId('user')}@example.com`;
+        const sent = invitation({ inviterId });
+        const sentElsewhere = invitation({ inviterId, payload: {} });
+        const toAddress = invitation({ email });
+        const toAddressElsewhere = invitation({ email, payload: {} });
+        const unrelated = invitation();
+
+        assert.deepEqual(await listByInviter(inviterId), []);
+        assert.deepEqual(await listByEmail(email), []);
+
+        for (const stored of [sent, sentElsewhere, toAddress, toAddressElsewhere, unrelated])
+          assert.equal(await store.create(stored, stored.createdAt), true);
+
+        assert.deepEqual(sortById(await listByInviter(inviterId)), sortById([sent, sentElsewhere]));
+
+        assert.deepEqual(
+          sortById(await listByEmail(email)),
+          sortById([toAddress, toAddressElsewhere]),
+        );
+
+        // The address matches exactly: another spelling is another address.
+        assert.deepEqual(await listByEmail(email.toUpperCase()), []);
+      },
+    });
+
   return cases;
+}
+
+function sortById(list: readonly StoredInvitation[]): StoredInvitation[] {
+  return [...list].sort((a, b) => a.id.localeCompare(b.id));
 }

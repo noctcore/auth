@@ -80,6 +80,11 @@ const KEPT: readonly (readonly [string, RegExp])[] = [
   ['auth/src/ports/mail.ts', /\{ ip: meta\.ip \} : \{ ip: meta\.ip, userAgent/u],
   ['auth/src/flows/password-reset-request.ts', /^\s*ip: meta\.ip,$/u],
   ['auth/src/session/session-manager.ts', /^\s*ip: input\.meta\.ip,$/u],
+  // The test audit sink keeps the address on the row it reads back.
+  [
+    'auth/src/testing/fakes.ts',
+    /\.\.\.\(meta\?\.ip === undefined \? \{\} : \{ ip: meta\.ip \}\),/u,
+  ],
   // The lockout keys the address itself (`Throttle.gateLogin`, `loginSucceeded`).
   ['auth/src/flows/login.ts', /core\.throttle\.(gateLogin|loginSucceeded)\(account, meta\.ip,/u],
   [

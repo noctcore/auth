@@ -71,4 +71,18 @@ export interface InvitationStore {
    * anything is written without it.
    */
   deleteByEmail?(email: string): Promise<void>;
+  /**
+   * Every invitation `inviterId` sent that the store still holds, in every
+   * scope, in no particular order (one past its expiry too, until the store
+   * drops it). Optional, with `listByEmail`: exporting an account
+   * with the invitations plugin needs both and throws `AuthConfigError`
+   * without them.
+   */
+  listByInviter?(inviterId: string): Promise<StoredInvitation[]>;
+  /**
+   * Every invitation to this normalised address that the store still holds,
+   * in every scope, in no particular order: the invitations an account
+   * received, matched exactly as `deleteByEmail` matches.
+   */
+  listByEmail?(email: string): Promise<StoredInvitation[]>;
 }

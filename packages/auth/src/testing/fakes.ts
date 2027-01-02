@@ -5,8 +5,8 @@
  */
 import { sha256Hex } from '../crypto/hash';
 import type { RecognisingHasher } from '../password/hasher';
-import type { AuditSink, AuthEvent } from '../ports/audit';
-import type { Clock } from '../ports/clock';
+import type { AuditPage, AuditQuery, AuditRecord, AuditSink, AuthEvent } from '../ports/audit';
+import { systemClock, type Clock } from '../ports/clock';
 import type { AuthMailEvent, Mailer } from '../ports/mail';
 import { markNotForProduction } from '../ports/production';
 import type { RequestMeta } from '../shared/meta';
@@ -62,18 +62,51 @@ export function recordingMailer(): RecordingMailer {
 export interface RecordingAudit extends AuditSink {
   readonly events: Array<AuthEvent & { meta?: RequestMeta | undefined }>;
   types(): string[];
+  /** Reads a user's rows back, newest first, a page at a time (see `AuditSink.forUser`). */
+  forUser(query: AuditQuery): Promise<AuditPage>;
 }
 
-export function recordingAudit(): RecordingAudit {
+/**
+ * An audit sink that keeps every event in memory, with the time from
+ * `clock` (the system clock by default) and the request's address and user
+ * agent, and reads a user's rows back with `forUser`. The cursor is the
+ * position of the last row answered.
+ */
+export function recordingAudit(options: { readonly clock?: Clock } = {}): RecordingAudit {
   const events: Array<AuthEvent & { meta?: RequestMeta | undefined }> = [];
+  const rows: AuditRecord[] = [];
+  const clock = options.clock ?? systemClock;
 
   return markNotForProduction<RecordingAudit>(
     {
       events,
       async emit(event, meta) {
         events.push({ ...event, meta });
+
+        rows.push({
+          ...event,
+          at: clock.now(),
+          ...(meta?.ip === undefined ? {} : { ip: meta.ip }),
+          ...(meta?.userAgent === undefined ? {} : { userAgent: meta.userAgent }),
+        });
       },
       types: () => events.map((e) => e.type),
+      async forUser({ userId, limit, cursor }) {
+        // Newest first: walk back from the row before the cursor.
+        const start = cursor === undefined ? rows.length : Number(cursor);
+        const records: AuditRecord[] = [];
+        let at = start - 1;
+
+        for (; at >= 0 && records.length < limit; at--) {
+          const row = rows[at];
+
+          if (row?.userId === userId) records.push({ ...row });
+        }
+
+        const more = rows.slice(0, at + 1).some((row) => row.userId === userId);
+
+        return { records, next: more ? String(at + 1) : null };
+      },
     },
     'a recording audit sink: it keeps events in memory only',
   );

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   apiKeyStoreConformance,
+  auditSinkConformance,
   counterStoreConformance,
   deviceCodeStoreConformance,
   manualClock,
@@ -19,6 +20,7 @@ import {
   tokenStoreConformance,
   twoFactorStoreConformance,
   MemoryTwoFactorStore,
+  recordingAudit,
   userStoreConformance,
 } from '../src/testing';
 
@@ -69,6 +71,47 @@ runConformance(
 );
 
 runConformance('memory api key store', apiKeyStoreConformance(new MemoryApiKeyStore()), api);
+
+runConformance('recording audit sink', auditSinkConformance(recordingAudit({ clock })), api);
+
+describe('audit sink conformance for a sink that only writes', () => {
+  it('has no cases: the read back is optional', () => {
+    expect(auditSinkConformance({ emit: async () => {} })).toEqual([]);
+  });
+});
+
+describe('conformance for a store written before the export lists', () => {
+  // Each list an export reads is optional: a store without it skips its case.
+  const names = (cases: readonly { name: string }[]) => cases.map((c) => c.name);
+
+  it('runs no trusted device list case for a two-factor store without listTrustedDevices', () => {
+    const store = new MemoryTwoFactorStore();
+    const all = names(twoFactorStoreConformance(store));
+
+    Object.assign(store, { listTrustedDevices: undefined });
+
+    const left = names(twoFactorStoreConformance(store));
+
+    expect(all.filter((name) => !left.includes(name))).toEqual([
+      "lists every trusted device of a user, each field as stored, and nobody else's",
+    ]);
+  });
+
+  it('runs no invitation list case for a store without either list', () => {
+    const listing =
+      'lists every invitation an inviter sent and every one to an address, in every scope, and nobody else';
+
+    for (const method of ['listByInviter', 'listByEmail']) {
+      const store = new MemoryInvitationStore();
+
+      expect(names(invitationStoreConformance(store, context))).toContain(listing);
+
+      Object.assign(store, { [method]: undefined });
+
+      expect(names(invitationStoreConformance(store, context))).not.toContain(listing);
+    }
+  });
+});
 
 describe('session store conformance for a delete that reports nothing', () => {
   // A store on the older contract: delete removes but answers nothing.

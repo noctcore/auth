@@ -8,6 +8,7 @@
  * Plugins add flows (functions), never HTTP endpoints. The app's router calls
  * `auth.<pluginId>.<flow>(...)`.
  */
+import type { AccountExportSections } from '../ports/account-export';
 import type { AuthUser, StoredSession } from '../ports/stores';
 import type { AuthErrorCode } from '../shared/errors';
 import type { RequestMeta } from '../shared/meta';
@@ -463,6 +464,21 @@ export interface AuthHooks<U extends AuthUser, A> {
     readonly email: string;
   }) => MaybePromise<void>;
   /**
+   * The auth data of an account is being exported (`accounts.exportData`,
+   * `accounts.exportOwnData`): answer the sections your plugin holds for it
+   * (the two-factor, OAuth, API keys, membership and invitations plugins
+   * each answer theirs). Read only, and never a secret: the core copies
+   * only the fields each section's type names, so anything else a hook
+   * answers is dropped. Each section may come from one hook only; a second
+   * answer, or a field of the wrong type, throws. `email` is the account's
+   * address, null when the user store holds no live user for the id. Throw
+   * `AuthConfigError` when your store cannot list what it holds. Awaited.
+   */
+  accountExport: (context: {
+    readonly userId: string;
+    readonly email: string | null;
+  }) => MaybePromise<AccountExportSections | undefined | void>;
+  /**
    * Sessions ended: close their sockets, drop caches. Errors are logged, never
    * thrown into the flow. Reason `evicted`: a new session pushed these past
    * `session.maxPerUser`; it fires once per issued session that evicted any,
@@ -522,6 +538,7 @@ const HOOK_NAMES: readonly HookName[] = [
   'beforeAccountDeletion',
   'onAccountDeleted',
   'afterAccountDeleted',
+  'accountExport',
   'onSessionsRevoked',
 ];
 
