@@ -80,6 +80,7 @@ Bun works the same way (`bun install`, `bun run db:push`, `bun run start`). The 
 | Argon2id hashing, Prisma stores for users, tokens and the plugins, Redis stores for sessions and counters | `src/auth.ts`                                    | [Getting started](https://noctcore.github.io/auth/start/getting-started/)       |
 | The request pipeline: parse, session, CSRF, route                                                         | `src/app.ts`                                     | [A Node server](https://noctcore.github.io/auth/build/node-server/)             |
 | The end-to-end tests against real services                                                                | `tests/e2e.int.test.ts`                          | [Testing](https://noctcore.github.io/auth/security/testing/)                    |
+| Test users and signed-in sessions from `@noctcore/auth/testing`, used against the app                     | `tests/test-helpers.int.test.ts`                 | [Testing your app](https://noctcore.github.io/auth/build/testing-your-app/)     |
 
 Every route file exports one function that returns the routes of its feature (`{ method, path, handler }`), and `src/app.ts` adds them to a list. To copy a feature, take its file, the plugin it needs from `src/auth.ts`, and its Prisma models from `prisma/schema.prisma`.
 
@@ -151,7 +152,7 @@ Every unsafe request (except the two device-code CLI routes, which read no cooki
 
 ## Tests and updating
 
-`npm test` runs the unit tests. `npm run test:integration` downloads Chromium for Playwright, then runs the end-to-end tests against the services in `DATABASE_URL` and `REDIS_URL`, among them `tests/pages.int.test.ts`, which opens each link page (reset, verify, invitation, second factor, revert) in a headless browser with its token in the fragment, clicks the button and fails on any content security policy violation; screenshots land in `test-results/pages/`. `npm run bench:stores` compares the Redis and PostgreSQL session and counter stores on your machine.
+`npm test` runs the unit tests. `npm run test:integration` downloads Chromium for Playwright, then runs the end-to-end tests against the services in `DATABASE_URL` and `REDIS_URL`, among them `tests/pages.int.test.ts`, which opens each link page (reset, verify, invitation, second factor, revert) in a headless browser with its token in the fragment, clicks the button and fails on any content security policy violation; screenshots land in `test-results/pages/`. `tests/test-helpers.int.test.ts` makes its users with `testUser` and signs them in with `testSession` from `@noctcore/auth/testing` (the app passes `allowTestHelpers: true` only in the tests, through `createApp`), then calls the app with the cookies and CSRF token they answer, and opens it in a browser from the Playwright storage state. `npm run bench:stores` compares the Redis and PostgreSQL session and counter stores on your machine.
 
 The kit depends on `@noctcore/*` through caret ranges (`^<version>`) of the version named in the header line above. To update, bump those three ranges and the pinned dependencies in `package.json` together, then run `npm install` and `npm test`.
 
