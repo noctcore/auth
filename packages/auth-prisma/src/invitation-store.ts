@@ -132,4 +132,20 @@ export class PrismaInvitationStore implements InvitationStore {
   async deleteByEmail(email: string): Promise<void> {
     await this.delegates.invitation.deleteMany({ where: { email } });
   }
+
+  async listByInviter(inviterId: string): Promise<StoredInvitation[]> {
+    const rows = (await this.delegates.invitation.findMany({
+      where: { inviterId },
+    })) as InvitationRow[];
+
+    return rows.map(toInvitation);
+  }
+
+  async listByEmail(email: string): Promise<StoredInvitation[]> {
+    const rows = (await this.delegates.invitation.findMany({
+      where: { email },
+    })) as InvitationRow[];
+
+    return rows.map(toInvitation);
+  }
 }
