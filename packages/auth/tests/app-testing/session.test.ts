@@ -195,6 +195,38 @@ describe('testSession', () => {
     ).rejects.toThrow('testSession: secondFactor must be one of none, verified, pending');
   });
 
+  it('throws the refusal for a disabled account, and mints nothing', async () => {
+    const { auth, stores } = setup();
+    const user = await testUser({ auth, email: 'ada@example.com' });
+
+    await auth.accounts.disable({ userId: user.id, reason: 'fraud_hold' });
+
+    await expect(testSession({ auth, userId: user.id })).rejects.toThrow(
+      'testSession: the sign-in was refused with invalid_credentials (disabled_account)',
+    );
+
+    expect(await stores.sessions.listByUser(user.id)).toEqual([]);
+  });
+
+  it('is fenced by a revocation that lands after the issue read the epoch, and leaves no session', async () => {
+    const { auth, stores } = setup();
+    const user = await testUser({ auth, email: 'ada@example.com' });
+    const create = stores.sessions.create.bind(stores.sessions);
+
+    // A sign-out everywhere lands while the session is written.
+    stores.sessions.create = async (...args) => {
+      await stores.sessions.bumpEpoch(user.id);
+
+      return create(...args);
+    };
+
+    await expect(testSession({ auth, userId: user.id })).rejects.toThrow(
+      'testSession: the sign-in was refused with session_expired (epoch_fence)',
+    );
+
+    expect(await stores.sessions.listByUser(user.id)).toEqual([]);
+  });
+
   it("'none' is a password sign-in: the two-factor plugin refuses it for a user with a confirmed factor", async () => {
     const t = twoFactorApp();
     const user = await testUser({ auth: t.auth, email: 'ada@example.com', twoFactor: true });
