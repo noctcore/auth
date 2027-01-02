@@ -28,6 +28,13 @@
  *    the entries named in `node-only-entries.json`, each with a reason. A stale
  *    allowlist entry (one that no longer imports Node) fails too, so the list
  *    stays true. Peer dependencies are left external: they are the consumer's.
+ * 4. The testing entry point in production (attack A244). Under plain Node with
+ *    `NODE_ENV=production`, `createAuth` must refuse to start once
+ *    `@noctcore/auth/testing` was loaded: from the ES module build next to the
+ *    CommonJS one, the other way round, and from a bundle that imports only a
+ *    memory store (so a bundler that drops the entry module's own top-level
+ *    code under `sideEffects: false` still leaves the record). A run without
+ *    the import must not get that refusal, so the check cannot pass vacuously.
  *
  * The fixture is installed the way the repo installs: from the registry with
  * `--ignore-scripts` (no lifecycle script of a downloaded package runs), with
@@ -626,6 +633,102 @@ async function checkEdge(fixture: string, specifiers: readonly string[]): Promis
   }
 }
 
+/** What `createAuth` says when the testing entry point is loaded under production. */
+const TEST_HELPERS_REFUSAL =
+  'createAuth refused to start: @noctcore/auth/testing is loaded in this process and NODE_ENV is production';
+
+/** A script that calls `createAuth` with `auth` and prints what it threw, or `started`. */
+const startLine = (auth: string) =>
+  `try { ${auth}.createAuth({}); console.log('started'); } catch (error) { console.log(String(error?.message)); }`;
+
+/** Runs `args` under plain Node in `fixture` with NODE_ENV=production; answers what it printed. */
+function underProduction(fixture: string, args: readonly string[]): string {
+  const result = spawnSync('node', args, {
+    cwd: fixture,
+    encoding: 'utf8',
+    timeout: CHILD_TIMEOUT_MS,
+    env: { ...process.env, NODE_ENV: 'production' },
+  });
+
+  return `${result.stdout}${result.stderr}${result.error ? String(result.error) : ''}`.trim();
+}
+
+async function checkTestHelpersRefused(fixture: string): Promise<void> {
+  const bundle = await build({
+    stdin: {
+      contents: [
+        "import { MemoryUserStore } from '@noctcore/auth/testing';",
+        "import * as auth from '@noctcore/auth';",
+        'new MemoryUserStore();',
+        startLine('auth'),
+      ].join('\n'),
+      resolveDir: fixture,
+      loader: 'js',
+    },
+    bundle: true,
+    write: false,
+    format: 'esm',
+    platform: 'node',
+    logLevel: 'silent',
+  });
+
+  writeFileSync(join(fixture, 'store-only-bundle.mjs'), bundle.outputFiles[0]?.text ?? '');
+
+  const attempts = [
+    {
+      label: 'the ES module testing entry, then the CommonJS createAuth',
+      args: [
+        '--input-type=module',
+        '-e',
+        [
+          "await import('@noctcore/auth/testing');",
+          "const { createRequire } = await import('node:module');",
+          "const auth = createRequire(`${process.cwd()}/`)('@noctcore/auth');",
+          startLine('auth'),
+        ].join(' '),
+      ],
+      refused: true,
+    },
+    {
+      label: 'the CommonJS testing entry, then the ES module createAuth',
+      args: [
+        '-e',
+        [
+          "require('@noctcore/auth/testing');",
+          `import('@noctcore/auth').then((auth) => { ${startLine('auth')} });`,
+        ].join(' '),
+      ],
+      refused: true,
+    },
+    {
+      label: 'a bundle that imports only a memory store',
+      args: ['store-only-bundle.mjs'],
+      refused: true,
+    },
+    {
+      label: 'no testing import (the control)',
+      args: [
+        '--input-type=module',
+        '-e',
+        `const auth = await import('@noctcore/auth'); ${startLine('auth')}`,
+      ],
+      refused: false,
+    },
+  ];
+
+  for (const { label, args, refused } of attempts) {
+    const printed = underProduction(fixture, args);
+
+    if (printed.includes(TEST_HELPERS_REFUSAL) === refused) {
+      console.log(`${label}: ${refused ? 'refused' : 'not refused for the testing entry'}`);
+    } else {
+      problems.push(
+        `${label}: createAuth under NODE_ENV=production ${refused ? 'did not refuse the loaded testing entry point' : 'refused a testing entry point nothing loaded'}: ${printed}`,
+      );
+    }
+  }
+}
+
 async function main(): Promise<void> {
   const scratch = mkdtempSync(join(tmpdir(), 'consumer-check-'));
 
@@ -688,6 +791,9 @@ async function main(): Promise<void> {
 
     console.log(`\n=== edge bundle of ${specifiers.length} entry point(s)`);
     await checkEdge(fixture, specifiers);
+
+    console.log('\n=== the testing entry point under NODE_ENV=production');
+    await checkTestHelpersRefused(fixture);
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
