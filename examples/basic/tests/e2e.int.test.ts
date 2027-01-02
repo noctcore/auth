@@ -99,6 +99,7 @@ describe.skipIf(!databaseUrl || !redisUrl)('example app end to end', () => {
 
   beforeAll(async () => {
     const { server } = createApp({
+      allowTestHelpers: true,
       prisma,
       redis,
       mailer,

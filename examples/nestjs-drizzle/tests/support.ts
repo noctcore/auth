@@ -18,13 +18,17 @@ export async function bootApp(
   vars: Record<string, string | undefined> = {},
   oauthFetch: typeof fetch = () => Promise.reject(new Error('no provider in this test')),
 ) {
-  const config = readConfig({
-    AUTH_SECRET: 'example-auth-secret-at-least-32-bytes!',
-    CSRF_SECRET: 'example-csrf-secret-at-least-32-bytes!',
-    APP_ORIGIN: ORIGIN,
-    TRUST_PROXY: '1',
-    ...vars,
-  });
+  const config = {
+    ...readConfig({
+      AUTH_SECRET: 'example-auth-secret-at-least-32-bytes!',
+      CSRF_SECRET: 'example-csrf-secret-at-least-32-bytes!',
+      APP_ORIGIN: ORIGIN,
+      TRUST_PROXY: '1',
+      ...vars,
+    }),
+    // The suite loads @noctcore/auth/testing (the recording mailer).
+    allowTestHelpers: true,
+  };
 
   const mailer = recordingMailer();
 

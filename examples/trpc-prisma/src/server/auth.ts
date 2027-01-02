@@ -60,9 +60,22 @@ export interface BuildAuthOptions {
   /** Tests pass a fast hasher and a clock they move; the app uses Argon2id and the wall clock. */
   readonly hasher?: PasswordHasher;
   readonly clock?: Clock;
+  /**
+   * Tests only: their stores and fakes come from `@noctcore/auth/testing`,
+   * and `createAuth` refuses to start in a process that loaded it without
+   * this flag (and with it, under NODE_ENV=production).
+   */
+  readonly allowTestHelpers?: boolean;
 }
 
-export function buildAuth({ stores, config, mailer, hasher, clock }: BuildAuthOptions) {
+export function buildAuth({
+  stores,
+  config,
+  mailer,
+  hasher,
+  clock,
+  allowTestHelpers,
+}: BuildAuthOptions) {
   const { twoFactor: twoFactorStore, ...core } = stores;
 
   return createAuth({
@@ -85,6 +98,7 @@ export function buildAuth({ stores, config, mailer, hasher, clock }: BuildAuthOp
     },
     mailer,
     ...(clock === undefined ? {} : { clock }),
+    ...(allowTestHelpers ? { allowTestHelpers: true } : {}),
     plugins: [
       twoFactor({
         store: twoFactorStore,

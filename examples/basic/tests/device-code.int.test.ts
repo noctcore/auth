@@ -108,6 +108,7 @@ describe.skipIf(!databaseUrl || !redisUrl)('device-code login end to end', () =>
 
   beforeAll(async () => {
     const { server } = createApp({
+      allowTestHelpers: true,
       prisma,
       redis,
       mailer: recordingMailer(),

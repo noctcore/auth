@@ -86,6 +86,7 @@ describe.skipIf(!databaseUrl || !redisUrl)(
 
     beforeAll(async () => {
       const { server } = createApp({
+        allowTestHelpers: true,
         prisma,
         redis,
         mailer: recordingMailer(),

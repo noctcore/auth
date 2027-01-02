@@ -49,6 +49,7 @@ export function testApp(options: TestAppOptions = {}) {
     mailer,
     hasher: plainHasher(),
     clock,
+    allowTestHelpers: true,
   });
 
   const handle = createTrpcHandler(auth, { ...SETTINGS, emailVerification });

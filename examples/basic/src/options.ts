@@ -40,6 +40,13 @@ export interface AppOptions {
   readonly productionCheck?: ProductionCheckSetting;
   /** Time source, for tests that move time instead of waiting for the next TOTP step. */
   readonly clock?: { now(): number };
+  /**
+   * Tests only: lets the auth start with `@noctcore/auth/testing` loaded (the
+   * recording mailer, the helpers the tests sign in with) and lets those
+   * helpers use it. `main.ts` never sets it, and `createAuth` refuses it when
+   * NODE_ENV is production.
+   */
+  readonly allowTestHelpers?: boolean;
   /** An OpenID Connect provider to sign in with, as `idp`. Leave out to run without one. */
   readonly oidc?: {
     readonly issuer: string;
