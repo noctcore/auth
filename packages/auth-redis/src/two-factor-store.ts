@@ -150,6 +150,19 @@ export class RedisTwoFactorStore implements TwoFactorStore {
     return device?.userId === userId ? device : null;
   }
 
+  /** The devices in the user's index whose rows are still there (a row past its TTL is gone). */
+  async listTrustedDevices(userId: string): Promise<StoredTrustedDevice[]> {
+    const hashes = await this.redis.zrange(this.devicesKey(userId), 0, -1);
+
+    if (hashes.length === 0) return [];
+
+    const rows = await this.redis.mget(...hashes.map((hash) => `${this.devicePrefix}${hash}`));
+
+    return rows
+      .map((row) => parse<StoredTrustedDevice>(row))
+      .filter((device): device is StoredTrustedDevice => device?.userId === userId);
+  }
+
   async deleteTrustedDevices(userId: string): Promise<void> {
     await this.redis.eval(DELETE_TRUSTED_DEVICES, 1, this.devicesKey(userId), this.devicePrefix);
   }
