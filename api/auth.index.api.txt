@@ -347,6 +347,7 @@ AuditSink [interface]
 Auth [type]<U extends AuthUser, A, P extends readonly AuthPlugin[] = []> = ReturnType<typeof createAuth<U, A, P>>
 AuthConfig [interface]<U extends AuthUser, A, P extends readonly AuthPlugin[]>
     readonly accounts?: { /** * Answer `account_disabled` to a sign-in of a disabled account, but only * after its password (and second factor, with the two-factor plugin) * proved correct, the way `throttle.lockout.revealLocked` answers * `account_locked`. Off by default: a disabled account then answers * exactly like a wrong password, with the same work and the same * lockout counting. */ readonly revealDisabled?: boolean; /** * Deleting accounts (`auth.accounts.delete`, `requestDeletion`). Needs a * user store with the disabled state and `deleteUser`. */ readonly deletion?: { /** * Off by default: `requestDeletion` erases the account at once. With a * period (at least 1 hour) it closes the account at once, mails the * account's address a link that cancels the deletion until the period * ends, and hands `schedule` a job that finishes the deletion after it. * Needs `schedule` and `urls.cancelAccountDeletion`. */ readonly gracePeriod?: Duration; /** * Puts the deletion job on your queue, delayed until `job.deleteAt`; * the worker calls `auth.jobs.processAccountDeletion(job)`. Required * with `gracePeriod`. A throw fails the request before anything is * written. */ readonly schedule?: (job: AccountDeletionJob) => Promise<void>; /** * Keep the user row as a tombstone instead of deleting it: the store * soft-deletes it with the address replaced by a keyed hash and the * password cleared (`UserStore.deleteUser` with `tombstone`). For an * app whose own tables point at the user row. Default false: the row * is deleted. */ readonly tombstone?: boolean; }; /** Exporting accounts (`auth.accounts.exportData`, `exportOwnData`). */ readonly export?: { /** * What the audit section keeps of each row's request: `'none'` (the * default) keeps the row's type and time only, `'all'` its IP address * and user agent too. Not every row filed under the user is the user's * own request: a support agent's (a support export, an admin listing * the user's sessions) and an attacker's (a failed sign-in or a * sign-up naming the address) carry that caller's address, so with * `'all'` the export hands those addresses to the user. */ readonly auditRequestMeta?: 'none' | 'all'; }; }
+    readonly allowTestHelpers?: boolean
     readonly audit?: AuditSink
     readonly background?: BackgroundOptions
     readonly captcha?: CaptchaVerifier
@@ -695,6 +696,7 @@ IssuedSession [interface]<A>
     readonly session: StoredSession<A>
     readonly token: string
 IssueOptions [interface]<A>
+    readonly attributes?: Partial<A>
     readonly authenticatedAt?: number
     readonly epoch?: number
     readonly inherit?: StoredSession<A>
