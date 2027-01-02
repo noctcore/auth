@@ -1,6 +1,6 @@
 ---
 title: Account deletion
-description: Deleting an account across every store the library owns, by support or by its owner, with an optional grace period, a cancel link, and your choice of what the audit trail keeps.
+description: Deleting an account across every store the library owns, by support or by its owner, with an optional grace period, a cancel link, and your choice of what the audit trail keeps; and exporting what the library holds for an account, for an access request.
 ---
 
 import { Code } from '@astrojs/starlight/components';
@@ -8,8 +8,9 @@ import authTs from '../../../../snippets/build/account-deletion/auth.ts?raw';
 import routesTs from '../../../../snippets/build/account-deletion/routes.ts?raw';
 import jobTs from '../../../../snippets/build/account-deletion/job.ts?raw';
 import auditTs from '../../../../snippets/build/account-deletion/audit.ts?raw';
+import exportTs from '../../../../snippets/build/account-deletion/export.ts?raw';
 
-`auth.accounts.delete` erases an account: its sessions, every link and code, what each plugin keeps for it, and finally its user row. `auth.accounts.requestDeletion` lets the owner do the same from their own session, at once or after a grace period with a cancel link. This guide builds on [Closing accounts](/auth/build/closing-accounts/): a deletion closes the account first, with the same disabled state. Why the steps run in this order, and what an audit trail should keep of a deleted user, is on the Learn page [Erasure and audit trails](/auth/learn/erasure-and-audit-trails/).
+`auth.accounts.delete` erases an account: its sessions, every link and code, what each plugin keeps for it, and finally its user row. `auth.accounts.requestDeletion` lets the owner do the same from their own session, at once or after a grace period with a cancel link. This guide builds on [Closing accounts](/auth/build/closing-accounts/): a deletion closes the account first, with the same disabled state. Why the steps run in this order, and what an audit trail should keep of a deleted user, is on the Learn page [Erasure and audit trails](/auth/learn/erasure-and-audit-trails/). For an access request, `auth.accounts.exportData` and `auth.accounts.exportOwnData` answer what the library holds for an account, secrets left out: see [Access requests](#access-requests).
 
 ## The calls
 
@@ -163,9 +164,58 @@ Your audit rows hold the deleted user's id. What to do with it is your decision,
 
 The pseudonym is an HMAC of the user id under a key derived from `secret`, so it changes when you rotate the secret. Pseudonymise when the event arrives, not years later.
 
+## Access requests
+
+A person can ask for the data an app holds about them. The auth part comes from two calls, which answer the same document, `AccountExport`: a JSON object with `format: 'noctcore-auth-account-export'` and `version: 1`, whose JSON Schema is published at [`/auth/schemas/account-export-v1.json`](https://noctcore.github.io/auth/schemas/account-export-v1.json) (a test checks it against the TypeScript type).
+
+| Call | Who | Answers |
+| --- | --- | --- |
+| `accounts.exportData({ userId, actor?, meta? })` | Support, answering a request. An admin call: it trusts its caller, so run your own admin check first. | `{ result: 'exported', data }`, or `{ result: 'missing' }` when there is no such live user. |
+| `accounts.exportOwnData({ session, secondFactor?, meta })` | The owner, from their session. | `{ ok: true, value }`. Refusals: `fresh_auth_required`, `session_expired`, `action_required`, `second_factor_required`, `invalid_second_factor`, `forbidden` (a user or session that cannot be frozen for the hooks), or your `beforeSensitiveAction` hook's code. |
+
+`userId` and `actor` take the same text as in `accounts.delete`; anything else throws `AuthConfigError`.
+
+**The owner proves they are there.** `exportOwnData` asks what `requestDeletion` asks: a live session, signed in or re-entered within `session.freshAuthAge`, of an account that owes no action, then the `beforeSensitiveAction` hooks with action `account_export` (with the two-factor plugin, a step-up in the session or a code in `secondFactor`) ([attack A243](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A243-exporting-an-account-without-fresh-proof.test.ts), [attack A237](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A237-acting-through-another-door-with-a-session-that-owes-an-action.test.ts)). A session object naming another user, or nobody, gets the refusal a signed-out session gets. A live session whose user row is gone (a store without the disabled state, a row removed by hand) gets the document of an empty account: every key, nothing in them ([attack A242](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A242-learning-whether-an-account-exists-from-an-export.test.ts)).
+
+**Deliver it as a file.** Put the document in private storage and answer a signed link that expires within minutes. Never send it inline on a page: another script on the page could read it.
+
+<Code code={exportTs} lang="ts" title="src/routes/account-export.ts" />
+
+### What the document holds
+
+| Section | Holds | Left out |
+| --- | --- | --- |
+| `profile` | The address and whether it is verified. `email` is null when the user store holds no live user for the id. | The password hash. |
+| `pendingActions` | The actions the account owes. | |
+| `sessions` | Each live session, newest activity first: its public `handle` (the one `sessions.list` shows), when it was created, last active and expires, its IP and user agent. | The store key and the token. |
+| `lock` | Whether the account is locked, for good (`permanent`) or `until` a time. | A lock history: the lockout keeps only the current state. Past locks are `account.locked` audit rows. |
+| `twoFactor` | Whether a factor is set up, its method and date, how many recovery codes are left, and each trusted device's creation and expiry. The store keeps no last use or label for a device. | The TOTP secret, the recovery codes and their hashes, the device tokens and their hashes. |
+| `providerAccounts` | Each provider link: provider, subject, issuer, when it was linked, whether an access token and a refresh token are kept, and the access token's expiry while it is kept. | The tokens. |
+| `apiKeys` | Each key: its public prefix (the part before the secret), name, creation, expiry and last use. | The secret and its hash, and the scopes. |
+| `memberships` | Each scope and role. | |
+| `invitations` | The invitations the account sent (scope, address, dates) and those to its address (scope, inviter, dates). | The token, its hash and the payload. |
+| `audit` | The account's audit rows, newest first: type, time, IP and user agent. At most 10 000: an account with more gets the newest, and `complete` false. | Each row's reason and data. |
+
+A plugin's section is `null` when the plugin is not installed, and `audit` is `null` when the audit sink cannot read rows back. Dates are milliseconds since the epoch.
+
+**Secrets stay out by construction.** The core copies each section field by field from the names the type declares, whatever a store, a plugin or your own `accountExport` hook hands over, and a test walks both the type and the export of an account with every feature enrolled against a deny list of secret names and value shapes ([attack A241](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A241-reading-a-secret-from-an-account-export.test.ts)).
+
+### The stores it reads
+
+The export reads the stores the deletion erases, with one list per plugin: `listByUser` on the provider account and API key stores (which every store has), `listByUser` on the membership store (which the deletion needs too), and two new ones, `listTrustedDevices` on the two-factor store and `listByInviter` with `listByEmail` on the invitation store. The Prisma, Redis and in-memory stores implement all of them (Drizzle ships no store for the two-factor, membership or invitations plugins); the Redis invitation store walks its rows with `SCAN` for `listByEmail`, as for `deleteByEmail`. On your own store the new ones are optional, so it still compiles: with the plugin installed, an export without its list throws `AuthConfigError` naming the method. The conformance suites run a list case when the method is there.
+
+The audit section needs `forUser({ userId, limit, cursor? })` on your `AuditSink`: one page of that user's rows, newest first, each with its `at` time and the request's `ip` and `userAgent`, and a `next` cursor, or null on the last page. It is optional; without it `audit` is `null`. `auditSinkConformance` from `@noctcore/auth/testing` checks the order, the paging and that no other user's row comes back, and the export drops any row of another user a sink answers.
+
+### Its audit rows
+
+| Event | Written | Carries |
+| --- | --- | --- |
+| `account.exported` | An export answered, except the empty document a session whose user row is gone gets: that one names no account the store holds, and a row under an erased id would undo a pseudonymised trail. | `userId`, `data.via` (`self` or `support`), `data.actor` when support named one |
+| `account.export_refused` | The owner's export refused. | `userId` when known, the refusal's reason |
+
 ## Plugins of your own
 
-A plugin that keeps anything per user deletes it in `onAccountDeleted`. The hook gets `{ userId, email, scopes }`, is awaited, and runs again on a repeated deletion, so make it idempotent; a throw makes the deletion throw with step `hooks` and keeps the user row. A plugin that must refuse a deletion (as the membership plugin does for a last admin) answers `beforeAccountDeletion` with `{ lastAdminOf: [scope] }`, before anything is written. A plugin whose rows a request can still write while the erasure runs (as a membership an admin adds) deletes them again in `afterAccountDeleted` (`{ userId, email }`), which runs once after the user row, for at most 10 seconds per hook: a throw or a timeout there is logged and named on `account.deleted` (`data.sweepFailed`), not rethrown. See [Hooks](/auth/reference/hooks/).
+A plugin that keeps anything per user deletes it in `onAccountDeleted`. The hook gets `{ userId, email, scopes }`, is awaited, and runs again on a repeated deletion, so make it idempotent; a throw makes the deletion throw with step `hooks` and keeps the user row. A plugin that must refuse a deletion (as the membership plugin does for a last admin) answers `beforeAccountDeletion` with `{ lastAdminOf: [scope] }`, before anything is written. A plugin whose rows a request can still write while the erasure runs (as a membership an admin adds) deletes them again in `afterAccountDeleted` (`{ userId, email }`), which runs once after the user row, for at most 10 seconds per hook: a throw or a timeout there is logged and named on `account.deleted` (`data.sweepFailed`), not rethrown. A plugin that keeps anything per user answers it in `accountExport` too (`{ userId, email }`), with one of the sections above; the core copies only the fields the section's type names, and a section two hooks answer throws. Your app's own tables are yours to export beside the document. See [Hooks](/auth/reference/hooks/).
 
 ## Invitations from a deleted inviter
 

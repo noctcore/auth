@@ -1,6 +1,6 @@
 ---
 title: Erasure and audit trails
-description: Why an account is erased credentials first and user row last, why a deletion needs fresh proof, and what an audit trail should keep of someone who was deleted.
+description: Why an account is erased credentials first and user row last, why a deletion needs fresh proof, what an audit trail should keep of someone who was deleted, and what an export of the account leaves out.
 ---
 
 import { Code } from '@astrojs/starlight/components';
@@ -29,6 +29,7 @@ An account lives in many places: the user row, its sessions, links and codes in 
 - **A stolen session.** Deleting is the one change nobody can undo, so a session someone else holds must not be enough ([A222](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A222-deleting-an-account-without-fresh-proof.test.ts)).
 - **What the account left behind.** An invitation it sent, still accepted after it is gone ([A228](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A228-accepting-the-invitation-of-a-deleted-inviter.test.ts)); a scope whose last admin it was, left with nobody to manage it ([A226](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A226-deleting-the-last-admin-of-a-scope.test.ts)); its address, taken by someone else while a grace period runs ([A225](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A225-taking-the-address-of-an-account-pending-deletion.test.ts)).
 - **The audit trail.** Every row about the account carries its user id. Kept as it is, the trail still names the person; deleted, it can no longer answer what happened.
+- **The copy you hand over.** The export an access request asks for is a file that leaves the app. With a hash or a token in it, the file is a way in ([A241](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A241-reading-a-secret-from-an-account-export.test.ts)); asked for from a stolen session, it is the whole account in one download ([A243](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A243-exporting-an-account-without-fresh-proof.test.ts)).
 
 ## The rule: credentials first, the row last
 
@@ -72,6 +73,22 @@ The pseudonym is a keyed hash, not a plain one: a plain hash of a user id can be
 
 What the package itself keeps after an erasure is small and named: the epoch, rate limit and lockout counters that expire with their window, and, if the app asks for one, a tombstone row. In that row the address is replaced by a keyed hash of the user id and the address and the password hash and disabled state are cleared, but every other column (a display name, an avatar, the app's own columns) stays as it was, for the app to clear. Everything the app stores outside the package's stores is the app's to delete.
 
+## Access requests
+
+A person can ask what an app holds about them, and the auth data is part of the answer. `auth.accounts.exportData` (support, by user id) and `auth.accounts.exportOwnData` (the owner, from a session) answer the same typed, versioned document.
+
+**What it holds.** The address and whether it is verified, the live sessions, the lock, the actions the account owes, and a section from each plugin that keeps rows for the account: the second factor, provider links, API keys, memberships and invitations. The audit rows come too when the audit sink can read them back.
+
+**Secrets stay out by construction.** The document type names no secret, and every section is copied field by field from the names the type declares, whatever a store or a hook hands over ([A241](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A241-reading-a-secret-from-an-account-export.test.ts)).
+
+**What stands in for each secret.** A session is there by its public handle, never its store key; the second factor by whether it is set up and how many recovery codes are left; a provider token by whether it is kept; an API key by its public prefix. Audit rows keep their type, time, address and user agent, not their reason or data.
+
+**The owner proves they are there.** The owner's door asks what a deletion asks: a live session signed in or re-entered within the fresh-auth window, of an account that owes no action, and a step-up or a code for an account with a second factor ([A243](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A243-exporting-an-account-without-fresh-proof.test.ts), [A237](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A237-acting-through-another-door-with-a-session-that-owes-an-action.test.ts)).
+
+**It tells nothing about other accounts.** The owner's door reads the session again from the store, so a session object naming another user, or nobody, gets the same refusal. A live session whose user row is gone gets the document of an empty account ([A242](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A242-learning-whether-an-account-exists-from-an-export.test.ts)). Only the support door answers `missing`, and it trusts its caller.
+
+Deliver the file through a signed, short-lived download, not inline on a page another script can read. The calls, the schema and the audit rows are in the [Account deletion](/auth/build/account-deletion/#access-requests) guide.
+
 ## In code
 
 <Code code={erasureTs} lang="ts" title="erasure.ts" />
@@ -93,6 +110,9 @@ Pilcrow's auth guide has no page on deleting an account, so there is nothing her
 | [A226](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A226-deleting-the-last-admin-of-a-scope.test.ts) | Deleting the last admin of a scope, alone, two at once, or during a grace period, or wiping a scope with a decision the account had no right to make | `plugins/membership/deletion.ts`, `flows/account-deletion.ts` |
 | [A227](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A227-a-session-surviving-a-deletion-that-failed-halfway.test.ts) | A session, link or sign-in surviving a deletion that failed halfway | `flows/account-deletion.ts`, `flows/session-validation.ts` |
 | [A228](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A228-accepting-the-invitation-of-a-deleted-inviter.test.ts) | Accepting the invitation of a deleted inviter | `plugins/invitations/index.ts`, `plugins/invitations/accept.ts` |
+| [A241](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A241-reading-a-secret-from-an-account-export.test.ts) | Reading a secret from an account export | `ports/account-export.ts`, `flows/account-export.ts` |
+| [A242](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A242-learning-whether-an-account-exists-from-an-export.test.ts) | Learning whether an account exists from an export | `flows/account-export.ts`, `core/auth-core.ts` |
+| [A243](https://github.com/noctcore/auth/blob/main/packages/auth/tests/attacks/A243-exporting-an-account-without-fresh-proof.test.ts) | Exporting an account without fresh proof of its owner | `flows/account-export.ts`, `plugins/two-factor/hooks.ts` |
 
 </div>
 
