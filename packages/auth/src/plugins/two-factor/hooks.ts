@@ -45,6 +45,8 @@
  *   pending enrolment (a confirmed factor stays).
  * - `onAccountDeleted`: an erased account loses its factor, its recovery
  *   codes and its trusted devices.
+ * - `accountExport`: whether a factor is set up, how many recovery codes are
+ *   left and the trusted devices' dates; never the secret or a hash.
  *
  * Guide: Learn, "Second factors".
  */
@@ -55,8 +57,10 @@ import type { TwoFactorSettings } from './options';
 import { factorAccount, limitIp, type Runtime } from './runtime';
 import { hasStepUp } from './step-up';
 import { refuse, type HookInput, type HookResult, type IssueVia } from '../../core/hooks';
+import type { ExportedTwoFactor } from '../../ports/account-export';
 import type { AuthUser, StoredSession } from '../../ports/stores';
 import type { StoredTotpFactor } from '../../ports/two-factor';
+import { AuthConfigError } from '../../shared/errors';
 import type { RequestMeta } from '../../shared/meta';
 
 /** Re-issues of a session the user already holds, and the plugin's own issue. */
@@ -121,6 +125,43 @@ export function twoFactorHooks(
     },
     onAccountDisabled: ({ userId }) => endForDisabled(runtime(), userId),
     onAccountDeleted: ({ userId }) => endForDeleted(runtime(), userId),
+    accountExport: ({ userId }) => exportTwoFactor(runtime(), userId),
+  };
+}
+
+/**
+ * The `accountExport` section. Every trusted device the store holds is
+ * listed, one past its expiry included until the store drops it.
+ * `AuthConfigError` for a store without `listTrustedDevices`.
+ */
+async function exportTwoFactor(
+  runtime: Runtime,
+  userId: string,
+): Promise<{ readonly twoFactor: ExportedTwoFactor }> {
+  const { store } = runtime;
+
+  if (typeof store.listTrustedDevices !== 'function')
+    throw new AuthConfigError(
+      'twoFactor: exporting an account needs a two-factor store with listTrustedDevices',
+    );
+
+  const [factor, devices, recoveryCodesLeft] = await Promise.all([
+    store.findFactor(userId),
+    store.listTrustedDevices(userId),
+    store.countRecoveryCodes(userId),
+  ]);
+
+  return {
+    twoFactor: {
+      enrolled: factor?.confirmed === true,
+      method: factor ? 'totp' : null,
+      createdAt: factor ? factor.createdAt : null,
+      recoveryCodesLeft,
+      trustedDevices: devices.map((device) => ({
+        createdAt: device.createdAt,
+        expiresAt: device.expiresAt,
+      })),
+    },
   };
 }
 

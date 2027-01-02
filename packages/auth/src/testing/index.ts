@@ -3,6 +3,7 @@
  * in-memory stores that pass it, and fakes for unit tests.
  */
 export { apiKeyStoreConformance } from './conformance/api-key-store';
+export { auditSinkConformance } from './conformance/audit-sink';
 export { counterStoreConformance } from './conformance/counter-store';
 export { deviceCodeStoreConformance } from './conformance/device-code-store';
 export { invitationStoreConformance } from './conformance/invitation-store';

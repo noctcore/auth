@@ -126,6 +126,14 @@ export type AuthEventType =
    * that pseudonymises its audit rows writes in place of it.
    */
   | 'account.deleted'
+  /**
+   * The auth data held for the account was exported: by its owner
+   * (`accounts.exportOwnData`, `data.via: 'self'`) or by support
+   * (`accounts.exportData`, `data.via: 'support'`, `data.actor` when named).
+   */
+  | 'account.exported'
+  /** The owner's export was refused (`reason`: why); nothing was read. */
+  | 'account.export_refused'
   | 'rate_limit.exceeded'
   /**
    * A door in log mode (`throttle.doors`, `mode: 'log'`) would have refused:
@@ -185,6 +193,39 @@ export interface AuthEvent {
   readonly data?: Readonly<Record<string, string | number | boolean>>;
 }
 
+/** One row an audit sink wrote, as `AuditSink.forUser` reads it back. */
+export interface AuditRecord extends AuthEvent {
+  /** When the sink stored it, in ms since the epoch. */
+  readonly at: number;
+  /** The request's address and user agent, when the sink kept them. */
+  readonly ip?: string;
+  readonly userAgent?: string;
+}
+
+/** What `AuditSink.forUser` asks for: one page of a user's rows. */
+export interface AuditQuery {
+  readonly userId: string;
+  /** The most rows to answer, at least 1. */
+  readonly limit: number;
+  /** The `next` of the page before; left out for the first page. */
+  readonly cursor?: string;
+}
+
+/** One page of a user's rows, newest first. */
+export interface AuditPage {
+  readonly records: readonly AuditRecord[];
+  /** The cursor of the next page, or null when this is the last. */
+  readonly next: string | null;
+}
+
 export interface AuditSink {
   emit(event: AuthEvent, meta: RequestMeta | undefined): Promise<void>;
+  /**
+   * Reads back the rows whose `userId` is this user's, newest first, one
+   * page at a time: at most `limit` rows, then the cursor of the next page
+   * (null after the last). Rows of another user never appear, and walking
+   * every page from the first answers each row once. Optional: the account
+   * export reads it for its audit section, which is null without it.
+   */
+  forUser?(query: AuditQuery): Promise<AuditPage>;
 }

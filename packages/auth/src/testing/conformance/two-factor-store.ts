@@ -33,8 +33,11 @@ async function confirmedFactor(store: TwoFactorStore, step = 100): Promise<strin
   return userId;
 }
 
+/** A device as a list answers it, for comparing lists in any order. */
+const byHash = (a: StoredTrustedDevice, b: StoredTrustedDevice) => a.hash.localeCompare(b.hash);
+
 export function twoFactorStoreConformance(store: TwoFactorStore): ConformanceCase[] {
-  return [
+  const cases: ConformanceCase[] = [
     {
       name: 'stores a pending factor and replaces a pending one',
       async run() {
@@ -277,4 +280,33 @@ export function twoFactorStoreConformance(store: TwoFactorStore): ConformanceCas
       },
     },
   ];
+
+  const listTrustedDevices = store.listTrustedDevices?.bind(store);
+
+  if (listTrustedDevices)
+    cases.push({
+      name: "lists every trusted device of a user, each field as stored, and nobody else's",
+      async run() {
+        const userId = uniqueId('user');
+        const now = systemClock.now();
+        const mine = [device(userId, { epoch: 3 }), device(userId, { createdAt: now + 1 })];
+        const theirs = device(uniqueId('user'));
+
+        assert.deepEqual(await listTrustedDevices(userId), []);
+
+        for (const d of [...mine, theirs]) await store.addTrustedDevice(d, 5);
+
+        assert.deepEqual(
+          [...(await listTrustedDevices(userId))].sort(byHash),
+          [...mine].sort(byHash),
+        );
+
+        await store.deleteTrustedDevices(userId);
+
+        assert.deepEqual(await listTrustedDevices(userId), []);
+        assert.deepEqual(await listTrustedDevices(theirs.userId), [theirs]);
+      },
+    });
+
+  return cases;
 }

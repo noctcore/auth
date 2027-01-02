@@ -27,6 +27,7 @@
 import type { Runtime } from './guards';
 import { MEMBERSHIP_REVOCATION } from './guards';
 import type { ScopeDecision, ScopeDecisions } from '../../core/hooks';
+import type { ExportedMembership } from '../../ports/account-export';
 import type { MembershipStore, StoredMember } from '../../ports/membership';
 import { AuthConfigError } from '../../shared/errors';
 
@@ -38,14 +39,24 @@ const STALE_RETRIES = 3;
 
 type ListingStore = MembershipStore & Required<Pick<MembershipStore, 'listByUser'>>;
 
-/** The store, when it can list a user's memberships; `AuthConfigError` otherwise. */
-function listing(store: MembershipStore): ListingStore {
+/** The store, when it can list a user's memberships; `AuthConfigError` naming the call otherwise. */
+function listing(store: MembershipStore, doing = 'deleting'): ListingStore {
   if (typeof store.listByUser !== 'function')
     throw new AuthConfigError(
-      'membership: deleting an account needs a membership store with listByUser',
+      `membership: ${doing} an account needs a membership store with listByUser`,
     );
 
   return store as ListingStore;
+}
+
+/** The `accountExport` section: every scope the user belongs to, with the role. */
+export async function exportMemberships(
+  r: Runtime,
+  userId: string,
+): Promise<{ readonly memberships: ExportedMembership[] }> {
+  const members = await listing(r.store, 'exporting').listByUser(userId);
+
+  return { memberships: members.map((member) => ({ scope: member.scope, role: member.role })) };
 }
 
 const isAdmin = (r: Runtime, role: string) => r.settings.adminRoles.includes(role);

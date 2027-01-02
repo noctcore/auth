@@ -94,6 +94,12 @@ export class MemoryTwoFactorStore implements TwoFactorStore {
     return device?.userId === userId ? { ...device } : null;
   }
 
+  async listTrustedDevices(userId: string): Promise<StoredTrustedDevice[]> {
+    return [...this.devices.values()]
+      .filter((device) => device.userId === userId)
+      .map((device) => ({ ...device }));
+  }
+
   async deleteTrustedDevices(userId: string): Promise<void> {
     for (const [hash, device] of this.devices) {
       if (device.userId === userId) this.devices.delete(hash);

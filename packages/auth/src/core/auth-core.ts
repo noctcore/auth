@@ -37,7 +37,7 @@ import type { BreachVerdict } from '../password/breach';
 import type { PasswordHasher, VerifyAdmission } from '../password/hasher';
 import { checkPasswordPolicy, normalizePassword, type PasswordPolicy } from '../password/policy';
 import { admitPasswordVerify, verifyPasswordHash } from '../password/verify';
-import type { AuthEvent } from '../ports/audit';
+import type { AuditPage, AuditQuery, AuthEvent } from '../ports/audit';
 import type { CaptchaDoor } from '../ports/captcha';
 import type { Clock } from '../ports/clock';
 import type { Logger, Metrics } from '../ports/logger';
@@ -390,6 +390,15 @@ export class AuthCore<U extends AuthUser, A> implements PluginContext<U, A> {
     const fresh = this.requireFreshAuth(live.value);
 
     return fresh.ok ? live : fresh;
+  }
+
+  /** The audit sink's `forUser`, or null when there is no sink or it cannot read rows back. */
+  get auditReader(): ((query: AuditQuery) => Promise<AuditPage>) | null {
+    const sink = this.#deps.audit;
+
+    if (typeof sink?.forUser !== 'function') return null;
+
+    return sink.forUser.bind(sink);
   }
 
   async emit(event: AuthEvent, meta: RequestMeta | undefined): Promise<void> {

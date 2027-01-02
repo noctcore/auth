@@ -105,6 +105,16 @@ export function apiKeys<A = Record<string, never>>(options: ApiKeysOptions) {
       onAccountDeleted: async ({ userId }: { userId: string }) => {
         await options.store.revokeAll(userId);
       },
+      // Each key's public start, name and dates; never the hash.
+      accountExport: async ({ userId }: { userId: string }) => ({
+        apiKeys: (await options.store.listByUser(userId)).map((key) => ({
+          prefix: `${settings.prefix}_${key.id}`,
+          name: key.name,
+          createdAt: key.createdAt,
+          expiresAt: key.expiresAt,
+          lastUsedAt: key.lastUsedAt,
+        })),
+      }),
     },
     flows: (context) => {
       if (runtime) throw new AuthConfigError('apiKeys: one plugin instance per createAuth');

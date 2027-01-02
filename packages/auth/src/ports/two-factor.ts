@@ -86,6 +86,14 @@ export interface TwoFactorStore {
   /** The device with this hash if it belongs to `userId` (expired or not: the caller checks). */
   findTrustedDevice(userId: string, hash: string): Promise<StoredTrustedDevice | null>;
   deleteTrustedDevices(userId: string): Promise<void>;
+  /**
+   * Every trusted device of the user the store still holds (one past its
+   * expiry too, until the store drops it), in no particular order: an
+   * export lists what is held, each with its expiry. Optional, so stores written
+   * before it still compile; exporting an account with the two-factor
+   * plugin needs it and throws `AuthConfigError` without it.
+   */
+  listTrustedDevices?(userId: string): Promise<StoredTrustedDevice[]>;
   /** Stores (or replaces) the step-up proof of a session. May drop it after `expiresAt`. */
   putStepUp(stepUp: StoredStepUp): Promise<void>;
   /** The session's step-up proof (expired or not: the caller checks). */

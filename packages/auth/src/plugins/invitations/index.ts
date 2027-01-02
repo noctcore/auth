@@ -38,6 +38,7 @@ import {
 import { resolveSettings, type InvitationsOptions } from './options';
 import type { Context, Runtime } from './runtime';
 import { definePlugin } from '../../core/plugins';
+import type { ExportedInvitations } from '../../ports/account-export';
 import type { InvitationStore } from '../../ports/invitations';
 import { AuthConfigError } from '../../shared/errors';
 
@@ -92,6 +93,49 @@ function receivedDeleter(store: InvitationStore): (email: string) => Promise<voi
   return (email) => (store.deleteByEmail as (email: string) => Promise<void>).call(store, email);
 }
 
+type ListingStore = InvitationStore &
+  Required<Pick<InvitationStore, 'listByInviter' | 'listByEmail'>>;
+
+/**
+ * The `accountExport` section: the invitations the account sent, and those
+ * to its address (none when the user store holds no address for it).
+ * `AuthConfigError` for a store without `listByInviter` and `listByEmail`.
+ */
+async function exportInvitations(
+  store: InvitationStore,
+  userId: string,
+  email: string | null,
+): Promise<{ readonly invitations: ExportedInvitations }> {
+  if (typeof store.listByInviter !== 'function' || typeof store.listByEmail !== 'function')
+    throw new AuthConfigError(
+      'invitations: exporting an account needs an invitation store with listByInviter and listByEmail',
+    );
+
+  const listing = store as ListingStore;
+
+  const [sent, received] = await Promise.all([
+    listing.listByInviter(userId),
+    email === null ? [] : listing.listByEmail(email),
+  ]);
+
+  return {
+    invitations: {
+      sent: sent.map((i) => ({
+        scope: i.scope,
+        email: i.email,
+        createdAt: i.createdAt,
+        expiresAt: i.expiresAt,
+      })),
+      received: received.map((i) => ({
+        scope: i.scope,
+        inviterId: i.inviterId,
+        createdAt: i.createdAt,
+        expiresAt: i.expiresAt,
+      })),
+    },
+  };
+}
+
 /**
  * The invitations plugin. `A` is the app's session attribute type, so the
  * sessions the flows take and issue are typed like the core's.
@@ -136,6 +180,8 @@ export function invitations<A = Record<string, never>>(options: InvitationsOptio
         await options.store.deleteByInviter(userId);
         await receivedDeleter(options.store)(email);
       },
+      accountExport: ({ userId, email }: { userId: string; email: string | null }) =>
+        exportInvitations(options.store, userId, email),
     },
     flows: (context) => {
       if (runtime) throw new AuthConfigError('invitations: one plugin instance per createAuth');

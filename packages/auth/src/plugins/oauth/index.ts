@@ -71,6 +71,8 @@ import type { Context, Runtime } from './runtime';
 import { stateCookieName } from './state';
 import type { SecuringReason } from '../../core/hooks';
 import { definePlugin } from '../../core/plugins';
+import type { ExportedProviderAccount } from '../../ports/account-export';
+import type { StoredProviderAccount } from '../../ports/provider-accounts';
 import type { StoredSession } from '../../ports/stores';
 import { AuthConfigError, type AuthResult } from '../../shared/errors';
 
@@ -191,6 +193,23 @@ export function oauthFlows<A = Record<string, never>>(
   return isOAuthFlows<A>(auth.oauth) ? auth.oauth : null;
 }
 
+/** A link as the account export shows it: the provider's ids and dates, and which tokens are kept. */
+function exportedLink(account: StoredProviderAccount): ExportedProviderAccount {
+  const accessTokenKept = account.accessToken !== null;
+
+  return {
+    provider: account.provider,
+    subject: account.subject,
+    issuer: account.issuer,
+    linkedAt: account.createdAt,
+    tokenState: {
+      accessTokenKept,
+      refreshTokenKept: account.refreshToken !== null,
+      accessTokenExpiresAt: accessTokenKept ? account.accessTokenExpiresAt : null,
+    },
+  };
+}
+
 /**
  * The OAuth plugin. `A` is the app's session attribute type, so the sessions
  * the flows take and issue are typed like the core's.
@@ -221,6 +240,10 @@ export function oauth<A = Record<string, never>>(options: OAuthOptions) {
       onAccountDeleted: async ({ userId }: { userId: string }) => {
         await options.store.unlinkAll(userId);
       },
+      // The links, and whether tokens are kept for them: never a token.
+      accountExport: async ({ userId }: { userId: string }) => ({
+        providerAccounts: (await options.store.listByUser(userId)).map(exportedLink),
+      }),
     },
     flows: (context): OAuthFlows<A> => {
       if (runtime) throw new AuthConfigError('oauth: one plugin instance per createAuth');

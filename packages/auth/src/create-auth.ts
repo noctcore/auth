@@ -27,6 +27,12 @@ import {
   type RequestDeletionInput,
 } from './flows/account-deletion';
 import {
+  exportAccountData,
+  exportOwnData,
+  type ExportDataInput,
+  type ExportOwnDataInput,
+} from './flows/account-export';
+import {
   adminListSessions,
   adminRevokeAllSessions,
   adminRevokeSession,
@@ -639,6 +645,22 @@ export function createAuth<
        * pseudonymise a deleted user's audit rows.
        */
       auditPseudonym: (userId: string) => auditPseudonym(core, userId),
+      /**
+       * Support exports what the auth layer holds for an account, as one
+       * typed, versioned document (`AccountExport`) with no secret in it.
+       * Admin-only: it trusts the caller. Answers `{ result: 'exported',
+       * data }` or `'missing'`. Audits `account.exported`.
+       */
+      exportData: (input: ExportDataInput) => exportAccountData(core, input),
+      /**
+       * The user exports their own account, from a fresh session that
+       * passes the `beforeSensitiveAction` hooks (action `account_export`:
+       * with the two-factor plugin, a step-up or a code for a user with a
+       * factor); a session whose account owes an action is refused.
+       * Answers the same document. Deliver it through a signed, short-lived
+       * download.
+       */
+      exportOwnData: (input: ExportOwnDataInput<A>) => exportOwnData(core, input),
     },
     /**
      * Support tools: another user's sessions, and a reset sent on their
