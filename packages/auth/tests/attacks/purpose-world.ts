@@ -118,6 +118,7 @@ export async function purposeWorld() {
   });
 
   const shared = {
+    allowTestHelpers: true,
     stores,
     password: { hasher: plainHasher(), breachCheck: false as const },
     secret: SECRET,

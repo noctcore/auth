@@ -25,6 +25,7 @@ export function drizzleApp(db: AuthDrizzleDatabase, options: { hasherVersion?: n
   const tokenStore = new DrizzleTokenStore({ db });
 
   const auth = createAuth({
+    allowTestHelpers: true,
     stores: {
       users: userStore,
       tokens: tokenStore,

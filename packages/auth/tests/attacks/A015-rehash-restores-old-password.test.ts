@@ -28,6 +28,7 @@ describe('A015: a login rehash bringing back an old password', () => {
     const hasher = { ...slow, hash: async (p: string) => (await gate, slow.hash(p)) };
 
     const auth = createAuth({
+      allowTestHelpers: true,
       stores: env.stores,
       password: { hasher, breachCheck: false },
       mailer: env.mailer,

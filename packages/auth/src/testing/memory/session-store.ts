@@ -5,10 +5,10 @@
 import { systemClock, type Clock } from '../../ports/clock';
 import type { SessionStore, StoredSession } from '../../ports/stores';
 import { NOT_FOR_PRODUCTION } from '../../ports/production';
-import { IN_MEMORY } from './in-memory';
+import { inMemory } from './in-memory';
 
 export class MemorySessionStore implements SessionStore {
-  readonly [NOT_FOR_PRODUCTION] = IN_MEMORY;
+  readonly [NOT_FOR_PRODUCTION] = inMemory();
 
   private readonly sessions = new Map<string, { session: StoredSession; expiresAt: number }>();
   private readonly byUser = new Map<string, Set<string>>();

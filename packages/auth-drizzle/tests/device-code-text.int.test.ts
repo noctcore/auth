@@ -45,6 +45,7 @@ describe.skipIf(!databaseUrl)('device code text on the drizzle token store', () 
     });
 
     const created = createAuth({
+      allowTestHelpers: true,
       stores: { ...memoryStores(), tokens },
       password: { hasher: plainHasher(), breachCheck: false },
       secret: 'drizzle-device-text-secret-32-bytes-long',

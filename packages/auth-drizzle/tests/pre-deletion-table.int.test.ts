@@ -30,6 +30,7 @@ describe.skipIf(!databaseUrl)('a user table from before account deletion', () =>
         });
 
         const auth = createAuth({
+          allowTestHelpers: true,
           stores: { ...memoryStores(), users },
           password: { hasher: plainHasher(), breachCheck: false },
           secret: 'pre-deletion-table-secret-32-bytes-long',

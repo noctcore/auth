@@ -42,6 +42,7 @@ function coreOptions() {
   return {
     stores: memoryStores(clock),
     clock,
+    allowTestHelpers: true,
     password: { hasher: plainHasher(), breachCheck: false },
     session: { cookie: { secure: false } },
     secret: AUTH_SECRET,

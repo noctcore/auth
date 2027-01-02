@@ -27,6 +27,7 @@ describe.skipIf(!databaseUrl)(
       const users = memoryStores().users;
 
       const auth = createAuth({
+        allowTestHelpers: true,
         stores: { ...memoryStores(), users, tokens },
         password: { hasher: plainHasher(), breachCheck: false },
         secret: 'email-revert-marker-secret-32-bytes-long',

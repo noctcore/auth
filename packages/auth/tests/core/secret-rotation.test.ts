@@ -25,6 +25,7 @@ function world() {
 
   const app = (secret: Secret, previousSecret?: Secret | readonly Secret[]) =>
     createAuth({
+      allowTestHelpers: true,
       stores,
       password: { hasher: plainHasher(), breachCheck: false },
       secret,

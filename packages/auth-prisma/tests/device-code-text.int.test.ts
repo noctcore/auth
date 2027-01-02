@@ -45,6 +45,7 @@ describe.skipIf(!databaseUrl)('device code text on the prisma token store', () =
     });
 
     const created = createAuth({
+      allowTestHelpers: true,
       stores: { ...memoryStores(), tokens },
       password: { hasher: plainHasher(), breachCheck: false },
       secret: 'prisma-device-text-secret-at-32-bytes-long',

@@ -14,6 +14,7 @@ const SECRET = 'a-very-long-test-secret-of-at-least-32-bytes';
 
 function baseConfig() {
   return {
+    allowTestHelpers: true,
     stores: memoryStores(),
     password: { hasher: plainHasher(), breachCheck: false as const },
     secret: SECRET,

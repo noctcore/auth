@@ -22,6 +22,7 @@ import { notForProductionReason } from '../ports/production';
 import { isBytes } from '../shared/bytes';
 import { AuthConfigError } from '../shared/errors';
 import { canonicalIp } from '../shared/ip-canonical';
+import { readNodeEnv } from '../shared/node-env';
 import {
   PRODUCTION_CHECKS,
   productionCheckDocs,
@@ -564,22 +565,6 @@ export interface ProductionAssertOptions extends ProductionCheckOptions {
   readonly accept?: readonly ProductionCheckId[] | undefined;
   /** The environment name. Default `process.env.NODE_ENV`; only `production` asserts. */
   readonly nodeEnv?: string | undefined;
-}
-
-/**
- * `process.env.NODE_ENV`, or undefined where there is no process or reading
- * the environment is refused (Deno without `--allow-env` throws): a boot
- * check must never be what crashes the boot.
- */
-function readNodeEnv(): string | undefined {
-  try {
-    const host = globalThis as { process?: { env?: Record<string, unknown> } };
-    const env: unknown = host.process?.env?.['NODE_ENV'];
-
-    return typeof env === 'string' ? env : undefined;
-  } catch {
-    return undefined;
-  }
 }
 
 function resolveAccept(accept: unknown): ReadonlySet<ProductionCheckId> {

@@ -1,8 +1,10 @@
 /**
  * Test doubles for the injected collaborators: a clock you move by hand, a
  * mailer and an audit sink that record what they were given, and a fast
- * hasher. None of these belongs in production.
+ * hasher. None of these belongs in production: each records that the
+ * testing entry point is loaded when it is made (shared/test-helpers.ts).
  */
+import { markTestHelpersLoaded } from '../shared/test-helpers';
 import { sha256Hex } from '../crypto/hash';
 import type { RecognisingHasher } from '../password/hasher';
 import type { AuditPage, AuditQuery, AuditRecord, AuditSink, AuthEvent } from '../ports/audit';
@@ -16,7 +18,16 @@ export interface ManualClock extends Clock {
   set(ms: number): void;
 }
 
+/** `markNotForProduction`, after recording that the testing entry point is loaded. */
+function testDouble<T extends object>(value: T, reason: string): T {
+  markTestHelpersLoaded();
+
+  return markNotForProduction<T>(value, reason);
+}
+
 export function manualClock(start = Date.UTC(2026, 0, 1)): ManualClock {
+  markTestHelpersLoaded();
+
   let current = start;
 
   return {
@@ -39,7 +50,7 @@ export interface RecordingMailer extends Mailer {
 export function recordingMailer(): RecordingMailer {
   const sent: AuthMailEvent[] = [];
 
-  return markNotForProduction<RecordingMailer>(
+  return testDouble<RecordingMailer>(
     {
       sent,
       async send(event) {
@@ -77,7 +88,7 @@ export function recordingAudit(options: { readonly clock?: Clock } = {}): Record
   const rows: AuditRecord[] = [];
   const clock = options.clock ?? systemClock;
 
-  return markNotForProduction<RecordingAudit>(
+  return testDouble<RecordingAudit>(
     {
       events,
       async emit(event, meta) {
@@ -119,7 +130,7 @@ export function recordingAudit(options: { readonly clock?: Clock } = {}): Record
 export function plainHasher(version = 1): RecognisingHasher {
   const prefix = `plain$v${version}$`;
 
-  return markNotForProduction<RecognisingHasher>(
+  return testDouble<RecognisingHasher>(
     {
       hash: async (password) => `${prefix}${sha256Hex(password)}`,
       verify: async (hash, password) => {

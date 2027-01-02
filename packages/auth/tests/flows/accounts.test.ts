@@ -214,6 +214,7 @@ describe('accounts.disable', () => {
     };
 
     const auth = createAuth({
+      allowTestHelpers: true,
       stores: t.stores,
       password: { hasher: plainHasher(), breachCheck: false },
       secret: SECRET,
@@ -578,6 +579,7 @@ function withoutMethods(store: object, names: readonly string[]) {
 
 describe('startup checks', () => {
   const base = () => ({
+    allowTestHelpers: true,
     stores: memoryStores(),
     password: { hasher: plainHasher(), breachCheck: false as const },
     secret: SECRET,

@@ -470,7 +470,7 @@ describe.skipIf(!databaseUrl)('drizzle postgres stores against the A116 to A122 
 
       const email = 'victim@example.com' as NormalizedEmail;
       const password = 'correct horse battery staple';
-      const healthy = createAuth({ ...base, stores });
+      const healthy = createAuth({ allowTestHelpers: true, ...base, stores });
 
       expect((await healthy.register({ email, password, meta: { ip: '203.0.113.7' } })).ok).toBe(
         true,
@@ -480,7 +480,12 @@ describe.skipIf(!databaseUrl)('drizzle postgres stores against the A116 to A122 
         db: (down[0] as { db: AuthDrizzleDatabase }).db,
       });
 
-      const outage = createAuth({ ...base, stores: { ...stores, counters: counterStore } });
+      const outage = createAuth({
+        allowTestHelpers: true,
+        ...base,
+        stores: { ...stores, counters: counterStore },
+      });
+
       const verify = vi.spyOn(hasher, 'verify');
 
       for (const guess of ['wrong-1', 'wrong-2', password])

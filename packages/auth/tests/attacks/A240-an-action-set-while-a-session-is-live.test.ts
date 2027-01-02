@@ -53,6 +53,7 @@ describe('A240: an action set while a session is live', () => {
 
     // A second instance of the app on the same stores, as behind a load balancer.
     const other = createAuth({
+      allowTestHelpers: true,
       stores: t.stores,
       password: { hasher: plainHasher(), breachCheck: false },
       secret: SECRET,

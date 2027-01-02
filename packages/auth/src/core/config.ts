@@ -431,4 +431,13 @@ export interface AuthConfig<U extends AuthUser, A, P extends readonly AuthPlugin
    * limit. Call `auth.flush()` on shutdown to wait for them.
    */
   readonly background?: BackgroundOptions;
+  /**
+   * Lets this auth start with `@noctcore/auth/testing` loaded in the process
+   * (its memory stores, fakes and the helpers an end-to-end suite signs in
+   * with), and lets those helpers use it. Set it only in the config your
+   * tests build. Without it `createAuth` refuses to start while the testing
+   * entry point is loaded; when `NODE_ENV` is production it refuses the flag
+   * and the entry point alike. Default false.
+   */
+  readonly allowTestHelpers?: boolean;
 }

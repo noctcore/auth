@@ -37,6 +37,7 @@ export function makeAuth(cookie: SessionCookieConfig = { secure: false }, hooks?
   const mailer = recordingMailer();
 
   const auth = createAuth({
+    allowTestHelpers: true,
     stores,
     clock,
     password: { hasher: plainHasher(), breachCheck: false },
@@ -233,6 +234,7 @@ export function keySetup(overrides: Partial<NextAuthOptions> = {}) {
   const keyRights = new Map<string, readonly string[]>();
 
   const auth = createAuth({
+    allowTestHelpers: true,
     stores,
     clock,
     password: { hasher: plainHasher(), breachCheck: false },

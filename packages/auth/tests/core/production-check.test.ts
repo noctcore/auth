@@ -71,6 +71,7 @@ function readyConfig(): Config {
   const memory = memoryStores();
 
   return {
+    allowTestHelpers: true,
     stores: {
       users: durable(memory.users),
       sessions: durable(memory.sessions),
@@ -671,6 +672,7 @@ describe('productionCheckOnBoot', () => {
     const { audit: _none, ...config } = mixed();
 
     const auth = createAuth({
+      allowTestHelpers: true,
       ...config,
       logger: { error: (message: string) => void lines.push(message) } as unknown as Logger,
     });

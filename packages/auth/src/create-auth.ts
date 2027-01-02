@@ -92,6 +92,7 @@ import {
 } from './flows/session-management';
 import { guardedMetrics } from './core/guarded-metrics';
 import { recordProductionFacts } from './core/production-check';
+import { assertTestHelpers, recordTestHelpersAllowed } from './shared/test-helpers';
 import { requireFreshAuth, validateRequest } from './flows/session-validation';
 import {
   deviceCookieName,
@@ -281,6 +282,10 @@ export function createAuth<
   A = Record<string, never>,
   const P extends readonly AuthPlugin[] = [],
 >(config: AuthConfig<U, A, P>) {
+  // First: a production process with the testing entry point loaded stops
+  // here, before any other check could be what it reports.
+  const testHelpersAllowed = assertTestHelpers(config);
+
   assertRequiredConfig(config);
 
   const settings = resolveSettings(config);
@@ -756,6 +761,9 @@ export function createAuth<
 
   // For `checkProduction(auth)`: what the config says, kept off the enumerable keys.
   recordProductionFacts(flows, config);
+
+  // For the helpers of `@noctcore/auth/testing`, which refuse an auth without it.
+  if (testHelpersAllowed) recordTestHelpersAllowed(flows);
 
   return Object.assign(flows, namespaced) as typeof flows & PluginFlows<P>;
 }

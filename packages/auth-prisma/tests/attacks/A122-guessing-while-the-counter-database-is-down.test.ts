@@ -67,13 +67,13 @@ describe('A122 guessing while the counter database is down', async () => {
 
     const email = 'victim@example.com' as NormalizedEmail;
     const password = 'correct horse battery staple';
-    const healthy = createAuth({ ...base, stores });
+    const healthy = createAuth({ allowTestHelpers: true, ...base, stores });
 
     expect((await healthy.register({ email, password, meta: { ip: '203.0.113.7' } })).ok).toBe(
       true,
     );
 
-    const down = createAuth({ ...base, stores: { ...stores, counters } });
+    const down = createAuth({ allowTestHelpers: true, ...base, stores: { ...stores, counters } });
     const verify = vi.spyOn(hasher, 'verify');
 
     for (const guess of ['wrong-1', 'wrong-2', password]) {

@@ -734,6 +734,7 @@ describe('password reset by code with a malformed address', () => {
 
 describe('createAuth startup checks', () => {
   const base = () => ({
+    allowTestHelpers: true,
     stores: memoryStores(manualClock()),
     password: { hasher: plainHasher(), breachCheck: false as const },
     secret: SECRET,

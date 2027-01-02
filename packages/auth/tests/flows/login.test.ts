@@ -61,6 +61,7 @@ describe('login', () => {
     const { createAuth } = await import('../../src');
 
     const auth = createAuth({
+      allowTestHelpers: true,
       stores: env.stores,
       password: { hasher: plainHasher(2) },
       mailer: upgraded.mailer,

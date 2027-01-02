@@ -34,6 +34,7 @@ function app() {
   const clock = manualClock(Date.UTC(2026, 0, 1));
 
   return createAuth({
+    allowTestHelpers: true,
     stores: memoryStores(clock),
     password: { hasher: plainHasher(), breachCheck: false },
     secret: SECRET,

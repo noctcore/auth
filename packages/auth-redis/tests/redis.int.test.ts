@@ -68,6 +68,7 @@ describe.skipIf(!url)('redis stores', () => {
     const memory = memoryStores();
 
     const config = {
+      allowTestHelpers: true,
       stores: {
         ...memory,
         sessions: new RedisSessionStore(redis, { prefix, epochTtl: '20d', maxSessionTtl: '7d' }),
@@ -93,6 +94,7 @@ describe.skipIf(!url)('redis stores', () => {
     expect(store.epochTtlMs).toBe(90 * 24 * 3600_000);
 
     const config = (deviceMaxAge: '365d' | '30d') => ({
+      allowTestHelpers: true,
       stores: { ...memory, sessions: store },
       password: { hasher: plainHasher() },
       mailer: { send: async () => undefined },

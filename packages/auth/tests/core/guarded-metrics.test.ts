@@ -102,6 +102,7 @@ describe('guardedMetrics', () => {
     const { logger, lines } = recordingLogger();
 
     const auth = createAuth({
+      allowTestHelpers: true,
       stores: memoryStores(),
       password: { hasher: plainHasher(), breachCheck: false },
       secret: 'test-auth-secret-that-is-32-bytes-or-more',
